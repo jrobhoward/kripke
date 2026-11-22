@@ -1,14 +1,31 @@
 //! The semantic tree kripke checks.
 //!
-//! A module here is what SANY's semantic analysis produces: every name
-//! resolved to its declaration or definition, every operator application
-//! with its operands, levels (constant, state, action, temporal) computed,
-//! and each node's location in the source. Two front ends produce it:
-//! `kripke-sany`, from SANY's XML export, and later kripke's own parser
-//! (ROADMAP P1). Everything after the front end reads only this crate, so
-//! the parser can replace the XML import without touching evaluation or
-//! search, and the two front ends can be compared node for node.
+//! A [`Spec`] is what SANY's semantic analysis produces: every name
+//! resolved to its declaration, definition or parameter, every operator
+//! application with its operands, levels computed, and each node's place
+//! in the source. Two front ends produce it: `kripke-sany`, from SANY's
+//! XML export, and later kripke's own parser (ROADMAP P1). Everything
+//! after the front end reads only this crate, so the parser can replace
+//! the XML import without touching evaluation or search, and the two
+//! front ends can be compared through [`Spec::show`].
 //!
-//! Empty until ROADMAP F1.
+//! Definitions, declarations and parameters live in tables of the
+//! [`Spec`], addressed by typed ids ([`DefId`], [`DeclId`], [`ParamId`],
+//! [`ModuleId`]); expressions refer to them by id, so a recursive
+//! definition is a tree, not a cycle.
 
 #![forbid(unsafe_code)]
+
+mod builtin;
+mod expr;
+mod ids;
+mod loc;
+mod print;
+mod spec;
+
+pub use builtin::BuiltIn;
+pub use expr::{Arg, Bound, Expr, ExprKind, OpRef, Subst};
+pub use ids::{DeclId, DefId, ModuleId, ParamId};
+pub use loc::{Level, Loc};
+pub use print::{Printed, PrintedDef};
+pub use spec::{Assume, Decl, DeclKind, Instance, Module, OpDef, Param, STANDARD_MODULES, Spec};

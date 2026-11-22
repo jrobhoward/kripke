@@ -56,6 +56,12 @@ A crate gains a dependency on another when it first uses it (cargo warns on unus
 
 Everything after the front end reads `kripke-ir` only. SANY's XML export carries what is needed: full definition bodies (`OpApplNode`, `body`), resolved references (`OpDeclNodeRef`, `FormalParamNodeRef`, `UserDefinedOpKindRef`), levels and locations. Measured 2026-11-22 on the 16-core machine: `DrFailover.tla` (986 lines) exports in 0.9 s to 4.7 MB of XML. When kripke's parser arrives (P1), the XML import becomes its oracle: both front ends must produce the same tree for every module in the corpus.
 
+What the import found (2026-11-22, TLC 2026.02.28's jar, bulkhead's seven specs and `tests/specs`):
+
+- **No version and no `originallyDefinedInModule`.** The export names no schema version, and this jar omits `originalOperator` and `originallyDefinedInModule`, which the schema requires and TLC's current source writes. A definition's module is therefore the first module, in the export's dependency order, that lists it; a `LET` definition's is that of the definition around it.
+- **`LOCAL INSTANCE` copies definitions.** Sequences and FiniteSets `LOCAL INSTANCE Naturals`, and the export gives each its own copies of `+`, `..` and the rest under new UIDs. The evaluator recognizes standard operators by the module a definition belongs to and its name (`Spec::standard_module`), as TLC overrides them by module, so the copies are recognized too; their bodies are never evaluated.
+- **Declarations in SANY's order are TLC's order.** A module lists its variables in an order that is not the declaration order, and TLC prints a state's variables in that same order (checked on spike S20's 25 variables against a TLC counterexample). `kripke-ir` keeps it.
+
 ### Values follow TLC's ordering; fingerprints do not
 
 TLC's ordering of values decides what `CHOOSE` returns and in which order sets are enumerated, and so which states a model reaches and in what order. Kripke reproduces it (tla-rs's `EVALUATION.md` and tla-mc's `docs/DESIGN.md` record what that took). Fingerprints are only compared with each other, so they need not be TLC's: kripke uses a wider hash of a canonical encoding of each variable's value, combined per state, so a successor that leaves a variable unchanged reuses that variable's hash (tla-mc measured this as its first large gain).
@@ -116,6 +122,7 @@ None yet. Each difference kripke keeps on purpose gets an entry: what TLC does, 
 ## Risks
 
 - **TLC's ordering is intricate.** Exact counts under `CHOOSE`, `SYMMETRY` and enumeration order depend on reproducing TLC's value ordering exactly; tla-mc found `SYMMETRY` with `VIEW` needed TLC's internal ordering too. The oracle harness finds the differences; the references explain them.
-- **SANY's XML export has gaps.** It may lack something the checker needs (for example how a definition was overridden in the configuration); F1 finds out on the corpus.
+- **SANY's XML export has gaps.** F1 found two (above), both worked around. Configuration overrides (`Op <- Other`) are the checker's to apply, by name, and are untested until K1.
+- **SANY's variable order must be reproduced by kripke's parser.** TLC's state printing, and anything else that follows TLC's variable order, depends on it; P1 has to find out how SANY orders declarations.
 - **The fingerprint store is the hardest part to get right and fast.** Spike S1 comes before the disk tier, and the store gets property tests against a plain `HashSet`.
 - **Others are moving fast.** At least five native TLA+ checkers appeared between September and November 2026 (REFERENCES.md). Kripke's reasons to exist are the improvements above, fit to the user's models, and its conventions; if one of them makes kripke's goals moot, that is worth knowing early.

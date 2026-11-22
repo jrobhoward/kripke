@@ -18,7 +18,7 @@ The single plan for remaining work: what is left, in what order, and which part 
 
 | Name | Where | Used from |
 | --- | --- | --- |
-| `specs` | `tests/specs/` in this repository: small models written for one feature each | F1 |
+| `specs` | `tests/specs/` in this repository: small models written for one feature each (`Counter`, `Shapes`); `scripts/sany-fixtures.sh` writes their SANY exports for kripke-sany's tests | F1 |
 | `bulkhead` | a bulkhead checkout's `docs/tla/` and `spikes/s12`, `s16`, `s20`, named by `KRIPKE_CORPUS_BULKHEAD` (not copied); tests that read it skip, saying so, when it is unset; `corpus/bulkhead.toml` is its manifest for `kripke-oracle` (129 models) | C1, O1b |
 | `examples` | a checkout of [tlaplus/Examples](https://github.com/tlaplus/Examples), with its manifest of TLC's results | phase 5 |
 
@@ -27,7 +27,6 @@ The single plan for remaining work: what is left, in what order, and which part 
 Exit: every safety configuration in `bulkhead` that TLC finishes in under 10 minutes gives TLC's verdict, violated name, distinct states and depth, at 1 and at 12 workers; `L2_Crashes_Fixed1` timed against TLC on the idle 16-core machine (BASELINE.md).
 
 - **O1b TLC's records for the bulkhead corpus** (S, machine time). `kripke-oracle run --corpus corpus/bulkhead.toml --workers 1 --timeout 600` on the idle 16-core machine, then the same at `--workers 12`, so phase 1's exit has TLC's results for every configuration under 10 minutes and a timeout record for the rest. Twelve (L1 and S16, 1 worker) are recorded so far, all matching VERIFICATION.md's counts.
-- **F1 SANY's XML into the semantic tree** (L). `kripke-ir`'s types and `kripke-sany`'s reader (an XML crate on deny.toml's allow-list), for `bulkhead`'s seven specs and the standard modules they use (Naturals, Integers, Sequences, FiniteSets, TLC). Runs SANY through `java` when given a `.tla`, or reads a given XML file. Checks the export's schema version.
 - **V1 Values** (M). `kripke-value`: the value kinds bulkhead's models use, TLC's equality and ordering (REFERENCES.md: TLC's `tlc2/value/impl`, tla-rs's `EVALUATION.md`), lazy sets, the canonical encoding fingerprints hash. Property tests: ordering is total and consistent with equality; encoding is injective on the generated values.
 - **E1 Evaluator** (L). `kripke-eval`: constants from the configuration, initial states, successors (TLC's action splitting and enumeration order), state and action predicates, `CHOOSE`, `LET`, `CASE`, `EXCEPT` with `@`, `UNCHANGED`, the standard modules' operators, `Permutations`. Evaluation errors with locations, as values.
 - **K1 Search, one worker** (M). `kripke-check` and `kripke`: BFS with invariants, `[][A]_v` properties, `CONSTRAINT`, deadlock, `SYMMETRY`; traces rebuilt from parent records; TLC's messages and exit codes (TLC's `ExitStatus`); the JSON result. An in-memory fingerprint set (a `HashSet` until S1).
@@ -57,7 +56,7 @@ Exit: bulkhead's five liveness configurations (`L1_Crashes`, `L1_Links`, spike S
 
 Exit: kripke's front end and SANY's XML give the same semantic tree for every module in `bulkhead` and `examples`.
 
-- **P1 Parser and semantic analysis** (L). `kripke-syntax`: lexer, parser for TLA+ 2 (REFERENCES.md: tree-sitter-tlaplus's grammar and test corpus), name resolution, `INSTANCE`, level checking, SANY's errors where practical. Compared node for node with F1's import.
+- **P1 Parser and semantic analysis** (L). `kripke-syntax`: lexer, parser for TLA+ 2 (REFERENCES.md: tree-sitter-tlaplus's grammar and test corpus), name resolution, `INSTANCE`, level checking, SANY's errors where practical. Compared through `Spec::show` with the SANY import. Declarations keep SANY's order, which is the order TLC prints a state's variables in (DESIGN.md), so the parser must reproduce it.
 - **P2 Fuzzing** (S). `fuzz/` as its own workspace (cargo-fuzz, nightly), as in bulkhead: targets for the parser, the configuration reader (`kripke_cfg::parse` never panics; what parses prints back to text that parses the same) and the XML reader; a nightly CI job.
 
 ## Phase 5: wider TLC coverage

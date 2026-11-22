@@ -37,3 +37,16 @@ All notable changes are recorded here. The format follows
   and depth after an early stop with several workers, and generated
   states, as notes. `kripke-oracle models | run | compare`; `compare`
   exits 1 on a difference.
+- `kripke-ir`, the semantic tree (ROADMAP F1): a `Spec`'s tables of
+  modules, definitions, declarations and parameters by typed ids;
+  expressions as applications of SANY's built-in operators, definitions,
+  declarations or parameters, with bound variables, `LET`, labels, `@`
+  and instance substitutions; levels and TLC-style locations; the
+  standard module a definition belongs to; and `Spec::show`, which prints
+  expressions and definitions back as TLA+.
+- `kripke-sany` reads SANY's XML export (ROADMAP F1): `Sany` runs
+  `tla2sany.xml.XMLExporter`, `from_xml` converts it, with errors naming
+  the XML line. All seven bulkhead specifications convert and print.
+  Variables keep SANY's order, which is the order TLC prints a state in.
+  `tests/specs/` holds the first test models (`Counter`, `Shapes`) and
+  `scripts/sany-fixtures.sh` writes their exports for the tests.

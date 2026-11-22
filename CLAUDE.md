@@ -64,8 +64,10 @@ cargo run -p kripke-oracle -- models --corpus corpus/bulkhead.toml
 cargo run -p kripke-oracle -- run --corpus corpus/bulkhead.toml --workers 1 --timeout 600 --filter L1_
 cargo run -p kripke-oracle -- compare --corpus corpus/bulkhead.toml --kripke target/release/kripke --run-missing
 
-# SANY's XML export of a module, the input of kripke-sany (Java needed).
-java -cp ~/tla/tla2tools.jar tla2sany.xml.XMLExporter -o Spec.tla > Spec.xml
+# SANY's XML export of a module, the input of kripke-sany (Java needed);
+# the fixtures of kripke-sany's tests, after changing tests/specs/.
+java -cp ~/tla/tla2tools.jar tla2sany.xml.XMLExporter -o -t Spec.tla > Spec.xml
+KRIPKE_TLC_JAR=~/tla/tla2tools.jar scripts/sany-fixtures.sh
 ```
 
 Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timing only.
@@ -73,8 +75,9 @@ Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timin
 ## Repository layout
 
 - `crates/kripke`: the `kripke` binary. `src/cli.rs` reads TLC's command line; options keep TLC's spelling and meaning, and an unknown one is refused.
-- `crates/kripke-ir`: the semantic tree (modules, definitions, resolved expressions, levels, locations). Everything after the front end reads only this crate.
-- `crates/kripke-sany`: SANY's XML export into `kripke-ir`.
+- `crates/kripke-ir`: the semantic tree. `spec` (a `Spec`'s tables of modules, definitions, declarations and parameters, by typed ids; `STANDARD_MODULES`), `expr` (expressions: applications of built-ins, definitions, declarations or parameters, with bound variables), `builtin` (SANY's built-in operators), `print` (`Spec::show`: expressions as TLA+, for tests and debugging). Everything after the front end reads only this crate.
+- `crates/kripke-sany`: SANY's XML export into `kripke-ir`. `export` (`Sany`: runs `tla2sany.xml.XMLExporter`), `convert` (`from_xml`: the context table by UID, modules in dependency order, definitions on demand), `xml` (element helpers with XML line numbers for errors). Its tests read fixtures in `tests/fixtures/`, SANY's export of `tests/specs/*.tla` (`scripts/sany-fixtures.sh` regenerates them; commit them with the model).
+- `tests/specs/`: small TLA+ models with their `.cfg`, one area of the language each.
 - `crates/kripke-cfg`: TLC configuration files, following TLC's `tlc2.tool.impl.ModelConfig`: `lexer` (TLA+ comments and tokens), `parser` (the sections and constant entries), `config` (the parsed form). Where TLC accepts any token, it asks for an identifier.
 - `crates/kripke-value`: values with TLC's equality and ordering; fingerprints.
 - `crates/kripke-eval`: initial states, successors, state and action predicates.
