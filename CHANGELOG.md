@@ -50,3 +50,16 @@ All notable changes are recorded here. The format follows
   Variables keep SANY's order, which is the order TLC prints a state in.
   `tests/specs/` holds the first test models (`Counter`, `Shapes`) and
   `scripts/sany-fixtures.sh` writes their exports for the tests.
+- `kripke-value`, TLA+ values (ROADMAP V1): booleans, 32-bit integers,
+  strings and model values (typed ones included) as interned symbols,
+  sets, intervals, tuples, records, functions, and lazy sets (`SUBSET S`,
+  `[S -> T]`, `[f : S]`, `S \X T`, `Nat`, `Int`, `STRING`). TLC's order
+  and equality: strings and model values by intern order, sets by size
+  then elements, functions by domain then values, and an error for the
+  comparisons TLC refuses (`1 = "a"`). Normalizing constructors (a
+  function on `1..n` is a tuple, one on strings a record), set
+  membership without enumeration where the description allows, a
+  canonical encoding for fingerprints that does not depend on intern
+  order, and TLC's printed form (`(A :> 1 @@ B :> 1)`). Property tests
+  check that the order is consistent and that two values encode alike
+  exactly when they are equal.

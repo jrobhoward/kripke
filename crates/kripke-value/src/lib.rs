@@ -1,12 +1,32 @@
-//! TLA+ values: booleans, integers, strings, model values, sets, functions,
-//! records, tuples and sequences, and the lazily enumerated sets (intervals,
-//! `SUBSET S`, `[S -> T]`, ...).
+//! TLA+ values: booleans, integers, strings, model values, sets,
+//! functions, records, tuples and sequences, and the lazily enumerated
+//! sets (intervals, `SUBSET S`, `[S -> T]`, `[f : S]`, `S \X T`, `Nat`,
+//! `Int`, `STRING`).
 //!
-//! Equality and ordering follow TLC's, since TLC's ordering decides what
-//! `CHOOSE` returns and the order in which sets are enumerated, and so the
-//! states a model reaches. Fingerprints are kripke's own (docs/DESIGN.md,
-//! "Fingerprints"): wider than TLC's 64 bits, and computed per variable.
-//!
-//! Empty until ROADMAP V1.
+//! Equality and ordering follow TLC's ([`tlc_cmp`], [`tlc_eq`]), since
+//! TLC's ordering decides what `CHOOSE` returns and the order in which
+//! sets are enumerated, and so the states a model reaches: strings and
+//! model values compare by their [`Symbol`]'s place in a [`Symbols`]
+//! table, which the front end fills in TLC's intern order (ROADMAP V2).
+//! Comparisons TLC refuses (`1 = "a"`) are errors here too. Constructors
+//! normalize, so that equal values share one representation, and
+//! [`encode`] gives the canonical bytes a fingerprint hashes, independent
+//! of the intern order.
 
 #![forbid(unsafe_code)]
+
+mod display;
+mod encode;
+mod error;
+mod order;
+mod set;
+mod symbol;
+mod value;
+
+pub use display::Shown;
+pub use encode::encode;
+pub use error::ValueError;
+pub use order::{tlc_cmp, tlc_eq, try_sort};
+pub use set::{MAX_ELEMENTS, cardinality, contains, elements};
+pub use symbol::{Symbol, Symbols, model_type};
+pub use value::{Fcn, LazySet, Value};

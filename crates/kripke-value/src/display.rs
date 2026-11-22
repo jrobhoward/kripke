@@ -1,0 +1,110 @@
+//! Values printed as TLC prints them in states and traces: sets
+//! `{a, b}`, intervals `1..3`, tuples `<<a, b>>`, records
+//! `[a |-> 1, b |-> 2]`, other functions `(1 :> a @@ 2 :> b)`, strings in
+//! quotes, model values bare.
+
+use std::fmt::{self, Display, Formatter};
+
+use crate::symbol::Symbols;
+use crate::value::{LazySet, Value};
+
+/// A value to print, with the symbols its strings come from.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown<'a> {
+    value: &'a Value,
+    symbols: &'a Symbols,
+}
+
+impl Value {
+    /// The value as TLC prints it.
+    #[must_use]
+    pub fn show<'a>(&'a self, symbols: &'a Symbols) -> Shown<'a> {
+        Shown {
+            value: self,
+            symbols,
+        }
+    }
+}
+
+fn list<'a>(
+    f: &mut Formatter<'_>,
+    symbols: &Symbols,
+    items: impl IntoIterator<Item = &'a Value>,
+    sep: &str,
+) -> fmt::Result {
+    for (i, v) in items.into_iter().enumerate() {
+        if i > 0 {
+            f.write_str(sep)?;
+        }
+        write!(f, "{}", v.show(symbols))?;
+    }
+    Ok(())
+}
+
+impl Display for Shown<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let s = self.symbols;
+        match self.value {
+            Value::Bool(true) => f.write_str("TRUE"),
+            Value::Bool(false) => f.write_str("FALSE"),
+            Value::Int(n) => write!(f, "{n}"),
+            Value::Str(sym) => write!(f, "\"{}\"", s.text(*sym)),
+            Value::Model { name, .. } => f.write_str(s.text(*name)),
+            Value::Set(elements) => {
+                f.write_str("{")?;
+                list(f, s, elements.iter(), ", ")?;
+                f.write_str("}")
+            }
+            Value::Interval(lo, hi) => write!(f, "{lo}..{hi}"),
+            Value::Tuple(elements) => {
+                f.write_str("<<")?;
+                list(f, s, elements.iter(), ", ")?;
+                f.write_str(">>")
+            }
+            Value::Record(fields) => {
+                f.write_str("[")?;
+                for (i, (name, v)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{} |-> {}", s.text(*name), v.show(s))?;
+                }
+                f.write_str("]")
+            }
+            Value::Fcn(fcn) => {
+                f.write_str("(")?;
+                for (i, (k, v)) in fcn.domain.iter().zip(fcn.values.iter()).enumerate() {
+                    if i > 0 {
+                        f.write_str(" @@ ")?;
+                    }
+                    write!(f, "{} :> {}", k.show(s), v.show(s))?;
+                }
+                f.write_str(")")
+            }
+            Value::Lazy(lazy) => match &**lazy {
+                LazySet::Nat => f.write_str("Nat"),
+                LazySet::Int => f.write_str("Int"),
+                LazySet::Strings => f.write_str("STRING"),
+                LazySet::Subset(set) => write!(f, "SUBSET {}", set.show(s)),
+                LazySet::Functions { domain, range } => {
+                    write!(f, "[{} -> {}]", domain.show(s), range.show(s))
+                }
+                LazySet::Records(fields) => {
+                    f.write_str("[")?;
+                    for (i, (name, set)) in fields.iter().enumerate() {
+                        if i > 0 {
+                            f.write_str(", ")?;
+                        }
+                        write!(f, "{} : {}", s.text(*name), set.show(s))?;
+                    }
+                    f.write_str("]")
+                }
+                LazySet::Product(sets) => list(f, s, sets.iter(), " \\X "),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "display_tests.rs"]
+mod display_tests;

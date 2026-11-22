@@ -31,6 +31,8 @@ serde_json = "1"
 # The oracle harness's result cache keys and input hashes.
 sha2 = "0.11"
 tempfile = "3"
+# Property tests of pure functions (CLAUDE.md, "Test body").
+proptest = "1"
 toml = "1"
 # SANY's XML export, read into a tree (kripke-sany).
 roxmltree = "0.21"

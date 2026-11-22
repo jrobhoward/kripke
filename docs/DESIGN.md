@@ -64,7 +64,12 @@ What the import found (2026-11-22, TLC 2026.02.28's jar, bulkhead's seven specs 
 
 ### Values follow TLC's ordering; fingerprints do not
 
-TLC's ordering of values decides what `CHOOSE` returns and in which order sets are enumerated, and so which states a model reaches and in what order. Kripke reproduces it (tla-rs's `EVALUATION.md` and tla-mc's `docs/DESIGN.md` record what that took). Fingerprints are only compared with each other, so they need not be TLC's: kripke uses a wider hash of a canonical encoding of each variable's value, combined per state, so a successor that leaves a variable unchanged reuses that variable's hash (tla-mc measured this as its first large gain).
+TLC's ordering of values decides what `CHOOSE` returns and in which order sets are enumerated, and so which states a model reaches and in what order. Kripke reproduces it (tla-rs's `EVALUATION.md` and tla-mc's `docs/DESIGN.md` record what that took). From TLC's `compareTo` methods (`tlc2.value.impl`):
+
+- **Strings and model values compare by intern order, not text.** `UniqueString.compareTo` subtracts the two strings' positions in TLC's intern table: the order TLC first met each text. A `Symbol` is a position in kripke's table, and comparing symbols is comparing positions; reproducing TLC's positions is V2's job.
+- **Other kinds:** `FALSE < TRUE`; integers numerically; sets by size, then element by element in normalized order; functions (tuples and records too) by domain size, then domain elements, then values. An untyped model value is below every value that is not a model value.
+- **Comparisons across kinds are errors**, and so is equality: TLC fails on `1 = "a"` and cannot build `{1, "a"}`. `tlc_cmp` and `tlc_eq` return `Result`, and sets are sorted with a merge sort that stops at the first error (the standard library's sorts may panic on a comparison that is not a total order).
+- **One representation per value.** Constructors normalize: a function whose domain is empty or `1..n` is a tuple, one whose domain is all strings is a record, and a set is sorted without duplicates. Large or infinite sets (`SUBSET S`, `[S -> T]`, `Nat`) stay descriptions until enumerated, with membership tested from the description where it can be. Fingerprints are only compared with each other, so they need not be TLC's: kripke uses a wider hash of a canonical encoding of each variable's value, combined per state, so a successor that leaves a variable unchanged reuses that variable's hash (tla-mc measured this as its first large gain).
 
 ### Fingerprints: more bits for the same bytes
 
