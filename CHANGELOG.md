@@ -26,3 +26,14 @@ All notable changes are recorded here. The format follows
   single-name entry given twice, an escape in a string, a negative or
   out-of-range integer and a stray symbol are refused. All 129
   configuration files of the bulkhead corpus parse.
+- `kripke-oracle`, the oracle harness (ROADMAP O1): corpus manifests in
+  TOML (`corpus/bulkhead.toml` names the 129 bulkhead models with the
+  options bulkhead's docs run them with), TLC and kripke as oracles, a
+  reader for TLC's output (verdicts, counts, depth, counterexample length,
+  collision estimates, falling back to TLC's exit statuses), records cached
+  under `~/.cache/kripke/oracle` keyed by the oracle's build, options,
+  workers and input files, time limits (a timeout is recorded and reused
+  only for no longer a limit), `nice`, and a comparison that treats counts
+  and depth after an early stop with several workers, and generated
+  states, as notes. `kripke-oracle models | run | compare`; `compare`
+  exits 1 on a difference.

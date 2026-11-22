@@ -1,0 +1,152 @@
+//! Compares a candidate's outcome with a reference's.
+//!
+//! The verdict (with the violated name) must be equal. Distinct states and
+//! depth must be equal for a complete search, and for any search with one
+//! worker; after a violation with several workers TLC's own counts and
+//! depth are racy (tlx's `docs/compat.md`, D-3), so a difference there is a
+//! note. The counterexample's length must be equal for a safety violation
+//! found with one worker, where breadth-first search makes it a shortest
+//! one. Generated states are always a note: checkers count re-evaluated
+//! successors differently. A run that timed out is not compared.
+
+use std::fmt;
+
+use crate::outcome::{Outcome, Verdict};
+
+/// A field of an outcome that can differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// The verdict and the violated name.
+    Verdict,
+    /// Distinct states.
+    Distinct,
+    /// Search depth.
+    Depth,
+    /// Counterexample length.
+    TraceLength,
+    /// States generated.
+    Generated,
+}
+
+impl fmt::Display for Field {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Verdict => "verdict",
+            Self::Distinct => "distinct",
+            Self::Depth => "depth",
+            Self::TraceLength => "trace length",
+            Self::Generated => "generated",
+        })
+    }
+}
+
+/// One field that differs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    /// Which field.
+    pub field: Field,
+    /// The reference's value.
+    pub reference: String,
+    /// The candidate's value.
+    pub candidate: String,
+}
+
+impl fmt::Display for Difference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}: {} against {}",
+            self.field, self.candidate, self.reference
+        )
+    }
+}
+
+/// The result of a comparison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Comparison {
+    /// Every compared field agrees; the notes list fields that differ but
+    /// are not compared strictly.
+    Same {
+        /// Differences that do not count.
+        notes: Vec<Difference>,
+    },
+    /// Some compared field differs.
+    Different {
+        /// Differences that count.
+        differences: Vec<Difference>,
+        /// Differences that do not count.
+        notes: Vec<Difference>,
+    },
+    /// The two cannot be compared, and why.
+    Incomparable(String),
+}
+
+fn show(value: Option<u64>) -> String {
+    value.map_or_else(|| "none".to_owned(), |v| v.to_string())
+}
+
+fn number(field: Field, reference: Option<u64>, candidate: Option<u64>) -> Option<Difference> {
+    (reference != candidate).then(|| Difference {
+        field,
+        reference: show(reference),
+        candidate: show(candidate),
+    })
+}
+
+/// Compares `candidate` with `reference`, both run with `workers` threads.
+#[must_use]
+pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comparison {
+    for (who, outcome) in [("reference", reference), ("candidate", candidate)] {
+        if let Verdict::Timeout { seconds } = outcome.verdict {
+            return Comparison::Incomparable(format!("the {who} timed out after {seconds} s"));
+        }
+    }
+
+    let mut differences = Vec::new();
+    let mut notes = Vec::new();
+    if reference.verdict != candidate.verdict {
+        differences.push(Difference {
+            field: Field::Verdict,
+            reference: reference.verdict.to_string(),
+            candidate: candidate.verdict.to_string(),
+        });
+    }
+    // Counts and depth are exact for a complete search, and for any search
+    // with one worker; after an early stop with several, they are racy.
+    let exact_counts = workers == 1 || reference.verdict == Verdict::Pass;
+    let shortest_trace = workers == 1 && reference.verdict.is_safety_violation();
+    for (field, strict, r, c) in [
+        (
+            Field::Distinct,
+            exact_counts,
+            reference.distinct,
+            candidate.distinct,
+        ),
+        (Field::Depth, exact_counts, reference.depth, candidate.depth),
+        (
+            Field::TraceLength,
+            shortest_trace,
+            reference.trace_length,
+            candidate.trace_length,
+        ),
+        (
+            Field::Generated,
+            false,
+            reference.generated,
+            candidate.generated,
+        ),
+    ] {
+        let target = if strict { &mut differences } else { &mut notes };
+        target.extend(number(field, r, c));
+    }
+
+    if differences.is_empty() {
+        Comparison::Same { notes }
+    } else {
+        Comparison::Different { differences, notes }
+    }
+}
+
+#[cfg(test)]
+#[path = "compare_tests.rs"]
+mod compare_tests;

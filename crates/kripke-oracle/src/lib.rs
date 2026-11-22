@@ -2,13 +2,29 @@
 //! with kripke's.
 //!
 //! TLC is the reference; the other checkers listed in docs/REFERENCES.md
-//! give second opinions where TLC's behaviour looks accidental. Each oracle
-//! is a command line and a reader for its output, and each run is recorded
-//! (verdict, violated name, distinct and generated states, depth, trace
-//! length, time) under the checker's version and the hashes of the spec and
-//! configuration, so a slow TLC run is made once and compared many times.
-//! Oracles run as separate processes; none is linked.
-//!
-//! Empty until ROADMAP O1.
+//! give second opinions where TLC's behaviour looks accidental. A corpus
+//! manifest ([`manifest`]) names the models; an [`Oracle`] is a command
+//! line whose output is TLC's ([`tlc_output`]); each run is recorded
+//! ([`Record`]) under the oracle's build, the options and the hashes of
+//! the inputs, so a slow TLC run is made once and compared many times
+//! ([`compare()`]). Oracles run as separate processes; none is linked.
 
 #![forbid(unsafe_code)]
+
+pub mod cache;
+pub mod compare;
+mod error;
+mod glob;
+mod hash;
+pub mod manifest;
+pub mod oracle;
+pub mod outcome;
+pub mod run;
+pub mod tlc_output;
+
+pub use cache::{Cache, Record};
+pub use compare::{Comparison, Difference, compare};
+pub use error::OracleError;
+pub use manifest::{Corpus, Model, load};
+pub use oracle::Oracle;
+pub use outcome::{Outcome, Verdict};

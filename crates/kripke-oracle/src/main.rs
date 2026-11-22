@@ -1,0 +1,356 @@
+//! `kripke-oracle`: runs a corpus's models with TLC or kripke, keeps the
+//! results, and compares one checker's results with another's.
+
+#![forbid(unsafe_code)]
+
+use std::io::{self, Write as _};
+use std::path::{self, Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, bail};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use kripke_oracle::run::{self, Settings};
+use kripke_oracle::{Cache, Comparison, Corpus, Model, Oracle, Record, compare, load};
+
+#[derive(Debug, Parser)]
+#[command(name = "kripke-oracle", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Debug, Subcommand)]
+enum Cmd {
+    /// List a corpus's models with their configuration and options.
+    Models {
+        #[command(flatten)]
+        corpus: CorpusArgs,
+    },
+    /// Run a corpus's models with one checker, reusing recorded results.
+    Run {
+        #[command(flatten)]
+        corpus: CorpusArgs,
+        #[command(flatten)]
+        checkers: CheckerArgs,
+        #[command(flatten)]
+        settings: SettingsArgs,
+        /// The checker to run.
+        #[arg(long, value_enum, default_value_t = Name::Tlc)]
+        oracle: Name,
+        /// Run again even when a usable record exists.
+        #[arg(long)]
+        rerun: bool,
+    },
+    /// Compare a candidate's recorded results with a reference's.
+    Compare {
+        #[command(flatten)]
+        corpus: CorpusArgs,
+        #[command(flatten)]
+        checkers: CheckerArgs,
+        #[command(flatten)]
+        settings: SettingsArgs,
+        /// The checker whose results are taken as right.
+        #[arg(long, value_enum, default_value_t = Name::Tlc)]
+        reference: Name,
+        /// The checker compared with it.
+        #[arg(long, value_enum, default_value_t = Name::Kripke)]
+        candidate: Name,
+        /// Run models that have no usable record, instead of reporting
+        /// them as missing.
+        #[arg(long)]
+        run_missing: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct CorpusArgs {
+    /// The corpus manifest (TOML).
+    #[arg(long)]
+    corpus: PathBuf,
+    /// The corpus's root directory, instead of its environment variable.
+    #[arg(long)]
+    root: Option<PathBuf>,
+    /// Only models whose name contains this text (repeatable; any match).
+    #[arg(long = "filter")]
+    filters: Vec<String>,
+    /// Where records are kept (default: KRIPKE_ORACLE_CACHE, else
+    /// $XDG_CACHE_HOME/kripke/oracle, else ~/.cache/kripke/oracle).
+    #[arg(long)]
+    cache: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct CheckerArgs {
+    /// TLC's tla2tools.jar.
+    #[arg(long, env = "KRIPKE_TLC_JAR")]
+    tlc_jar: Option<PathBuf>,
+    /// The java that runs TLC.
+    #[arg(long, default_value = "java")]
+    java: PathBuf,
+    /// TLC's heap (-Xmx), such as 12g.
+    #[arg(long)]
+    heap: Option<String>,
+    /// The kripke binary.
+    #[arg(long, env = "KRIPKE_BIN", default_value = "target/release/kripke")]
+    kripke: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct SettingsArgs {
+    /// Worker threads (part of a record's key).
+    #[arg(long, default_value_t = 1)]
+    workers: usize,
+    /// Seconds before a run is stopped and recorded as a timeout.
+    #[arg(long, default_value_t = 600)]
+    timeout: u64,
+    /// Run checkers under `nice -n LEVEL`.
+    #[arg(long)]
+    nice: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Name {
+    Tlc,
+    Kripke,
+}
+
+impl CheckerArgs {
+    fn oracle(&self, name: Name) -> Result<Oracle> {
+        // Checkers run in the specification's directory, so files given
+        // relative to this one are made absolute; `java` is looked up on
+        // PATH as given.
+        Ok(match name {
+            Name::Tlc => {
+                let jar = self
+                    .tlc_jar
+                    .as_deref()
+                    .context("TLC needs --tlc-jar or KRIPKE_TLC_JAR")?;
+                Oracle::Tlc {
+                    java: self.java.clone(),
+                    jar: absolute(jar)?,
+                    heap: self.heap.clone(),
+                }
+            }
+            Name::Kripke => Oracle::Kripke {
+                binary: absolute(&self.kripke)?,
+            },
+        })
+    }
+}
+
+impl SettingsArgs {
+    fn settings(&self) -> Result<Settings> {
+        if self.workers == 0 {
+            bail!("--workers must be at least 1");
+        }
+        Ok(Settings {
+            workers: self.workers,
+            timeout: Duration::from_secs(self.timeout),
+            nice: self.nice,
+        })
+    }
+}
+
+impl CorpusArgs {
+    fn load(&self) -> Result<(Corpus, Vec<Model>, Cache)> {
+        let corpus = load(&self.corpus, self.root.as_deref())?;
+        let models = corpus
+            .models
+            .iter()
+            .filter(|m| {
+                self.filters.is_empty() || self.filters.iter().any(|f| m.id.contains(f.as_str()))
+            })
+            .cloned()
+            .collect();
+        let root = match &self.cache {
+            Some(dir) => dir.clone(),
+            None => Cache::default_root()
+                .context("no cache directory: pass --cache or set KRIPKE_ORACLE_CACHE")?,
+        };
+        Ok((corpus, models, Cache::new(root)))
+    }
+}
+
+fn absolute(path: &Path) -> Result<PathBuf> {
+    path::absolute(path).with_context(|| path.display().to_string())
+}
+
+/// A count with thousands separators.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn summary_line(record: &Record, cached: bool) -> String {
+    let distinct = record
+        .outcome
+        .distinct
+        .map_or_else(|| "-".to_owned(), grouped);
+    let depth = record
+        .outcome
+        .depth
+        .map_or_else(|| "-".to_owned(), |d| d.to_string());
+    format!(
+        "{:<34} {:<40} {:>15} distinct  depth {:>4}  {:>9.1} s  {}",
+        record.model,
+        record.outcome.verdict.to_string(),
+        distinct,
+        depth,
+        record.seconds,
+        if cached { "recorded" } else { "ran" }
+    )
+}
+
+fn cmd_models(corpus: &CorpusArgs) -> Result<ExitCode> {
+    let (corpus, models, _) = corpus.load()?;
+    println!("corpus {} at {}", corpus.name, corpus.root.display());
+    for model in &models {
+        let spec = model.spec.strip_prefix(&corpus.root).unwrap_or(&model.spec);
+        println!(
+            "{:<34} {:<40} {}",
+            model.id,
+            spec.display(),
+            model.options.join(" ")
+        );
+    }
+    println!("{} models", models.len());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_run(
+    corpus: &CorpusArgs,
+    checkers: &CheckerArgs,
+    settings: &SettingsArgs,
+    name: Name,
+    rerun: bool,
+) -> Result<ExitCode> {
+    let (corpus, models, cache) = corpus.load()?;
+    let oracle = checkers.oracle(name)?;
+    let settings = settings.settings()?;
+    for model in &models {
+        eprint!("{} ...\r", model.id);
+        io::stderr().flush().ok();
+        let ran = run::run(&oracle, &corpus.name, model, settings, &cache, rerun)
+            .with_context(|| format!("model {}", model.id))?;
+        println!("{}", summary_line(&ran.record, ran.cached));
+        if let Some((dir, why)) = ran.leftover {
+            eprintln!(
+                "warning: scratch directory {} left behind: {why}",
+                dir.display()
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_compare(
+    corpus: &CorpusArgs,
+    checkers: &CheckerArgs,
+    settings: &SettingsArgs,
+    names: (Name, Name),
+    run_missing: bool,
+) -> Result<ExitCode> {
+    let (corpus, models, cache) = corpus.load()?;
+    let reference = checkers.oracle(names.0)?;
+    let candidate = checkers.oracle(names.1)?;
+    let settings = settings.settings()?;
+    let (mut same, mut different, mut incomparable, mut missing) = (0, 0, 0, 0);
+
+    for model in &models {
+        let mut records = Vec::new();
+        for oracle in [&reference, &candidate] {
+            let record = if run_missing {
+                Some(run::run(oracle, &corpus.name, model, settings, &cache, false)?.record)
+            } else {
+                run::lookup(oracle, &corpus.name, model, settings, &cache)?
+            };
+            records.push(record);
+        }
+        let (Some(r), Some(c)) = (&records[0], &records[1]) else {
+            let absent: Vec<_> = [&reference, &candidate]
+                .iter()
+                .zip(&records)
+                .filter(|(_, rec)| rec.is_none())
+                .map(|(o, _)| o.name())
+                .collect();
+            println!(
+                "{:<34} missing: no record from {}",
+                model.id,
+                absent.join(" or ")
+            );
+            missing += 1;
+            continue;
+        };
+        match compare(&r.outcome, &c.outcome, settings.workers) {
+            Comparison::Same { notes } => {
+                same += 1;
+                let notes: Vec<_> = notes.iter().map(ToString::to_string).collect();
+                let suffix = if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!("  (note: {})", notes.join("; "))
+                };
+                println!("{:<34} same: {}{suffix}", model.id, r.outcome.verdict);
+            }
+            Comparison::Different { differences, .. } => {
+                different += 1;
+                let diffs: Vec<_> = differences.iter().map(ToString::to_string).collect();
+                println!("{:<34} DIFFERENT: {}", model.id, diffs.join("; "));
+            }
+            Comparison::Incomparable(why) => {
+                incomparable += 1;
+                println!("{:<34} not compared: {why}", model.id);
+            }
+        }
+    }
+    println!(
+        "{} against {}: {same} same, {different} different, {incomparable} not compared, {missing} missing",
+        candidate.name(),
+        reference.name()
+    );
+    Ok(if different > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let result = match &cli.command {
+        Cmd::Models { corpus } => cmd_models(corpus),
+        Cmd::Run {
+            corpus,
+            checkers,
+            settings,
+            oracle,
+            rerun,
+        } => cmd_run(corpus, checkers, settings, *oracle, *rerun),
+        Cmd::Compare {
+            corpus,
+            checkers,
+            settings,
+            reference,
+            candidate,
+            run_missing,
+        } => cmd_compare(
+            corpus,
+            checkers,
+            settings,
+            (*reference, *candidate),
+            *run_missing,
+        ),
+    };
+    result.unwrap_or_else(|e| {
+        eprintln!("kripke-oracle: {e:#}");
+        ExitCode::from(2)
+    })
+}

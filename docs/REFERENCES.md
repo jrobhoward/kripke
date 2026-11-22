@@ -31,10 +31,11 @@ Surveyed 2026-11-22. Sizes are approximate, from each repository's file sizes.
 
 ## Oracle versions in use
 
-None recorded yet; ROADMAP O1 adds TLC first.
+`kripke-oracle` files every record under the SHA-256 of the oracle's jar or binary, so a new build gets new records; this table says which builds the recorded results come from.
 
 | Oracle | Version | First used | Notes |
 | --- | --- | --- | --- |
+| TLC | 2026.02.28.011556 (rev b9e4b69), `tla2tools.jar` SHA-256 `054f7d7e67fd23c6ec96031ad1a09f9b5c761a278c3cf50ff5f086b8049c8125` | 2026-11-22 | Temurin OpenJDK 21; the build bulkhead's VERIFICATION.md runs used |
 
 ## Adapted code
 

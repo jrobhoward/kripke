@@ -55,6 +55,15 @@ cargo deny check licenses bans sources advisories
 # MSRV: rust-version 1.100.0, the stable rustc when it was last raised.
 cargo +1.100.0 check --workspace --all-targets
 
+# The oracle harness: run a corpus with TLC (records are reused; a new
+# jar, option, worker count or input file gets a new record), then compare
+# kripke with it. Records and logs: ~/.cache/kripke/oracle (or
+# KRIPKE_ORACLE_CACHE). --nice 19 while another long run is going.
+export KRIPKE_CORPUS_BULKHEAD=~/git/tla/bulkhead KRIPKE_TLC_JAR=~/tla/tla2tools.jar
+cargo run -p kripke-oracle -- models --corpus corpus/bulkhead.toml
+cargo run -p kripke-oracle -- run --corpus corpus/bulkhead.toml --workers 1 --timeout 600 --filter L1_
+cargo run -p kripke-oracle -- compare --corpus corpus/bulkhead.toml --kripke target/release/kripke --run-missing
+
 # SANY's XML export of a module, the input of kripke-sany (Java needed).
 java -cp ~/tla/tla2tools.jar tla2sany.xml.XMLExporter -o Spec.tla > Spec.xml
 ```
@@ -70,7 +79,8 @@ Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timin
 - `crates/kripke-value`: values with TLC's equality and ordering; fingerprints.
 - `crates/kripke-eval`: initial states, successors, state and action predicates.
 - `crates/kripke-check`: the search, the fingerprint store, the queue, traces, checkpoints, simulation, liveness.
-- `crates/kripke-oracle`: runs TLC and other checkers on the same inputs, caches and compares their results.
+- `crates/kripke-oracle`: runs TLC and other checkers on the same inputs, caches and compares their results. `manifest` (corpus TOML files: groups of configurations sharing a spec and options), `oracle` (each checker's command line; all print TLC's messages), `tlc_output` (TLC's plain output into an `Outcome`), `cache` (records keyed by oracle build, options, workers and input hashes), `run` (one model under a time limit, in a scratch `-metadir`, nothing written into the corpus), `compare` (which fields must match, and when counts are racy), and the `kripke-oracle` binary.
+- `corpus/`: corpus manifests for `kripke-oracle` (`bulkhead.toml`).
 - `docs/`: design and plan. `scripts/`: `check.sh` and `check-secrets.sh` (each `--help`).
 - `spikes/` (when the first spike lands): throwaway programs answering design questions, a separate workspace with its own lock file, excluded from the conventions and the Definition of Done. Spike code is never copied into `crates/` as is.
 - `fuzz/` (ROADMAP P2): cargo-fuzz targets, a separate workspace.
