@@ -19,5 +19,5 @@ mod split;
 mod stdlib;
 
 pub use error::EvalError;
-pub use model::{Behavior, Model, State};
+pub use model::{Behavior, Model, State, config_texts};
 pub use split::Action;

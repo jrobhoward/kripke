@@ -77,7 +77,21 @@ impl Model {
     /// (`{1, "a"}`); [`EvalError::Unsupported`] for entries kripke does not
     /// bind yet (module-scoped ones, operator definitions with arguments).
     pub fn new(spec: Spec, config: &Config) -> Result<Self, EvalError> {
+        Self::new_ordered(spec, config, &[])
+    }
+
+    /// As [`Model::new`], interning `order` first: TLC's intern order
+    /// (`kripke_sany::tlc_string_order`), so that strings and model values
+    /// compare as in TLC.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::new`].
+    pub fn new_ordered(spec: Spec, config: &Config, order: &[String]) -> Result<Self, EvalError> {
         let mut symbols = Symbols::new();
+        for text in order {
+            symbols.intern(text);
+        }
         for entry in &config.constants {
             if let ConstantEntry::Value { value, args, .. } = entry {
                 args.iter().for_each(|a| intern_cfg(&mut symbols, a));
@@ -392,6 +406,27 @@ impl Model {
             )),
         }
     }
+}
+
+/// The texts of a configuration's values (model values and strings, in
+/// the file's order), which TLC interns before anything else.
+#[must_use]
+pub fn config_texts(config: &Config) -> Vec<String> {
+    let mut out = Vec::new();
+    fn walk(value: &CfgValue, out: &mut Vec<String>) {
+        match value {
+            CfgValue::Str(s) | CfgValue::ModelValue(s) => out.push(s.clone()),
+            CfgValue::Set(items) => items.iter().for_each(|v| walk(v, out)),
+            CfgValue::Int(_) | CfgValue::Bool(_) => {}
+        }
+    }
+    for entry in &config.constants {
+        if let ConstantEntry::Value { value, args, .. } = entry {
+            args.iter().for_each(|a| walk(a, &mut out));
+            walk(value, &mut out);
+        }
+    }
+    out
 }
 
 fn intern_cfg(symbols: &mut Symbols, value: &CfgValue) {

@@ -39,7 +39,9 @@ Surveyed 2026-11-22. Sizes are approximate, from each repository's file sizes.
 
 ## Adapted code
 
-None yet.
-
 | Kripke file | Source | Licence | Copyright |
 | --- | --- | --- | --- |
+| `crates/kripke-sany/src/order/mod.rs` | tla-rs `crates/tla-tools-resolve/src/order/mod.rs` (a port of tla-ts `tlc/order.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
+| `crates/kripke-sany/src/order/lexer.rs` | tla-rs `crates/tla-tools-resolve/src/order/lexer.rs` (a port of tla-ts `lexer.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
+| `crates/kripke-sany/src/order/strings.rs` | tla-rs `crates/tla-tools-resolve/src/order/strings.rs` (lists from `tla2tools.jar`, by way of tla-ts) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
+| `crates/kripke-sany/standard-modules/*.tla` | TLC's standard modules, copied from `tla2tools.jar` 2026.02.28 by `scripts/standard-modules.sh` | MIT, LICENSES/tlaplus-MIT.txt | HP, Microsoft and the TLA+ contributors |

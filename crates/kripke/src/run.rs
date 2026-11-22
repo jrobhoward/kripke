@@ -128,7 +128,8 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             return EXIT_SPEC_PARSE;
         }
     };
-    let model = match Model::new(ir, &config) {
+    let order = string_order(&spec, &config);
+    let model = match Model::new_ordered(ir, &config, &order) {
         Ok(m) => m,
         Err(e) => {
             println!("Error: {e}");
@@ -238,4 +239,24 @@ fn write_result(
     if let Err(e) = written {
         eprintln!("kripke: cannot write the result to {}: {e}", path.display());
     }
+}
+
+/// TLC's string order (ROADMAP V2), from the specification's source and
+/// the modules beside it; without it strings still compare, but not as in
+/// TLC, which a warning says.
+fn string_order(spec: &Path, config: &kripke_cfg::Config) -> Vec<String> {
+    let dir = spec.parent().map(Path::to_owned).unwrap_or_default();
+    let computed = std::fs::read_to_string(spec)
+        .map_err(|e| format!("{}: {e}", spec.display()))
+        .and_then(|source| {
+            let mut load =
+                |name: &str| std::fs::read_to_string(dir.join(format!("{name}.tla"))).ok();
+            kripke_sany::tlc_string_order(&source, &kripke_eval::config_texts(config), &mut load)
+        });
+    computed.unwrap_or_else(|e| {
+        println!(
+            "Warning: TLC's string order not computed ({e}); strings and model values will not compare as in TLC."
+        );
+        Vec::new()
+    })
 }

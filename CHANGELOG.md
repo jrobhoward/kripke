@@ -98,3 +98,14 @@ All notable changes are recorded here. The format follows
 - `kripke-value` renames model values (`permute`), for symmetry.
 - `tests/specs` gains `Symmetric` (with and without `SYMMETRY`) and
   Counter's `Small` invariant (`CounterSmall.cfg`, a counterexample).
+- Strings, model values and record fields compare in TLC's order
+  (ROADMAP V2): `kripke_sany::tlc_string_order` lexes the `.tla` files to
+  the list of texts TLC interns before checking (configuration values,
+  startup strings, every module's tokens in SANY's parse order, string
+  contents in its analysis order), and `Model::new_ordered` interns it
+  first; `kripke` does so from the spec's directory. Adapted from tla-rs
+  (MIT, docs/REFERENCES.md); TLC's standard modules are embedded from
+  `tla2tools.jar` (`scripts/standard-modules.sh`), licences in
+  `LICENSES/`. `CHOOSE` over strings now picks TLC's element
+  (`tests/specs/Strings`), and spike S12's six configurations that
+  differed now give TLC's counts: 36 bulkhead configurations match TLC.

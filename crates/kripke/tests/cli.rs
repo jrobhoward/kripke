@@ -115,3 +115,14 @@ fn kripke____no_jar_and_no_xml____says_how_to_load() {
     assert_eq!(got.status.code(), Some(150));
     assert!(stdout(&got).contains("KRIPKE_TLC_JAR"));
 }
+
+#[test]
+fn kripke____string_order____chooses_as_tlc() {
+    let got = kripke("Strings", "Strings", &[]);
+
+    // TLC picks "apple": its least string here, though "zebra" is written
+    // first (tests/specs/Strings.tla).
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(!text.contains("Warning: TLC's string order"));
+}
