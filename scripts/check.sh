@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# Run the checks a change must pass (CLAUDE.md, "Definition of Done"), each
+# with a one-line summary, and exit non-zero if any fails. CI runs the same
+# checks through this script, one or a few per job.
+#
+# Usage:
+#   scripts/check.sh                    every check
+#   scripts/check.sh --quick            fmt, clippy, conventions and the tests
+#   scripts/check.sh CHECK...           the named checks only
+#   scripts/check.sh --list             the check names
+#
+# Options:
+#   --base REF      the branch a change is compared with for `changelog`
+#                   (default: the upstream of the current branch; without
+#                   one, `changelog` is skipped)
+#   -v, --verbose   stream each check's output (the default under CI)
+#
+# Each check's output goes to target/check/<name>.log; a failure prints the
+# end of its log after the summary. Exit status: 0 when every check passed or
+# was skipped, 1 when one failed, 2 on a usage error.
+#
+# Checks:
+#   fmt          cargo fmt --check
+#   clippy       clippy on every target and feature, -Dwarnings
+#   build        cargo build --workspace --all-targets: links what clippy and
+#                the tests do not
+#   test         cargo test --workspace --all-features
+#   doc          rustdoc with warnings as errors
+#   deny         cargo-deny: licences, bans, sources, advisories
+#   msrv         cargo check on the workspace's rust-version, in its own
+#                target directory (target/msrv)
+#   secrets      scripts/check-secrets.sh (with --push when there is an upstream)
+#   conventions  what clippy does not check: test names
+#                (subject____condition____result), tests in *_tests.rs files
+#                registered with #[cfg(test)] #[path], no inline test modules,
+#                the #![allow] header on each test file
+#   changelog    a change to crates/ also changes CHANGELOG.md, unless a
+#                commit since --base has a line `Changelog: none`
+
+set -uo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+all_checks="fmt clippy build test doc deny msrv secrets conventions changelog"
+quick_checks="fmt clippy conventions test"
+
+usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
+
+checks=""
+base=""
+verbose=0
+[ -n "${CI:-}" ] && verbose=1
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --quick) checks="$checks $quick_checks" ;;
+        --base) [ "$#" -ge 2 ] || { echo "check: --base needs a ref" >&2; exit 2; }; base=$2; shift ;;
+        --base=*) base=${1#--base=} ;;
+        -v | --verbose) verbose=1 ;;
+        --list) echo "$all_checks" | tr ' ' '\n'; exit 0 ;;
+        -h | --help) usage; exit 0 ;;
+        -*) echo "check: unknown option $1" >&2; exit 2 ;;
+        *)
+            case " $all_checks " in
+                *" $1 "*) checks="$checks $1" ;;
+                *) echo "check: unknown check $1 (--list shows them)" >&2; exit 2 ;;
+            esac ;;
+    esac
+    shift
+done
+[ -n "$checks" ] || checks=$all_checks
+
+logdir=target/check
+mkdir -p "$logdir"
+
+# A check prints why it was skipped and returns this.
+SKIP=3
+
+# `grep -q` that reads all of its input. Under pipefail, `cmd | grep -q`
+# fails when grep exits early and cmd is killed by SIGPIPE.
+has() {
+    grep "$@" > /dev/null
+}
+
+check_fmt() {
+    cargo fmt --all -- --check
+}
+
+check_clippy() {
+    cargo clippy --workspace --all-targets --all-features --locked -- -Dwarnings
+}
+
+check_build() {
+    cargo build --workspace --all-targets --locked
+}
+
+check_test() {
+    cargo test --workspace --all-features --locked --no-fail-fast
+}
+
+check_doc() {
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked
+}
+
+check_deny() {
+    cargo deny --version > /dev/null 2>&1 || { echo "missing: cargo-deny (cargo install cargo-deny)"; return 1; }
+    cargo deny check licenses bans sources advisories
+}
+
+check_msrv() {
+    local msrv
+    msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+    [ -n "$msrv" ] || { echo "no rust-version in Cargo.toml"; return 1; }
+    rustup run "$msrv" rustc --version > /dev/null 2>&1 \
+        || { echo "missing: toolchain $msrv (rustup toolchain install $msrv)"; return 1; }
+    # A target directory of its own: when the MSRV toolchain is the same rustc
+    # build as stable, the two share artifact hashes in target/ and one reads
+    # the other's stale metadata.
+    CARGO_TARGET_DIR=target/msrv cargo "+$msrv" check --workspace --all-targets --all-features --locked
+}
+
+check_secrets() {
+    if git rev-parse -q --verify '@{upstream}' > /dev/null 2>&1; then
+        scripts/check-secrets.sh --push
+    else
+        scripts/check-secrets.sh
+    fi
+}
+
+# Rust files the conventions apply to: the main workspace, not spikes or fuzz.
+rust_files() {
+    git ls-files --cached --others --exclude-standard -- '*.rs' ':!spikes/' ':!fuzz/'
+}
+
+test_files() {
+    { git ls-files --cached --others --exclude-standard -- '*_tests.rs' ':!spikes/' ':!fuzz/'
+      git ls-files --cached --others --exclude-standard -- ':(glob)**/tests/*.rs' ':!spikes/' ':!fuzz/'
+      git ls-files --cached --others --exclude-standard -- ':(glob)**/tests/*/main.rs' ':!spikes/' ':!fuzz/'; } | sort -u
+}
+
+check_conventions() {
+    local found=0 f base dir out files
+
+    files=$(rust_files)
+    [ -n "$files" ] || { echo "no Rust files"; return 0; }
+
+    # Test names: subject____condition____result.
+    out=$(echo "$files" | xargs awk '
+        /^[[:space:]]*#\[(test|rstest|test_case)([](:]|$)/ { pending = 1; next }
+        pending && /^[[:space:]]*(pub[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]/ {
+            s = $0; sub(/.*fn[[:space:]]+/, "", s); sub(/[^A-Za-z0-9_].*/, "", s)
+            print FILENAME ":" FNR "\t" s; pending = 0
+        }' | grep -v -E '	[A-Za-z0-9]+(_[A-Za-z0-9]+)*(____[A-Za-z0-9]+(_[A-Za-z0-9]+)*){2}$')
+    if [ -n "$out" ]; then
+        found=1
+        echo "test names not of the form subject____condition____result:"
+        echo "$out" | sed 's/^/  /'
+    fi
+
+    # Each *_tests.rs file is registered beside its source file with
+    # #[cfg(test)] #[path = "..."].
+    for f in $(echo "$files" | grep '_tests\.rs$'); do
+        base=$(basename "$f")
+        dir=$(dirname "$f")
+        if ! grep -B1 -F "#[path = \"$base\"]" "$dir"/*.rs 2> /dev/null | has -F '#[cfg(test)]'; then
+            found=1
+            echo "$f: not registered with #[cfg(test)] #[path = \"$base\"] in $dir"
+        fi
+    done
+
+    # No inline test modules: #[cfg(test)] on `mod name {`.
+    out=$(echo "$files" | xargs awk '
+        /^[[:space:]]*#\[cfg\(test\)\]/ { pending = 1; next }
+        pending && /^[[:space:]]*#\[/ { next }
+        pending && /^[[:space:]]*(pub[[:space:]]+)?mod[[:space:]]+[A-Za-z0-9_]+[[:space:]]*\{/ { print FILENAME ":" FNR ": " $0 }
+        { pending = 0 }')
+    if [ -n "$out" ]; then
+        found=1
+        echo "inline test modules (move them to a *_tests.rs file):"
+        echo "$out" | sed 's/^/  /'
+    fi
+
+    # The #![allow] header: unit test files and integration test crate roots.
+    out=$(test_files | xargs -r awk '
+        function finish() {
+            if (file != "" && !(seen["non_snake_case"] && seen["clippy::unwrap_used"] && seen["clippy::expect_used"]))
+                print file
+        }
+        FNR == 1 { finish(); file = FILENAME; delete seen; header = 1 }
+        !header { next }
+        /^[[:space:]]*$/ || /^[[:space:]]*\/\// { next }
+        /^#!\[allow\(/ {
+            s = $0; sub(/^#!\[allow\(/, "", s); sub(/\)\].*/, "", s)
+            n = split(s, parts, ",")
+            for (i = 1; i <= n; i++) { p = parts[i]; gsub(/[[:space:]]/, "", p); seen[p] = 1 }
+            next
+        }
+        /^#!\[/ { next }
+        { header = 0 }
+        END { finish() }')
+    if [ -n "$out" ]; then
+        found=1
+        echo "test files without the header #![allow(non_snake_case)], #![allow(clippy::unwrap_used)], #![allow(clippy::expect_used)]:"
+        echo "$out" | sed 's/^/  /'
+    fi
+
+    [ "$found" = 0 ] && echo "conventions hold"
+    [ "$found" = 0 ]
+}
+
+check_changelog() {
+    local ref=$base mb changed
+    if [ -z "$ref" ]; then
+        ref=$(git rev-parse -q --abbrev-ref '@{upstream}' 2> /dev/null) || ref=""
+    fi
+    if [ -z "$ref" ]; then
+        echo "no --base and no upstream branch to compare with"
+        return "$SKIP"
+    fi
+    mb=$(git merge-base "$ref" HEAD) || { echo "no merge base with $ref"; return 1; }
+    # Committed and uncommitted changes since the merge base, and new files.
+    changed=$( { git diff --name-only "$mb"; git ls-files --others --exclude-standard; } | sort -u)
+    echo "compared with $ref ($(git rev-parse --short "$mb"))"
+    if ! echo "$changed" | has -E '^crates/'; then
+        echo "no change to crates/"
+        return 0
+    fi
+    if echo "$changed" | has -x 'CHANGELOG.md'; then
+        echo "CHANGELOG.md changed"
+        return 0
+    fi
+    if git log --format=%B "$mb..HEAD" | has -x -i 'Changelog: none'; then
+        echo "a commit says Changelog: none"
+        return 0
+    fi
+    echo "crates/ changed but CHANGELOG.md did not."
+    echo "Add an entry, or a line 'Changelog: none' to a commit message when nothing a user would notice changed."
+    return 1
+}
+
+failed=""
+summary=""
+for name in $checks; do
+    log=$logdir/$name.log
+    start=$(date +%s)
+    if [ "$verbose" = 1 ]; then
+        [ -n "${GITHUB_ACTIONS:-}" ] && echo "::group::$name"
+        ("check_${name//-/_}") 2>&1 | tee "$log"
+        status=${PIPESTATUS[0]}
+        [ -n "${GITHUB_ACTIONS:-}" ] && echo "::endgroup::"
+    else
+        ("check_${name//-/_}") > "$log" 2>&1
+        status=$?
+    fi
+    secs=$(( $(date +%s) - start ))
+    case "$status" in
+        0) line=$(printf 'ok    %-12s %5ss' "$name" "$secs") ;;
+        "$SKIP") line=$(printf 'skip  %-12s %5ss  %s' "$name" "$secs" "$(tail -n 1 "$log")") ;;
+        *) line=$(printf 'FAIL  %-12s %5ss  %s' "$name" "$secs" "$log"); failed="$failed $name" ;;
+    esac
+    echo "$line"
+    summary="$summary$line
+"
+done
+
+if [ -n "$failed" ]; then
+    if [ "$verbose" = 0 ]; then
+        for name in $failed; do
+            echo
+            echo "--- $name (end of $logdir/$name.log)"
+            tail -n 30 "$logdir/$name.log"
+        done
+    fi
+    echo
+    printf '%s' "$summary"
+    echo "check: failed:$failed"
+    exit 1
+fi
+echo "check: all passed"

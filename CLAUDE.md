@@ -1,0 +1,164 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Kripke is a TLA+ model checker in Rust for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC, takes TLC's command line, and aims to give TLC's answers (verdict, violated name, distinct states, depth, shortest counterexample) faster and in less memory on runs of billions of states. Its first corpus is the user's bulkhead models (`docs/tla`, spikes S12, S16, S20).
+
+Read these before changing anything structural:
+
+- `docs/DESIGN.md`: goals, architecture, decisions, the planned improvements over TLC, differences from TLC, risks.
+- `docs/ROADMAP.md`: open work only, in phases, with each item's crates and exit criteria. Keep a change inside its item; record anything outside it in the roadmap instead of widening the change.
+- `docs/REFERENCES.md`: which other checkers may be read and which only run, and how adapted code is credited.
+- `docs/BASELINE.md`: TLC's measured runs; kripke's go beside them.
+
+## Local machines
+
+Machine details beyond what BASELINE.md says (host names, logins) go in `CLAUDE.local.md`, which is gitignored. Never copy host names, logins or addresses into tracked files or commit messages. A TLC run may be in progress on the 16-core machine for days (`~/tla-runs`); check with `ps` before benchmarking, and run builds and tests at low priority (`nice`) while one is.
+
+## Commands
+
+```bash
+# Every check below as one command, one line of result per check; logs in
+# target/check/. `--quick` runs fmt, clippy, conventions and the tests; named
+# checks run alone (`--list`). CI calls the same script.
+scripts/check.sh
+scripts/check.sh --quick
+scripts/check.sh clippy conventions
+
+cargo build --workspace --all-targets
+cargo test --workspace --all-features
+cargo test --workspace -- some____test____name     # single test
+
+# Lint (must be clean before any change is considered done). CI runs the
+# latest stable clippy; `rustup update stable` first so a lagging local
+# toolchain doesn't pass code CI rejects.
+cargo clippy --workspace --all-targets --all-features -- -Dwarnings
+cargo fmt --all -- --check
+
+# Rustdoc, broken intra-doc links as errors. Set on this command only, never
+# in a shared `env:` block (see "Never set RUSTFLAGS" below).
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+
+# Secrets and personal data: tracked files, plus (--push) the lines added by
+# commits not yet pushed. Run before every push.
+scripts/check-secrets.sh --push
+
+# Supply chain: run before adding or updating any dependency.
+cargo deny check licenses bans sources advisories
+
+# MSRV: rust-version 1.100.0, the stable rustc when it was last raised.
+cargo +1.100.0 check --workspace --all-targets
+
+# SANY's XML export of a module, the input of kripke-sany (Java needed).
+java -cp ~/tla/tla2tools.jar tla2sany.xml.XMLExporter -o Spec.tla > Spec.xml
+```
+
+Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timing only.
+
+## Repository layout
+
+- `crates/kripke`: the `kripke` binary. `src/cli.rs` reads TLC's command line; options keep TLC's spelling and meaning, and an unknown one is refused.
+- `crates/kripke-ir`: the semantic tree (modules, definitions, resolved expressions, levels, locations). Everything after the front end reads only this crate.
+- `crates/kripke-sany`: SANY's XML export into `kripke-ir`.
+- `crates/kripke-cfg`: TLC configuration files.
+- `crates/kripke-value`: values with TLC's equality and ordering; fingerprints.
+- `crates/kripke-eval`: initial states, successors, state and action predicates.
+- `crates/kripke-check`: the search, the fingerprint store, the queue, traces, checkpoints, simulation, liveness.
+- `crates/kripke-oracle`: runs TLC and other checkers on the same inputs, caches and compares their results.
+- `docs/`: design and plan. `scripts/`: `check.sh` and `check-secrets.sh` (each `--help`).
+- `spikes/` (when the first spike lands): throwaway programs answering design questions, a separate workspace with its own lock file, excluded from the conventions and the Definition of Done. Spike code is never copied into `crates/` as is.
+- `fuzz/` (ROADMAP P2): cargo-fuzz targets, a separate workspace.
+
+A crate depends on another only once it uses it (cargo warns on unused dependencies); DESIGN.md's crate table is the planned graph.
+
+## References and oracles
+
+- **TLC is the semantic reference.** Where the language leaves a choice open, kripke does what TLC does, unless DESIGN.md's "Differences from TLC" records otherwise and why.
+- **Read only permissively licensed checkers** (REFERENCES.md's table). Never open the source of a copyleft one (tlaplusplus is GPL-3.0); it may only be run as an oracle.
+- **Adapted code carries a notice**: a comment at the top of the file with the project, URL, licence and copyright line, a row in REFERENCES.md's "Adapted code", and the licence text in `LICENSES/`. An idea or algorithm needs no notice; a design decision taken from a project names it in DESIGN.md.
+- **Oracles run as processes**, never linked or vendored. Installing or running a third-party checker on this machine needs the user's approval each time it is new.
+- **A disagreement with TLC is explained, not voted away**: find the cause, then fix kripke or record the difference.
+- **Refuse rather than check less.** An unsupported option, operator, configuration entry or temporal formula is an error naming it.
+
+## Licensing is a design constraint
+
+The project is MIT OR Apache-2.0 with no copyleft anywhere in the dependency graph. `deny.toml`'s licence allow-list is permissive-only and excludes copyleft by omission; adding an MPL/LGPL/GPL dependency fails `cargo deny` by design. The fix is a change that edits the allow-list and says why, never a silent `exceptions` entry. Crates found to be incompatible go in `[bans] deny` by name.
+
+## Conventions
+
+**Workspace lints:** lints live in the root `Cargo.toml` under `[workspace.lints]`, and every crate opts in with `[lints] workspace = true`. A crate-local `[lints]` table is not added; a lint that one crate needs to relax is relaxed with a scoped `#[allow]` and a comment.
+
+**Shared dependency versions** live in `[workspace.dependencies]`; crates use `dep = { workspace = true }`.
+
+**Test file layout:** tests live in separate `*_tests.rs` files, registered at the bottom of the source file with:
+```rust
+#[cfg(test)]
+#[path = "cli_tests.rs"]
+mod cli_tests;
+```
+Integration tests live in each crate's `tests/`. TLA+ models used as tests live in `tests/specs/` at the root, one feature each.
+
+**Test naming:** `subject____condition____result`, with exactly four underscores between segments (`parse____unknown_option____is_refused`). Because consecutive underscores trip `non_snake_case`, every `*_tests.rs` file starts with:
+```rust
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+```
+
+**Test body:** Arrange, Act, Assert, separated by blank lines, without `// Arrange` comments. `rstest` for parameterized tests; `proptest` when a pure function has a round-trip, ordering or arithmetic invariant worth checking across many inputs (value ordering, state encoding, the fingerprint store against a `HashSet`). Prefer extracting a pure function over faking a filesystem or a process.
+
+**No `.unwrap()` / `.expect()` in production code**: use `?`. `clippy.toml` allows them in tests only. No `panic!` in production code either: an evaluation error in a spec is a result reported with its location, never a panic. Workspace lints also warn on `cognitive_complexity`, `must_use_candidate`, `return_self_not_must_use`, `missing_errors_doc` (and deny `undocumented_unsafe_blocks`): a new public method that returns `Self` or a `Result` carries `#[must_use]` or an `# Errors` section.
+
+**Errors:** `thiserror`, in each crate's `error.rs`. Public error enums are `#[non_exhaustive]`. `anyhow` only in binaries, spikes and tools. An error ignored on a cleanup path (`let _ =`) is logged when it leaves something behind (a spilled file, a half-written checkpoint).
+
+**Unsafe:** `unsafe_op_in_unsafe_fn` is `forbid`, and `undocumented_unsafe_blocks` is `deny`: every `unsafe` block carries a `// SAFETY:` comment saying why it is sound. Every crate has `#![forbid(unsafe_code)]` in its `lib.rs` and `main.rs`. Lifting it (the fingerprint store's atomics or memory maps are the likely first case) is a change to argue for in DESIGN.md, confined to one module, with a spike or a measurement showing the safe version is not enough.
+
+**Determinism:** results (verdicts, counts, depth, counterexamples) do not depend on the number of workers, thread timing or hash-map iteration order. Iteration over a `HashMap` never decides an output; use ordered collections or sort.
+
+**Public docs:** every public item needs a doc comment (`missing_docs` is on). Rustdoc must not link to a repository-relative path like `docs/DESIGN.md`; use the absolute GitHub URL there and keep relative links in the Markdown files.
+
+**Prefer `use` imports over fully-qualified paths** in function bodies, except where two crates export the same name.
+
+**`Cargo.lock` is committed**, for the main workspace and the spikes workspace, so a dependency change shows up in the diff.
+
+**Never set `RUSTFLAGS=-Dwarnings` in CI** (or any shared `env:` block). It applies to dependency compilation too, so a new stable rustc that adds one warning anywhere in the graph reds every job. Pass `-Dwarnings` to `cargo clippy` explicitly instead.
+
+## Definition of Done
+
+Before considering any change to the main workspace complete:
+
+- `scripts/check.sh` passes. It runs, each with a line of result: the tests, clippy with `-Dwarnings`, a build of every target, rustdoc with warnings as errors, `cargo fmt --check`, `cargo deny`, the MSRV check, `scripts/check-secrets.sh`, the test conventions (above), and a CHANGELOG change for any change to `crates/` (a commit line `Changelog: none` when nothing a user would notice changed). Its tools: the MSRV toolchain and `cargo-deny`.
+- `Cargo.lock` is committed.
+- A secret-scan false positive is marked on its line with `secret-scan: allow`, never by loosening the script.
+- No `.unwrap()` / `.expect()` / `panic!` in production code.
+- New public items have doc comments.
+- `CHANGELOG.md` has an entry for anything a user would notice.
+- A checking feature has been compared with TLC through `kripke-oracle` on its item's corpus, and the comparison is stated in the change (which corpus, how many models, any difference and its cause).
+- A performance claim has a BASELINE.md row with machine and date, against TLC on the same machine.
+
+## Docs are part of "done"
+
+Each file has one job; keep changes in the right one rather than restating across them. A change that leaves a narrative doc (README, DESIGN prose) wrong may add a line to ROADMAP.md's "Doc debt" instead of rewriting it then.
+
+| File | Holds | Scope |
+|---|---|---|
+| `README.md` | What kripke does, how to build and run it, its status | Link out rather than expand |
+| `docs/DESIGN.md` | Goals, architecture, decisions, improvements over TLC, differences from TLC, risks | Update when a decision changes; not a development log |
+| `docs/ROADMAP.md` | The single plan: open work in phases, corpora, open decisions, doc debt | Remove items as they land (CHANGELOG records them); add new work here, never in a second plan file |
+| `docs/REFERENCES.md` | Other checkers as references and oracles, the rules, oracle versions in use, adapted code | Update when an oracle is added or its version changes, and with every adaptation |
+| `docs/BASELINE.md` | Measured runs, TLC's and kripke's, with machine and date | Rows are added, never edited |
+| `spikes/*/README.md` | What one spike measured, how to rerun it, what it changed | Written once; corrected, not extended |
+| `CHANGELOG.md` | What changed: `Unreleased`, then a section per tagged version | Keep a Changelog format; one line per change |
+| `CLAUDE.md` | Conventions and constraints a contributor needs before editing | Rules, not narrative |
+
+## Writing style for `README.md`, `docs/**/*.md` and rustdoc
+
+- **No second person, no first person.** Not "your spec", "you can", "we chose". Describe kripke and what it does: "the checker refuses the option", "the search stops at the first violation". Imperatives are fine in instructions.
+- **Bold is for bullet lead-ins only**: the first word or phrase of a list item. No bold mid-sentence, none in table cells, none opening a paragraph.
+- **No decorative icons.** Write "yes" and "no" in tables.
+- **Do not sell.** Avoid "the whole point", "load-bearing", "genuinely", "crucially", "deliberately", "notably", "blazing". State the fact and stop.
+- **Plain words, short sentences.** Prefer "use" over "utilize", "about" over "approximately".
+- **Understate the caveats.** "Not measured on a model with liveness" beats "a critical unverified gap".
+- **Measured numbers carry their machine and date**, and what has not been measured is said plainly.

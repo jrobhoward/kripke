@@ -1,0 +1,15 @@
+[package]
+name = "kripke-ir"
+description = "The semantic tree kripke checks: modules, definitions and resolved expressions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

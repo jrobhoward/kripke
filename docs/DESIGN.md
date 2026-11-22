@@ -1,0 +1,121 @@
+# Kripke: Design
+
+2026-11-22 · Companion to [ROADMAP.md](ROADMAP.md) and [REFERENCES.md](REFERENCES.md)
+
+Kripke is a TLA+ model checker in Rust for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC, takes TLC's command line, and aims to give TLC's answers (verdict, violated name, distinct states, depth, shortest counterexample) faster and in less memory, on runs of billions of states that last many hours.
+
+## Goals
+
+1. **TLC's answers on the models that matter first.** The first corpus is the user's own models (bulkhead's `docs/tla` and spikes S12, S16 and S20): sets, functions, records and sequences with heavy `EXCEPT` and `UNCHANGED`, `CONSTRAINT`, `SYMMETRY`, `[][A]_vars` properties, a few small liveness configurations, random simulation, and exhaustive runs of 1 to 8.4 billion distinct states. tlaplus/Examples follows. Full parity with TLC is a direction, not a gate.
+2. **Faster.** Native code, compact values, fingerprints computed per variable, and parallel search that keeps scaling past the point where TLC stops (tla-mc measured TLC no faster at 192 workers than at 48).
+3. **Less memory and disk.** No garbage collector, compact state encodings in the queue, and a fingerprint store that holds more bits per byte than TLC's.
+4. **Long runs survive.** Checkpoints and `-recover`, without pausing the search for a minute each time (BASELINE.md).
+5. **Its own parser, eventually.** Phase 1 reads SANY's XML export; later kripke parses TLA+ itself, so Java is needed for neither.
+
+Non-goals:
+
+- **Distributed checking.** One machine only. TLC's distributed mode and tla-mc's `-cluster` are out of scope.
+- **The Toolbox, PlusCal translation and proofs.** TLC's own translator turns PlusCal into TLA+; kripke checks the translation in the file. Proofs are parsed and skipped, as TLC skips them.
+- **Symbolic checking.** Apalache's territory.
+
+## Principles
+
+- **TLC is the semantic reference.** Where TLA+ leaves a choice open (the order of `CHOOSE`, set enumeration, integer overflow), kripke does what TLC does, unless DESIGN.md's "Differences from TLC" says otherwise and why.
+- **Refuse rather than check less.** An option, operator, configuration entry or temporal formula kripke does not support is an error that names it, never silently skipped. tla-mc and tlx follow the same rule.
+- **Every answer is checked against an oracle.** A feature is done when the oracle harness shows it giving TLC's results on its corpus (REFERENCES.md has the rules).
+- **Measured, or said to be unmeasured.** Performance claims carry their machine and date (BASELINE.md); a design choice made for speed is spiked first where the gain is in doubt.
+
+## Architecture
+
+```
+.tla ──(SANY: java tla2sany.xml.XMLExporter)──► XML ──► kripke-sany ─┐
+.tla ──────────────────────────────────────────► kripke-syntax (P1) ─┴─► kripke-ir
+.cfg ──► kripke-cfg ──────────────────────────────────────────────────────────┐
+kripke-ir ──► kripke-eval (uses kripke-value) ──► kripke-check ◄──────────────┘
+                                                       │
+                                                  kripke (CLI)
+kripke-oracle: runs TLC and the other oracles on the same inputs, compares results
+```
+
+| Crate | Job | Depends on (planned) |
+| --- | --- | --- |
+| `kripke-ir` | The semantic tree: modules, definitions, resolved expressions, levels, locations | none |
+| `kripke-sany` | SANY's XML export into `kripke-ir` | `kripke-ir`, an XML reader |
+| `kripke-cfg` | TLC configuration files | none |
+| `kripke-value` | Values with TLC's equality and ordering; fingerprints | none |
+| `kripke-eval` | Initial states, successors, state and action predicates | `kripke-ir`, `kripke-value` |
+| `kripke-check` | Search, fingerprint store, queue, traces, checkpoints, simulation, liveness | `kripke-eval`, `kripke-cfg`, `kripke-value` |
+| `kripke-oracle` | Oracle runs, a result cache, comparison | none of the above; reads kripke's output as it reads TLC's |
+| `kripke` | The command line | `kripke-check`, `kripke-sany`, `kripke-cfg` |
+
+A crate gains a dependency on another when it first uses it (cargo warns on unused ones), so the table is the plan, not the manifests.
+
+## Decisions
+
+### The semantic tree is the front end's boundary
+
+Everything after the front end reads `kripke-ir` only. SANY's XML export carries what is needed: full definition bodies (`OpApplNode`, `body`), resolved references (`OpDeclNodeRef`, `FormalParamNodeRef`, `UserDefinedOpKindRef`), levels and locations. Measured 2026-11-22 on the 16-core machine: `DrFailover.tla` (986 lines) exports in 0.9 s to 4.7 MB of XML. When kripke's parser arrives (P1), the XML import becomes its oracle: both front ends must produce the same tree for every module in the corpus.
+
+### Values follow TLC's ordering; fingerprints do not
+
+TLC's ordering of values decides what `CHOOSE` returns and in which order sets are enumerated, and so which states a model reaches and in what order. Kripke reproduces it (tla-rs's `EVALUATION.md` and tla-mc's `docs/DESIGN.md` record what that took). Fingerprints are only compared with each other, so they need not be TLC's: kripke uses a wider hash of a canonical encoding of each variable's value, combined per state, so a successor that leaves a variable unchanged reuses that variable's hash (tla-mc measured this as its first large gain).
+
+### Fingerprints: more bits for the same bytes
+
+TLC stores 64-bit fingerprints. At 5.79 billion states its estimate of a collision is 1.3 (BASELINE.md), so a run is repeated with another `-fp` to cover the states a collision may have hidden, at 12 to 18 hours a run. For n states and b bits the expected number of collisions is about n²/2^(b+1):
+
+| Bits | 5.79 billion states | 8.4 billion states |
+| --- | --- | --- |
+| 64 | about 1 | about 2 |
+| 96 | about 2 × 10⁻¹⁰ | about 4.5 × 10⁻¹⁰ |
+| 128 | about 5 × 10⁻²⁰ | about 1 × 10⁻¹⁹ |
+
+The plan, to be measured by spike S1 before it is built:
+
+- **In memory**, an open-addressing table indexed by the top k bits of a 128-bit fingerprint stores the next 62 bits in an 8-byte slot (two bits for the slot's state). Each entry then stands for k + 62 bits: about 92 at 2³⁰ slots. Same bytes per state as TLC.
+- **On disk**, full tables become sorted runs of 96-bit fingerprints, coded with Elias-Fano: about 2 + (96 − log₂ n) bits each, about 8.2 bytes per state at 5.8 billion, again about TLC's cost for 32 more bits. A sparse index and a Bloom filter per run keep most lookups of new states off the disk (tla-mc's layout).
+
+`-fp N` stays, as a seed for the hash, so a run can still be repeated with other fingerprints.
+
+### Breadth first, level by level
+
+Workers expand one BFS level at a time and meet at its end. Counts, depth and the first counterexample are then the same for any number of workers, every safety counterexample is a shortest one, and a level boundary is a natural place for a checkpoint. tla-mc and tlx do the same. The cost is waiting at each barrier for the slowest worker, small when levels are large (bulkhead's runs have levels of tens of millions of states). Threads are `std::thread`s with work handed out in blocks; there is no async runtime. Whether rayon's scheduler is enough or a work-stealing queue of blocks is needed is a question for spike S3.
+
+### States in the queue are small
+
+The queue of states waiting to be expanded, not the fingerprint set, is most of TLC's disk use on long runs: 52 of 68 GB, for 38.5 million queued states (about 1.4 KB each), against 12 GB of trace and 4.1 GB of fingerprints on disk (BASELINE.md). Kripke stores a state as a vector of small integers, each the index of the variable's value in a table of that variable's distinct values (SPIN's collapse compression), and compresses spilled blocks with zstd. Protocol models repeat the same few values per variable, so the gain should be large; spike S2 measures it on `DrFailover.tla`.
+
+### Checkpoints at level boundaries, without stopping
+
+A checkpoint records the fingerprint store's sorted runs (immutable once written, so hard-linked rather than copied), the level being expanded and the trace logs' lengths, and swaps the record in atomically. The in-memory table is written as one more sorted run. TLC pauses every worker for about a minute per checkpoint (BASELINE.md). `-recover` refuses a checkpoint if the spec, the configuration or kripke's version changed.
+
+### TLC's command line, TLC's output, and a JSON result
+
+Scripts written for TLC (`dr-run.sh` greps `is violated|No error has been found` and `distinct states found`) run unchanged: the same options, messages and exit codes. Each run also writes a JSON result (verdict, violated name, counts, depth, time, collision estimate, workers, machine, kripke's version, hashes of the inputs), so tables such as bulkhead's `VERIFICATION.md` come from data rather than log scraping, with the machine and date the docs require.
+
+### An interpreter first
+
+Evaluation walks the tree, lowered first to closures once constants are fixed. tla-mc and tlx get 2 to 4 times more by compiling a spec to native code, at the cost of a compiler at run time and a second evaluator to keep equivalent. That waits until profiles of the interpreter show where the time goes.
+
+## Improvements beyond TLC
+
+Planned in the roadmap, each to be measured against TLC on the same machine:
+
+- **Wider fingerprints** at TLC's bytes per state (above): no reruns with another `-fp`.
+- **A compact queue** (above): less disk on long runs.
+- **Checkpoints without the pause** (above).
+- **Several reachability goals in one search.** Bulkhead has dozens of vacuity configurations (`Vac_*`), each a separate run that shows one predicate is reachable. One search can check all of them and give the shortest trace to each.
+- **A digest of the reachable set.** Bulkhead checks that a model with its new switches off has its parent's states by comparing counts. An order-independent digest of every fingerprint reached compares the sets themselves.
+- **The JSON result** (above).
+- **Simulation that knows what it has seen.** Random simulation that reports how many distinct states and which actions its traces covered, and can bias choices towards actions rarely taken; reproducible per trace from its seed.
+
+## Differences from TLC
+
+None yet. Each difference kripke keeps on purpose gets an entry: what TLC does, what kripke does, and why.
+
+## Risks
+
+- **TLC's ordering is intricate.** Exact counts under `CHOOSE`, `SYMMETRY` and enumeration order depend on reproducing TLC's value ordering exactly; tla-mc found `SYMMETRY` with `VIEW` needed TLC's internal ordering too. The oracle harness finds the differences; the references explain them.
+- **SANY's XML export has gaps.** It may lack something the checker needs (for example how a definition was overridden in the configuration); F1 finds out on the corpus.
+- **The fingerprint store is the hardest part to get right and fast.** Spike S1 comes before the disk tier, and the store gets property tests against a plain `HashSet`.
+- **Others are moving fast.** At least five native TLA+ checkers appeared between September and November 2026 (REFERENCES.md). Kripke's reasons to exist are the improvements above, fit to the user's models, and its conventions; if one of them makes kripke's goals moot, that is worth knowing early.

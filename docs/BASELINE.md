@@ -1,0 +1,47 @@
+# Kripke: Baseline
+
+2026-11-22 · Companion to [DESIGN.md](DESIGN.md)
+
+TLC's numbers on the models kripke is first measured against, so that every kripke measurement has a TLC run on the same machine to compare with. Rows are added, never edited; a rerun is a new row with its date.
+
+## Machine
+
+The 16-core machine: AMD Ryzen Threadripper 1950X (16 cores as the kernel counts them), 62 GB of memory, NVMe disk, Linux 6.8. TLC 2026.02.28 (rev b9e4b69) on Temurin OpenJDK 21, `-XX:+UseParallelGC`.
+
+None of the rows below was taken on an idle machine: the bulkhead runs were made for their results, often several at once. They are the baseline as it stands, not a benchmark; ROADMAP K1's exit takes TLC and kripke on the same idle machine.
+
+## Exhaustive runs
+
+From bulkhead's `docs/tla/VERIFICATION.md` and the run logs in `~/tla-runs` (bulkhead's models; configurations as committed there on each date).
+
+| Date | Spec / config | Workers | Distinct states | Generated | Depth | Time | Collision estimate | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-10-11 | FailoverL2 / `L2_Crashes_Fixed1` | 16 | 147,491,679 | | 310 | 16 min 20 s | 0.00064 | `scripts/check.sh` running alongside for part of it |
+| 2026-10-11 to 13 | FailoverL2 / `L2_NoSerial` | 16 | 648,649,768 | | 311 | 1 h 09 min | 0.018 | `-fp 95` |
+| 2026-10-11 to 13 | FailoverL2 / `L2_Links_Fixed_loss2` | 16 | 5,551,730,526 | | 362 | 11 h 58 min | 1.0 | `-fp 88` |
+| 2026-10-11 to 13 | FailoverL2 / `L2_Crashes_Fixed` | 16 | 7,887,243,231 | | 334 | 18 h 07 min | 1.0 | `-fp 77`; about 250 GB of disk |
+| 2026-11-21 to 22 | DrFailover / `DrF_Apart_Site1_Link` | 12 | 5,786,226,695 | 9,790,461,065 | 392 | 16 h 02 min | 1.3 (optimistic) | `-fp 16`, 27,307 MB heap, `-checkpoint 30` |
+
+## Throughput and disk during a run
+
+DrFailover / `DrF_Apart_Site1_DCrash`, 12 workers, `-Xmx30g`, `-checkpoint 30`, observed 2026-11-22 from 12:03 to 12:32 while it ran:
+
+- **Rate:** 10.7 to 11.8 million states generated and 6.8 to 7.2 million distinct states per minute (about 115,000 distinct states a second), at 0.78 to 0.96 billion distinct states.
+- **Disk (metadir)**, at 958,385,411 distinct states with 38,488,436 on the queue: 68 GB, of which 52 GB queue files, 12 GB trace (`.st`), 4.1 GB fingerprints on disk (`MSBDiskFPSet`), 5.5 MB checkpoint records.
+- **Memory:** 28.5 GB resident.
+
+## Checkpoints
+
+From `DrF_Apart_Site1_Link`'s log (2026-11-21): each checkpoint, every 30 minutes, stops progress reports for about 60 seconds (18:43:48 to 18:44:48 at 235 million distinct states; 19:13:48 to 19:14:51 at 466 million). About 3% of the run, more as the state space grows.
+
+## Simulation
+
+| Date | Spec / config | Workers | Traces | States | Time | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-10 | PairReplication / `Sim2Design` | 12 | about 9.4 million | 575 million | 30 min | spike S20's README |
+| 2026-10-16 | FailoverL2 / `L2_Links_Fixed` | 4 | 536,362 | 326,984,820 | 30 min | traces up to 400 steps, `-deadlock`, three runs at once on an otherwise idle machine |
+| 2026-10-16 | FailoverL2 / `L2_NoSerial` (no operator confirmations) | 4 | 735,149 | 398,701,065 | 30 min | as above |
+
+## Kripke
+
+Nothing to measure yet.

@@ -1,0 +1,280 @@
+//! TLC's command line, as kripke reads it.
+//!
+//! Options keep TLC's spelling and meaning (one dash; `-deadlock` turns
+//! deadlock checking off), so scripts written for `java -jar tla2tools.jar`
+//! run unchanged with `kripke` in its place. Defaults left unset here are
+//! decided by the checker, as TLC's are (`-checkpoint` 30 minutes, `-depth`
+//! 100 in simulation).
+
+use std::ffi::OsString;
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use crate::error::CliError;
+
+/// The usage text printed by `-help`.
+pub const USAGE: &str = "\
+usage: kripke [options] SPEC[.tla]
+
+Options (TLC's spelling and meaning):
+  -config FILE        model configuration (default: SPEC.cfg)
+  -workers N|auto     worker threads (default: 1)
+  -deadlock           do not check for deadlock
+  -checkpoint MIN     minutes between checkpoints (0: none)
+  -metadir DIR        where checkpoints and spilled states go
+  -recover DIR        resume the run checkpointed in DIR
+  -simulate [num=N]   random simulation instead of exhaustive search
+  -depth N            longest trace in simulation
+  -fp N               fingerprint seed
+  -seed N             random seed for simulation
+  -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
+  -help               this text
+  -version            the version
+";
+
+/// How many worker threads to search with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Workers {
+    /// This many.
+    Count(NonZeroUsize),
+    /// One per core.
+    Auto,
+}
+
+/// How to explore the state space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Every reachable state, breadth first.
+    Exhaustive,
+    /// Random behaviors from the initial states.
+    Simulate {
+        /// How many behaviors (`num=`); without it, until stopped.
+        traces: Option<NonZeroU64>,
+    },
+}
+
+/// What to check and how: everything a `kripke SPEC` command line says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckArgs {
+    /// The specification, as given (with or without `.tla`).
+    pub spec: PathBuf,
+    /// `-config`.
+    pub config: Option<PathBuf>,
+    /// `-workers`.
+    pub workers: Workers,
+    /// False with `-deadlock`.
+    pub check_deadlock: bool,
+    /// `-checkpoint`, in minutes; 0 means none.
+    pub checkpoint_minutes: Option<u32>,
+    /// `-metadir`.
+    pub metadir: Option<PathBuf>,
+    /// `-recover`.
+    pub recover: Option<PathBuf>,
+    /// `-simulate`.
+    pub mode: Mode,
+    /// `-depth`.
+    pub depth: Option<NonZeroU32>,
+    /// `-fp`.
+    pub fp: Option<u32>,
+    /// `-seed`.
+    pub seed: Option<i64>,
+}
+
+/// What a command line asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Check a specification.
+    Check(CheckArgs),
+    /// Print the usage text.
+    Help,
+    /// Print the version.
+    Version,
+}
+
+/// Options seen so far, before the specification is known.
+#[derive(Debug)]
+struct Options {
+    config: Option<PathBuf>,
+    workers: Workers,
+    check_deadlock: bool,
+    checkpoint_minutes: Option<u32>,
+    metadir: Option<PathBuf>,
+    recover: Option<PathBuf>,
+    mode: Mode,
+    depth: Option<NonZeroU32>,
+    fp: Option<u32>,
+    seed: Option<i64>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            config: None,
+            workers: Workers::Count(NonZeroUsize::MIN),
+            check_deadlock: true,
+            checkpoint_minutes: None,
+            metadir: None,
+            recover: None,
+            mode: Mode::Exhaustive,
+            depth: None,
+            fp: None,
+            seed: None,
+        }
+    }
+}
+
+/// Reads a command line (without the program name).
+///
+/// # Errors
+///
+/// [`CliError`] for an unknown option, a missing or invalid value, a
+/// missing or second specification, or options that conflict.
+pub fn parse<I>(args: I) -> Result<Command, CliError>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let args = args
+        .into_iter()
+        .map(|a| {
+            a.into_string()
+                .map_err(|a| CliError::NotUtf8(a.to_string_lossy().into_owned()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut rest = args.into_iter().peekable();
+    let mut options = Options::default();
+    let mut spec = None;
+
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "-h" | "-help" | "--help" => return Ok(Command::Help),
+            "-version" | "--version" => return Ok(Command::Version),
+            "-simulate" => {
+                let spec_arg = rest.next_if(|next| is_simulate_spec(next));
+                options.mode = Mode::Simulate {
+                    traces: spec_arg
+                        .as_deref()
+                        .map(simulate_traces)
+                        .transpose()?
+                        .flatten(),
+                };
+            }
+            option if option.starts_with('-') => apply(&mut options, option, &mut rest)?,
+            _ if spec.is_some() => return Err(CliError::ExtraArgument(arg)),
+            _ => spec = Some(PathBuf::from(arg)),
+        }
+    }
+
+    let spec = spec.ok_or(CliError::MissingSpec)?;
+    if options.recover.is_some() && matches!(options.mode, Mode::Simulate { .. }) {
+        return Err(CliError::Conflict("-recover", "-simulate"));
+    }
+    Ok(Command::Check(CheckArgs {
+        spec,
+        config: options.config,
+        workers: options.workers,
+        check_deadlock: options.check_deadlock,
+        checkpoint_minutes: options.checkpoint_minutes,
+        metadir: options.metadir,
+        recover: options.recover,
+        mode: options.mode,
+        depth: options.depth,
+        fp: options.fp,
+        seed: options.seed,
+    }))
+}
+
+/// Applies one option that is neither help, version nor `-simulate`,
+/// taking its value from `rest` when it has one.
+fn apply(
+    options: &mut Options,
+    option: &str,
+    rest: &mut impl Iterator<Item = String>,
+) -> Result<(), CliError> {
+    match option {
+        "-deadlock" => options.check_deadlock = false,
+        "-noGenerateSpecTE" => {}
+        "-config" => options.config = Some(PathBuf::from(value(rest, "-config")?)),
+        "-metadir" => options.metadir = Some(PathBuf::from(value(rest, "-metadir")?)),
+        "-recover" => options.recover = Some(PathBuf::from(value(rest, "-recover")?)),
+        "-workers" => options.workers = workers(&value(rest, "-workers")?)?,
+        "-checkpoint" => {
+            options.checkpoint_minutes = Some(number(
+                "-checkpoint",
+                &value(rest, "-checkpoint")?,
+                "minutes, 0 or more",
+            )?);
+        }
+        "-depth" => {
+            options.depth = Some(number(
+                "-depth",
+                &value(rest, "-depth")?,
+                "a positive number",
+            )?)
+        }
+        "-fp" => options.fp = Some(number("-fp", &value(rest, "-fp")?, "a number, 0 or more")?),
+        "-seed" => {
+            options.seed = Some(number("-seed", &value(rest, "-seed")?, "a 64-bit integer")?)
+        }
+        _ => return Err(CliError::UnknownOption(option.to_owned())),
+    }
+    Ok(())
+}
+
+/// The next argument, as the value of `option`.
+fn value(
+    rest: &mut impl Iterator<Item = String>,
+    option: &'static str,
+) -> Result<String, CliError> {
+    rest.next().ok_or(CliError::MissingValue(option))
+}
+
+fn number<T: FromStr>(
+    option: &'static str,
+    value: &str,
+    expected: &'static str,
+) -> Result<T, CliError> {
+    value.parse().map_err(|_| CliError::InvalidValue {
+        option,
+        value: value.to_owned(),
+        expected,
+    })
+}
+
+fn workers(value: &str) -> Result<Workers, CliError> {
+    if value == "auto" {
+        return Ok(Workers::Auto);
+    }
+    number("-workers", value, "a positive number or auto").map(Workers::Count)
+}
+
+/// Whether the argument after `-simulate` is its `key=value` list rather
+/// than the next option or the specification.
+fn is_simulate_spec(arg: &str) -> bool {
+    !arg.starts_with('-') && arg.contains('=')
+}
+
+/// The `num=` of a `-simulate` list such as `num=3000000`. Other keys
+/// (TLC's `file=`, `stats=`) are refused until kripke supports them.
+fn simulate_traces(list: &str) -> Result<Option<NonZeroU64>, CliError> {
+    let mut traces = None;
+    for item in list.split(',') {
+        match item.split_once('=') {
+            Some(("num", n)) => {
+                traces = Some(number("-simulate", n, "num=N with N a positive number")?)
+            }
+            _ => {
+                return Err(CliError::InvalidValue {
+                    option: "-simulate",
+                    value: item.to_owned(),
+                    expected: "num=N (file= and stats= are not supported yet)",
+                });
+            }
+        }
+    }
+    Ok(traces)
+}
+
+#[cfg(test)]
+#[path = "cli_tests.rs"]
+mod cli_tests;
