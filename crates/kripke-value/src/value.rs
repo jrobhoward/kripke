@@ -34,6 +34,8 @@ pub enum LazySet {
     Int,
     /// `STRING`.
     Strings,
+    /// `Seq(S)`: the finite sequences of elements of `S`.
+    Seq(Value),
     /// `SUBSET S`.
     Subset(Value),
     /// `[S -> T]`.

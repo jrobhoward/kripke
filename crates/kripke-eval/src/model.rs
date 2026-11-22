@@ -1,0 +1,432 @@
+//! A specification bound to a configuration: constants, overrides,
+//! variables, interned strings, and the standard operators recognized.
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
+use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, OpRef, Spec};
+use kripke_value::{Symbols, Value};
+
+use crate::error::EvalError;
+use crate::stdlib::StdOp;
+
+/// A state: one value per variable, in [`Model::variables`]' order.
+pub type State = Arc<[Value]>;
+
+/// What a constant is bound to.
+#[derive(Debug, Clone)]
+pub(crate) enum ConstBinding {
+    /// `c = v`.
+    Value(Value),
+    /// `c <- d`: the definition `d`.
+    Def(DefId),
+}
+
+/// What replaces a definition.
+#[derive(Debug, Clone)]
+pub(crate) enum Override {
+    /// `Op = v` in the configuration.
+    Value(Value),
+    /// `Op <- Other`.
+    Def(DefId),
+}
+
+/// The parts of a specification the search needs: the initial
+/// predicate's conjuncts, the next-state action, and fairness.
+#[derive(Debug, Clone)]
+pub struct Behavior<'a> {
+    /// The initial predicate, as conjuncts.
+    pub init: Vec<&'a Expr>,
+    /// The next-state action, if the specification has one.
+    pub next: Option<&'a Expr>,
+    /// The `v` of `[][Next]_v`, when the specification gives it.
+    pub vars: Option<&'a Expr>,
+    /// `WF_v(A)`, `SF_v(A)` and `\A x \in S : WF...` conjuncts.
+    pub fairness: Vec<&'a Expr>,
+}
+
+/// A specification bound to a configuration.
+#[derive(Debug)]
+pub struct Model {
+    pub(crate) spec: Spec,
+    pub(crate) symbols: Symbols,
+    pub(crate) constants: Vec<Option<ConstBinding>>,
+    pub(crate) overrides: HashMap<DefId, Override>,
+    pub(crate) std_ops: Vec<Option<StdOp>>,
+    pub(crate) variables: Vec<DeclId>,
+    pub(crate) slots: Vec<Option<usize>>,
+    pub(crate) cache: Vec<OnceLock<Value>>,
+    /// The definitions TLC computes once, as constants: those of a
+    /// module (not of a `LET`, whose body may use the parameters around
+    /// it), with no parameters, at constant level.
+    pub(crate) precomputed: Vec<bool>,
+}
+
+impl Model {
+    /// Binds `spec`'s constants and overrides from `config`, and interns
+    /// strings: the configuration's first, as TLC does, then the
+    /// specification's literals in definition order (ROADMAP V2 makes the
+    /// rest of the order TLC's).
+    ///
+    /// # Errors
+    ///
+    /// [`EvalError::Config`] for a constant the configuration does not
+    /// give a value, a name that is neither a constant nor a definition, a
+    /// replacement naming no definition, or a value that is not a value
+    /// (`{1, "a"}`); [`EvalError::Unsupported`] for entries kripke does not
+    /// bind yet (module-scoped ones, operator definitions with arguments).
+    pub fn new(spec: Spec, config: &Config) -> Result<Self, EvalError> {
+        let mut symbols = Symbols::new();
+        for entry in &config.constants {
+            if let ConstantEntry::Value { value, args, .. } = entry {
+                args.iter().for_each(|a| intern_cfg(&mut symbols, a));
+                intern_cfg(&mut symbols, value);
+            }
+        }
+        for def in &spec.defs {
+            intern_literals(&mut symbols, &def.body);
+        }
+        for module in &spec.modules {
+            for assume in &module.assumes {
+                intern_literals(&mut symbols, &assume.body);
+            }
+        }
+
+        let std_ops = (0..spec.defs.len())
+            .map(|i| {
+                let id = DefId::new(i);
+                spec.standard_module(id)
+                    .map(|_| StdOp::from_name(&spec.def(id).name, spec.def(id).params.len()))
+            })
+            .collect();
+        let root = spec.root_module();
+        let variables = root.variables.clone();
+        let mut slots = vec![None; spec.decls.len()];
+        for (slot, &v) in variables.iter().enumerate() {
+            slots[v.index()] = Some(slot);
+        }
+        let cache = (0..spec.defs.len()).map(|_| OnceLock::new()).collect();
+        let mut precomputed = vec![false; spec.defs.len()];
+        for module in &spec.modules {
+            for &d in &module.defs {
+                let def = spec.def(d);
+                precomputed[d.index()] =
+                    def.params.is_empty() && def.level == Some(Level::Constant);
+            }
+        }
+
+        let mut model = Self {
+            constants: vec![None; spec.decls.len()],
+            overrides: HashMap::new(),
+            std_ops,
+            variables,
+            slots,
+            cache,
+            precomputed,
+            symbols,
+            spec,
+        };
+        model.bind(config)?;
+        Ok(model)
+    }
+
+    fn bind(&mut self, config: &Config) -> Result<(), EvalError> {
+        let root = self.spec.root;
+        for entry in &config.constants {
+            let (name, module) = match entry {
+                ConstantEntry::Value { name, module, .. }
+                | ConstantEntry::Replace { name, module, .. } => (name, module),
+            };
+            if module.is_some() || name.text.contains('!') {
+                return Err(EvalError::unsupported(
+                    format!(
+                        "configuration entry {} for another module or an instance (line {})",
+                        name.text, name.pos.line
+                    ),
+                    None,
+                ));
+            }
+            let constant = self
+                .spec
+                .root_module()
+                .constants
+                .iter()
+                .copied()
+                .find(|&c| self.spec.decl(c).name == name.text);
+            let definition = self.spec.find_def(root, &name.text);
+            let binding = match entry {
+                ConstantEntry::Value { args, value, .. } => {
+                    if !args.is_empty() {
+                        return Err(EvalError::unsupported(
+                            format!(
+                                "operator definition {}(...) in the configuration",
+                                name.text
+                            ),
+                            None,
+                        ));
+                    }
+                    ConstBinding::Value(self.cfg_value(value, name)?)
+                }
+                ConstantEntry::Replace { with, .. } => {
+                    let d = self.spec.find_def(root, &with.text).ok_or_else(|| {
+                        EvalError::Config(format!(
+                            "line {}: {} <- {}: no definition {}",
+                            with.pos.line, name.text, with.text, with.text
+                        ))
+                    })?;
+                    ConstBinding::Def(d)
+                }
+            };
+            match (constant, definition) {
+                (Some(c), _) => self.constants[c.index()] = Some(binding),
+                (None, Some(d)) => {
+                    let o = match binding {
+                        ConstBinding::Value(v) => Override::Value(v),
+                        ConstBinding::Def(other) => Override::Def(other),
+                    };
+                    self.overrides.insert(d, o);
+                }
+                (None, None) => {
+                    return Err(EvalError::Config(format!(
+                        "line {}: {} is neither a constant nor a definition of {}",
+                        name.pos.line,
+                        name.text,
+                        self.spec.root_module().name
+                    )));
+                }
+            }
+        }
+        for &c in &self.spec.root_module().constants {
+            if self.constants[c.index()].is_none() {
+                return Err(EvalError::Config(format!(
+                    "the constant parameter {} is not assigned a value by the configuration",
+                    self.spec.decl(c).name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn cfg_value(&mut self, value: &CfgValue, at: &Name) -> Result<Value, EvalError> {
+        Ok(match value {
+            CfgValue::Int(n) => Value::Int(*n),
+            CfgValue::Str(s) => Value::string(&mut self.symbols, s),
+            CfgValue::Bool(b) => Value::Bool(*b),
+            CfgValue::ModelValue(m) => Value::model(&mut self.symbols, m),
+            CfgValue::Set(items) => {
+                let items = items
+                    .iter()
+                    .map(|v| self.cfg_value(v, at))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Value::set(items).map_err(|e| {
+                    EvalError::Config(format!("line {}: {}: {e}", at.pos.line, at.text))
+                })?
+            }
+        })
+    }
+
+    /// The specification.
+    #[must_use]
+    pub fn spec(&self) -> &Spec {
+        &self.spec
+    }
+
+    /// The interned strings, for printing values.
+    #[must_use]
+    pub fn symbols(&self) -> &Symbols {
+        &self.symbols
+    }
+
+    /// The variables, in the order states hold them (SANY's, which is
+    /// TLC's).
+    #[must_use]
+    pub fn variables(&self) -> &[DeclId] {
+        &self.variables
+    }
+
+    /// The root module's definition `name`.
+    #[must_use]
+    pub fn def(&self, name: &str) -> Option<DefId> {
+        self.spec.find_def(self.spec.root, name)
+    }
+
+    /// A state as TLC prints it: `/\ x = 1` per variable.
+    #[must_use]
+    pub fn show_state(&self, state: &[Value]) -> String {
+        self.variables
+            .iter()
+            .zip(state)
+            .map(|(&v, value)| {
+                format!(
+                    "/\\ {} = {}",
+                    self.spec.decl(v).name,
+                    value.show(&self.symbols)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The specification's initial predicate, next-state action and
+    /// fairness, from the configuration's `INIT` and `NEXT` or its
+    /// `SPECIFICATION`.
+    ///
+    /// # Errors
+    ///
+    /// [`EvalError::Config`] when the configuration names neither, or a
+    /// definition the specification does not have, and
+    /// [`EvalError::Unsupported`] for a temporal formula in the
+    /// specification that is not `[][A]_v` or fairness.
+    pub fn behavior(&self, config: &Config) -> Result<Behavior<'_>, EvalError> {
+        let body = |name: &Name| {
+            self.def(&name.text)
+                .map(|d| &self.spec.def(d).body)
+                .ok_or_else(|| {
+                    EvalError::Config(format!(
+                        "line {}: no definition {}",
+                        name.pos.line, name.text
+                    ))
+                })
+        };
+        if let Some(spec) = &config.specification {
+            let mut behavior = Behavior {
+                init: Vec::new(),
+                next: None,
+                vars: None,
+                fairness: Vec::new(),
+            };
+            self.split_spec(body(spec)?, &mut behavior)?;
+            return Ok(behavior);
+        }
+        match (&config.init, &config.next) {
+            (Some(init), next) => Ok(Behavior {
+                init: vec![body(init)?],
+                next: next.as_ref().map(body).transpose()?,
+                vars: None,
+                fairness: Vec::new(),
+            }),
+            (None, _) => Err(EvalError::Config(
+                "the configuration names neither SPECIFICATION nor INIT".to_owned(),
+            )),
+        }
+    }
+
+    fn split_spec<'a>(&'a self, e: &'a Expr, out: &mut Behavior<'a>) -> Result<(), EvalError> {
+        let level = e.level.unwrap_or(Level::Temporal);
+        match &e.kind {
+            ExprKind::Apply {
+                op: OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList),
+                args,
+                ..
+            } => {
+                for a in args {
+                    let Arg::Expr(a) = a else {
+                        return Err(EvalError::unsupported(
+                            "an operator as a conjunct",
+                            e.loc.as_ref(),
+                        ));
+                    };
+                    self.split_spec(a, out)?;
+                }
+                Ok(())
+            }
+            _ if level <= Level::State => {
+                out.init.push(e);
+                Ok(())
+            }
+            ExprKind::Apply {
+                op: OpRef::Def(d),
+                args,
+                ..
+            } if args.is_empty()
+                && self.std_ops[d.index()].is_none()
+                && !self.overrides.contains_key(d) =>
+            {
+                self.split_spec(&self.spec.def(*d).body, out)
+            }
+            ExprKind::Apply {
+                op: OpRef::BuiltIn(BuiltIn::Always),
+                args,
+                ..
+            } => match args.as_slice() {
+                [
+                    Arg::Expr(Expr {
+                        kind:
+                            ExprKind::Apply {
+                                op: OpRef::BuiltIn(BuiltIn::SquareAct),
+                                args: inner,
+                                ..
+                            },
+                        ..
+                    }),
+                ] => match inner.as_slice() {
+                    [Arg::Expr(action), Arg::Expr(vars)] if out.next.is_none() => {
+                        out.next = Some(action);
+                        out.vars = Some(vars);
+                        Ok(())
+                    }
+                    _ => Err(EvalError::unsupported(
+                        "a second [][A]_v in the specification",
+                        e.loc.as_ref(),
+                    )),
+                },
+                _ => Err(EvalError::unsupported(
+                    "[]F in the specification for F not [A]_v",
+                    e.loc.as_ref(),
+                )),
+            },
+            ExprKind::Apply {
+                op: OpRef::BuiltIn(BuiltIn::WeakFair | BuiltIn::StrongFair | BuiltIn::BoundedForall),
+                ..
+            } => {
+                out.fairness.push(e);
+                Ok(())
+            }
+            _ => Err(EvalError::unsupported(
+                format!(
+                    "the temporal formula {} in the specification",
+                    self.spec.show(e)
+                ),
+                e.loc.as_ref(),
+            )),
+        }
+    }
+}
+
+fn intern_cfg(symbols: &mut Symbols, value: &CfgValue) {
+    match value {
+        CfgValue::Str(s) | CfgValue::ModelValue(s) => {
+            symbols.intern(s);
+        }
+        CfgValue::Set(items) => items.iter().for_each(|v| intern_cfg(symbols, v)),
+        CfgValue::Int(_) | CfgValue::Bool(_) => {}
+    }
+}
+
+fn intern_literals(symbols: &mut Symbols, e: &Expr) {
+    match &e.kind {
+        ExprKind::Str(s) => {
+            symbols.intern(s);
+        }
+        ExprKind::Apply { args, bounds, .. } => {
+            for b in bounds {
+                if let Some(d) = &b.domain {
+                    intern_literals(symbols, d);
+                }
+            }
+            for a in args {
+                if let Arg::Expr(a) = a {
+                    intern_literals(symbols, a);
+                }
+            }
+        }
+        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => intern_literals(symbols, body),
+        ExprKind::At { base, path } => {
+            intern_literals(symbols, base);
+            intern_literals(symbols, path);
+        }
+        ExprKind::SubstIn { body, .. } => intern_literals(symbols, body),
+        ExprKind::Num(_) | ExprKind::Decimal { .. } => {}
+    }
+}

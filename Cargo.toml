@@ -37,7 +37,10 @@ toml = "1"
 # SANY's XML export, read into a tree (kripke-sany).
 roxmltree = "0.21"
 
+kripke-cfg = { path = "crates/kripke-cfg" }
 kripke-ir = { path = "crates/kripke-ir" }
+kripke-sany = { path = "crates/kripke-sany" }
+kripke-value = { path = "crates/kripke-value" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "forbid"

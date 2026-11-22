@@ -1,11 +1,21 @@
 //! Evaluates `kripke-ir` expressions to `kripke-value` values.
 //!
-//! Given constants from a model configuration, it enumerates the initial
-//! states, the successors of a state under the next-state action, and
-//! decides state predicates (invariants, constraints) and action predicates
-//! (`[][A]_v` properties, action constraints). An evaluation error is a
-//! value returned to the checker with its location, never a panic.
-//!
-//! Empty until ROADMAP E1.
+//! A [`Model`] is a specification bound to its configuration: constants
+//! given values, definitions overridden, strings interned. It enumerates
+//! the initial states and the successors of a state as TLC does
+//! ([`Model::init_states`], [`Model::next_states`]), and decides state
+//! predicates (invariants, constraints) and action predicates (`[][A]_v`
+//! properties, action constraints). The standard modules' operators are
+//! evaluated natively, as TLC evaluates them in Java. An evaluation error
+//! is a value returned with its location, never a panic.
 
 #![forbid(unsafe_code)]
+
+mod action;
+mod error;
+mod eval;
+mod model;
+mod stdlib;
+
+pub use error::EvalError;
+pub use model::{Behavior, Model, State};

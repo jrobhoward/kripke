@@ -104,6 +104,16 @@ A checkpoint records the fingerprint store's sorted runs (immutable once written
 
 Scripts written for TLC (`dr-run.sh` greps `is violated|No error has been found` and `distinct states found`) run unchanged: the same options, messages and exit codes. Each run also writes a JSON result (verdict, violated name, counts, depth, time, collision estimate, workers, machine, kripke's version, hashes of the inputs), so tables such as bulkhead's `VERIFICATION.md` come from data rather than log scraping, with the machine and date the docs require.
 
+### Successors as TLC enumerates them
+
+`kripke-eval` walks the initial predicate and the next-state action as TLC's `Tool.getNextStates` and `getInitStates` do (read 2026-11-22), and gives TLC's generated counts, not only its distinct states:
+
+- **Every user definition is walked, guards included,** except the module-level constants TLC computes once (no parameters, constant level). A guard's `\/` and `\E` therefore branch as an action's do: `Ready(n) == turn = n \/ \E m : ...` with both disjuncts true gives the same successor twice, and TLC counts both as generated. Evaluating such a guard as a boolean gave the same distinct states and fewer generated (layer 1: 20,669 against TLC's 20,821).
+- **`LET` definitions are never precomputed.** One at constant level may use the parameters around it (`Send(n, m) == LET c == <<n, m>> IN ...`); caching it by definition reused the first application's value and lost states. TLC precomputes only definitions a module lists.
+- **The rest:** `x' = e` and `x' \in S` assign an unassigned variable and test an assigned one; `UNCHANGED` and `[A]_v` assign the current values; `<<A>>_v` requires a change; `IF`, `CASE` (first true guard) and `P => Q` evaluate their condition and walk the chosen branch; `\A x \in S : A` walks each instance as a conjunct. Operator arguments are passed by name (a thunk unless constant), so `Op(e) == e'` primes `e`.
+
+Checked 2026-11-22 against TLC 2026.02.28 at one worker: `tests/specs`' three models and 31 bulkhead configurations (layer 1 and spike S16's twelve, and twenty vacuity configurations of the other five specifications) give TLC's verdict, violated name, distinct states, states generated and depth.
+
 ### An interpreter first
 
 Evaluation walks the tree, lowered first to closures once constants are fixed. tla-mc and tlx get 2 to 4 times more by compiling a spec to native code, at the cost of a compiler at run time and a second evaluator to keep equivalent. That waits until profiles of the interpreter show where the time goes.

@@ -47,6 +47,12 @@ pub fn encode(value: &Value, symbols: &Symbols, out: &mut Vec<u8>) -> Result<(),
         }
         Value::Str(s) => text(out, STR, symbols.text(*s)),
         Value::Model { name, .. } => text(out, MODEL, symbols.text(*name)),
+        Value::Lazy(lazy) if matches!(**lazy, LazySet::Seq(_)) => {
+            out.extend_from_slice(&[INFINITE, 3]);
+            if let LazySet::Seq(base) = &**lazy {
+                encode(base, symbols, out)?;
+            }
+        }
         Value::Lazy(lazy) if matches!(**lazy, LazySet::Nat | LazySet::Int | LazySet::Strings) => {
             let name = match **lazy {
                 LazySet::Nat => 0,

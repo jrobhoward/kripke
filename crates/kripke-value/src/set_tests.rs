@@ -228,3 +228,17 @@ fn record____field_twice____is_refused() {
 
     assert!(matches!(got, Err(ValueError::DuplicateField)));
 }
+
+#[test]
+fn contains____seq____checks_each_element() {
+    let seqs = Value::lazy(LazySet::Seq(Value::Interval(0, 2)));
+
+    let got = [
+        contains(&seqs, &Value::tuple(vec![])).unwrap(),
+        contains(&seqs, &Value::tuple(vec![int(0), int(2)])).unwrap(),
+        contains(&seqs, &Value::tuple(vec![int(3)])).unwrap(),
+        contains(&seqs, &int(1)).unwrap(),
+    ];
+
+    assert_eq!(got, [true, true, false, false]);
+}

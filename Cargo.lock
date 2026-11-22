@@ -342,6 +342,13 @@ version = "0.1.0"
 [[package]]
 name = "kripke-eval"
 version = "0.1.0"
+dependencies = [
+ "kripke-cfg",
+ "kripke-ir",
+ "kripke-sany",
+ "kripke-value",
+ "thiserror",
+]
 
 [[package]]
 name = "kripke-ir"

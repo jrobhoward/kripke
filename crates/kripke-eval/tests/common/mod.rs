@@ -1,0 +1,175 @@
+//! A breadth-first search over `kripke-eval`, for tests: TLC's counts
+//! (initial states, distinct states, states generated, depth) and the
+//! first violation, to compare with TLC's results. ROADMAP K1 builds the
+//! real search; this one is small on purpose.
+
+// Each test crate that includes this module uses only part of it.
+#![allow(dead_code)]
+
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+use kripke_cfg::Config;
+use kripke_eval::{EvalError, Model, State};
+use kripke_ir::{Arg, BuiltIn, Expr, OpRef};
+use kripke_value::encode;
+
+/// What a search found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Explored {
+    pub initial: usize,
+    pub distinct: usize,
+    pub generated: usize,
+    pub depth: usize,
+    /// The first invariant or property violated, or "deadlock".
+    pub violation: Option<String>,
+}
+
+/// The repository's root.
+pub fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A test model: its SANY fixture and its configuration in `tests/specs`.
+pub fn fixture(name: &str) -> (Model, Config) {
+    let xml = std::fs::read_to_string(
+        repo().join(format!("crates/kripke-sany/tests/fixtures/{name}.xml")),
+    )
+    .unwrap();
+    let config = kripke_cfg::read(&repo().join(format!("tests/specs/{name}.cfg"))).unwrap();
+    let spec = kripke_sany::from_xml(&xml).unwrap();
+    (Model::new(spec, &config).unwrap(), config)
+}
+
+fn body<'a>(model: &'a Model, name: &str) -> &'a Expr {
+    &model.spec().def(model.def(name).unwrap()).body
+}
+
+/// The `A` of a property `[][A]_v`, as `[A]_v`.
+fn step_property(e: &Expr) -> Option<&Expr> {
+    match e.as_apply()? {
+        (OpRef::BuiltIn(BuiltIn::Always), [Arg::Expr(inner)], _) => match inner.as_apply()? {
+            (OpRef::BuiltIn(BuiltIn::SquareAct), _, _) => Some(inner),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn key(model: &Model, state: &State) -> Vec<u8> {
+    let mut out = Vec::new();
+    for v in state.iter() {
+        encode(v, model.symbols(), &mut out).unwrap();
+    }
+    out
+}
+
+/// Explores the model breadth first, as TLC with one worker.
+pub fn explore(
+    model: &Model,
+    config: &Config,
+    check_deadlock: bool,
+) -> Result<Explored, EvalError> {
+    let behavior = model.behavior(config)?;
+    let next = behavior.next.expect("a next-state action");
+    let invariants: Vec<(&str, &Expr)> = config
+        .invariants
+        .iter()
+        .map(|n| (n.text.as_str(), body(model, &n.text)))
+        .collect();
+    let constraints: Vec<&Expr> = config
+        .constraints
+        .iter()
+        .map(|n| body(model, &n.text))
+        .collect();
+    // Only `[][A]_v` properties: liveness is phase 3's.
+    let properties: Vec<(&str, &Expr)> = config
+        .properties
+        .iter()
+        .filter_map(|n| step_property(body(model, &n.text)).map(|p| (n.text.as_str(), p)))
+        .collect();
+
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::new();
+    let mut out = Explored {
+        initial: 0,
+        distinct: 0,
+        generated: 0,
+        depth: 0,
+        violation: None,
+    };
+
+    // TLC's order for each new state (ModelChecker.doNext): the
+    // constraints decide whether it is in the model; one in the model and
+    // not seen before is counted; one not seen before, or outside the
+    // model, has its invariants checked; and only one in the model is
+    // explored further.
+    let mut admit = |state: State,
+                     level: usize,
+                     out: &mut Explored,
+                     queue: &mut VecDeque<(State, usize)>|
+     -> Result<bool, EvalError> {
+        let mut in_model = true;
+        for c in &constraints {
+            if !model.holds(c, &state)? {
+                in_model = false;
+                break;
+            }
+        }
+        let unseen = !in_model || seen.insert(key(model, &state));
+        if in_model && unseen {
+            out.distinct += 1;
+            out.depth = out.depth.max(level);
+        }
+        if unseen {
+            for (name, inv) in &invariants {
+                if !model.holds(inv, &state)? {
+                    out.violation = Some((*name).to_owned());
+                    return Ok(false);
+                }
+            }
+        }
+        if in_model && unseen {
+            queue.push_back((state, level));
+        }
+        Ok(true)
+    };
+
+    let mut initial = Vec::new();
+    model.init_states(&behavior.init, &mut |s| {
+        initial.push(s);
+        Ok(())
+    })?;
+    for s in initial {
+        out.generated += 1;
+        out.initial += 1;
+        if !admit(s, 1, &mut out, &mut queue)? {
+            return Ok(out);
+        }
+    }
+    while let Some((state, level)) = queue.pop_front() {
+        let mut successors = Vec::new();
+        model.next_states(next, &state, &mut |t| {
+            successors.push(t);
+            Ok(())
+        })?;
+        if successors.is_empty() && check_deadlock {
+            out.violation = Some("deadlock".to_owned());
+            return Ok(out);
+        }
+        for t in successors {
+            out.generated += 1;
+            if !admit(t.clone(), level + 1, &mut out, &mut queue)? {
+                return Ok(out);
+            }
+            // Action properties hold of every step, to a new state or not.
+            for (name, p) in &properties {
+                if !model.holds_on_step(p, &state, &t)? {
+                    out.violation = Some((*name).to_owned());
+                    return Ok(out);
+                }
+            }
+        }
+    }
+    Ok(out)
+}

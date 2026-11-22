@@ -63,3 +63,17 @@ All notable changes are recorded here. The format follows
   order, and TLC's printed form (`(A :> 1 @@ B :> 1)`). Property tests
   check that the order is consistent and that two values encode alike
   exactly when they are equal.
+- `kripke-value` gets `Seq(S)`, the infinite set of sequences over `S`.
+- `kripke-eval`, the evaluator (ROADMAP E1): binds a specification's
+  constants and overrides from its configuration (`c = v`, `c <- d`,
+  overriding definitions), finds Init, Next and fairness in its
+  `SPECIFICATION`, and enumerates initial states and successors as TLC
+  does: every user definition walked (guards' disjuncts and `\E`s branch,
+  as in TLC), `x' = e` and `x' \in S` assigning or testing, `UNCHANGED`,
+  `[A]_v`, `<<A>>_v`, `IF`, `CASE`, `=>`, `\A` over actions. Expressions:
+  sets and their operators, functions, records, tuples, `EXCEPT` with `@`,
+  `CHOOSE`, quantifiers, `LET`, recursive functions applied lazily, and
+  the Naturals, Integers, Sequences, FiniteSets and TLC operators the
+  bulkhead models use. On three `tests/specs` models and 31 bulkhead
+  configurations it gives TLC's verdict, distinct and generated states
+  and depth. `tests/specs/Walk` checks the two ways it first differed.

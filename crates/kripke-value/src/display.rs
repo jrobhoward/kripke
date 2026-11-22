@@ -85,6 +85,7 @@ impl Display for Shown<'_> {
                 LazySet::Nat => f.write_str("Nat"),
                 LazySet::Int => f.write_str("Int"),
                 LazySet::Strings => f.write_str("STRING"),
+                LazySet::Seq(set) => write!(f, "Seq({})", set.show(s)),
                 LazySet::Subset(set) => write!(f, "SUBSET {}", set.show(s)),
                 LazySet::Functions { domain, range } => {
                     write!(f, "[{} -> {}]", domain.show(s), range.show(s))

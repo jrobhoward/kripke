@@ -48,6 +48,7 @@ fn lazy_cardinality(lazy: &LazySet) -> Result<u64, ValueError> {
         LazySet::Nat => Err(ValueError::Infinite("Nat")),
         LazySet::Int => Err(ValueError::Infinite("Int")),
         LazySet::Strings => Err(ValueError::Infinite("STRING")),
+        LazySet::Seq(_) => Err(ValueError::Infinite("Seq(S)")),
         LazySet::Subset(s) => {
             let n = u32::try_from(size_of(s)?).map_err(|_| ValueError::TooLarge(u64::MAX))?;
             too_large(2u64.checked_pow(n))
@@ -96,7 +97,7 @@ pub fn elements(set: &Value) -> Result<Cow<'_, [Value]>, ValueError> {
 /// A lazy set's elements, normalized; its size has been checked.
 fn enumerate(lazy: &LazySet) -> Result<Vec<Value>, ValueError> {
     match lazy {
-        LazySet::Nat | LazySet::Int | LazySet::Strings => {
+        LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_) => {
             Err(ValueError::Infinite("an infinite set"))
         }
         LazySet::Subset(s) => {
@@ -232,6 +233,17 @@ fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
         LazySet::Nat => Ok(matches!(element, Value::Int(n) if *n >= 0)),
         LazySet::Int => Ok(matches!(element, Value::Int(_))),
         LazySet::Strings => Ok(matches!(element, Value::Str(_))),
+        LazySet::Seq(s) => {
+            let Value::Tuple(items) = element else {
+                return Ok(false);
+            };
+            for item in items.iter() {
+                if !contains(s, item)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
         LazySet::Subset(s) => {
             if !element.is_set() {
                 return Ok(false);
