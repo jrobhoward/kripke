@@ -31,6 +31,10 @@ cargo build --workspace --all-targets
 cargo test --workspace --all-features
 cargo test --workspace -- some____test____name     # single test
 
+# Corpus tests read a bulkhead checkout when this names it, and skip
+# (saying so) otherwise; CI has none.
+KRIPKE_CORPUS_BULKHEAD=~/git/tla/bulkhead cargo test --workspace
+
 # Lint (must be clean before any change is considered done). CI runs the
 # latest stable clippy; `rustup update stable` first so a lagging local
 # toolchain doesn't pass code CI rejects.
@@ -62,7 +66,7 @@ Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timin
 - `crates/kripke`: the `kripke` binary. `src/cli.rs` reads TLC's command line; options keep TLC's spelling and meaning, and an unknown one is refused.
 - `crates/kripke-ir`: the semantic tree (modules, definitions, resolved expressions, levels, locations). Everything after the front end reads only this crate.
 - `crates/kripke-sany`: SANY's XML export into `kripke-ir`.
-- `crates/kripke-cfg`: TLC configuration files.
+- `crates/kripke-cfg`: TLC configuration files, following TLC's `tlc2.tool.impl.ModelConfig`: `lexer` (TLA+ comments and tokens), `parser` (the sections and constant entries), `config` (the parsed form). Where TLC accepts any token, it asks for an identifier.
 - `crates/kripke-value`: values with TLC's equality and ordering; fingerprints.
 - `crates/kripke-eval`: initial states, successors, state and action predicates.
 - `crates/kripke-check`: the search, the fingerprint store, the queue, traces, checkpoints, simulation, liveness.
