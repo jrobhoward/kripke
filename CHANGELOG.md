@@ -77,3 +77,6 @@ All notable changes are recorded here. The format follows
   bulkhead models use. On three `tests/specs` models and 31 bulkhead
   configurations it gives TLC's verdict, distinct and generated states
   and depth. `tests/specs/Walk` checks the two ways it first differed.
+- Applying a function on model values or tuples, and `EXCEPT` on one, no
+  longer copy its pairs: 19 to 25% less search time on the largest
+  bulkhead models measured (BASELINE.md), counts unchanged.

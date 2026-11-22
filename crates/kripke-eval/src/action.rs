@@ -163,6 +163,27 @@ impl Model {
         }
     }
 
+    /// The conjunction of `args`, all in `env`, without collecting them.
+    fn conj_args<'a>(
+        &'a self,
+        args: &'a [Arg],
+        env: &Env<'a>,
+        mode: Mode<'_>,
+        part: &mut Partial,
+        k: &mut Cont<'_>,
+    ) -> Result<(), EvalError> {
+        match args.split_first() {
+            None => k(part),
+            Some((Arg::Expr(first), rest)) => self.action(first, env, mode, part, &mut |p| {
+                self.conj_args(rest, env, mode, p, k)
+            }),
+            Some((Arg::Op { loc, .. }, _)) => Err(EvalError::unsupported(
+                "an operator as a conjunct",
+                loc.as_ref(),
+            )),
+        }
+    }
+
     /// The variable an assignment's left side names: `x` in the initial
     /// predicate, `x'` in the next-state action.
     fn target(&self, lhs: &Arg, mode: Mode<'_>) -> Option<usize> {
@@ -204,16 +225,7 @@ impl Model {
             }
             ExprKind::Apply { op, args, bounds } => match (op, args.as_slice()) {
                 (OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), _) => {
-                    let items = args
-                        .iter()
-                        .map(|a| match a {
-                            Arg::Expr(e) => Ok((e, env.clone())),
-                            Arg::Op { .. } => {
-                                Err(EvalError::unsupported("an operator as a conjunct", loc))
-                            }
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    return self.conj(&items, mode, part, k);
+                    return self.conj_args(args, env, mode, part, k);
                 }
                 (OpRef::BuiltIn(BuiltIn::Or | BuiltIn::DisjList), _) => {
                     for a in args {

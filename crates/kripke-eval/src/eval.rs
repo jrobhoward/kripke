@@ -623,14 +623,17 @@ impl Model {
                 .find(|(name, _)| name == s)
                 .map(|(_, v)| v.clone())
                 .ok_or_else(missing),
-            _ if f.is_function() => {
-                for (k, v) in f.function_pairs().unwrap_or_default() {
-                    if tlc_eq(&k, arg).map_err(|e| EvalError::value(&e, loc))? {
-                        return Ok(v);
+            (Value::Fcn(fcn), _) => {
+                // In place: copying the function's pairs to look one up
+                // was a fifth of the evaluator's time on bulkhead's models.
+                for (k, v) in fcn.domain.iter().zip(fcn.values.iter()) {
+                    if tlc_eq(k, arg).map_err(|e| EvalError::value(&e, loc))? {
+                        return Ok(v.clone());
                     }
                 }
                 Err(missing())
             }
+            _ if f.is_function() => Err(missing()),
             _ => Err(EvalError::eval(
                 format!(
                     "attempted to apply {}, which is not a function",
@@ -653,37 +656,55 @@ impl Model {
         let Some((key, rest)) = path.split_first() else {
             return update(f.clone());
         };
-        let Some(mut pairs) = f.function_pairs() else {
-            return Err(EvalError::eval(
+        // Each representation is updated in place: the domain does not
+        // change, so nothing is sorted again.
+        let position = |keys: &mut dyn Iterator<Item = Value>| -> Result<Option<usize>, EvalError> {
+            for (i, k) in keys.enumerate() {
+                if tlc_eq(&k, key).map_err(|e| EvalError::value(&e, loc))? {
+                    return Ok(Some(i));
+                }
+            }
+            Ok(None)
+        };
+        match f {
+            Value::Tuple(items) => {
+                let Some(i) = position(
+                    &mut (1..=items.len())
+                        .map(|i| Value::Int(i32::try_from(i).unwrap_or(i32::MAX))),
+                )?
+                else {
+                    return Ok(f.clone());
+                };
+                let mut items = items.to_vec();
+                items[i] = self.except(&items[i], rest, update, loc)?;
+                Ok(Value::tuple(items))
+            }
+            Value::Record(fields) => {
+                let Some(i) = position(&mut fields.iter().map(|(n, _)| Value::Str(*n)))? else {
+                    return Ok(f.clone());
+                };
+                let mut fields = fields.to_vec();
+                fields[i].1 = self.except(&fields[i].1, rest, update, loc)?;
+                Ok(Value::Record(fields.into()))
+            }
+            Value::Fcn(fcn) => {
+                let Some(i) = position(&mut fcn.domain.iter().cloned())? else {
+                    return Ok(f.clone());
+                };
+                let mut values = fcn.values.to_vec();
+                values[i] = self.except(&values[i], rest, update, loc)?;
+                Ok(Value::Fcn(std::sync::Arc::new(kripke_value::Fcn {
+                    domain: fcn.domain.clone(),
+                    values: values.into(),
+                })))
+            }
+            _ => Err(EvalError::eval(
                 format!(
                     "EXCEPT of {}, which is not a function",
                     f.show(&self.symbols)
                 ),
                 loc,
-            ));
-        };
-        let mut position = None;
-        for (i, (k, _)) in pairs.iter().enumerate() {
-            if tlc_eq(k, key).map_err(|e| EvalError::value(&e, loc))? {
-                position = Some(i);
-                break;
-            }
-        }
-        let Some(i) = position else {
-            return Ok(f.clone());
-        };
-        pairs[i].1 = self.except(&pairs[i].1, rest, update, loc)?;
-        match f {
-            Value::Tuple(_) => Ok(Value::tuple(pairs.into_iter().map(|(_, v)| v).collect())),
-            Value::Record(fields) => Value::record(
-                fields
-                    .iter()
-                    .zip(pairs)
-                    .map(|((n, _), (_, v))| (*n, v))
-                    .collect(),
-            )
-            .map_err(|e| EvalError::value(&e, loc)),
-            _ => Value::function(pairs).map_err(|e| EvalError::value(&e, loc)),
+            )),
         }
     }
 

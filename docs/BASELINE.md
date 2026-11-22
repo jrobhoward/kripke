@@ -44,4 +44,21 @@ From `DrF_Apart_Site1_Link`'s log (2026-11-21): each checkpoint, every 30 minute
 
 ## Kripke
 
-Nothing to measure yet.
+### Evaluator against TLC, one worker (2026-11-22)
+
+The 16-core machine, idle (load under 1), one run each. TLC is a whole `java -jar tla2tools.jar -workers 1` run: JVM start, parsing, search. Kripke is SANY's XML export (a JVM of its own), then kripke-eval's search through the test BFS in `crates/kripke-eval/tests/common` (release build), which keys its seen set by each state's full encoding; ROADMAP K1 replaces it. Every row gives TLC's verdict and counts exactly. TLC rows marked * were taken while a 12-worker TLC run used the machine.
+
+| Config | Distinct / generated | TLC | Kripke: SANY + search | Kripke after the select and EXCEPT fixes |
+| --- | --- | --- | --- | --- |
+| `L1_Safe` | 2,728 / 20,821 | 0.9 s | 0.37 + 0.22 s | |
+| `L1_Adversarial` | 6,096 / 47,681 | 1.6 s* | 0.36 + 0.45 s | |
+| `s20.Vac_Truncate` | 7,060 / 17,043 | 1.8 s* | 0.53 + 0.62 s | |
+| `L2_Vacuity` | 12,619 / 15,795 | 1.9 s* | 0.54 + 0.87 s | |
+| `DrR_Vac_Failback` | 118,330 / 349,141 | 6.5 s | 0.56 + 9.4 s | 0.55 + 7.1 s, 0.3 GB peak |
+| `DrF_Vac_Leased` | 1,849,568 / 2,770,378 | 67.8 s, 5.9 GB peak (14 GB heap) | 0.63 + 146 s, 8.6 GB peak | 0.61 + 118 s, 8.6 GB peak |
+
+- **Small models:** kripke finishes in under a second; TLC's 1 to 2 s is mostly the JVM starting and parsing.
+- **Large models:** TLC sustains about 41,000 generated states a second on `DrF_Vac_Leased`, kripke about 23,500 after the fixes (19,000 before).
+- **Memory:** kripke's peak is the test BFS's seen set, each state's full encoding in a `HashSet`, against TLC's 8-byte fingerprints.
+
+Profiled with `perf` on `DrR_Vac_Failback` (after the fixes, inclusive time within kripke's process): about 24% encoding states for the test BFS's seen set, about 43% evaluating guards, about 10% collecting the arguments of standard-module operators into vectors. Before the fixes, about a fifth went to copying a function's pairs to apply it or update it with `EXCEPT` (`epoch[n]` over model values, `q[<<n, m>>]`).
