@@ -1,0 +1,117 @@
+//! The `kripke` command on the `tests/specs` models, read from their SANY
+//! exports (`-xml`), so no Java is needed: TLC's messages, counts and exit
+//! statuses, and the JSON result.
+
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Runs `kripke -xml <fixture> -config <cfg> <spec> extra...`.
+fn kripke(spec: &str, cfg: &str, extra: &[&str]) -> Output {
+    let root = repo();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-xml")
+        .arg(root.join(format!("crates/kripke-sany/tests/fixtures/{spec}.xml")))
+        .arg("-config")
+        .arg(root.join(format!("tests/specs/{cfg}.cfg")))
+        .args(extra)
+        .arg(root.join(format!("tests/specs/{spec}")))
+        .env_remove("KRIPKE_TLC_JAR")
+        .output()
+        .unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn kripke____passing_model____prints_tlc_summary_and_exits_zero() {
+    let got = kripke("Counter", "Counter", &[]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("Model checking completed. No error has been found."));
+    assert!(text.contains("5 states generated, 4 distinct states found, 0 states left on queue."));
+    assert!(text.contains("The depth of the complete state graph search is 4."));
+}
+
+#[test]
+fn kripke____invariant_violation____prints_trace_and_exits_twelve() {
+    let got = kripke("Counter", "CounterSmall", &[]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(text.contains("Error: Invariant Small is violated."));
+    assert!(text.contains(
+        "State 4: <Next line 13, col 9 to line 13, col 39 of module Counter>\n/\\ x = 3"
+    ));
+}
+
+#[test]
+fn kripke____deadlock____exits_eleven_unless_disabled() {
+    let checked = kripke("Shapes", "Shapes", &[]);
+
+    let unchecked = kripke("Shapes", "Shapes", &["-deadlock"]);
+
+    assert_eq!(checked.status.code(), Some(11));
+    assert!(stdout(&checked).contains("Error: Deadlock reached."));
+    assert_eq!(unchecked.status.code(), Some(0));
+    assert!(stdout(&unchecked).contains("108 states generated, 48 distinct states found"));
+}
+
+#[test]
+fn kripke____symmetry____counts_orbits() {
+    let got = kripke("Symmetric", "Symmetric", &[]);
+
+    assert!(stdout(&got).contains("19 states generated, 7 distinct states found"));
+}
+
+#[test]
+fn kripke____result_option____writes_json() {
+    let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("result.json");
+
+    let got = kripke(
+        "Counter",
+        "CounterSmall",
+        &["-result", path.to_str().unwrap()],
+    );
+
+    assert_eq!(got.status.code(), Some(12));
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(json.contains("\"verdict\": \"invariant_violated\""));
+    assert!(json.contains("\"name\": \"Small\""));
+    assert!(json.contains("\"trace_length\": 4"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn kripke____recover____is_refused() {
+    let got = kripke("Counter", "Counter", &["-recover", "somewhere"]);
+
+    assert_eq!(got.status.code(), Some(255));
+    assert!(String::from_utf8_lossy(&got.stderr).contains("-recover is not supported yet"));
+}
+
+#[test]
+fn kripke____no_jar_and_no_xml____says_how_to_load() {
+    let root = repo();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg(root.join("tests/specs/Counter"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .output()
+        .unwrap();
+
+    assert_eq!(got.status.code(), Some(150));
+    assert!(stdout(&got).contains("KRIPKE_TLC_JAR"));
+}

@@ -29,6 +29,13 @@ Options (TLC's spelling and meaning):
   -fp N               fingerprint seed
   -seed N             random seed for simulation
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
+
+Options of kripke's own:
+  -result FILE        write the run's result as JSON to FILE
+  -xml FILE           read SANY's XML export from FILE instead of running SANY
+
+Environment: KRIPKE_TLC_JAR names tla2tools.jar (for SANY); KRIPKE_JAVA
+the java to run it with (default: java).
   -help               this text
   -version            the version
 ";
@@ -79,13 +86,17 @@ pub struct CheckArgs {
     pub fp: Option<u32>,
     /// `-seed`.
     pub seed: Option<i64>,
+    /// `-result`: where to write the JSON result.
+    pub result: Option<PathBuf>,
+    /// `-xml`: SANY's export to read instead of running SANY.
+    pub xml: Option<PathBuf>,
 }
 
 /// What a command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Check a specification.
-    Check(CheckArgs),
+    /// Check a specification (boxed: it is far larger than the others).
+    Check(Box<CheckArgs>),
     /// Print the usage text.
     Help,
     /// Print the version.
@@ -105,6 +116,8 @@ struct Options {
     depth: Option<NonZeroU32>,
     fp: Option<u32>,
     seed: Option<i64>,
+    result: Option<PathBuf>,
+    xml: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -120,6 +133,8 @@ impl Default for Options {
             depth: None,
             fp: None,
             seed: None,
+            result: None,
+            xml: None,
         }
     }
 }
@@ -169,7 +184,7 @@ where
     if options.recover.is_some() && matches!(options.mode, Mode::Simulate { .. }) {
         return Err(CliError::Conflict("-recover", "-simulate"));
     }
-    Ok(Command::Check(CheckArgs {
+    Ok(Command::Check(Box::new(CheckArgs {
         spec,
         config: options.config,
         workers: options.workers,
@@ -181,7 +196,9 @@ where
         depth: options.depth,
         fp: options.fp,
         seed: options.seed,
-    }))
+        result: options.result,
+        xml: options.xml,
+    })))
 }
 
 /// Applies one option that is neither help, version nor `-simulate`,
@@ -197,6 +214,8 @@ fn apply(
         "-config" => options.config = Some(PathBuf::from(value(rest, "-config")?)),
         "-metadir" => options.metadir = Some(PathBuf::from(value(rest, "-metadir")?)),
         "-recover" => options.recover = Some(PathBuf::from(value(rest, "-recover")?)),
+        "-result" => options.result = Some(PathBuf::from(value(rest, "-result")?)),
+        "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
         "-workers" => options.workers = workers(&value(rest, "-workers")?)?,
         "-checkpoint" => {
             options.checkpoint_minutes = Some(number(

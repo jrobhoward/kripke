@@ -8,7 +8,7 @@
 //! `Op(e) == e'` primes `e` as TLA+ says.
 
 use std::cmp::Ordering;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kripke_ir::{Arg, Bound, BuiltIn, DefId, Expr, ExprKind, Level, Loc, OpRef, ParamId};
 use kripke_value::{LazySet, Symbol, Value, contains, elements, tlc_eq, try_sort};
@@ -39,10 +39,10 @@ pub(crate) struct Frame<'a> {
 
 /// The parameters in scope, innermost first. A frame without a parameter
 /// is the value `@` stands for.
-pub(crate) type Env<'a> = Option<Rc<Frame<'a>>>;
+pub(crate) type Env<'a> = Option<Arc<Frame<'a>>>;
 
 pub(crate) fn bind<'a>(env: &Env<'a>, param: ParamId, binding: Binding<'a>) -> Env<'a> {
-    Some(Rc::new(Frame {
+    Some(Arc::new(Frame {
         param: Some(param),
         binding,
         next: env.clone(),
@@ -50,7 +50,7 @@ pub(crate) fn bind<'a>(env: &Env<'a>, param: ParamId, binding: Binding<'a>) -> E
 }
 
 fn bind_at<'a>(env: &Env<'a>, value: Value) -> Env<'a> {
-    Some(Rc::new(Frame {
+    Some(Arc::new(Frame {
         param: None,
         binding: Binding::Value(value),
         next: env.clone(),

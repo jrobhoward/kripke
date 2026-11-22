@@ -10,6 +10,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+kripke-cfg = { workspace = true }
+kripke-eval = { workspace = true }
+kripke-ir = { workspace = true }
+kripke-value = { workspace = true }
+thiserror = { workspace = true }
+xxhash-rust = { workspace = true }
+
+[dev-dependencies]
+kripke-sany = { workspace = true }
 
 [lints]
 workspace = true

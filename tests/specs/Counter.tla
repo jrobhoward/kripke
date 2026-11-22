@@ -14,4 +14,7 @@ Next == x' = IF x < N THEN x + 1 ELSE 0
 
 Spec == Init /\ [][Next]_x /\ WF_x(Next)
 
+\* Violated once x reaches N (CounterSmall.cfg): a trace of N + 1 states.
+Small == x < N
+
 =============================================================================

@@ -88,6 +88,10 @@ The plan, to be measured by spike S1 before it is built:
 
 `-fp N` stays, as a seed for the hash, so a run can still be repeated with other fingerprints.
 
+### Traces from fingerprints
+
+As built in K1: the search keeps, per distinct state, its fingerprint and its parent's index (24 bytes), not the state. A counterexample walks the parents back to an initial state, then runs the actions again from it, taking at each step the successor whose fingerprint is the next one; each step is labelled with the action that produced it, located at its definition's body as TLC locates it (`<Next line 13, col 9 to line 13, col 39 of module Counter>`). Under `SYMMETRY` a state's fingerprint is the least over the permutations, and the trace shows the states the actions actually reached.
+
 ### Breadth first, level by level
 
 Workers expand one BFS level at a time and meet at its end. Counts, depth and the first counterexample are then the same for any number of workers, every safety counterexample is a shortest one, and a level boundary is a natural place for a checkpoint. tla-mc and tlx do the same. The cost is waiting at each barrier for the slowest worker, small when levels are large (bulkhead's runs have levels of tens of millions of states). Threads are `std::thread`s with work handed out in blocks; there is no async runtime. Whether rayon's scheduler is enough or a work-stealing queue of blocks is needed is a question for spike S3.
@@ -132,7 +136,12 @@ Planned in the roadmap, each to be measured against TLC on the same machine:
 
 ## Differences from TLC
 
-None yet. Each difference kripke keeps on purpose gets an entry: what TLC does, what kripke does, and why.
+Each difference kripke keeps on purpose: what TLC does, what kripke does, and why.
+
+- **Fingerprints.** TLC hashes states to 64 bits with its own polynomial; kripke hashes each state's canonical encoding with XXH3's 128 bits, seeded by `-fp` (not a polynomial index). Counts agree; the estimate of a collision differs, and kripke's message says "kripke" and "128-bit".
+- **Times are UTC.** TLC prints local time in `Starting...`, `Progress(...)` and `Finished...`; kripke prints UTC, to need no time-zone data.
+- **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW`, `ALIAS`, `POSTCONDITION`, `-recover`, `-simulate`. It accepts `-checkpoint` with a warning that no checkpoint is written (ROADMAP K4), and `-workers N` with a warning that it checks with one (K2); neither changes a result.
+- **The first message.** kripke prints `kripke 0.1.0` where TLC prints `TLC2 Version ...`, and no `Parsing file` or `Semantic processing` lines (SANY runs quietly).
 
 ## Risks
 

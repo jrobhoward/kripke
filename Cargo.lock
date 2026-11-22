@@ -325,6 +325,12 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "kripke"
 version = "0.1.0"
 dependencies = [
+ "kripke-cfg",
+ "kripke-check",
+ "kripke-eval",
+ "kripke-sany",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -338,6 +344,15 @@ dependencies = [
 [[package]]
 name = "kripke-check"
 version = "0.1.0"
+dependencies = [
+ "kripke-cfg",
+ "kripke-eval",
+ "kripke-ir",
+ "kripke-sany",
+ "kripke-value",
+ "thiserror",
+ "xxhash-rust",
+]
 
 [[package]]
 name = "kripke-eval"
@@ -768,6 +783,12 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "zmij"

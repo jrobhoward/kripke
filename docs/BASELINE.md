@@ -62,3 +62,12 @@ The 16-core machine, idle (load under 1), one run each. TLC is a whole `java -ja
 - **Memory:** kripke's peak is the test BFS's seen set, each state's full encoding in a `HashSet`, against TLC's 8-byte fingerprints.
 
 Profiled with `perf` on `DrR_Vac_Failback` (after the fixes, inclusive time within kripke's process): about 24% encoding states for the test BFS's seen set, about 43% evaluating guards, about 10% collecting the arguments of standard-module operators into vectors. Before the fixes, about a fifth went to copying a function's pairs to apply it or update it with `EXCEPT` (`epoch[n]` over model values, `q[<<n, m>>]`).
+
+### The `kripke` binary, one worker (2026-11-22)
+
+The same machine, load about 1.5. A whole `kripke -deadlock` run: SANY's export, then the search with its fingerprint set (16 bytes and a parent index per state) in place of the test BFS's encodings. Counts and verdicts as TLC's.
+
+| Config | kripke | TLC (above) |
+| --- | --- | --- |
+| `DrR_Vac_Failback` | 6.2 s, 0.17 GB peak | 6.5 s |
+| `DrF_Vac_Leased` | 93.9 s, 1.19 GB peak | 67.8 s, 5.9 GB peak (14 GB heap) |

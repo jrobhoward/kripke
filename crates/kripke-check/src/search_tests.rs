@@ -1,0 +1,115 @@
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use std::path::Path;
+
+use kripke_cfg::Config;
+use kripke_eval::Model;
+
+use super::{Options, Outcome, Verdict, check};
+
+fn repo() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+/// A `tests/specs` model with one of its configurations.
+fn model(spec: &str, cfg: &str) -> (Model, Config) {
+    let xml = std::fs::read_to_string(
+        repo().join(format!("crates/kripke-sany/tests/fixtures/{spec}.xml")),
+    )
+    .unwrap();
+    let config = kripke_cfg::read(&repo().join(format!("tests/specs/{cfg}.cfg"))).unwrap();
+    (
+        Model::new(kripke_sany::from_xml(&xml).unwrap(), &config).unwrap(),
+        config,
+    )
+}
+
+fn run(spec: &str, cfg: &str, check_deadlock: bool) -> (Model, Outcome) {
+    let (model, config) = model(spec, cfg);
+    let options = Options {
+        check_deadlock,
+        ..Options::default()
+    };
+    let outcome = check(&model, &config, &options, &mut |_| {}).unwrap();
+    (model, outcome)
+}
+
+fn counts(o: &Outcome) -> (u64, u64, u64, u64) {
+    (o.initial, o.distinct, o.generated, o.depth)
+}
+
+#[test]
+fn check____counter____passes_with_tlc_counts() {
+    let (_, got) = run("Counter", "Counter", true);
+
+    assert_eq!(got.verdict, Verdict::Pass);
+    assert_eq!(counts(&got), (1, 4, 5, 4));
+}
+
+#[test]
+fn check____counter_small____gives_tlc_counterexample() {
+    let (model, got) = run("Counter", "CounterSmall", true);
+
+    assert_eq!(got.verdict, Verdict::InvariantViolated("Small".to_owned()));
+    assert_eq!(counts(&got), (1, 4, 4, 4));
+    let labels: Vec<&str> = got.trace.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "<Initial predicate>",
+            "<Next line 13, col 9 to line 13, col 39 of module Counter>",
+            "<Next line 13, col 9 to line 13, col 39 of module Counter>",
+            "<Next line 13, col 9 to line 13, col 39 of module Counter>",
+        ]
+    );
+    assert_eq!(model.show_state(&got.trace[3].state), "/\\ x = 3");
+}
+
+#[test]
+fn check____symmetric_with_symmetry____counts_orbits_as_tlc() {
+    let (_, got) = run("Symmetric", "Symmetric", true);
+
+    // TLC: 19 states generated, 7 distinct states found, depth 5.
+    assert_eq!(got.verdict, Verdict::Pass);
+    assert_eq!(counts(&got), (1, 7, 19, 5));
+}
+
+#[test]
+fn check____symmetric_without_symmetry____counts_every_state() {
+    let (_, got) = run("Symmetric", "SymmetricFull", true);
+
+    // TLC: 49 states generated, 20 distinct states found, depth 5.
+    assert_eq!(counts(&got), (1, 20, 49, 5));
+}
+
+#[test]
+fn check____shapes____deadlocks_with_a_trace() {
+    let (_, got) = run("Shapes", "Shapes", true);
+
+    assert_eq!(got.verdict, Verdict::Deadlock);
+    assert!(!got.trace.is_empty());
+    assert_eq!(got.trace[0].label, "<Initial predicate>");
+}
+
+#[test]
+fn check____walk_without_deadlock____gives_tlc_counts() {
+    let (_, got) = run("Walk", "Walk", false);
+
+    assert_eq!(got.verdict, Verdict::Pass);
+    assert_eq!(counts(&got), (3, 1323, 8871, 13));
+}
+
+#[test]
+fn check____liveness_property____is_refused() {
+    let (model, mut config) = model("Counter", "Counter");
+    config.properties.push(kripke_cfg::Name {
+        text: "Spec".to_owned(),
+        pos: kripke_cfg::Pos { line: 1, column: 1 },
+    });
+
+    let got = check(&model, &config, &Options::default(), &mut |_| {});
+
+    assert!(matches!(got, Err(super::CheckError::Unsupported(m)) if m.contains("PROPERTY Spec")));
+}

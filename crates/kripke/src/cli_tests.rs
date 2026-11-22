@@ -15,7 +15,7 @@ fn args(line: &str) -> Vec<OsString> {
 
 fn check(line: &str) -> CheckArgs {
     match parse(args(line)) {
-        Ok(Command::Check(check)) => check,
+        Ok(Command::Check(check)) => *check,
         other => panic!("expected a check from {line:?}, got {other:?}"),
     }
 }
@@ -40,6 +40,8 @@ fn parse____spec_alone____gives_tlc_defaults() {
             depth: None,
             fp: None,
             seed: None,
+            result: None,
+            xml: None,
         }
     );
 }
@@ -193,4 +195,14 @@ fn parse____help_first____gives_help() {
     let got = parse(args(line));
 
     assert_eq!(got, Ok(Command::Help));
+}
+
+#[test]
+fn parse____kripke_options____read_result_and_xml() {
+    let line = "-result out.json -xml Spec.xml Spec";
+
+    let got = check(line);
+
+    assert_eq!(got.result, Some(PathBuf::from("out.json")));
+    assert_eq!(got.xml, Some(PathBuf::from("Spec.xml")));
 }

@@ -1,0 +1,196 @@
+//! TLC's messages for a run, so scripts that read TLC's output read
+//! kripke's (`tlc2.output.MP`), and TLC's exit statuses
+//! (`tlc2.output.EC.ExitStatus`). Times are printed in UTC.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use kripke_eval::Model;
+
+use crate::search::{Outcome, Progress, Verdict};
+
+/// TLC's exit status for a verdict.
+#[must_use]
+pub fn exit_status(verdict: &Verdict) -> u8 {
+    match verdict {
+        Verdict::Pass => 0,
+        Verdict::AssumptionFalse(_) => 10,
+        Verdict::Deadlock => 11,
+        Verdict::InvariantViolated(_)
+        | Verdict::InvariantViolatedInitial(_)
+        | Verdict::ActionPropertyViolated(_) => 12,
+        Verdict::Error(_) => 75,
+    }
+}
+
+/// `YYYY-MM-DD HH:MM:SS` in UTC.
+#[must_use]
+pub fn timestamp(at: SystemTime) -> String {
+    let secs = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = i64::try_from(days).unwrap_or(0) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+/// TLC's form of a run's length: `00s`, `03min 12s`, `16h 02min`.
+#[must_use]
+pub fn elapsed(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("{s:02}s")
+    } else if s < 3600 {
+        format!("{:02}min {:02}s", s / 60, s % 60)
+    } else {
+        format!("{}h {:02}min", s / 3600, s % 3600 / 60)
+    }
+}
+
+/// A count with thousands separators, as TLC's progress lines print.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A progress line: `Progress(L) at T: G states generated (R s/min), D
+/// distinct states found (R ds/min), Q states left on queue.`
+#[must_use]
+pub fn progress_line(p: &Progress, previous: &Progress, minutes: f64, at: SystemTime) -> String {
+    let rate = |now: u64, then: u64| {
+        grouped(((now.saturating_sub(then)) as f64 / minutes.max(1e-9)) as u64)
+    };
+    format!(
+        "Progress({}) at {}: {} states generated ({} s/min), {} distinct states found ({} ds/min), {} states left on queue.",
+        p.level,
+        timestamp(at),
+        grouped(p.generated),
+        rate(p.generated, previous.generated),
+        grouped(p.distinct),
+        rate(p.distinct, previous.distinct),
+        grouped(p.left)
+    )
+}
+
+/// `Finished computing initial states: N distinct states generated at T.`
+#[must_use]
+pub fn initial_line(n: u64, at: SystemTime) -> String {
+    let states = if n == 1 { "state" } else { "states" };
+    format!(
+        "Finished computing initial states: {n} distinct {states} generated at {}.",
+        timestamp(at)
+    )
+}
+
+/// The estimate TLC prints for a passing run, in TLC's words.
+fn estimate_lines(collision: f64) -> Vec<String> {
+    let value = if collision == 0.0 {
+        "0.0".to_owned()
+    } else if collision >= 0.1 {
+        format!("{collision:.1}")
+    } else {
+        let s = format!("{collision:.1e}");
+        s.replace('e', "E")
+    };
+    vec![
+        "  Estimates of the probability that kripke did not check all reachable states".to_owned(),
+        "  because two distinct states had the same fingerprint (128-bit):".to_owned(),
+        format!("  calculated (optimistic):  val = {value}"),
+    ]
+}
+
+/// The counterexample, TLC's way: `State n: <label>` then the state.
+fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
+    for (i, step) in outcome.trace.iter().enumerate() {
+        out.push(format!("State {}: {}", i + 1, step.label));
+        out.push(model.show_state(&step.state));
+        out.push(String::new());
+    }
+}
+
+/// Everything TLC prints from the verdict to the end of the run.
+#[must_use]
+pub fn result_lines(
+    model: &Model,
+    outcome: &Outcome,
+    took: Duration,
+    at: SystemTime,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let behavior = |out: &mut Vec<String>| {
+        out.push("Error: The behavior up to this point is:".to_owned());
+        trace_lines(model, outcome, out);
+    };
+    match &outcome.verdict {
+        Verdict::Pass => {
+            out.push("Model checking completed. No error has been found.".to_owned());
+            out.extend(estimate_lines(outcome.collision));
+        }
+        Verdict::AssumptionFalse(loc) => out.push(format!("Error: Assumption {loc} is false.")),
+        Verdict::InvariantViolatedInitial(name) => {
+            out.push(format!(
+                "Error: Invariant {name} is violated by the initial state:"
+            ));
+            if let Some(step) = outcome.trace.last() {
+                out.push(model.show_state(&step.state));
+                out.push(String::new());
+            }
+        }
+        Verdict::InvariantViolated(name) => {
+            out.push(format!("Error: Invariant {name} is violated."));
+            behavior(&mut out);
+        }
+        Verdict::ActionPropertyViolated(name) => {
+            out.push(format!("Error: Action property {name} is violated."));
+            behavior(&mut out);
+        }
+        Verdict::Deadlock => {
+            out.push("Error: Deadlock reached.".to_owned());
+            behavior(&mut out);
+        }
+        Verdict::Error(e) => {
+            out.push(format!("Error: {e}"));
+            if !outcome.trace.is_empty() {
+                behavior(&mut out);
+            }
+        }
+    }
+    if !matches!(outcome.verdict, Verdict::AssumptionFalse(_)) {
+        out.push(format!(
+            "{} states generated, {} distinct states found, {} states left on queue.",
+            outcome.generated, outcome.distinct, outcome.left
+        ));
+        out.push(format!(
+            "The depth of the complete state graph search is {}.",
+            outcome.depth
+        ));
+    }
+    out.push(format!(
+        "Finished in {} at ({})",
+        elapsed(took),
+        timestamp(at)
+    ));
+    out
+}
+
+#[cfg(test)]
+#[path = "report_tests.rs"]
+mod report_tests;

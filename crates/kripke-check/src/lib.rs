@@ -1,13 +1,17 @@
 //! The state-space search.
 //!
-//! Breadth-first search over the reachable states, level by level across
-//! worker threads, so counts and the first counterexample found are the
-//! same for any number of workers and every safety counterexample is a
-//! shortest one. Around it: the set of states seen (fingerprints, in memory
-//! and then on disk), the queue of states to expand, the trace records a
-//! counterexample is rebuilt from, checkpoints at level boundaries,
-//! random simulation, and later liveness checking.
-//!
-//! Empty until ROADMAP K1.
+//! Breadth-first search over the reachable states ([`check`]), in TLC's
+//! order, with TLC's verdicts and counts and a counterexample rebuilt from
+//! a log of fingerprints and parents. Fingerprints are 128-bit
+//! ([`Fingerprinter`]), reduced by `SYMMETRY`. ROADMAP K2 adds workers,
+//! K3 a store on disk, K4 checkpoints, K5 simulation and phase 3
+//! liveness.
 
 #![forbid(unsafe_code)]
+
+mod fingerprint;
+pub mod report;
+mod search;
+
+pub use fingerprint::{Fingerprint, Fingerprinter};
+pub use search::{CheckError, Event, Options, Outcome, Progress, Step, Verdict, check};

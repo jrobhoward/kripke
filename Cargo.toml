@@ -36,8 +36,12 @@ proptest = "1"
 toml = "1"
 # SANY's XML export, read into a tree (kripke-sany).
 roxmltree = "0.21"
+# BSL-1.0. Fingerprints: XXH3's 128-bit hash of a state's encoding (K1).
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 kripke-cfg = { path = "crates/kripke-cfg" }
+kripke-check = { path = "crates/kripke-check" }
+kripke-eval = { path = "crates/kripke-eval" }
 kripke-ir = { path = "crates/kripke-ir" }
 kripke-sany = { path = "crates/kripke-sany" }
 kripke-value = { path = "crates/kripke-value" }

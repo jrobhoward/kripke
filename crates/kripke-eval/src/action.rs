@@ -82,10 +82,21 @@ impl Model {
         state: &[Value],
         found: &mut dyn FnMut(State) -> Result<(), EvalError>,
     ) -> Result<(), EvalError> {
+        self.walk_next(next, &None, state, found)
+    }
+
+    /// Successors of `state` under `e` walked in `env`.
+    pub(crate) fn walk_next<'a>(
+        &'a self,
+        e: &'a Expr,
+        env: &Env<'a>,
+        state: &[Value],
+        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
+    ) -> Result<(), EvalError> {
         let mut part: Partial = vec![None; self.variables.len()];
         let mut done =
             |p: &mut Partial| -> Result<(), EvalError> { found(self.complete(p, "Successor")?) };
-        self.action(next, &None, Mode::Next(state), &mut part, &mut done)
+        self.action(e, env, Mode::Next(state), &mut part, &mut done)
     }
 
     /// Whether a state predicate (an invariant, a constraint) holds.

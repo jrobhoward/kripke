@@ -80,3 +80,21 @@ All notable changes are recorded here. The format follows
 - Applying a function on model values or tuples, and `EXCEPT` on one, no
   longer copy its pairs: 19 to 25% less search time on the largest
   bulkhead models measured (BASELINE.md), counts unchanged.
+- `kripke` checks specifications (ROADMAP K1): breadth-first search with
+  one worker in TLC's order, invariants, `[][A]_v` properties,
+  `CONSTRAINT`, `ACTION_CONSTRAINT`, deadlock (`-deadlock`,
+  `CHECK_DEADLOCK`), `SYMMETRY` and `ASSUME`; 128-bit fingerprints (XXH3,
+  `-fp` as seed); counterexamples rebuilt from a log of fingerprints and
+  parents, each step labelled with its action as TLC labels it; TLC's
+  messages, progress lines and exit statuses (0, 10, 11, 12, 75, 150, 151,
+  255). `-result FILE` writes the result as JSON; `-xml FILE` reads a SANY
+  export. It refuses liveness properties, `VIEW`, `ALIAS`,
+  `POSTCONDITION`, `-recover` and `-simulate`, and warns that
+  `-checkpoint` writes nothing and `-workers N` runs one worker. Against
+  TLC through `kripke-oracle compare`: 30 bulkhead configurations give
+  TLC's verdict, distinct states and depth.
+- `kripke-eval` splits the next-state relation into TLC's actions
+  (`Model::split`), with TLC's labels and locations.
+- `kripke-value` renames model values (`permute`), for symmetry.
+- `tests/specs` gains `Symmetric` (with and without `SYMMETRY`) and
+  Counter's `Small` invariant (`CounterSmall.cfg`, a counterexample).

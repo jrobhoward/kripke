@@ -15,7 +15,9 @@ mod action;
 mod error;
 mod eval;
 mod model;
+mod split;
 mod stdlib;
 
 pub use error::EvalError;
 pub use model::{Behavior, Model, State};
+pub use split::Action;

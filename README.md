@@ -2,7 +2,7 @@
 
 A TLA+ model checker in Rust, for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC and takes TLC's command line, and aims to give TLC's answers faster and in less memory on runs of billions of states.
 
-Status: the workspace and the command line only. `kripke` reads TLC's options and refuses to check anything yet. [docs/ROADMAP.md](docs/ROADMAP.md) has the plan, and phase 1 is safety checking on SANY's XML export.
+Status: safety checking with one worker. `kripke` checks invariants, `[][A]_v` properties, constraints, deadlock, `SYMMETRY` and `ASSUME` on modules read through SANY, and prints TLC's messages, counts and counterexamples with TLC's exit statuses. On 30 of the user's bulkhead configurations it gives TLC's results exactly (docs/ROADMAP.md, phase 1). Not yet: liveness, several workers, checkpoints, simulation, and a parser of its own. [docs/ROADMAP.md](docs/ROADMAP.md) has the plan.
 
 ## Building
 
@@ -13,7 +13,7 @@ cargo build --release
 target/release/kripke -help
 ```
 
-Until kripke has a parser of its own (ROADMAP P1), it reads modules through SANY, TLC's parser, so checking a `.tla` file will need Java and `tla2tools.jar`.
+Until kripke has a parser of its own (ROADMAP P1), it reads modules through SANY, TLC's parser: checking a `.tla` file needs Java and `KRIPKE_TLC_JAR` naming `tla2tools.jar` (`KRIPKE_JAVA` names another `java`). `-xml FILE` reads a SANY export instead.
 
 ## Command line
 
