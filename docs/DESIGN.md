@@ -113,7 +113,7 @@ What limits scaling is threads touching values other threads made, not the in-or
 
 ### States in the queue are small
 
-The queue of states waiting to be expanded, not the fingerprint set, is most of TLC's disk use on long runs: 52 of 68 GB, for 38.5 million queued states (about 1.4 KB each), against 12 GB of trace and 4.1 GB of fingerprints on disk (BASELINE.md). Kripke stores a state as a vector of small integers, each the index of the variable's value in a table of that variable's distinct values (SPIN's collapse compression), and compresses spilled blocks with zstd. Protocol models repeat the same few values per variable, so the gain should be large; spike S2 measures it on `DrFailover.tla`.
+The queue of states waiting to be expanded, not the fingerprint set, is most of TLC's disk use on long runs: 52 of 68 GB, for 38.5 million queued states (about 1.4 KB each), against 12 GB of trace and 4.1 GB of fingerprints on disk (BASELINE.md). Kripke stores a state as a vector of small integers, each the index of the variable's value in a table of that variable's distinct values (SPIN's collapse compression), and compresses spilled blocks with zstd. Spike S2 (`spikes/s2-states/README.md`, 2026-11-22) measured it on 10⁶ states of `DrF_Vac_Leased`: 39.7 bytes a state as indices and 3.6 to 3.8 with zstd on blocks of 1,024, against TLC's 1.4 KB, from tables of 1,886 values (0.2 MB); 22 of its 39 variables take one value. States read back share their values with the tables, 17 times as fast as K4's snapshots. Writing is the slow part (0.2 million states a second on one thread), and tables shared by the workers need sharding.
 
 ### Checkpoints at batch boundaries
 

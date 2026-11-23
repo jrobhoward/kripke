@@ -1,0 +1,16 @@
+[package]
+name = "s2-states"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Spike S2: encodings of queued states"
+
+[dependencies]
+kripke-cfg = { path = "../../crates/kripke-cfg" }
+kripke-check = { path = "../../crates/kripke-check" }
+kripke-eval = { path = "../../crates/kripke-eval" }
+kripke-sany = { path = "../../crates/kripke-sany" }
+kripke-value = { path = "../../crates/kripke-value" }
+# MIT (the bindings); libzstd is BSD-3-Clause (or GPL-2.0, not taken).
+zstd = "0.13"

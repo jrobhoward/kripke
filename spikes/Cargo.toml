@@ -3,7 +3,7 @@
 # workspace's conventions and checks.
 [workspace]
 resolver = "3"
-members = ["s1-fpstore"]
+members = ["s1-fpstore", "s2-states"]
 
 [profile.release]
 debug = 1
