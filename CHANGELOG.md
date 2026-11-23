@@ -128,6 +128,16 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Evaluation is faster (ROADMAP E3b), with the same results: on one
+  worker `DrF_Vac_Leased` takes 56.1 s instead of 57.9 and
+  `DrR_Vac_Failback` 4.13 s instead of 4.31; on 12 workers 6.7 s instead
+  of 6.9 and 0.56 s instead of 0.60. Environments are frames on one
+  vector each worker reuses, not an allocation a frame; an action's
+  frames are read in place; evaluation errors are boxed, so each call's
+  result is 24 bytes, not 64; the common built-in operators are evaluated
+  apart from the rest; `EXCEPT`, short tuples and successor states are
+  built in one allocation; `UNCHANGED` keeps its variables on a reused
+  list.
 - A state's successors' fingerprints take its variables' hashes from the
   queue's tables instead of encoding it again (ROADMAP E3b):
   `DrF_Vac_Leased` takes 57.8 s on one worker instead of 64.5, and 6.9 s
@@ -155,3 +165,12 @@ All notable changes are recorded here. The format follows
   not sorted again; tuples and records are compared for equality element
   by element, as TLC does, so `<<m>> = <<1>>` with `m` an untyped model
   value is `FALSE` rather than an error.
+
+### Fixed
+
+- An action split from the next-state relation with an argument that is
+  not constant, as `Step(s, x)` in `\E s \in S : Step(s, x)`, kept the
+  argument's value from the first state the action was taken from (since
+  E3), so kripke could reach states TLC does not. `tests/specs/ActionArgs`
+  checks it: TLC and kripke now both report a deadlock after 4 distinct
+  states.

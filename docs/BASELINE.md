@@ -187,3 +187,27 @@ The same machine, load about 1, `-xml` from a saved SANY export, whole runs. Eac
 
 Profiled as in "Manyan" on `DrF_Vac_Leased`, one worker: fingerprints and the set of seen states 3.9 s (10.0 before), most of it encoding successors' changed variables.
 
+### Evaluator frames and results (E3b, 2026-11-23)
+
+The same machine, load 1.5 to 2.5, `-xml` from a saved SANY export, whole runs; each row the median of runs alternating with the build before (three for `DrF_Vac_Leased`, five for `DrR_Vac_Failback`). Output identical to the build before's at 1 and 12 workers on all 36 bulkhead configurations of the determinism check.
+
+| Config | Workers | before | now |
+| --- | --- | --- | --- |
+| `DrF_Vac_Leased` | 1 | 57.9 s, 0.29 GB | 56.1 s, 0.29 GB |
+| `DrF_Vac_Leased` | 12 | 6.88 s | 6.73 s |
+| `DrF_Vac_Leased` | 16 | 5.49 s | 5.38 s |
+| `DrR_Vac_Failback` | 1 | 4.31 s | 4.13 s |
+| `DrR_Vac_Failback` | 12 | 0.60 s | 0.56 s |
+
+Each step against the one before it, `DrF_Vac_Leased` on one worker:
+
+| Step | before | after |
+| --- | --- | --- |
+| Frames on a vector made for each evaluation, not an `Arc` each | 57.6 s | 59.2 s |
+| The vector kept by each worker (`Scratch`) | 57.6 s | 57.8 s |
+| `UNCHANGED`'s variables on a reused list; `EXCEPT`, short tuples and successor states built in one allocation | 58.4 s | 56.3 s |
+| The common built-in operators apart from the rest: `builtin`'s frame 4,296 bytes, now 920 | 56.7 s | 55.9 s |
+| Errors boxed: `eval`'s result 64 bytes, now 24; `builtin`'s frame 424 bytes | 56.0 s | 54.8 s |
+
+With frames copied from each action for each state, `DrR_Vac_Failback` took 4.93 s on one worker against 4.30 before; read in place, 4.13. Counted on `DrF_Vac_Leased`, one worker: 127 million frames pushed, 173 million lookups, 240 million frames walked by them (1.4 a lookup).
+

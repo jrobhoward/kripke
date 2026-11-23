@@ -13,9 +13,10 @@
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef};
 use kripke_value::{Value, elements, tlc_eq};
 
-use crate::error::EvalError;
-use crate::eval::{Binding, Ctx, Env, Vars, lookup_binding};
+use crate::error::{EvalError, Fail};
+use crate::eval::{Binding, Ctx, Env, Frames, Scratch, Vars};
 use crate::model::{Model, State};
+use crate::split::Action;
 
 /// Which variables an assignment gives values to.
 #[derive(Debug, Clone, Copy)]
@@ -30,7 +31,7 @@ enum Mode<'s> {
 type Partial = Vec<Option<Value>>;
 
 /// Called with each complete assignment.
-type Cont<'k> = dyn FnMut(&mut Partial) -> Result<(), EvalError> + 'k;
+type Cont<'k> = dyn FnMut(&mut Partial) -> Result<(), Fail> + 'k;
 
 impl Model {
     fn ctx<'s>(mode: Mode<'s>, part: &'s Partial) -> Ctx<'s> {
@@ -63,9 +64,12 @@ impl Model {
     ) -> Result<(), EvalError> {
         let mut part: Partial = vec![None; self.variables.len()];
         let mut done =
-            |p: &mut Partial| -> Result<(), EvalError> { found(self.complete(p, "Initial")?) };
-        let items: Vec<(&Expr, Env<'_>)> = init.iter().map(|&e| (e, None)).collect();
+            |p: &mut Partial| -> Result<(), Fail> { Ok(found(self.complete(p, "Initial")?)?) };
+        let frames = Frames::default();
+        let env = Env::new(&frames, 0);
+        let items: Vec<(&Expr, Env<'_, '_>)> = init.iter().map(|&e| (e, env)).collect();
         self.conj(&items, Mode::Init, &mut part, &mut done)
+            .map_err(|e| *e)
     }
 
     /// Calls `found` with each successor of `state` under `next`, in TLC's
@@ -82,33 +86,81 @@ impl Model {
         state: &[Value],
         found: &mut dyn FnMut(State) -> Result<(), EvalError>,
     ) -> Result<(), EvalError> {
-        self.walk_next(next, &None, state, found)
+        let frames = Frames::default();
+        let mut part: Partial = vec![None; self.variables.len()];
+        self.walk_next_in(next, Env::new(&frames, 0), state, &mut part, found)
+            .map_err(|e| *e)
     }
 
-    /// Successors of `state` under `e` walked in `env`.
-    pub(crate) fn walk_next<'a>(
+    /// Calls `found` with each successor of `state` under one action.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::next_states`].
+    pub fn action_states<'a>(
         &'a self,
-        e: &'a Expr,
-        env: &Env<'a>,
+        action: &'a Action<'a>,
         state: &[Value],
         found: &mut dyn FnMut(State) -> Result<(), EvalError>,
     ) -> Result<(), EvalError> {
-        let mut part: Partial = vec![None; self.variables.len()];
-        self.walk_next_in(e, env, state, &mut part, found)
+        self.all_action_states(std::slice::from_ref(action), state, found)
     }
 
-    /// As [`Model::walk_next`], in `part`, which has no values and is left
-    /// with none: the walk takes back every value it gives, error or not.
+    /// Calls `found` with each successor of `state` under each of
+    /// `actions` in turn, in TLC's order; one buffer for the variables'
+    /// values and one for the frames serve them all. Each action's walk
+    /// starts from the frames it was split in, each thunk without a value.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::next_states`]; the first error stops the walk.
+    pub fn all_action_states<'a>(
+        &'a self,
+        actions: &'a [Action<'a>],
+        state: &[Value],
+        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
+    ) -> Result<(), EvalError> {
+        self.all_action_states_in(&Scratch::default(), actions, state, found)
+    }
+
+    /// As [`Model::all_action_states`], with `scratch`'s buffers, which
+    /// must hold nothing of an evaluation still going on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::next_states`]; the first error stops the walk.
+    pub fn all_action_states_in<'a>(
+        &'a self,
+        scratch: &Scratch<'a>,
+        actions: &'a [Action<'a>],
+        state: &[Value],
+        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
+    ) -> Result<(), EvalError> {
+        let frames = &scratch.frames;
+        let mut part: Partial = vec![None; self.variables.len()];
+        for action in actions {
+            frames.reset(&action.links);
+            let env = Env::new(frames, action.top);
+            self.walk_next_in(action.expr, env, state, &mut part, found)
+                .map_err(|e| *e)?;
+        }
+        frames.reset(&[]);
+        Ok(())
+    }
+
+    /// Calls `found` with each successor of `state` under `e` walked in
+    /// `env`, in `part`, which has no values and is left with none: the
+    /// walk takes back every value it gives, error or not.
     pub(crate) fn walk_next_in<'a>(
         &'a self,
         e: &'a Expr,
-        env: &Env<'a>,
+        env: Env<'_, 'a>,
         state: &[Value],
         part: &mut Partial,
         found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         let mut done =
-            |p: &mut Partial| -> Result<(), EvalError> { found(self.complete(p, "Successor")?) };
+            |p: &mut Partial| -> Result<(), Fail> { Ok(found(self.complete(p, "Successor")?)?) };
         self.action(e, env, Mode::Next(state), part, &mut done)
     }
 
@@ -119,12 +171,30 @@ impl Model {
     /// The errors of evaluation, including a predicate that is not a
     /// boolean.
     pub fn holds(&self, predicate: &Expr, state: &[Value]) -> Result<bool, EvalError> {
+        self.holds_in(&Scratch::default(), predicate, state)
+    }
+
+    /// As [`Model::holds`], with `scratch`'s buffers.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::holds`].
+    pub fn holds_in<'a>(
+        &'a self,
+        scratch: &Scratch<'a>,
+        predicate: &'a Expr,
+        state: &[Value],
+    ) -> Result<bool, EvalError> {
         let ctx = Ctx {
             cur: Vars::Full(state),
             next: Vars::Absent,
             primed: false,
         };
-        self.eval_bool(predicate, &None, ctx)
+        let env = Env::new(&scratch.frames, 0);
+        let mark = env.mark();
+        let holds = self.eval_bool(predicate, env, ctx);
+        env.end(mark);
+        holds.map_err(|e| *e)
     }
 
     /// Whether an action predicate (`[A]_v` of a property, an action
@@ -139,12 +209,31 @@ impl Model {
         state: &[Value],
         next: &[Value],
     ) -> Result<bool, EvalError> {
+        self.holds_on_step_in(&Scratch::default(), action, state, next)
+    }
+
+    /// As [`Model::holds_on_step`], with `scratch`'s buffers.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::holds_on_step`].
+    pub fn holds_on_step_in<'a>(
+        &'a self,
+        scratch: &Scratch<'a>,
+        action: &'a Expr,
+        state: &[Value],
+        next: &[Value],
+    ) -> Result<bool, EvalError> {
         let ctx = Ctx {
             cur: Vars::Full(state),
             next: Vars::Full(next),
             primed: false,
         };
-        self.eval_bool(action, &None, ctx)
+        let env = Env::new(&scratch.frames, 0);
+        let mark = env.mark();
+        let holds = self.eval_bool(action, env, ctx);
+        env.end(mark);
+        holds.map_err(|e| *e)
     }
 
     /// The value of a constant expression.
@@ -153,37 +242,38 @@ impl Model {
     ///
     /// The errors of evaluation, including a variable in the expression.
     pub fn constant(&self, e: &Expr) -> Result<Value, EvalError> {
-        self.eval(e, &None, Ctx::CONSTANT)
+        let frames = Frames::default();
+        self.eval(e, Env::new(&frames, 0), Ctx::CONSTANT)
+            .map_err(|e| *e)
     }
 
-    fn complete(&self, part: &Partial, which: &'static str) -> Result<State, EvalError> {
-        let mut values = Vec::with_capacity(part.len());
-        for (slot, v) in part.iter().enumerate() {
-            match v {
-                Some(v) => values.push(v.clone()),
-                None => {
-                    return Err(EvalError::NotSpecified {
-                        which,
-                        variable: self.spec.decl(self.variables[slot]).name.clone(),
-                    });
-                }
-            }
+    fn complete(&self, part: &Partial, which: &'static str) -> Result<State, Fail> {
+        if let Some(slot) = part.iter().position(Option::is_none) {
+            return Err(Box::new(EvalError::NotSpecified {
+                which,
+                variable: self.spec.decl(self.variables[slot]).name.clone(),
+            }));
         }
-        Ok(values.into())
+        // Collected from an iterator of known length, the state is
+        // allocated once, in place.
+        Ok(part
+            .iter()
+            .map(|v| v.clone().unwrap_or(Value::FALSE))
+            .collect())
     }
 
     fn conj<'a>(
         &'a self,
-        items: &[(&'a Expr, Env<'a>)],
+        items: &[(&'a Expr, Env<'_, 'a>)],
         mode: Mode<'_>,
         part: &mut Partial,
         k: &mut Cont<'_>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         match items.split_first() {
             None => k(part),
-            Some(((first, env), rest)) => {
-                self.action(first, env, mode, part, &mut |p| self.conj(rest, mode, p, k))
-            }
+            Some(((first, env), rest)) => self.action(first, *env, mode, part, &mut |p| {
+                self.conj(rest, mode, p, k)
+            }),
         }
     }
 
@@ -191,11 +281,11 @@ impl Model {
     fn conj_args<'a>(
         &'a self,
         args: &'a [Arg],
-        env: &Env<'a>,
+        env: Env<'_, 'a>,
         mode: Mode<'_>,
         part: &mut Partial,
         k: &mut Cont<'_>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         match args.split_first() {
             None => k(part),
             Some((Arg::Expr(first), rest)) => self.action(first, env, mode, part, &mut |p| {
@@ -237,16 +327,19 @@ impl Model {
     fn action<'a>(
         &'a self,
         e: &'a Expr,
-        env: &Env<'a>,
+        env: Env<'_, 'a>,
         mode: Mode<'_>,
         part: &mut Partial,
         k: &mut Cont<'_>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         let loc = e.loc.as_ref();
         match &e.kind {
             ExprKind::Label { body, .. } => return self.action(body, env, mode, part, k),
             ExprKind::Let { defs, body } => {
-                return self.action(body, &self.bind_lets(defs, env), mode, part, k);
+                let mark = env.mark();
+                let walked = self.action(body, self.bind_lets(defs, env), mode, part, k);
+                env.end(mark);
+                return walked;
             }
             ExprKind::Apply { op, args, bounds } => match (op, args.as_slice()) {
                 (OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), _) => {
@@ -260,20 +353,12 @@ impl Model {
                     }
                     return Ok(());
                 }
-                (OpRef::BuiltIn(BuiltIn::BoundedExists), [Arg::Expr(body)]) => {
-                    // Collected first: the domains read `part`, which the
-                    // bodies then give values to.
-                    let envs = self.bindings(bounds, env, Self::ctx(mode, part))?;
-                    for inner in envs {
-                        self.action(body, &inner, mode, part, k)?;
-                    }
-                    return Ok(());
-                }
-                (OpRef::BuiltIn(BuiltIn::BoundedForall), [Arg::Expr(body)]) => {
-                    let envs = self.bindings(bounds, env, Self::ctx(mode, part))?;
-                    let items: Vec<(&Expr, Env<'a>)> =
-                        envs.into_iter().map(|inner| (body, inner)).collect();
-                    return self.conj(&items, mode, part, k);
+                (
+                    OpRef::BuiltIn(q @ (BuiltIn::BoundedExists | BuiltIn::BoundedForall)),
+                    [Arg::Expr(body)],
+                ) => {
+                    let exists = *q == BuiltIn::BoundedExists;
+                    return self.quantified(bounds, body, exists, env, mode, part, k);
                 }
                 (OpRef::BuiltIn(BuiltIn::Implies), [Arg::Expr(p), Arg::Expr(q)]) => {
                     if self.eval_bool(p, env, Self::ctx(mode, part))? {
@@ -283,7 +368,7 @@ impl Model {
                 }
                 (OpRef::BuiltIn(BuiltIn::AngleAct), [Arg::Expr(a), Arg::Expr(vars)]) => {
                     if let Mode::Next(cur) = mode {
-                        let mut changed = |p: &mut Partial| -> Result<(), EvalError> {
+                        let mut changed = |p: &mut Partial| -> Result<(), Fail> {
                             let ctx = Ctx {
                                 cur: Vars::Full(cur),
                                 next: Vars::Partial(p),
@@ -345,29 +430,27 @@ impl Model {
                 }
                 (OpRef::BuiltIn(BuiltIn::Unchanged), [Arg::Expr(vars)]) => {
                     if let Mode::Next(cur) = mode {
-                        let mut slots = Vec::new();
-                        self.unchanged_slots(vars, env, &mut slots)?;
-                        return self.unchanged(&slots, cur, part, k);
+                        return self.unchanged(vars, env, cur, part, k);
                     }
                 }
                 (OpRef::BuiltIn(BuiltIn::SquareAct), [Arg::Expr(a), Arg::Expr(vars)]) => {
                     if let Mode::Next(cur) = mode {
                         self.action(a, env, mode, part, k)?;
-                        let mut slots = Vec::new();
-                        self.unchanged_slots(vars, env, &mut slots)?;
-                        return self.unchanged(&slots, cur, part, k);
+                        return self.unchanged(vars, env, cur, part, k);
                     }
                 }
                 (OpRef::Def(d), _) if self.expands(*d, args) => {
                     let def = self.spec.def(*d);
-                    let inner =
-                        self.bind_args(&def.params, args, env, Self::ctx(mode, part), loc)?;
-                    return self.action(&def.body, &inner, mode, part, k);
+                    let mark = env.mark();
+                    let walked = self
+                        .bind_args(&def.params, args, env, Self::ctx(mode, part), loc)
+                        .and_then(|inner| self.action(&def.body, inner, mode, part, k));
+                    env.end(mark);
+                    return walked;
                 }
                 (OpRef::Param(p), []) => {
-                    if let Some(Binding::Thunk(body, captured, _)) = lookup_binding(env, *p) {
-                        let captured = captured.clone();
-                        return self.action(body, &captured, mode, part, k);
+                    if let Some(Binding::Thunk(body, captured)) = env.lookup_binding(*p) {
+                        return self.action(body, env.at(captured), mode, part, k);
                     }
                 }
                 _ => {}
@@ -381,15 +464,47 @@ impl Model {
         }
     }
 
+    /// `\E` (each binding in turn) or `\A` (the conjunction of the
+    /// bindings) of `body` over `bounds`. The bindings are collected
+    /// first: their domains read `part`, which the bodies then give
+    /// values to.
+    #[allow(clippy::too_many_arguments)]
+    fn quantified<'a>(
+        &'a self,
+        bounds: &'a [kripke_ir::Bound],
+        body: &'a Expr,
+        exists: bool,
+        env: Env<'_, 'a>,
+        mode: Mode<'_>,
+        part: &mut Partial,
+        k: &mut Cont<'_>,
+    ) -> Result<(), Fail> {
+        let mark = env.mark();
+        let walked = self
+            .bindings(bounds, env, Self::ctx(mode, part))
+            .and_then(|envs| {
+                if exists {
+                    envs.into_iter()
+                        .try_for_each(|inner| self.action(body, inner, mode, part, k))
+                } else {
+                    let items: Vec<(&Expr, Env<'_, 'a>)> =
+                        envs.into_iter().map(|inner| (body, inner)).collect();
+                    self.conj(&items, mode, part, k)
+                }
+            });
+        env.end(mark);
+        walked
+    }
+
     fn case<'a>(
         &'a self,
         args: &'a [Arg],
-        env: &Env<'a>,
+        env: Env<'_, 'a>,
         mode: Mode<'_>,
         part: &mut Partial,
         k: &mut Cont<'_>,
         loc: Option<&kripke_ir::Loc>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         let mut other = None;
         for a in args {
             let Arg::Expr(pair) = a else { continue };
@@ -421,7 +536,7 @@ impl Model {
         v: Value,
         part: &mut Partial,
         k: &mut Cont<'_>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         part[slot] = Some(v);
         let result = k(part);
         part[slot] = None;
@@ -433,9 +548,9 @@ impl Model {
     fn unchanged_slots<'a>(
         &'a self,
         e: &'a Expr,
-        env: &Env<'a>,
+        env: Env<'_, 'a>,
         out: &mut Vec<usize>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         match e.as_apply() {
             Some((OpRef::Decl(d), [], _)) if self.slots[d.index()].is_some() => {
                 out.extend(self.slots[d.index()]);
@@ -456,10 +571,9 @@ impl Model {
             Some((OpRef::Def(d), [], _)) if self.plain_def(d) => {
                 self.unchanged_slots(&self.spec.def(d).body, env, out)
             }
-            Some((OpRef::Param(p), [], _)) => match lookup_binding(env, p) {
-                Some(Binding::Thunk(body, captured, _)) => {
-                    let captured = captured.clone();
-                    self.unchanged_slots(body, &captured, out)
+            Some((OpRef::Param(p), [], _)) => match env.lookup_binding(p) {
+                Some(Binding::Thunk(body, captured)) => {
+                    self.unchanged_slots(body, env.at(captured), out)
                 }
                 _ => Err(EvalError::unsupported(
                     "UNCHANGED of a parameter",
@@ -473,34 +587,46 @@ impl Model {
         }
     }
 
-    /// Gives each of `slots` its current value, or checks it has it.
-    fn unchanged(
-        &self,
-        slots: &[usize],
+    /// Gives each variable of `UNCHANGED vars` its current value, or
+    /// checks it has it, then continues. The variables, and those given a
+    /// value here, are kept on the frames' list of slots above what an
+    /// enclosing `UNCHANGED` keeps there, and taken off after.
+    fn unchanged<'a>(
+        &'a self,
+        vars: &'a Expr,
+        env: Env<'_, 'a>,
         cur: &[Value],
         part: &mut Partial,
         k: &mut Cont<'_>,
-    ) -> Result<(), EvalError> {
-        let mut assigned = Vec::new();
-        let mut holds = true;
-        for &slot in slots {
+    ) -> Result<(), Fail> {
+        let list = &env.frames.slots;
+        let start = list.borrow().len();
+        let found = self.unchanged_slots(vars, env, &mut list.borrow_mut());
+        let end = list.borrow().len();
+        let mut result = found.map(|()| true);
+        for i in start..end {
+            let Ok(true) = result else { break };
+            let slot = list.borrow()[i];
             match &part[slot] {
                 None => {
                     part[slot] = Some(cur[slot].clone());
-                    assigned.push(slot);
+                    list.borrow_mut().push(slot);
                 }
                 Some(v) => {
-                    if !tlc_eq(v, &cur[slot]).map_err(|e| EvalError::value(&e, None))? {
-                        holds = false;
-                        break;
-                    }
+                    result = tlc_eq(v, &cur[slot]).map_err(|e| EvalError::value(&e, None));
                 }
             }
         }
-        let result = if holds { k(part) } else { Ok(()) };
-        for slot in assigned {
+        let result = match result {
+            Ok(true) => k(part),
+            Ok(false) => Ok(()),
+            Err(e) => Err(e),
+        };
+        let mut list = list.borrow_mut();
+        for &slot in list.get(end..).unwrap_or(&[]) {
             part[slot] = None;
         }
+        list.truncate(start);
         result
     }
 }

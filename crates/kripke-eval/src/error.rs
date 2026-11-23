@@ -59,25 +59,36 @@ pub enum EvalError {
     },
 }
 
+/// An error inside evaluation, boxed, so that an evaluation's result is
+/// the size of a value (24 bytes), not of an error (64): each call keeps
+/// one on its stack.
+pub(crate) type Fail = Box<EvalError>;
+
 impl EvalError {
     /// An evaluation error at `loc`.
-    pub(crate) fn eval(message: impl fmt::Display, loc: Option<&Loc>) -> Self {
-        Self::Eval {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn eval(message: impl fmt::Display, loc: Option<&Loc>) -> Fail {
+        Box::new(Self::Eval {
             message: message.to_string(),
             loc: loc.cloned(),
-        }
+        })
     }
 
     /// An unsupported construct at `loc`.
-    pub(crate) fn unsupported(what: impl fmt::Display, loc: Option<&Loc>) -> Self {
-        Self::Unsupported {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn unsupported(what: impl fmt::Display, loc: Option<&Loc>) -> Fail {
+        Box::new(Self::Unsupported {
             what: what.to_string(),
             loc: loc.cloned(),
-        }
+        })
     }
 
     /// A value error at `loc`.
-    pub(crate) fn value(error: &ValueError, loc: Option<&Loc>) -> Self {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn value(error: &ValueError, loc: Option<&Loc>) -> Fail {
         Self::eval(error, loc)
     }
 }

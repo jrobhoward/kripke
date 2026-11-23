@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{Action, EvalError, Model, State};
+use kripke_eval::{Action, EvalError, Model, Scratch, State};
 use kripke_ir::{Arg, BuiltIn, Expr, OpRef};
 use kripke_value::{Value, elements};
 use rayon::prelude::*;
@@ -386,9 +386,10 @@ fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
 /// not in it may still be a duplicate of an earlier one in the batch; its
 /// invariants then give the same result as that one's, which TLC's order
 /// checks first, so checking them here changes no result.
-fn expand(
-    model: &Model,
-    plan: &Plan<'_>,
+fn expand<'a>(
+    model: &'a Model,
+    plan: &'a Plan<'a>,
+    scratch: &Scratch<'a>,
     seen: &HashSet<Fingerprint>,
     tables: &Tables,
     row: &[u8],
@@ -405,7 +406,7 @@ fn expand(
     };
     let state = &state;
     let mut successors = Vec::new();
-    let found = model.all_action_states(&plan.actions, state, &mut |t| {
+    let found = model.all_action_states_in(scratch, &plan.actions, state, &mut |t| {
         successors.push(t);
         Ok(())
     });
@@ -427,13 +428,13 @@ fn expand(
             let mut hashes = Vec::new();
             let admitted = (|| -> Result<(), EvalError> {
                 for c in &plan.constraints {
-                    if !model.holds(c, &t)? {
+                    if !model.holds_in(scratch, c, &t)? {
                         succ.in_model = false;
                         return Ok(());
                     }
                 }
                 for c in &plan.action_constraints {
-                    if !model.holds_on_step(c, state, &t)? {
+                    if !model.holds_on_step_in(scratch, c, state, &t)? {
                         succ.in_model = false;
                         return Ok(());
                     }
@@ -449,7 +450,7 @@ fn expand(
                 return succ;
             }
             for (name, p) in &plan.properties {
-                match model.holds_on_step(p, state, &t) {
+                match model.holds_on_step_in(scratch, p, state, &t) {
                     Ok(true) => {}
                     Ok(false) => {
                         succ.property = Some(Ok(name.clone()));
@@ -463,7 +464,7 @@ fn expand(
             }
             let known = succ.in_model && seen.contains(&succ.fp);
             if !known {
-                succ.invariant = invariants(model, plan, &t);
+                succ.invariant = invariants(model, plan, scratch, &t);
                 if succ.in_model {
                     let mut row = Vec::new();
                     tables.encode(&t, Some((state, &ids)), &hashes, &mut row);
@@ -481,9 +482,14 @@ fn expand(
 
 /// The first invariant a state violates (`Ok`), or an error evaluating
 /// one (`Err`).
-fn invariants(model: &Model, plan: &Plan<'_>, state: &State) -> Option<Result<String, EvalError>> {
+fn invariants<'a>(
+    model: &'a Model,
+    plan: &Plan<'a>,
+    scratch: &Scratch<'a>,
+    state: &State,
+) -> Option<Result<String, EvalError>> {
     for (name, inv) in &plan.invariants {
-        match model.holds(inv, state) {
+        match model.holds_in(scratch, inv, state) {
             Ok(true) => {}
             Ok(false) => return Some(Ok(name.clone())),
             Err(e) => return Some(Err(e)),
@@ -546,7 +552,9 @@ impl Search<'_, '_> {
         } else {
             true
         };
-        if unseen && let Some(found) = invariants(self.model, self.plan, &state) {
+        if unseen
+            && let Some(found) = invariants(self.model, self.plan, &Scratch::default(), &state)
+        {
             return Err(Stop {
                 verdict: match found {
                     Ok(name) => Verdict::InvariantViolatedInitial(name),
@@ -687,7 +695,9 @@ impl Search<'_, '_> {
         let mut expanded: Vec<Expanded> = self.pool.install(|| {
             (0..batch.len())
                 .into_par_iter()
-                .map(|i| expand(model, plan, seen, tables, batch.row(i)))
+                .map_init(Scratch::default, |scratch, i| {
+                    expand(model, plan, scratch, seen, tables, batch.row(i))
+                })
                 .collect()
         });
 

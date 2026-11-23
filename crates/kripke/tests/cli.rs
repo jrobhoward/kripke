@@ -68,6 +68,19 @@ fn kripke____deadlock____exits_eleven_unless_disabled() {
 }
 
 #[test]
+fn kripke____action_argument_of_a_variable____is_evaluated_in_each_state() {
+    let got = kripke("ActionArgs", "ActionArgs", &[]);
+
+    // TLC: x reaches 3 and no step is enabled; 7 states generated, 4
+    // distinct. Keeping the argument's value from the first state walked
+    // left the step enabled forever.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(11), "{text}");
+    assert!(text.contains("Error: Deadlock reached."));
+    assert!(text.contains("7 states generated, 4 distinct states found"));
+}
+
+#[test]
 fn kripke____symmetry____counts_orbits() {
     let got = kripke("Symmetric", "Symmetric", &[]);
 

@@ -8,15 +8,18 @@
 
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Loc, OpRef};
 
-use crate::error::EvalError;
-use crate::eval::{Binding, Ctx, Env, lookup_binding};
-use crate::model::{Model, State};
+use crate::error::{EvalError, Fail};
+use crate::eval::{Binding, Ctx, Env, Frames, Link};
+use crate::model::Model;
 
 /// One action of the next-state relation.
 #[derive(Debug, Clone)]
 pub struct Action<'a> {
     pub(crate) expr: &'a Expr,
-    pub(crate) env: Env<'a>,
+    /// The frames of the environment it was split in, and the innermost
+    /// one's index plus one.
+    pub(crate) links: Vec<Link<'a>>,
+    pub(crate) top: u32,
     /// TLC's name for it: a definition with its arguments.
     pub label: String,
     /// The definition's body, where TLC locates the action.
@@ -43,18 +46,26 @@ impl Model {
     /// The errors of evaluating an argument for a label.
     pub fn split<'a>(&'a self, next: &'a Expr) -> Result<Vec<Action<'a>>, EvalError> {
         let mut out = Vec::new();
-        self.split_into(next, &None, "Next".to_owned(), next.loc.clone(), &mut out)?;
+        let frames = Frames::default();
+        self.split_into(
+            next,
+            Env::new(&frames, 0),
+            "Next".to_owned(),
+            next.loc.clone(),
+            &mut out,
+        )
+        .map_err(|e| *e)?;
         Ok(out)
     }
 
     fn split_into<'a>(
         &'a self,
         e: &'a Expr,
-        env: &Env<'a>,
+        env: Env<'_, 'a>,
         label: String,
         loc: Option<Loc>,
         out: &mut Vec<Action<'a>>,
-    ) -> Result<(), EvalError> {
+    ) -> Result<(), Fail> {
         match &e.kind {
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::Or | BuiltIn::DisjList),
@@ -78,7 +89,7 @@ impl Model {
                     && let Ok(envs) = self.bindings(bounds, env, Ctx::CONSTANT)
                 {
                     for inner in envs {
-                        self.split_into(body, &inner, label.clone(), loc.clone(), out)?;
+                        self.split_into(body, inner, label.clone(), loc.clone(), out)?;
                     }
                     return Ok(());
                 }
@@ -97,7 +108,7 @@ impl Model {
                         .params
                         .iter()
                         .zip(args)
-                        .map(|(&p, a)| match lookup_binding(&inner, p) {
+                        .map(|(&p, a)| match inner.lookup_binding(p) {
                             Some(Binding::Value(v)) => v.show(&self.symbols).to_string(),
                             _ => match a {
                                 Arg::Expr(x) => self.spec.show(x).to_string(),
@@ -110,50 +121,17 @@ impl Model {
                         .collect();
                     name = format!("{name}({})", shown.join(", "));
                 }
-                return self.split_into(&def.body, &inner, name, def.body.loc.clone(), out);
+                return self.split_into(&def.body, inner, name, def.body.loc.clone(), out);
             }
             _ => {}
         }
         out.push(Action {
             expr: e,
-            env: env.clone(),
+            links: env.frames.links(env.top),
+            top: env.top,
             label,
             loc,
         });
-        Ok(())
-    }
-
-    /// Calls `found` with each successor of `state` under one action.
-    ///
-    /// # Errors
-    ///
-    /// As [`Model::next_states`].
-    pub fn action_states(
-        &self,
-        action: &Action<'_>,
-        state: &[kripke_value::Value],
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
-        self.walk_next(action.expr, &action.env, state, found)
-    }
-
-    /// Calls `found` with each successor of `state` under each of
-    /// `actions` in turn, as [`Model::action_states`] for each; one buffer
-    /// for the variables' values serves them all.
-    ///
-    /// # Errors
-    ///
-    /// As [`Model::next_states`]; the first error stops the walk.
-    pub fn all_action_states(
-        &self,
-        actions: &[Action<'_>],
-        state: &[kripke_value::Value],
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
-        let mut part = vec![None; self.variables.len()];
-        for action in actions {
-            self.walk_next_in(action.expr, &action.env, state, &mut part, found)?;
-        }
         Ok(())
     }
 }

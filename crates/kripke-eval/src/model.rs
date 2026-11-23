@@ -171,7 +171,7 @@ impl Model {
                 | ConstantEntry::Replace { name, module, .. } => (name, module),
             };
             if module.is_some() || name.text.contains('!') {
-                return Err(EvalError::unsupported(
+                return Err(*EvalError::unsupported(
                     format!(
                         "configuration entry {} for another module or an instance (line {})",
                         name.text, name.pos.line
@@ -190,7 +190,7 @@ impl Model {
             let binding = match entry {
                 ConstantEntry::Value { args, value, .. } => {
                     if !args.is_empty() {
-                        return Err(EvalError::unsupported(
+                        return Err(*EvalError::unsupported(
                             format!(
                                 "operator definition {}(...) in the configuration",
                                 name.text
@@ -354,7 +354,7 @@ impl Model {
             } => {
                 for a in args {
                     let Arg::Expr(a) = a else {
-                        return Err(EvalError::unsupported(
+                        return Err(*EvalError::unsupported(
                             "an operator as a conjunct",
                             e.loc.as_ref(),
                         ));
@@ -398,12 +398,12 @@ impl Model {
                         out.vars = Some(vars);
                         Ok(())
                     }
-                    _ => Err(EvalError::unsupported(
+                    _ => Err(*EvalError::unsupported(
                         "a second [][A]_v in the specification",
                         e.loc.as_ref(),
                     )),
                 },
-                _ => Err(EvalError::unsupported(
+                _ => Err(*EvalError::unsupported(
                     "[]F in the specification for F not [A]_v",
                     e.loc.as_ref(),
                 )),
@@ -415,7 +415,7 @@ impl Model {
                 out.fairness.push(e);
                 Ok(())
             }
-            _ => Err(EvalError::unsupported(
+            _ => Err(*EvalError::unsupported(
                 format!(
                     "the temporal formula {} in the specification",
                     self.spec.show(e)
