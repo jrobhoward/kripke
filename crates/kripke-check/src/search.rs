@@ -304,14 +304,24 @@ struct Stop {
     then: Option<State>,
 }
 
-/// How many frontier states each batch takes by default: enough to keep
-/// the workers busy, few enough that a batch's successors fit in memory.
-pub const BATCH: usize = 4096;
+/// How many frontier states each batch takes by default: enough that the
+/// workers seldom wait at a batch's end (16,384 rather than 4,096 took a
+/// 12-worker run of `DrF_Vac_Leased` from 9.5 s to 9.1 s), few enough
+/// that a batch's successors fit in memory.
+pub const BATCH: usize = 16_384;
+
+/// Drops `items` in parallel: freeing states allocated on other threads
+/// is most of the cost.
+fn free<T: Send>(items: Vec<T>) {
+    items.into_par_iter().with_min_len(64).for_each(drop);
+}
 
 /// What phase 1 finds for one successor: everything that does not depend
 /// on which states have been seen.
 struct Succ {
-    state: State,
+    /// The state; dropped in phase 1 when its fingerprint was already
+    /// seen and nothing needs it again.
+    state: Option<State>,
     /// Every constraint and action constraint holds.
     in_model: bool,
     /// Its fingerprint, when in the model.
@@ -321,6 +331,10 @@ struct Succ {
     /// The first property the step violates (`Ok`), or an error
     /// evaluating one (`Err`).
     property: Option<Result<String, EvalError>>,
+    /// The first invariant it violates, or an error evaluating one, when
+    /// it was not seen before this batch; phase 2 uses it only if the
+    /// successor turns out new in TLC's order.
+    invariant: Option<Result<String, EvalError>>,
 }
 
 /// Phase 1's result for one frontier state.
@@ -361,8 +375,15 @@ fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
 }
 
 /// Phase 1 for one frontier state: its successors, each with its
-/// constraints, fingerprint and properties.
-fn expand(model: &Model, plan: &Plan<'_>, state: &State) -> Expanded {
+/// constraints, fingerprint and properties, and its invariants unless it
+/// was seen before the batch. The set of states seen does not change
+/// during phase 1, so a successor already in it is not new whatever the
+/// order: its state is dropped here, on the thread that made it, unless
+/// it violates a property (the counterexample ends in it). A successor
+/// not in it may still be a duplicate of an earlier one in the batch; its
+/// invariants then give the same result as that one's, which TLC's order
+/// checks first, so checking them here changes no result.
+fn expand(model: &Model, plan: &Plan<'_>, seen: &HashSet<Fingerprint>, state: &State) -> Expanded {
     // The parent's variables' hashes, for successors that keep some
     // variables unchanged; not used under symmetry.
     let parent_hashes = if plan.fingerprints.symmetric() {
@@ -385,28 +406,29 @@ fn expand(model: &Model, plan: &Plan<'_>, state: &State) -> Expanded {
         .into_iter()
         .map(|t| {
             let mut succ = Succ {
-                state: t,
+                state: None,
                 in_model: true,
                 fp: 0,
                 admit_error: None,
                 property: None,
+                invariant: None,
             };
             let admitted = (|| -> Result<(), EvalError> {
                 for c in &plan.constraints {
-                    if !model.holds(c, &succ.state)? {
+                    if !model.holds(c, &t)? {
                         succ.in_model = false;
                         return Ok(());
                     }
                 }
                 for c in &plan.action_constraints {
-                    if !model.holds_on_step(c, state, &succ.state)? {
+                    if !model.holds_on_step(c, state, &t)? {
                         succ.in_model = false;
                         return Ok(());
                     }
                 }
                 succ.fp = plan
                     .fingerprints
-                    .of_successor(model, state, &parent_hashes, &succ.state)
+                    .of_successor(model, state, &parent_hashes, &t)
                     .map_err(|e| eval_value_error(&e))?;
                 Ok(())
             })();
@@ -415,7 +437,7 @@ fn expand(model: &Model, plan: &Plan<'_>, state: &State) -> Expanded {
                 return succ;
             }
             for (name, p) in &plan.properties {
-                match model.holds_on_step(p, state, &succ.state) {
+                match model.holds_on_step(p, state, &t) {
                     Ok(true) => {}
                     Ok(false) => {
                         succ.property = Some(Ok(name.clone()));
@@ -427,14 +449,21 @@ fn expand(model: &Model, plan: &Plan<'_>, state: &State) -> Expanded {
                     }
                 }
             }
+            let known = succ.in_model && seen.contains(&succ.fp);
+            if !known {
+                succ.invariant = invariants(model, plan, &t);
+            }
+            if !known || succ.property.is_some() {
+                succ.state = Some(t);
+            }
             succ
         })
         .collect();
     Expanded::Successors(succs)
 }
 
-/// Phase 3 for one state: the first invariant it violates (`Ok`), or an
-/// error evaluating one (`Err`).
+/// The first invariant a state violates (`Ok`), or an error evaluating
+/// one (`Err`).
 fn invariants(model: &Model, plan: &Plan<'_>, state: &State) -> Option<Result<String, EvalError>> {
     for (name, inv) in &plan.invariants {
         match model.holds(inv, state) {
@@ -563,7 +592,8 @@ impl Search<'_, '_> {
             if self.next.is_empty() {
                 return Ok(());
             }
-            frontier = std::mem::take(&mut self.next);
+            let done = std::mem::replace(&mut frontier, std::mem::take(&mut self.next));
+            self.pool.install(|| free(done));
             level += 1;
         }
     }
@@ -618,17 +648,18 @@ impl Search<'_, '_> {
     }
 
     /// One batch of a level's frontier, `after` more frontier states
-    /// behind it, in four phases: successors, constraints, fingerprints
-    /// and properties in parallel; which successors are new in TLC's
-    /// order; invariants of the new ones in parallel; and the first
-    /// violation in TLC's order, with the counts as of that moment. The
-    /// result is that of one worker taking the states in turn.
+    /// behind it, in three phases: in parallel, successors with their
+    /// constraints, fingerprints, properties and (unless seen before the
+    /// batch) invariants; in TLC's order, which successors are new; in
+    /// TLC's order, the first violation, with the counts as of that
+    /// moment. The batch is then freed in parallel. The result is that of
+    /// one worker taking the states in turn.
     fn batch(&mut self, batch: &[(State, u32)], level: u64, after: usize) -> Result<(), Stop> {
-        let (model, plan) = (self.model, self.plan);
-        let expanded: Vec<Expanded> = self.pool.install(|| {
+        let (model, plan, seen) = (self.model, self.plan, &self.seen);
+        let mut expanded: Vec<Expanded> = self.pool.install(|| {
             batch
                 .par_iter()
-                .map(|(s, _)| expand(model, plan, s))
+                .map(|(s, _)| expand(model, plan, seen, s))
                 .collect()
         });
 
@@ -673,48 +704,40 @@ impl Search<'_, '_> {
             Expanded::Successors(succs) => succs.get(k.j),
             Expanded::Failed(_) => None,
         };
-        let checked: Vec<Option<Result<String, EvalError>>> = self.pool.install(|| {
-            kept.par_iter()
-                .map(|k| match succ(k) {
-                    Some(s) if k.unseen => invariants(model, plan, &s.state),
-                    _ => None,
-                })
-                .collect()
-        });
 
         // The first violation in TLC's order: an invariant of a kept
         // successor, then a property of the same one, then whatever
-        // stopped phase 2 after the kept ones.
+        // stopped phase 2 after the kept ones. `counted` kept successors
+        // are counted; `skip`, violating an invariant, is not queued.
         let mut stop = None;
-        for (k, found) in checked.into_iter().enumerate() {
-            let parent = batch[kept[k].i].1;
-            let state = succ(&kept[k]).map(|s| s.state.clone());
-            if let Some(found) = found {
+        let (mut counted, mut skip) = (kept.len(), None);
+        for (k, item) in kept.iter().enumerate() {
+            let parent = batch[item.i].1;
+            let s = succ(item);
+            let state = s.and_then(|s| s.state.clone());
+            if item.unseen
+                && let Some(found) = s.and_then(|s| s.invariant.clone())
+            {
                 stop = Some((
-                    kept[k].i,
+                    item.i,
                     Stop {
                         verdict: match found {
                             Ok(name) => Verdict::InvariantViolated(name),
                             Err(e) => Verdict::Error(e),
                         },
-                        at: kept[k].recorded.or(Some(parent)),
-                        then: if kept[k].recorded.is_none() {
-                            state
-                        } else {
-                            None
-                        },
+                        at: item.recorded.or(Some(parent)),
+                        then: if item.recorded.is_none() { state } else { None },
                     },
                 ));
-                // The violating state is counted, but not queued.
-                self.count(&kept[..=k], &expanded, Some(k), level);
+                (counted, skip) = (k + 1, Some(k));
                 break;
             }
             if let Some(Early::Property(at)) = early
                 && at == k
             {
-                let property = succ(&kept[k]).and_then(|s| s.property.clone());
+                let property = s.and_then(|s| s.property.clone());
                 stop = Some((
-                    kept[k].i,
+                    item.i,
                     Stop {
                         verdict: match property {
                             Some(Ok(name)) => Verdict::ActionPropertyViolated(name),
@@ -725,12 +748,12 @@ impl Search<'_, '_> {
                         then: state,
                     },
                 ));
-                self.count(&kept[..=k], &expanded, None, level);
+                counted = k + 1;
                 break;
             }
         }
+        self.count(&kept[..counted], &mut expanded, skip, level);
         if stop.is_none() {
-            self.count(&kept, &expanded, None, level);
             match early {
                 Some(Early::Failed(i, e)) => {
                     stop = Some((i, Self::eval_error(e, Some(batch[i].1))))
@@ -753,6 +776,13 @@ impl Search<'_, '_> {
                 Some(Early::Property(_)) | None => {}
             }
         }
+        // The batch's successors, freed by the workers: one thread freeing
+        // them, and each finished level, was more than a quarter of a
+        // 12-worker run of `DrF_Vac_Leased` (BASELINE.md).
+        self.pool.install(|| {
+            free(expanded);
+            free(kept);
+        });
         match stop {
             Some((i, stop)) => {
                 self.out.left = (batch.len() - i - 1 + after + self.next.len()) as u64;
@@ -764,17 +794,19 @@ impl Search<'_, '_> {
 
     /// Counts the kept successors as generated, the recorded ones as
     /// distinct, and queues the recorded ones except `skip`.
-    fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
+    fn count(&mut self, kept: &[Kept], expanded: &mut [Expanded], skip: Option<usize>, level: u64) {
         self.out.generated += kept.len() as u64;
         for (k, item) in kept.iter().enumerate() {
             let Some(idx) = item.recorded else { continue };
             self.out.distinct += 1;
             self.out.depth = self.out.depth.max(level + 1);
+            // A recorded state was not seen before the batch, so phase 1
+            // kept it; it moves to the next level rather than being copied.
             if Some(k) != skip
-                && let Expanded::Successors(succs) = &expanded[item.i]
-                && let Some(s) = succs.get(item.j)
+                && let Expanded::Successors(succs) = &mut expanded[item.i]
+                && let Some(state) = succs.get_mut(item.j).and_then(|s| s.state.take())
             {
-                self.next.push((s.state.clone(), idx));
+                self.next.push((state, idx));
             }
         }
     }

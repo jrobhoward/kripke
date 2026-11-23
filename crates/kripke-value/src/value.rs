@@ -242,6 +242,55 @@ impl Value {
         }))
     }
 
+    /// A copy of the value sharing nothing with it: every set, tuple,
+    /// record and function allocated again. `None` past `budget` of them,
+    /// so that a large value is not copied. A value each thread copies for
+    /// itself keeps the threads from contending for its reference counts.
+    #[must_use]
+    pub fn unshared(&self, budget: usize) -> Option<Self> {
+        let mut left = budget;
+        self.unshared_in(&mut left)
+    }
+
+    fn unshared_in(&self, left: &mut usize) -> Option<Self> {
+        let mut take = || {
+            *left = left.checked_sub(1)?;
+            Some(())
+        };
+        Some(match self {
+            Self::Bool(_)
+            | Self::Int(_)
+            | Self::Str(_)
+            | Self::Model { .. }
+            | Self::Interval(..) => self.clone(),
+            Self::Set(items) => {
+                take()?;
+                Self::Set(each(items, left)?.into())
+            }
+            Self::Tuple(items) => {
+                take()?;
+                Self::Tuple(each(items, left)?.into())
+            }
+            Self::Record(fields) => {
+                take()?;
+                let mut out = Vec::with_capacity(fields.len());
+                for (n, v) in fields.iter() {
+                    out.push((*n, v.unshared_in(left)?));
+                }
+                Self::Record(out.into())
+            }
+            Self::Fcn(f) => {
+                take()?;
+                Self::Fcn(Arc::new(Fcn {
+                    domain: each(&f.domain, left)?.into(),
+                    values: each(&f.values, left)?.into(),
+                }))
+            }
+            // Described sets are read, not taken apart, in the search.
+            Self::Lazy(_) => return None,
+        })
+    }
+
     /// Whether two values are the same value by identity: equal scalars,
     /// or the same shared set, function, record or tuple. Cheap, and never
     /// true of values that differ; `false` does not mean they differ. A
@@ -308,6 +357,10 @@ impl Value {
             _ => None,
         }
     }
+}
+
+fn each(items: &[Value], left: &mut usize) -> Option<Vec<Value>> {
+    items.iter().map(|v| v.unshared_in(left)).collect()
 }
 
 /// A function's pairs, borrowed ([`Value::pairs`]).

@@ -11,6 +11,7 @@
 //! the value cannot change ([`Model::force`]).
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::ops::ControlFlow;
 use std::sync::{Arc, OnceLock};
@@ -35,6 +36,23 @@ pub(crate) enum Binding<'a> {
     Op(OpRef),
     /// The name of a recursive function inside its own definition.
     FcnDef(DefId),
+}
+
+/// The largest constant a thread copies for itself, in sets, tuples,
+/// records and functions.
+const COPY_BUDGET: usize = 4096;
+
+/// One thread's copies of a model's constants.
+struct Copies {
+    model: u64,
+    /// By definition, then by declaration ([`Model::thread_copy`]).
+    values: Vec<Option<Option<Value>>>,
+}
+
+thread_local! {
+    static COPIES: RefCell<Copies> = const {
+        RefCell::new(Copies { model: u64::MAX, values: Vec::new() })
+    };
 }
 
 /// What a frame binds.
@@ -232,6 +250,44 @@ impl Model {
             })
     }
 
+    /// `value`, a constant every thread reads (a definition computed once,
+    /// a configuration's value), as this thread's own copy of it, so that
+    /// the workers do not contend for one reference count: copies took a
+    /// 12-worker run of `DrF_Vac_Leased` from 12.2 s to 10.5 s
+    /// (BASELINE.md, "Workers, continued"). `key`
+    /// is the definition's index, or the definitions' count plus the
+    /// declaration's. A scalar, or a constant past [`COPY_BUDGET`], is
+    /// shared.
+    fn thread_copy(&self, key: usize, value: &Value) -> Value {
+        if matches!(
+            value,
+            Value::Bool(_)
+                | Value::Int(_)
+                | Value::Str(_)
+                | Value::Model { .. }
+                | Value::Interval(..)
+        ) {
+            return value.clone();
+        }
+        COPIES.with(|copies| {
+            let mut copies = copies.borrow_mut();
+            if copies.model != self.id {
+                copies.model = self.id;
+                copies.values.clear();
+                copies
+                    .values
+                    .resize(self.spec.defs.len() + self.spec.decls.len(), None);
+            }
+            match copies.values.get_mut(key) {
+                Some(slot) => slot
+                    .get_or_insert_with(|| value.unshared(COPY_BUDGET))
+                    .clone()
+                    .unwrap_or_else(|| value.clone()),
+                None => value.clone(),
+            }
+        })
+    }
+
     /// A thunk's value: kept once computed if the thunk's expression is
     /// constant or state level and is evaluated unprimed in a complete
     /// state. Its value then depends only on its environment and the
@@ -340,7 +396,9 @@ impl Model {
                     return self.variable(slot, &decl.name, ctx, loc);
                 }
                 match &self.constants[d.index()] {
-                    Some(ConstBinding::Value(v)) if args.is_empty() => Ok(v.clone()),
+                    Some(ConstBinding::Value(v)) if args.is_empty() => {
+                        Ok(self.thread_copy(self.spec.defs.len() + d.index(), v))
+                    }
                     Some(ConstBinding::Def(other)) => self.apply_def(*other, args, env, ctx, loc),
                     Some(ConstBinding::Value(_)) => Err(EvalError::eval(
                         format!("constant {} takes no arguments", decl.name),
@@ -455,7 +513,7 @@ impl Model {
         let def = self.spec.def(d);
         let cacheable = args.is_empty() && self.precomputed[d.index()];
         if cacheable && let Some(v) = self.cache[d.index()].get() {
-            return Ok(v.clone());
+            return Ok(self.thread_copy(d.index(), v));
         }
         let inner = self.bind_args(&def.params, args, env, ctx, loc)?;
         let value = self.eval_def_body(d, &inner, ctx)?;
@@ -732,6 +790,16 @@ impl Model {
         arg: &Value,
         loc: Option<&Loc>,
     ) -> Result<Value, EvalError> {
+        self.select_ref(f, arg, loc).cloned()
+    }
+
+    /// `f[arg]`, borrowed from `f`.
+    fn select_ref<'v>(
+        &self,
+        f: &'v Value,
+        arg: &Value,
+        loc: Option<&Loc>,
+    ) -> Result<&'v Value, EvalError> {
         let missing = || {
             EvalError::eval(
                 format!(
@@ -747,19 +815,18 @@ impl Model {
                 .ok()
                 .and_then(|i| i.checked_sub(1))
                 .and_then(|i| items.get(i))
-                .cloned()
                 .ok_or_else(missing),
             (Value::Record(fields), Value::Str(s)) => fields
                 .iter()
                 .find(|(name, _)| name == s)
-                .map(|(_, v)| v.clone())
+                .map(|(_, v)| v)
                 .ok_or_else(missing),
             (Value::Fcn(fcn), _) => {
                 // In place: copying the function's pairs to look one up
                 // was a fifth of the evaluator's time on bulkhead's models.
                 for (k, v) in fcn.domain.iter().zip(fcn.values.iter()) {
                     if tlc_eq(k, arg).map_err(|e| EvalError::value(&e, loc))? {
-                        return Ok(v.clone());
+                        return Ok(v);
                     }
                 }
                 Err(missing())
@@ -772,6 +839,43 @@ impl Model {
                 ),
                 loc,
             )),
+        }
+    }
+
+    /// The value `e` names inside the state the context reads, borrowed
+    /// rather than copied: a variable, or `f[x]` or `r.h` of such a value.
+    /// `None` for any other expression, or a variable without a value yet
+    /// (evaluated then as usual, with its error), before anything of `e`
+    /// is evaluated. Reading a variable's function without copying it
+    /// keeps workers from touching the reference counts of a state another
+    /// thread made (BASELINE.md, "Workers, continued").
+    fn place<'s>(
+        &self,
+        e: &Expr,
+        env: &Env<'_>,
+        ctx: Ctx<'s>,
+    ) -> Result<Option<&'s Value>, EvalError> {
+        let loc = e.loc.as_ref();
+        match e.as_apply() {
+            Some((OpRef::Decl(d), [], _)) => Ok(self.slots[d.index()].and_then(|slot| {
+                let vars = if ctx.primed { ctx.next } else { ctx.cur };
+                vars.get(slot)
+            })),
+            Some((OpRef::BuiltIn(BuiltIn::FcnApply), [Arg::Expr(f), Arg::Expr(x)], _)) => {
+                let Some(function) = self.place(f, env, ctx)? else {
+                    return Ok(None);
+                };
+                let argument = self.eval(x, env, ctx)?;
+                self.select_ref(function, &argument, loc).map(Some)
+            }
+            Some((OpRef::BuiltIn(BuiltIn::RcdSelect), [Arg::Expr(r), name], _)) => {
+                let Some(record) = self.place(r, env, ctx)? else {
+                    return Ok(None);
+                };
+                let field = Value::Str(self.field(name, loc)?);
+                self.select_ref(record, &field, loc).map(Some)
+            }
+            _ => Ok(None),
         }
     }
 
@@ -1212,6 +1316,9 @@ impl Model {
                 }
             }
             BuiltIn::RcdSelect => {
+                if let Some(v) = self.place(e, env, ctx)? {
+                    return Ok(v.clone());
+                }
                 let record = value(0)?;
                 let name = args
                     .get(1)
@@ -1219,6 +1326,9 @@ impl Model {
                 self.select(&record, &Value::Str(self.field(name, loc)?), loc)?
             }
             BuiltIn::FcnApply => {
+                if let Some(v) = self.place(e, env, ctx)? {
+                    return Ok(v.clone());
+                }
                 let f = args
                     .first()
                     .ok_or_else(|| EvalError::eval("internal: missing function", loc))?;

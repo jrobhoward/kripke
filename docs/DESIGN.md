@@ -101,14 +101,15 @@ As built in K1: the search keeps, per distinct state, its fingerprint and its pa
 
 Workers expand one BFS level at a time. Counts, depth and the first counterexample are then the same for any number of workers, every safety counterexample is a shortest one, and any batch boundary is a point a checkpoint can be taken at ("Checkpoints at batch boundaries"). tla-mc and tlx search level by level too.
 
-As built in K2, each level's frontier is taken in batches of 4,096 states, each batch in four phases:
+As built in K2 and K2b, each level's frontier is taken in batches of 16,384 states, each batch in three phases:
 
-1. **In parallel:** each state's successors, and for each successor its constraints, fingerprint and `[][A]_v` properties, which do not depend on what has been seen.
+1. **In parallel:** each state's successors, and for each successor its constraints, fingerprint and `[][A]_v` properties, which do not depend on what has been seen. The fingerprint set does not change during the phase, so a successor already in it is not new in any order: the worker that made it drops it there, keeping its fingerprint and flags (and the state, if it violates a property). The others have their invariants checked there too; a duplicate within the batch then has the same result as the first of it, which is the one TLC's order checks.
 2. **In TLC's order, on one thread:** which successors are new (the fingerprint set), recorded in the trace log.
-3. **In parallel:** the invariants of the new ones (and of those outside the model), as TLC checks them.
-4. **In TLC's order:** the first violation, with the counts, depth and queue as of that moment.
+3. **In TLC's order:** the first violation, with the counts, depth and queue as of that moment; new states move to the next level.
 
-The result is one worker's for any number of workers or any batch size (`check____workers_and_batches____give_one_workers_results` tests batch sizes down to one state). Workers are rayon's, whose parallel iterators keep results in order; spike S3's question (rayon or a queue of blocks) was settled by measuring K2 itself. Phase 2 is the limit on scaling (ROADMAP K2b). The `kripke` binary uses mimalloc: with glibc's allocator, freeing a batch's states on other threads than those that allocated them cost a fifth of the run.
+The batch's successors, and each finished level, are then freed by the workers. The result is one worker's for any number of workers or any batch size (`check____workers_and_batches____give_one_workers_results` tests batch sizes down to one state). Workers are rayon's, whose parallel iterators keep results in order; spike S3's question (rayon or a queue of blocks) was settled by measuring K2 itself.
+
+What limits scaling is threads touching values other threads made, not the in-order phases (BASELINE.md, "Workers, continued"): a value's reference count shares its cache line with its first bytes, so a value every worker clones moves between cores at each clone. Each thread therefore keeps its own copy of the model's constants (definitions computed once, the configuration's values, up to 4,096 sets, tuples, records and functions each), and reads a variable's function in place for `f[x]` rather than copying it. The `kripke` binary uses mimalloc: with glibc's allocator, freeing a batch's states on other threads than those that allocated them cost a fifth of the run.
 
 ### States in the queue are small
 

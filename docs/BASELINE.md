@@ -109,3 +109,30 @@ What each change gave, measured as it went in (`DrR_Vac_Failback` unless named):
 | `states-1.bin` | 175 MB (about 780 bytes a state) |
 | `-recover` at 12 workers, reading the checkpoint and finishing | 5.3 s, 2.8 GB peak (1.5 GB uninterrupted: states read back share no values, ROADMAP K4b) |
 
+### Workers, continued (K2b, 2026-11-22)
+
+`DrF_Vac_Leased`, the same machine, load 0 to 3, `-xml` from a saved SANY export, whole runs. Counts as TLC's at one worker, and the same at every worker count.
+
+| Workers | before K2b | after K2b | CPU used after | TLC (above) |
+| --- | --- | --- | --- | --- |
+| 1 | 68.3 s | 63.6 s | 99% | 67.8 s |
+| 4 | 28.7 s | 21.1 s | 366% | |
+| 8 | 19.0 s | 12.1 s | 677% | |
+| 12 | 16.0 s | 9.2 s | 937% | 14.1 s (2,445,031 generated) |
+| 16 | 14.2 s | 7.5 s | 1,183% | 13.3 s (2,227,580 generated) |
+
+At 12 workers kripke generates about 301,000 states a second and TLC about 174,000. `DrR_Vac_Failback`: 4.13 s on one worker, 0.77 s on 12.
+
+Before K2b, a 12-worker run (16.0 s) spent, on the main thread: 2.75 s freeing each batch's successors, 1.70 s freeing each finished level, 0.66 s deciding which successors are new, 0.25 s on the first violation and the counts. Its parallel phases took 1.7 times the cycles of one worker's: workers contended for the reference counts of values shared between threads. What each change gave at 12 workers, measured as it went in:
+
+| Change | 12 workers | 16 workers |
+| --- | --- | --- |
+| K2, as committed | 16.0 s | 14.2 s |
+| Batches and finished levels freed by the workers | 12.2 s | 10.7 s |
+| Each thread its own copy of the constants (definitions computed once, the configuration's values) | 10.5 s | 9.0 s |
+| Successors already seen dropped, and invariants checked, by the worker that made them (one parallel phase fewer) | 9.9 s | 8.5 s |
+| A variable's function read in place for `f[x]` and `r.h`, not copied | 9.5 s | 8.2 s |
+| Batches of 16,384 states rather than 4,096 | 9.1 s | 7.5 s |
+
+After K2b the 12-worker run takes 1.35 times one worker's CPU time, most of it in touching states another thread made (cloning, encoding and freeing their values).
+

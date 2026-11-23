@@ -66,7 +66,13 @@ pub struct Model {
     /// The definitions of a `LET` (not of a module), which may be bound
     /// in an environment where the `LET` is entered.
     pub(crate) let_defs: Vec<bool>,
+    /// This model among all made in the process, for each thread's copies
+    /// of its constants.
+    pub(crate) id: u64,
 }
+
+/// The next [`Model::id`].
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Model {
     /// Binds `spec`'s constants and overrides from `config`, and interns
@@ -149,6 +155,7 @@ impl Model {
             cache,
             precomputed,
             let_defs,
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             symbols,
             spec,
         };

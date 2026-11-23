@@ -128,6 +128,13 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Several workers scale further (ROADMAP K2b): `DrF_Vac_Leased` takes
+  9.2 s on 12 workers instead of 16.0 and 7.5 s on 16 instead of 14.2
+  (63.6 s on one), with the same results at every worker count. Batches
+  and finished levels are freed by the workers; each thread keeps its
+  own copies of the constants; successors already seen are dropped, and
+  invariants checked, by the worker that made them; a variable's
+  function is read in place for `f[x]`; batches are of 16,384 states.
 - Evaluation is faster (ROADMAP E3), with the same counts: on one worker
   `DrR_Vac_Failback` takes 4.5 s instead of 7.4 and `DrF_Vac_Leased` 69 s
   instead of 101 (BASELINE.md). Functions' pairs are read in place;
