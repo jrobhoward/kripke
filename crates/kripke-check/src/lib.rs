@@ -11,6 +11,7 @@
 
 pub mod checkpoint;
 mod fingerprint;
+mod queue;
 pub mod report;
 mod search;
 

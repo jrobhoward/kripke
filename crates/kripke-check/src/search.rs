@@ -24,6 +24,7 @@ use thiserror::Error;
 
 use crate::checkpoint::{self, At, Checkpointing, Writer};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
+use crate::queue::{Block, Level, Tables};
 
 /// How to check.
 #[derive(Debug, Clone)]
@@ -335,6 +336,8 @@ struct Succ {
     /// it was not seen before this batch; phase 2 uses it only if the
     /// successor turns out new in TLC's order.
     invariant: Option<Result<String, EvalError>>,
+    /// Its row for the queue, when it was not seen before this batch.
+    row: Option<Vec<u8>>,
 }
 
 /// Phase 1's result for one frontier state.
@@ -383,7 +386,21 @@ fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
 /// not in it may still be a duplicate of an earlier one in the batch; its
 /// invariants then give the same result as that one's, which TLC's order
 /// checks first, so checking them here changes no result.
-fn expand(model: &Model, plan: &Plan<'_>, seen: &HashSet<Fingerprint>, state: &State) -> Expanded {
+fn expand(
+    model: &Model,
+    plan: &Plan<'_>,
+    seen: &HashSet<Fingerprint>,
+    tables: &Tables,
+    row: &[u8],
+) -> Expanded {
+    let mut ids = Vec::new();
+    let Ok(state) = tables.decode(row, &mut ids) else {
+        return Expanded::Failed(EvalError::Eval {
+            message: "internal: a queued state does not decode".to_owned(),
+            loc: None,
+        });
+    };
+    let state = &state;
     // The parent's variables' hashes, for successors that keep some
     // variables unchanged; not used under symmetry.
     let parent_hashes = if plan.fingerprints.symmetric() {
@@ -412,6 +429,7 @@ fn expand(model: &Model, plan: &Plan<'_>, seen: &HashSet<Fingerprint>, state: &S
                 admit_error: None,
                 property: None,
                 invariant: None,
+                row: None,
             };
             let admitted = (|| -> Result<(), EvalError> {
                 for c in &plan.constraints {
@@ -452,6 +470,11 @@ fn expand(model: &Model, plan: &Plan<'_>, seen: &HashSet<Fingerprint>, state: &S
             let known = succ.in_model && seen.contains(&succ.fp);
             if !known {
                 succ.invariant = invariants(model, plan, &t);
+                if succ.in_model {
+                    let mut row = Vec::new();
+                    tables.encode(&t, Some((state, &ids)), &mut row);
+                    succ.row = Some(row);
+                }
             }
             if !known || succ.property.is_some() {
                 succ.state = Some(t);
@@ -481,8 +504,10 @@ struct Search<'m, 'a> {
     pool: &'m rayon::ThreadPool,
     seen: HashSet<Fingerprint>,
     log: Vec<(Fingerprint, u32)>,
+    /// Each variable's values, for the queue's rows.
+    tables: Tables,
     /// The next level's states, in TLC's order.
-    next: Vec<(State, u32)>,
+    next: Level,
     out: Outcome,
     writer: Option<Writer>,
 }
@@ -538,7 +563,9 @@ impl Search<'_, '_> {
             });
         }
         if let Some(idx) = recorded {
-            self.next.push((state, idx));
+            let tables = &self.tables;
+            self.next
+                .push_with(idx, |out| tables.encode(&state, None, out));
         }
         Ok(())
     }
@@ -546,26 +573,24 @@ impl Search<'_, '_> {
     fn run(
         &mut self,
         options: &Options,
-        recovered: Option<(u64, Vec<(State, u32)>)>,
+        recovered: Option<(u64, Vec<Block>)>,
         events: &mut dyn FnMut(Event),
     ) -> Result<(), Stop> {
-        let (progress_every, batch_size) = (options.progress_every, options.batch.max(1));
+        let progress_every = options.progress_every;
         let (mut level, mut frontier) = match recovered {
             Some(at) => at,
             None => {
                 self.initial(events)?;
-                (1, std::mem::take(&mut self.next))
+                (1, self.next.take())
             }
         };
 
         let mut last_report = Instant::now();
         loop {
-            let mut pos = 0;
-            while pos < frontier.len() {
-                let end = (pos + batch_size).min(frontier.len());
-                let after = frontier.len() - end;
-                self.batch(&frontier[pos..end], level, after)?;
-                pos = end;
+            let mut after: usize = frontier.iter().map(Block::len).sum();
+            for b in 0..frontier.len() {
+                after -= frontier[b].len();
+                self.batch(&frontier[b], level, after)?;
                 if last_report.elapsed() >= progress_every {
                     last_report = Instant::now();
                     events(Event::Progress(Progress {
@@ -575,13 +600,13 @@ impl Search<'_, '_> {
                         left: (after + self.next.len()) as u64,
                     }));
                 }
-                self.checkpoint_if_due(level, &frontier[pos..], events);
+                self.checkpoint_if_due(level, &frontier[b + 1..], events);
                 if options
                     .stop
                     .as_ref()
                     .is_some_and(|s| s.load(Ordering::Relaxed))
                 {
-                    self.out.left = (frontier.len() - pos + self.next.len()) as u64;
+                    self.out.left = (after + self.next.len()) as u64;
                     return Err(Stop {
                         verdict: Verdict::Stopped,
                         at: None,
@@ -592,8 +617,7 @@ impl Search<'_, '_> {
             if self.next.is_empty() {
                 return Ok(());
             }
-            let done = std::mem::replace(&mut frontier, std::mem::take(&mut self.next));
-            self.pool.install(|| free(done));
+            frontier = self.next.take();
             level += 1;
         }
     }
@@ -621,12 +645,7 @@ impl Search<'_, '_> {
 
     /// A checkpoint, if one is due, with `rest` of level `level` still to
     /// expand.
-    fn checkpoint_if_due(
-        &mut self,
-        level: u64,
-        rest: &[(State, u32)],
-        events: &mut dyn FnMut(Event),
-    ) {
+    fn checkpoint_if_due(&mut self, level: u64, rest: &[Block], events: &mut dyn FnMut(Event)) {
         let Some(writer) = &mut self.writer else {
             return;
         };
@@ -641,7 +660,14 @@ impl Search<'_, '_> {
             distinct: self.out.distinct,
             depth: self.out.depth,
         };
-        match writer.write(self.model, self.pool, at, &self.log, rest, &self.next) {
+        match writer.write(
+            self.model,
+            at,
+            &self.log,
+            &self.tables,
+            rest,
+            self.next.blocks(),
+        ) {
             Ok(()) => events(Event::CheckpointWritten),
             Err(e) => events(Event::CheckpointFailed(e)),
         }
@@ -654,12 +680,12 @@ impl Search<'_, '_> {
     /// TLC's order, the first violation, with the counts as of that
     /// moment. The batch is then freed in parallel. The result is that of
     /// one worker taking the states in turn.
-    fn batch(&mut self, batch: &[(State, u32)], level: u64, after: usize) -> Result<(), Stop> {
-        let (model, plan, seen) = (self.model, self.plan, &self.seen);
+    fn batch(&mut self, batch: &Block, level: u64, after: usize) -> Result<(), Stop> {
+        let (model, plan, seen, tables) = (self.model, self.plan, &self.seen, &self.tables);
         let mut expanded: Vec<Expanded> = self.pool.install(|| {
-            batch
-                .par_iter()
-                .map(|(s, _)| expand(model, plan, seen, s))
+            (0..batch.len())
+                .into_par_iter()
+                .map(|i| expand(model, plan, seen, tables, batch.row(i)))
                 .collect()
         });
 
@@ -684,7 +710,7 @@ impl Search<'_, '_> {
                 }
                 let unseen = !s.in_model || self.seen.insert(s.fp);
                 let recorded = (s.in_model && unseen).then(|| {
-                    self.log.push((s.fp, batch[i].1));
+                    self.log.push((s.fp, batch.parent(i)));
                     u32::try_from(self.log.len() - 1).unwrap_or(u32::MAX)
                 });
                 kept.push(Kept {
@@ -712,7 +738,7 @@ impl Search<'_, '_> {
         let mut stop = None;
         let (mut counted, mut skip) = (kept.len(), None);
         for (k, item) in kept.iter().enumerate() {
-            let parent = batch[item.i].1;
+            let parent = batch.parent(item.i);
             let s = succ(item);
             let state = s.and_then(|s| s.state.clone());
             if item.unseen
@@ -756,14 +782,14 @@ impl Search<'_, '_> {
         if stop.is_none() {
             match early {
                 Some(Early::Failed(i, e)) => {
-                    stop = Some((i, Self::eval_error(e, Some(batch[i].1))))
+                    stop = Some((i, Self::eval_error(e, Some(batch.parent(i)))))
                 }
                 Some(Early::Deadlock(i)) => {
                     stop = Some((
                         i,
                         Stop {
                             verdict: Verdict::Deadlock,
-                            at: Some(batch[i].1),
+                            at: Some(batch.parent(i)),
                             then: None,
                         },
                     ));
@@ -771,7 +797,7 @@ impl Search<'_, '_> {
                 Some(Early::Admit(i, e)) => {
                     // The successor that failed to be admitted was generated.
                     self.out.generated += 1;
-                    stop = Some((i, Self::eval_error(e, Some(batch[i].1))));
+                    stop = Some((i, Self::eval_error(e, Some(batch.parent(i)))));
                 }
                 Some(Early::Property(_)) | None => {}
             }
@@ -801,12 +827,12 @@ impl Search<'_, '_> {
             self.out.distinct += 1;
             self.out.depth = self.out.depth.max(level + 1);
             // A recorded state was not seen before the batch, so phase 1
-            // kept it; it moves to the next level rather than being copied.
+            // wrote its row.
             if Some(k) != skip
                 && let Expanded::Successors(succs) = &mut expanded[item.i]
-                && let Some(state) = succs.get_mut(item.j).and_then(|s| s.state.take())
+                && let Some(row) = succs.get_mut(item.j).and_then(|s| s.row.take())
             {
-                self.next.push((state, idx));
+                self.next.push(idx, &row);
             }
         }
     }
@@ -941,7 +967,8 @@ pub fn check(
         pool: &pool,
         seen: HashSet::new(),
         log: Vec::new(),
-        next: Vec::new(),
+        tables: Tables::new(model.variables().len()),
+        next: Level::new(options.batch),
         out: empty,
         writer: None,
     };
@@ -950,7 +977,8 @@ pub fn check(
             let r = checkpoint::recover(model, cfg.clone()).map_err(CheckError::Checkpoint)?;
             search.seen = r.log.iter().map(|(fp, _)| *fp).collect();
             search.log = r.log;
-            search.next = r.next;
+            search.tables = r.tables;
+            search.next = Level::from_blocks(r.next, options.batch);
             search.out.initial = r.initial;
             search.out.generated = r.generated;
             search.out.distinct = r.distinct;
@@ -958,7 +986,7 @@ pub fn check(
             search.writer = Some(r.writer);
             events(Event::Recovered {
                 distinct: r.distinct,
-                left: (r.rest.len() + search.next.len()) as u64,
+                left: (r.rest.iter().map(Block::len).sum::<usize>() + search.next.len()) as u64,
             });
             Some((r.level, r.rest))
         }

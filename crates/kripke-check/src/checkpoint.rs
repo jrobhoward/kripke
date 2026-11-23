@@ -12,9 +12,11 @@
 //!   little-endian). It only grows, so each checkpoint appends the entries
 //!   since the last; a later run's entries past the checkpoint's count are
 //!   dropped on recovery.
-//! - `states-N.bin`: the states to expand, each its parent's place in the
-//!   log and its variables ([`kripke_value::snapshot`]), ending with an
-//!   XXH3-128 digest of what precedes it.
+//! - `states-N.bin`: each variable's table of values
+//!   ([`kripke_value::snapshot`]) and the states to expand as the queue
+//!   holds them, rows of indices into those tables with their parents'
+//!   places in the log, ending with an XXH3-128 digest of what precedes
+//!   it.
 //! - `checkpoint.json`: what the checkpoint is (counts, the log's length
 //!   and digest, the states file and its digest, kripke's version and
 //!   digests of the inputs), replaced in one rename once the rest is on
@@ -26,22 +28,21 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kripke_eval::{Model, State};
+use kripke_eval::Model;
 use kripke_value::snapshot;
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
 use crate::fingerprint::Fingerprint;
+use crate::queue::{Block, Tables};
 
 /// The version of the files' layout; a checkpoint of another is refused.
-const FORMAT: u32 = 1;
+/// 2: the states file holds the queue's tables and rows (K3a).
+const FORMAT: u32 = 2;
 const MANIFEST: &str = "checkpoint.json";
 const LOG: &str = "log.bin";
 const ENTRY: usize = 20;
 const STATES_MAGIC: &[u8; 8] = b"KRIPKEST";
-/// States encoded per task when a checkpoint is written.
-const CHUNK: usize = 4096;
 
 /// Where and how often to write checkpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,10 +68,12 @@ pub(crate) struct Recovered {
     pub(crate) distinct: u64,
     pub(crate) depth: u64,
     pub(crate) log: Vec<(Fingerprint, u32)>,
+    /// Each variable's values, as the queue's rows index them.
+    pub(crate) tables: Tables,
     /// The states of the level being expanded not yet expanded.
-    pub(crate) rest: Vec<(State, u32)>,
+    pub(crate) rest: Vec<Block>,
     /// The next level's states found so far.
-    pub(crate) next: Vec<(State, u32)>,
+    pub(crate) next: Vec<Block>,
     pub(crate) writer: Writer,
 }
 
@@ -163,11 +166,11 @@ impl Writer {
     pub(crate) fn write(
         &mut self,
         model: &Model,
-        pool: &rayon::ThreadPool,
         at: At,
         log: &[(Fingerprint, u32)],
-        rest: &[(State, u32)],
-        next: &[(State, u32)],
+        tables: &Tables,
+        rest: &[Block],
+        next: &[Block],
     ) -> Result<(), String> {
         let dir = self.cfg.dir.clone();
         fs::create_dir_all(&dir).map_err(|e| io_error(&dir, &e))?;
@@ -193,43 +196,33 @@ impl Writer {
         self.log_digest.update(&bytes);
         self.logged = log.len();
 
-        // The states to expand, encoded in parallel.
+        // The tables and the states to expand.
         let sequence = self.sequence + 1;
         let states_name = format!("states-{sequence}.bin");
         let states_path = dir.join(&states_name);
-        let mut header = Vec::new();
-        header.extend_from_slice(STATES_MAGIC);
-        header.extend_from_slice(&FORMAT.to_le_bytes());
-        header.extend_from_slice(&(model.variables().len() as u64).to_le_bytes());
-        header.extend_from_slice(&(rest.len() as u64).to_le_bytes());
-        header.extend_from_slice(&(next.len() as u64).to_le_bytes());
-        let chunks: Vec<Vec<u8>> = pool.install(|| {
-            rest.par_chunks(CHUNK)
-                .chain(next.par_chunks(CHUNK))
-                .map(|chunk| {
-                    let mut out = Vec::new();
-                    for (state, parent) in chunk {
-                        out.extend_from_slice(&parent.to_le_bytes());
-                        for v in state.iter() {
-                            snapshot::write(v, &mut out);
-                        }
-                    }
-                    out
-                })
-                .collect()
-        });
-        let mut digest = Xxh3Default::new();
+        let (rest_n, next_n) = (states(rest), states(next));
+        let mut body = Vec::new();
+        body.extend_from_slice(STATES_MAGIC);
+        body.extend_from_slice(&FORMAT.to_le_bytes());
+        body.extend_from_slice(&(model.variables().len() as u64).to_le_bytes());
+        for values in tables.snapshot() {
+            snapshot::write_len(values.len(), &mut body);
+            for v in &values {
+                snapshot::write(v, &mut body);
+            }
+        }
+        for blocks in [rest, next] {
+            snapshot::write_len(blocks.len(), &mut body);
+            for b in blocks {
+                b.write(&mut body);
+            }
+        }
+        let digest = xxh3_128(&body);
         let tmp = dir.join(format!("{states_name}.tmp"));
         let written = (|| -> io::Result<()> {
-            let mut file = io::BufWriter::new(File::create(&tmp)?);
-            file.write_all(&header)?;
-            digest.update(&header);
-            for chunk in &chunks {
-                file.write_all(chunk)?;
-                digest.update(chunk);
-            }
-            file.write_all(&digest.digest128().to_le_bytes())?;
-            let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
+            let mut file = File::create(&tmp)?;
+            file.write_all(&body)?;
+            file.write_all(&digest.to_le_bytes())?;
             file.sync_all()?;
             fs::rename(&tmp, &states_path)
         })();
@@ -257,9 +250,9 @@ impl Writer {
             log_entries: log.len() as u64,
             log_digest: hex(self.log_digest.digest128()),
             states: states_name.clone(),
-            states_digest: hex(digest.digest128()),
-            rest: rest.len() as u64,
-            next: next.len() as u64,
+            states_digest: hex(digest),
+            rest: rest_n,
+            next: next_n,
         };
         let manifest_path = dir.join(MANIFEST);
         let tmp = dir.join(format!("{MANIFEST}.tmp"));
@@ -390,7 +383,7 @@ pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, St
         .and_then(|()| file.seek(SeekFrom::End(0)).map(|_| ()))
         .map_err(|e| io_error(&log_path, &e))?;
 
-    // The states.
+    // The tables and the states.
     let states_path = dir.join(&m.states);
     let data = fs::read(&states_path).map_err(|e| io_error(&states_path, &e))?;
     let corrupt = |what: &str| format!("{}: {what}", states_path.display());
@@ -412,31 +405,35 @@ pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, St
     if variables != model.variables().len() as u64 {
         return Err(corrupt("its states have another number of variables"));
     }
-    let rest_n = u64_of(take(&mut input, 8).ok_or_else(short)?);
-    let next_n = u64_of(take(&mut input, 8).ok_or_else(short)?);
-    if (rest_n, next_n) != (m.rest, m.next) {
-        return Err(corrupt("its counts do not match the checkpoint"));
-    }
-    let mut states = Vec::new();
-    for _ in 0..rest_n + next_n {
-        let parent = u32_of(take(&mut input, 4).ok_or_else(short)?);
-        let mut values = Vec::with_capacity(model.variables().len());
-        for _ in 0..variables {
-            let v =
-                snapshot::read(&mut input, model.symbols()).map_err(|e| corrupt(&e.to_string()))?;
-            values.push(v);
+    let mut values = Vec::new();
+    for _ in 0..variables {
+        let n = snapshot::read_len(&mut input).map_err(|e| corrupt(&e.to_string()))?;
+        let mut table = Vec::with_capacity(n.min(input.len()));
+        for _ in 0..n {
+            table.push(
+                snapshot::read(&mut input, model.symbols()).map_err(|e| corrupt(&e.to_string()))?,
+            );
         }
-        states.push((State::from(values), parent));
+        values.push(table);
+    }
+    let mut levels = Vec::new();
+    for _ in 0..2 {
+        let n = snapshot::read_len(&mut input).map_err(|e| corrupt(&e.to_string()))?;
+        let mut blocks = Vec::new();
+        for _ in 0..n {
+            blocks.push(Block::read(&mut input).ok_or_else(short)?);
+        }
+        levels.push(blocks);
     }
     if !input.is_empty() {
         return Err(corrupt("bytes after its states"));
     }
-    let next = states.split_off(
-        usize::try_from(rest_n)
-            .unwrap_or(usize::MAX)
-            .min(states.len()),
-    );
-    let rest = states;
+    let next = levels.pop().unwrap_or_default();
+    let rest = levels.pop().unwrap_or_default();
+    if (states(&rest), states(&next)) != (m.rest, m.next) {
+        return Err(corrupt("its counts do not match the checkpoint"));
+    }
+    let tables = Tables::from_snapshot(values);
 
     let writer = Writer {
         cfg,
@@ -453,10 +450,16 @@ pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, St
         distinct: m.distinct,
         depth: m.depth,
         log,
+        tables,
         rest,
         next,
         writer,
     })
+}
+
+/// The states in `blocks`.
+fn states(blocks: &[Block]) -> u64 {
+    blocks.iter().map(|b| b.len() as u64).sum()
 }
 
 /// The first `n` bytes of `input`, taken off it.

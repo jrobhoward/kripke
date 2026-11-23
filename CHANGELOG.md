@@ -128,6 +128,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The queue holds states as rows of indices into each variable's table
+  of values (collapse compression, ROADMAP K3a): `DrF_Vac_Leased` peaks
+  at 0.30 GB on one worker instead of 1.52, and takes 7.5 s on 12
+  workers instead of 9.2. Checkpoints write the tables and rows (format
+  2; a format 1 checkpoint is refused): 11.9 MB instead of 175 MB there,
+  and a recovered run no longer grows past an uninterrupted one's memory.
 - Several workers scale further (ROADMAP K2b): `DrF_Vac_Leased` takes
   9.2 s on 12 workers instead of 16.0 and 7.5 s on 16 instead of 14.2
   (63.6 s on one), with the same results at every worker count. Batches

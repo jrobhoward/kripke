@@ -136,3 +136,15 @@ Before K2b, a 12-worker run (16.0 s) spent, on the main thread: 2.75 s freeing e
 
 After K2b the 12-worker run takes 1.35 times one worker's CPU time, most of it in touching states another thread made (cloning, encoding and freeing their values).
 
+### Queue (K3a, 2026-11-22)
+
+`DrF_Vac_Leased`, the same machine, load 1 to 2, `-xml` from a saved SANY export, whole runs. The queue holds collapse rows instead of states. Output identical to the runs above at every worker count.
+
+| | before K3a (K2b) | after K3a | TLC (above) |
+| --- | --- | --- | --- |
+| 1 worker | 63.6 s, 1.52 GB peak | 64.5 s, 0.30 GB | 67.8 s, 5.9 GB |
+| 12 workers | 9.2 s, 1.57 GB | 7.5 s, 0.41 GB | 14.1 s, 6.0 GB |
+| 16 workers | 7.5 s, 1.59 GB | 6.0 s, 0.43 GB | 13.3 s |
+
+`DrR_Vac_Failback`: 4.44 s and 0.18 GB on one worker, 0.62 s on 12. A checkpoint of `DrF_Vac_Leased` at 1,732,315 distinct states with 256,915 to expand: `states-1.bin` 11.9 MB (175 MB in K4's format at 1.57 million states), the search's wait 0.17 s (1.24 s); `-recover` on 12 workers 0.86 s to the end, 0.38 GB peak (2.8 GB), with the uninterrupted run's output.
+
