@@ -97,3 +97,15 @@ The same machine, one worker, the search alone (`-xml` from a saved SANY export,
 
 What each change gave, measured as it went in (`DrR_Vac_Failback` unless named): functions' pairs iterated in place rather than copied, for encoding, comparison and membership, 7.85 to 6.20 s as whole runs, 5.6 s for the search alone; string literals resolved to symbols once and overrides kept in a table by definition, 5.6 to 5.5 s; thunks and `LET` definitions without parameters keeping their values, with standard-module operators' arguments on the stack, 5.5 to 4.8 s; one buffer for a state's successors across its actions, and quantifier bindings iterated rather than collected, 4.8 to 4.5 s. On `DrF_Vac_Leased`, after those: functions built from bindings without sorting their arguments, 77 to 75 and 77 s (within the noise); tuples and records compared for equality element by element, and a value equal to itself without comparing, 75 to 69 s.
 
+### Checkpoints (K4, 2026-11-22)
+
+`DrF_Vac_Leased`, the same machine (load about 10 from other work), `-xml` from a saved SANY export. A run on one worker with `-checkpoint 1` wrote its first checkpoint at 60 s and was killed with SIGKILL just after; `-recover` at 12 workers finished it. Its verdict, counts and counterexample (1,644 lines of output, times left out) were the uninterrupted run's.
+
+| What | Measured |
+| --- | --- |
+| The checkpoint: at | 1,572,479 distinct states, 224,055 to expand |
+| The search's wait while it was written | 1.24 s |
+| `log.bin` | 31.4 MB (20 bytes an entry) |
+| `states-1.bin` | 175 MB (about 780 bytes a state) |
+| `-recover` at 12 workers, reading the checkpoint and finishing | 5.3 s, 2.8 GB peak (1.5 GB uninterrupted: states read back share no values, ROADMAP K4b) |
+

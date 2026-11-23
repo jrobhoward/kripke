@@ -11,6 +11,8 @@
 //! rebuilds its traces.
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
@@ -20,10 +22,11 @@ use kripke_value::{Value, elements};
 use rayon::prelude::*;
 use thiserror::Error;
 
+use crate::checkpoint::{self, At, Checkpointing, Writer};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
 
 /// How to check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Options {
     /// Report deadlocks (TLC's default; `-deadlock` turns it off).
     pub check_deadlock: bool,
@@ -36,6 +39,14 @@ pub struct Options {
     pub batch: usize,
     /// How often to report progress.
     pub progress_every: Duration,
+    /// Where and how often to write checkpoints; none when `None`.
+    pub checkpoint: Option<Checkpointing>,
+    /// Resume the checkpoint in [`Options::checkpoint`]'s directory rather
+    /// than start afresh (`-recover`).
+    pub recover: bool,
+    /// Stop at the next batch boundary once this is set, after any
+    /// checkpoint due there.
+    pub stop: Option<Arc<AtomicBool>>,
 }
 
 impl Default for Options {
@@ -46,6 +57,9 @@ impl Default for Options {
             workers: 1,
             batch: BATCH,
             progress_every: Duration::from_secs(60),
+            checkpoint: None,
+            recover: false,
+            stop: None,
         }
     }
 }
@@ -68,6 +82,8 @@ pub enum Verdict {
     Deadlock,
     /// An evaluation error, with the trace to the state it happened in.
     Error(EvalError),
+    /// Stopped before the end ([`Options::stop`]).
+    Stopped,
 }
 
 /// One state of a counterexample and how it was reached.
@@ -114,13 +130,28 @@ pub struct Progress {
 }
 
 /// Something that happened during a run, for its messages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
     /// The initial states are computed: this many distinct.
     InitialStates(u64),
     /// A periodic progress report.
     Progress(Progress),
+    /// A checkpoint is being written.
+    CheckpointStarted,
+    /// The checkpoint is written.
+    CheckpointWritten,
+    /// The checkpoint could not be written; the search goes on, and the
+    /// checkpoint before stays the one in the directory.
+    CheckpointFailed(String),
+    /// A checkpoint is recovered: distinct states so far, and states to
+    /// expand.
+    Recovered {
+        /// Distinct states found before the checkpoint.
+        distinct: u64,
+        /// States still to expand.
+        left: u64,
+    },
 }
 
 /// A model kripke cannot check as configured.
@@ -137,6 +168,9 @@ pub enum CheckError {
     /// the next-state action, the symmetry set).
     #[error("{0}")]
     Eval(EvalError),
+    /// A checkpoint that cannot be recovered.
+    #[error("cannot recover the checkpoint: {0}")]
+    Checkpoint(String),
 }
 
 impl From<EvalError> for CheckError {
@@ -421,6 +455,7 @@ struct Search<'m, 'a> {
     /// The next level's states, in TLC's order.
     next: Vec<(State, u32)>,
     out: Outcome,
+    writer: Option<Writer>,
 }
 
 impl Search<'_, '_> {
@@ -479,8 +514,62 @@ impl Search<'_, '_> {
         Ok(())
     }
 
-    fn run(&mut self, options: &Options, events: &mut dyn FnMut(Event)) -> Result<(), Stop> {
+    fn run(
+        &mut self,
+        options: &Options,
+        recovered: Option<(u64, Vec<(State, u32)>)>,
+        events: &mut dyn FnMut(Event),
+    ) -> Result<(), Stop> {
         let (progress_every, batch_size) = (options.progress_every, options.batch.max(1));
+        let (mut level, mut frontier) = match recovered {
+            Some(at) => at,
+            None => {
+                self.initial(events)?;
+                (1, std::mem::take(&mut self.next))
+            }
+        };
+
+        let mut last_report = Instant::now();
+        loop {
+            let mut pos = 0;
+            while pos < frontier.len() {
+                let end = (pos + batch_size).min(frontier.len());
+                let after = frontier.len() - end;
+                self.batch(&frontier[pos..end], level, after)?;
+                pos = end;
+                if last_report.elapsed() >= progress_every {
+                    last_report = Instant::now();
+                    events(Event::Progress(Progress {
+                        level,
+                        generated: self.out.generated,
+                        distinct: self.out.distinct,
+                        left: (after + self.next.len()) as u64,
+                    }));
+                }
+                self.checkpoint_if_due(level, &frontier[pos..], events);
+                if options
+                    .stop
+                    .as_ref()
+                    .is_some_and(|s| s.load(Ordering::Relaxed))
+                {
+                    self.out.left = (frontier.len() - pos + self.next.len()) as u64;
+                    return Err(Stop {
+                        verdict: Verdict::Stopped,
+                        at: None,
+                        then: None,
+                    });
+                }
+            }
+            if self.next.is_empty() {
+                return Ok(());
+            }
+            frontier = std::mem::take(&mut self.next);
+            level += 1;
+        }
+    }
+
+    /// The initial states, in TLC's order.
+    fn initial(&mut self, events: &mut dyn FnMut(Event)) -> Result<(), Stop> {
         let mut initial = Vec::new();
         self.model
             .init_states(&self.plan.init, &mut |s| {
@@ -497,27 +586,35 @@ impl Search<'_, '_> {
         }
         self.out.initial = self.out.distinct;
         events(Event::InitialStates(self.out.initial));
-
-        let mut last_report = Instant::now();
-        let mut level = 1;
-        while !self.next.is_empty() {
-            let frontier = std::mem::take(&mut self.next);
-            for (b, batch) in frontier.chunks(batch_size).enumerate() {
-                let after = frontier.len() - (b * batch_size + batch.len());
-                self.batch(batch, level, after)?;
-                if last_report.elapsed() >= progress_every {
-                    last_report = Instant::now();
-                    events(Event::Progress(Progress {
-                        level,
-                        generated: self.out.generated,
-                        distinct: self.out.distinct,
-                        left: (after + self.next.len()) as u64,
-                    }));
-                }
-            }
-            level += 1;
-        }
         Ok(())
+    }
+
+    /// A checkpoint, if one is due, with `rest` of level `level` still to
+    /// expand.
+    fn checkpoint_if_due(
+        &mut self,
+        level: u64,
+        rest: &[(State, u32)],
+        events: &mut dyn FnMut(Event),
+    ) {
+        let Some(writer) = &mut self.writer else {
+            return;
+        };
+        if !writer.due() {
+            return;
+        }
+        events(Event::CheckpointStarted);
+        let at = At {
+            level,
+            initial: self.out.initial,
+            generated: self.out.generated,
+            distinct: self.out.distinct,
+            depth: self.out.depth,
+        };
+        match writer.write(self.model, self.pool, at, &self.log, rest, &self.next) {
+            Ok(()) => events(Event::CheckpointWritten),
+            Err(e) => events(Event::CheckpointFailed(e)),
+        }
     }
 
     /// One batch of a level's frontier, `after` more frontier states
@@ -814,8 +911,37 @@ pub fn check(
         log: Vec::new(),
         next: Vec::new(),
         out: empty,
+        writer: None,
     };
-    if let Err(stop) = search.run(options, events) {
+    let recovered = match (&options.checkpoint, options.recover) {
+        (Some(cfg), true) => {
+            let r = checkpoint::recover(model, cfg.clone()).map_err(CheckError::Checkpoint)?;
+            search.seen = r.log.iter().map(|(fp, _)| *fp).collect();
+            search.log = r.log;
+            search.next = r.next;
+            search.out.initial = r.initial;
+            search.out.generated = r.generated;
+            search.out.distinct = r.distinct;
+            search.out.depth = r.depth;
+            search.writer = Some(r.writer);
+            events(Event::Recovered {
+                distinct: r.distinct,
+                left: (r.rest.len() + search.next.len()) as u64,
+            });
+            Some((r.level, r.rest))
+        }
+        (None, true) => {
+            return Err(CheckError::Checkpoint(
+                "no checkpoint directory given".to_owned(),
+            ));
+        }
+        (Some(cfg), false) => {
+            search.writer = Some(Writer::new(cfg.clone()));
+            None
+        }
+        (None, false) => None,
+    };
+    if let Err(stop) = search.run(options, recovered, events) {
         search.out.trace = search.trace(stop.at, stop.then);
         search.out.verdict = stop.verdict;
     }

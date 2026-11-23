@@ -69,6 +69,12 @@ impl Symbols {
         self.texts.get(symbol.index()).map_or("", |t| t)
     }
 
+    /// The symbol at `index` of this table, if it holds that many.
+    #[must_use]
+    pub fn at(&self, index: usize) -> Option<Symbol> {
+        (index < self.texts.len()).then(|| Symbol(u32::try_from(index).unwrap_or(u32::MAX)))
+    }
+
     /// How many symbols the table holds.
     #[must_use]
     pub fn len(&self) -> usize {

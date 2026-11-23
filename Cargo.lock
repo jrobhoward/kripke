@@ -379,7 +379,9 @@ dependencies = [
  "mimalloc",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -399,6 +401,9 @@ dependencies = [
  "kripke-sany",
  "kripke-value",
  "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
  "xxhash-rust",
 ]

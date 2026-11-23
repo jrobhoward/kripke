@@ -4,12 +4,16 @@
 use std::env;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use kripke_check::{CheckError, Event, Options, Outcome, Progress, Verdict, check, report};
+use kripke_check::{
+    CheckError, Checkpointing, Event, Options, Outcome, Progress, Verdict, check, checkpoint,
+    report,
+};
 use kripke_eval::{EvalError, Model};
 use kripke_sany::Sany;
 use serde::Serialize;
+use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
 use crate::cli::{CheckArgs, Mode, Workers};
 
@@ -21,6 +25,8 @@ const EXIT_CONFIG: u8 = 151;
 const EXIT_EVAL: u8 = 75;
 /// TLC's exit status for anything else.
 const EXIT_SYSTEM: u8 = 255;
+/// TLC's default time between checkpoints, in minutes.
+const CHECKPOINT_MINUTES: u32 = 30;
 
 /// The JSON result (`-result FILE`): what the run found, and how.
 #[derive(Debug, Serialize)]
@@ -57,6 +63,66 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
     }
 }
 
+/// Where and how often to checkpoint: `-recover DIR` resumes and goes on
+/// in DIR; otherwise `-metadir`, or TLC's `states/<yy-MM-dd-HH-mm-ss>`
+/// beside the specification. Every `-checkpoint` minutes (TLC's 30 by
+/// default; 0 for none, though `-recover` still reads its checkpoint).
+/// The inputs a checkpoint records: SANY's export of the specification
+/// with TLC's string order, the configuration file, and the options that
+/// change results.
+fn checkpointing(
+    args: &CheckArgs,
+    spec: &Path,
+    cfg: &Path,
+    xml: &str,
+    order: &[String],
+    seed: u64,
+) -> Result<Option<Checkpointing>, String> {
+    let minutes = args.checkpoint_minutes.unwrap_or(CHECKPOINT_MINUTES);
+    if minutes == 0 && args.recover.is_none() {
+        return Ok(None);
+    }
+    let dir = match (&args.recover, &args.metadir) {
+        (Some(dir), _) | (None, Some(dir)) => dir.clone(),
+        (None, None) => spec
+            .parent()
+            .map(Path::to_owned)
+            .unwrap_or_default()
+            .join("states")
+            .join(report::run_dir_name(SystemTime::now())),
+    };
+    if let (Some(recover), Some(metadir)) = (&args.recover, &args.metadir)
+        && recover != metadir
+    {
+        println!(
+            "Warning: -recover {} goes on in that directory; -metadir {} is not used.",
+            recover.display(),
+            metadir.display()
+        );
+    }
+    let config_text = std::fs::read(cfg).map_err(|e| format!("{}: {e}", cfg.display()))?;
+    let mut specification = Xxh3Default::new();
+    specification.update(xml.as_bytes());
+    for text in order {
+        specification.update(&[0]);
+        specification.update(text.as_bytes());
+    }
+    let options = format!("fp {seed} deadlock {}", args.check_deadlock);
+    Ok(Some(Checkpointing {
+        dir,
+        every: if minutes == 0 {
+            Duration::MAX
+        } else {
+            Duration::from_secs(u64::from(minutes) * 60)
+        },
+        inputs: vec![
+            ("specification".to_owned(), specification.digest128()),
+            ("configuration".to_owned(), xxh3_128(&config_text)),
+            ("options".to_owned(), xxh3_128(options.as_bytes())),
+        ],
+    }))
+}
+
 /// The specification's file: `SPEC` or `SPEC.tla`.
 fn spec_file(spec: &Path) -> PathBuf {
     if spec.extension().is_some_and(|e| e == "tla") {
@@ -70,18 +136,9 @@ fn spec_file(spec: &Path) -> PathBuf {
 pub(crate) fn run(args: &CheckArgs) -> u8 {
     let start = Instant::now();
     println!("kripke {}", env!("CARGO_PKG_VERSION"));
-    if args.recover.is_some() {
-        eprintln!("kripke: -recover is not supported yet (ROADMAP K4)");
-        return EXIT_SYSTEM;
-    }
     if matches!(args.mode, Mode::Simulate { .. }) {
         eprintln!("kripke: -simulate is not supported yet (ROADMAP K5)");
         return EXIT_SYSTEM;
-    }
-    if args.checkpoint_minutes.is_some_and(|m| m > 0) {
-        println!(
-            "Warning: -checkpoint is not supported yet (ROADMAP K4); no checkpoints will be written."
-        );
     }
     let spec = spec_file(&args.spec);
     let cfg = args
@@ -107,28 +164,37 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             return EXIT_CONFIG;
         }
     };
-    let loaded = match &args.xml {
-        Some(xml) => std::fs::read_to_string(xml)
-            .map_err(|e| format!("{}: {e}", xml.display()))
-            .and_then(|text| kripke_sany::from_xml(&text).map_err(|e| e.to_string())),
+    let exported = match &args.xml {
+        Some(xml) => std::fs::read_to_string(xml).map_err(|e| format!("{}: {e}", xml.display())),
         None => match env::var_os("KRIPKE_TLC_JAR") {
             Some(jar) => Sany {
                 java: env::var_os("KRIPKE_JAVA").map_or_else(|| PathBuf::from("java"), PathBuf::from),
                 jar: PathBuf::from(jar),
             }
-            .load(&spec, &[])
+            .export(&spec, &[])
             .map_err(|e| e.to_string()),
             None => Err("set KRIPKE_TLC_JAR to tla2tools.jar (kripke reads modules through SANY until ROADMAP P1), or pass -xml".to_owned()),
         },
     };
-    let ir = match loaded {
-        Ok(ir) => ir,
+    let (xml, ir) = match exported.and_then(|xml| {
+        kripke_sany::from_xml(&xml)
+            .map(|ir| (xml, ir))
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(loaded) => loaded,
         Err(e) => {
             println!("Error: {e}");
             return EXIT_SPEC_PARSE;
         }
     };
     let order = string_order(&spec, &config);
+    let checkpointing = match checkpointing(args, &spec, &cfg, &xml, &order, seed) {
+        Ok(c) => c,
+        Err(e) => {
+            println!("Error: {e}");
+            return EXIT_SYSTEM;
+        }
+    };
     let model = match Model::new_ordered(ir, &config, &order) {
         Ok(m) => m,
         Err(e) => {
@@ -142,7 +208,22 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     };
 
     println!("Starting... ({})", report::timestamp(SystemTime::now()));
-    println!("Computing initial states...");
+    let run_dir = checkpointing
+        .as_ref()
+        .map(|c| c.dir.display().to_string())
+        .unwrap_or_default();
+    if args.recover.is_some() {
+        println!("Starting recovery from checkpoint {run_dir}");
+    } else {
+        if let Some(c) = &checkpointing
+            && checkpoint::exists(&c.dir)
+        {
+            println!(
+                "Warning: {run_dir} holds a checkpoint; this run's first checkpoint replaces it (-recover {run_dir} resumes it instead)."
+            );
+        }
+        println!("Computing initial states...");
+    }
     let mut previous = Progress {
         level: 0,
         generated: 0,
@@ -164,12 +245,26 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             previous = p;
             last = Instant::now();
         }
+        Event::CheckpointStarted => println!("Checkpointing of run {run_dir}"),
+        Event::CheckpointWritten => println!(
+            "Checkpointing completed at ({})",
+            report::timestamp(SystemTime::now())
+        ),
+        Event::CheckpointFailed(e) => {
+            println!("Warning: the checkpoint could not be written, and the search goes on: {e}");
+        }
+        Event::Recovered { distinct, left } => {
+            println!("Recovery completed. {distinct} states examined. {left} states on queue.");
+            last = Instant::now();
+        }
         _ => {}
     };
     let options = Options {
         check_deadlock: args.check_deadlock,
         fp_seed: seed,
         workers,
+        recover: args.recover.is_some(),
+        checkpoint: checkpointing.clone(),
         ..Options::default()
     };
     let outcome = match check(&model, &config, &options, &mut events) {

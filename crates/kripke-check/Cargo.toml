@@ -15,11 +15,14 @@ kripke-eval = { workspace = true }
 kripke-ir = { workspace = true }
 kripke-value = { workspace = true }
 rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 xxhash-rust = { workspace = true }
 
 [dev-dependencies]
 kripke-sany = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

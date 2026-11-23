@@ -98,7 +98,7 @@ As built in K1: the search keeps, per distinct state, its fingerprint and its pa
 
 ### Breadth first, level by level
 
-Workers expand one BFS level at a time. Counts, depth and the first counterexample are then the same for any number of workers, every safety counterexample is a shortest one, and a level boundary is a natural place for a checkpoint. tla-mc and tlx do the same.
+Workers expand one BFS level at a time. Counts, depth and the first counterexample are then the same for any number of workers, every safety counterexample is a shortest one, and any batch boundary is a point a checkpoint can be taken at ("Checkpoints at batch boundaries"). tla-mc and tlx search level by level too.
 
 As built in K2, each level's frontier is taken in batches of 4,096 states, each batch in four phases:
 
@@ -113,9 +113,16 @@ The result is one worker's for any number of workers or any batch size (`check__
 
 The queue of states waiting to be expanded, not the fingerprint set, is most of TLC's disk use on long runs: 52 of 68 GB, for 38.5 million queued states (about 1.4 KB each), against 12 GB of trace and 4.1 GB of fingerprints on disk (BASELINE.md). Kripke stores a state as a vector of small integers, each the index of the variable's value in a table of that variable's distinct values (SPIN's collapse compression), and compresses spilled blocks with zstd. Protocol models repeat the same few values per variable, so the gain should be large; spike S2 measures it on `DrFailover.tla`.
 
-### Checkpoints at level boundaries, without stopping
+### Checkpoints at batch boundaries
 
-A checkpoint records the fingerprint store's sorted runs (immutable once written, so hard-linked rather than copied), the level being expanded and the trace logs' lengths, and swaps the record in atomically. The in-memory table is written as one more sorted run. TLC pauses every worker for about a minute per checkpoint (BASELINE.md). `-recover` refuses a checkpoint if the spec, the configuration or kripke's version changed.
+Every batch boundary is a point in the order one worker takes the states in, so a checkpoint taken there and recovered gives what the uninterrupted run gives, whatever the workers before and after. As built in K4, at the first batch boundary after `-checkpoint` minutes (TLC's 30 by default), into `-metadir` (TLC's `states/<yy-MM-dd-HH-mm-ss>` beside the specification by default, made only when the first checkpoint is written):
+
+- **The trace log** (`log.bin`, 20 bytes an entry) only grows, so a checkpoint appends the entries since the last. The fingerprint set is not written: it is the log's fingerprints, rebuilt on recovery.
+- **The states still to expand**, the rest of the level and the next level so far (`states-N.bin`), each with its parent's place in the log, written exactly (`kripke_value::snapshot`: symbols by index, sets in their stored order) and encoded in parallel.
+- **The manifest** (`checkpoint.json`) holds the counts, the log's length and both files' XXH3-128 digests, and is replaced in one rename after the rest is synced; a run killed while writing a checkpoint leaves the one before, and log entries past the manifest's count are dropped on recovery.
+- **Refusals.** `-recover DIR` refuses a checkpoint of another format or kripke version, or whose digests of the specification (SANY's export and TLC's string order), the configuration file or the options that change results (`-fp`, `-deadlock`) differ from the run's, naming which. The number of workers may change.
+
+The search waits while a checkpoint is written: 1.2 s on `DrF_Vac_Leased` at 1.57 million states (BASELINE.md), where TLC pauses its workers for about a minute on bulkhead's long runs. With the disk tier (K3) the fingerprint store's sorted runs, immutable once written, will be hard-linked into a checkpoint rather than copied.
 
 ### TLC's command line, TLC's output, and a JSON result
 
@@ -154,7 +161,8 @@ Each difference kripke keeps on purpose: what TLC does, what kripke does, and wh
 
 - **Fingerprints.** TLC hashes states to 64 bits with its own polynomial; kripke hashes each variable's canonical encoding with XXH3's 128 bits, then the variables' hashes, seeded by `-fp` (not a polynomial index); a successor keeps the hash of a variable it holds unchanged from its parent. Counts agree; the estimate of a collision differs, and kripke's message says "kripke" and "128-bit".
 - **Times are UTC.** TLC prints local time in `Starting...`, `Progress(...)` and `Finished...`; kripke prints UTC, to need no time-zone data.
-- **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW`, `ALIAS`, `POSTCONDITION`, `-recover`, `-simulate`. It accepts `-checkpoint` with a warning that no checkpoint is written (ROADMAP K4), which changes no result.
+- **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW`, `ALIAS`, `POSTCONDITION`, `-simulate`.
+- **Checkpoints are kripke's own.** A kripke checkpoint is not TLC's and TLC's is not kripke's; each `-recover`s only its own. A kripke checkpoint is taken at a batch boundary rather than mid-level, and records digests of the inputs, so it is refused, not resumed wrongly, after the specification or configuration changed.
 - **Workers do not change results.** With several workers TLC's counts, depth and counterexample after a violation depend on timing; kripke's are one worker's for any number of workers ("Breadth first, level by level").
 - **The first message.** kripke prints `kripke 0.1.0` where TLC prints `TLC2 Version ...`, and no `Parsing file` or `Semantic processing` lines (SANY runs quietly).
 

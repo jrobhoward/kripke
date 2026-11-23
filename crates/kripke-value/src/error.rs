@@ -31,4 +31,7 @@ pub enum ValueError {
     /// A function with a domain element given twice.
     #[error("function argument given twice")]
     DuplicateArgument,
+    /// Bytes that are not a value written by [`crate::snapshot::write()`].
+    #[error("not a value written by kripke: {0}")]
+    Snapshot(&'static str),
 }

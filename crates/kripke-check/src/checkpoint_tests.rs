@@ -1,0 +1,248 @@
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use kripke_cfg::Config;
+use kripke_eval::Model;
+
+use super::Checkpointing;
+use crate::search::{CheckError, Event, Options, Outcome, Verdict, check};
+
+fn repo() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+fn model(spec: &str, cfg: &str) -> (Model, Config) {
+    let xml =
+        fs::read_to_string(repo().join(format!("crates/kripke-sany/tests/fixtures/{spec}.xml")))
+            .unwrap();
+    let config = kripke_cfg::read(&repo().join(format!("tests/specs/{cfg}.cfg"))).unwrap();
+    (
+        Model::new(kripke_sany::from_xml(&xml).unwrap(), &config).unwrap(),
+        config,
+    )
+}
+
+/// The `tests/specs` configurations, with deadlock checking as each needs.
+const CONFIGS: [(&str, &str, bool); 7] = [
+    ("Counter", "Counter", true),
+    ("Counter", "CounterSmall", true),
+    ("Shapes", "Shapes", false),
+    ("Walk", "Walk", false),
+    ("Symmetric", "Symmetric", true),
+    ("Symmetric", "SymmetricFull", true),
+    ("Strings", "Strings", true),
+];
+
+fn summary(model: &Model, o: &Outcome) -> String {
+    let trace: Vec<String> = o
+        .trace
+        .iter()
+        .map(|s| format!("{} {}", s.label, model.show_state(&s.state)))
+        .collect();
+    format!(
+        "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?}",
+        o.verdict, o.initial, o.distinct, o.generated, o.depth, o.left, trace
+    )
+}
+
+fn checkpointing(dir: &Path, inputs: u128) -> Checkpointing {
+    Checkpointing {
+        dir: dir.to_owned(),
+        every: Duration::ZERO,
+        inputs: vec![("configuration".to_owned(), inputs)],
+    }
+}
+
+/// A run in batches of two states, recovering first when `recover`; with
+/// `stop_after`, a checkpoint after every batch and a stop after that many
+/// (if it has not ended by then), and without, no checkpoints written.
+fn run(
+    model: &Model,
+    config: &Config,
+    deadlock: bool,
+    dir: &Path,
+    recover: bool,
+    stop_after: Option<u32>,
+) -> Result<Outcome, CheckError> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let options = Options {
+        check_deadlock: deadlock,
+        batch: 2,
+        checkpoint: Some(Checkpointing {
+            every: if stop_after.is_some() {
+                Duration::ZERO
+            } else {
+                Duration::MAX
+            },
+            ..checkpointing(dir, 7)
+        }),
+        recover,
+        stop: Some(stop.clone()),
+        ..Options::default()
+    };
+    let mut written = 0;
+    check(model, config, &options, &mut |event| {
+        if event == Event::CheckpointWritten {
+            written += 1;
+            if Some(written) == stop_after {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+    })
+}
+
+fn dir() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    (tmp, dir)
+}
+
+#[test]
+fn check____stopped_and_recovered_twice____gives_the_uninterrupted_result() {
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+
+        for k in 1..=6 {
+            let (_tmp, dir) = dir();
+            let first = run(&model, &config, deadlock, &dir, false, Some(k)).unwrap();
+            if first.verdict != Verdict::Stopped {
+                assert_eq!(summary(&model, &first), expected, "{spec}/{cfg}, no stop");
+                break;
+            }
+            let second = run(&model, &config, deadlock, &dir, true, Some(1)).unwrap();
+            let got = if second.verdict == Verdict::Stopped {
+                run(&model, &config, deadlock, &dir, true, None).unwrap()
+            } else {
+                second
+            };
+
+            assert_eq!(
+                summary(&model, &got),
+                expected,
+                "{spec}/{cfg}, stopped after {k}"
+            );
+        }
+    }
+}
+
+#[test]
+fn check____stopped____says_so_with_what_is_left() {
+    let (model, config) = model("Walk", "Walk");
+    let (_tmp, dir) = dir();
+
+    let got = run(&model, &config, false, &dir, false, Some(1)).unwrap();
+
+    assert_eq!(got.verdict, Verdict::Stopped);
+    assert!(got.left > 0);
+}
+
+#[test]
+fn recover____log_grown_by_an_unfinished_checkpoint____drops_the_extra_entries() {
+    let (model, config) = model("Walk", "Walk");
+    let plain = Options {
+        check_deadlock: false,
+        ..Options::default()
+    };
+    let expected = summary(
+        &model,
+        &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+    );
+    let (_tmp, dir) = dir();
+    run(&model, &config, false, &dir, false, Some(2)).unwrap();
+    OpenOptions::new()
+        .append(true)
+        .open(dir.join("log.bin"))
+        .unwrap()
+        .write_all(&[0xab; 60])
+        .unwrap();
+
+    let got = run(&model, &config, false, &dir, true, None).unwrap();
+
+    assert_eq!(summary(&model, &got), expected);
+}
+
+fn recover_error(dir: &Path, inputs: u128) -> String {
+    let (model, config) = model("Walk", "Walk");
+    let options = Options {
+        check_deadlock: false,
+        checkpoint: Some(checkpointing(dir, inputs)),
+        recover: true,
+        ..Options::default()
+    };
+    match check(&model, &config, &options, &mut |_| {}) {
+        Err(CheckError::Checkpoint(message)) => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn stopped_run(dir: &Path) {
+    let (model, config) = model("Walk", "Walk");
+    run(&model, &config, false, dir, false, Some(1)).unwrap();
+}
+
+#[test]
+fn recover____changed_input____is_refused_naming_it() {
+    let (_tmp, dir) = dir();
+    stopped_run(&dir);
+
+    let got = recover_error(&dir, 8);
+
+    assert_eq!(
+        got,
+        "the configuration changed since the checkpoint was written"
+    );
+}
+
+#[test]
+fn recover____damaged_states_file____is_refused() {
+    let (_tmp, dir) = dir();
+    stopped_run(&dir);
+    let states = dir.join("states-1.bin");
+    let mut bytes = fs::read(&states).unwrap();
+    bytes[30] ^= 1;
+    fs::write(&states, bytes).unwrap();
+
+    let got = recover_error(&dir, 7);
+
+    assert!(
+        got.ends_with("its digest does not match the checkpoint"),
+        "{got}"
+    );
+}
+
+#[test]
+fn recover____empty_directory____is_refused() {
+    let (_tmp, dir) = dir();
+
+    let got = recover_error(&dir, 7);
+
+    assert!(got.starts_with("no checkpoint in "), "{got}");
+}
+
+#[test]
+fn write____second_checkpoint____removes_the_first_states_file() {
+    let (model, config) = model("Walk", "Walk");
+    let (_tmp, dir) = dir();
+
+    run(&model, &config, false, &dir, false, Some(2)).unwrap();
+
+    assert!(!dir.join("states-1.bin").exists());
+    assert!(dir.join("states-2.bin").exists());
+    assert!(super::exists(&dir));
+}

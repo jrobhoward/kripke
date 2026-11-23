@@ -117,6 +117,14 @@ All notable changes are recorded here. The format follows
   number of workers (and so on the 36 bulkhead configurations that match
   TLC at 12 workers too). `DrF_Vac_Leased`: 94.6 s on one worker, 20.5 s
   on 12. The binary uses mimalloc as its allocator.
+- Checkpoints and `-recover` (ROADMAP K4): every `-checkpoint` minutes
+  (30 by default, 0 for none) at a batch boundary, into `-metadir` or
+  TLC's `states/<yy-MM-dd-HH-mm-ss>`, with TLC's messages. `-recover DIR`
+  resumes with the uninterrupted run's verdict, counts and
+  counterexample, at any number of workers, and refuses a checkpoint
+  whose specification, configuration, options, format or kripke version
+  differ. `DrF_Vac_Leased` killed after a checkpoint at 60 s and
+  recovered at 12 workers gave the uninterrupted run's output.
 
 ### Changed
 

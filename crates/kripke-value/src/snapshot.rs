@@ -1,0 +1,245 @@
+//! Values written out and read back exactly, for checkpoints.
+//!
+//! Unlike [`crate::encode`], which gives equal values equal bytes whatever
+//! their representation, a snapshot keeps the representation: a set's
+//! elements in their stored order, an interval as its bounds, a lazy set
+//! as its description, strings and model values by their symbol's index.
+//! A value read back is the value written, built without sorting or
+//! interning again. Symbols' indices mean something only with the table
+//! they were written with, so a snapshot is read only by a run whose
+//! table is the same (a checkpoint records digests of the inputs that
+//! decide it). Lengths and indices are LEB128; integers are 4 bytes.
+
+use std::sync::Arc;
+
+use crate::error::ValueError;
+use crate::symbol::{Symbol, Symbols};
+use crate::value::{Fcn, LazySet, Value};
+
+const FALSE: u8 = 0;
+const TRUE: u8 = 1;
+const INT: u8 = 2;
+const STR: u8 = 3;
+const MODEL: u8 = 4;
+const SET: u8 = 5;
+const INTERVAL: u8 = 6;
+const TUPLE: u8 = 7;
+const RECORD: u8 = 8;
+const FCN: u8 = 9;
+const NAT: u8 = 10;
+const INTS: u8 = 11;
+const STRINGS: u8 = 12;
+const SEQ: u8 = 13;
+const SUBSET: u8 = 14;
+const FUNCTIONS: u8 = 15;
+const RECORDS: u8 = 16;
+const PRODUCT: u8 = 17;
+
+/// Appends `n` as LEB128.
+pub fn write_len(n: usize, out: &mut Vec<u8>) {
+    let mut n = n as u64;
+    while n >= 0x80 {
+        out.push((n as u8) | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+/// Reads a LEB128 length from the front of `input`.
+///
+/// # Errors
+///
+/// [`ValueError::Snapshot`] at the end of the input or past 64 bits.
+pub fn read_len(input: &mut &[u8]) -> Result<usize, ValueError> {
+    let mut n: u64 = 0;
+    for shift in (0..64).step_by(7) {
+        let b = byte(input)?;
+        n |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 {
+            return usize::try_from(n).map_err(|_| ValueError::Snapshot("a length past usize"));
+        }
+    }
+    Err(ValueError::Snapshot("a length past 64 bits"))
+}
+
+fn byte(input: &mut &[u8]) -> Result<u8, ValueError> {
+    let (&b, rest) = input
+        .split_first()
+        .ok_or(ValueError::Snapshot("cut short"))?;
+    *input = rest;
+    Ok(b)
+}
+
+fn int(input: &mut &[u8]) -> Result<i32, ValueError> {
+    let (bytes, rest) = input
+        .split_first_chunk::<4>()
+        .ok_or(ValueError::Snapshot("cut short"))?;
+    *input = rest;
+    Ok(i32::from_le_bytes(*bytes))
+}
+
+fn symbol(input: &mut &[u8], symbols: &Symbols) -> Result<Symbol, ValueError> {
+    symbols
+        .at(read_len(input)?)
+        .ok_or(ValueError::Snapshot("a symbol past the table"))
+}
+
+/// Appends `value` to `out`.
+pub fn write(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Bool(b) => out.push(if *b { TRUE } else { FALSE }),
+        Value::Int(n) => {
+            out.push(INT);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        Value::Str(s) => {
+            out.push(STR);
+            write_len(s.index(), out);
+        }
+        Value::Model { name, typ } => {
+            out.push(MODEL);
+            write_len(name.index(), out);
+            match typ {
+                None => out.push(0),
+                Some(t) => out.extend_from_slice(&[1, *t]),
+            }
+        }
+        Value::Set(items) => list(SET, items, out),
+        Value::Interval(lo, hi) => {
+            out.push(INTERVAL);
+            out.extend_from_slice(&lo.to_le_bytes());
+            out.extend_from_slice(&hi.to_le_bytes());
+        }
+        Value::Tuple(items) => list(TUPLE, items, out),
+        Value::Record(fields) => {
+            out.push(RECORD);
+            fields_out(fields, out);
+        }
+        Value::Fcn(f) => {
+            out.push(FCN);
+            write_len(f.domain.len(), out);
+            for (k, v) in f.domain.iter().zip(f.values.iter()) {
+                write(k, out);
+                write(v, out);
+            }
+        }
+        Value::Lazy(lazy) => match &**lazy {
+            LazySet::Nat => out.push(NAT),
+            LazySet::Int => out.push(INTS),
+            LazySet::Strings => out.push(STRINGS),
+            LazySet::Seq(base) => {
+                out.push(SEQ);
+                write(base, out);
+            }
+            LazySet::Subset(base) => {
+                out.push(SUBSET);
+                write(base, out);
+            }
+            LazySet::Functions { domain, range } => {
+                out.push(FUNCTIONS);
+                write(domain, out);
+                write(range, out);
+            }
+            LazySet::Records(fields) => {
+                out.push(RECORDS);
+                fields_out(fields, out);
+            }
+            LazySet::Product(items) => list(PRODUCT, items, out),
+        },
+    }
+}
+
+fn list(tag: u8, items: &[Value], out: &mut Vec<u8>) {
+    out.push(tag);
+    write_len(items.len(), out);
+    for v in items {
+        write(v, out);
+    }
+}
+
+fn fields_out(fields: &[(Symbol, Value)], out: &mut Vec<u8>) {
+    write_len(fields.len(), out);
+    for (name, v) in fields {
+        write_len(name.index(), out);
+        write(v, out);
+    }
+}
+
+/// Reads a value written by [`write()`] from the front of `input`, with the
+/// symbol table it was written with.
+///
+/// # Errors
+///
+/// [`ValueError::Snapshot`] for bytes [`write()`] does not produce: an
+/// unknown tag, a symbol past the table, input cut short.
+pub fn read(input: &mut &[u8], symbols: &Symbols) -> Result<Value, ValueError> {
+    let lazy = |set: LazySet| Value::Lazy(Arc::new(set));
+    Ok(match byte(input)? {
+        FALSE => Value::FALSE,
+        TRUE => Value::TRUE,
+        INT => Value::Int(int(input)?),
+        STR => Value::Str(symbol(input, symbols)?),
+        MODEL => {
+            let name = symbol(input, symbols)?;
+            let typ = match byte(input)? {
+                0 => None,
+                1 => Some(byte(input)?),
+                _ => return Err(ValueError::Snapshot("a model value's type")),
+            };
+            Value::Model { name, typ }
+        }
+        SET => Value::Set(items(input, symbols)?.into()),
+        INTERVAL => Value::Interval(int(input)?, int(input)?),
+        TUPLE => Value::Tuple(items(input, symbols)?.into()),
+        RECORD => Value::Record(fields_in(input, symbols)?.into()),
+        FCN => {
+            let n = read_len(input)?;
+            let (mut domain, mut values) = (Vec::new(), Vec::new());
+            for _ in 0..n {
+                domain.push(read(input, symbols)?);
+                values.push(read(input, symbols)?);
+            }
+            Value::Fcn(Arc::new(Fcn {
+                domain: domain.into(),
+                values: values.into(),
+            }))
+        }
+        NAT => lazy(LazySet::Nat),
+        INTS => lazy(LazySet::Int),
+        STRINGS => lazy(LazySet::Strings),
+        SEQ => lazy(LazySet::Seq(read(input, symbols)?)),
+        SUBSET => lazy(LazySet::Subset(read(input, symbols)?)),
+        FUNCTIONS => {
+            let domain = read(input, symbols)?;
+            let range = read(input, symbols)?;
+            lazy(LazySet::Functions { domain, range })
+        }
+        RECORDS => lazy(LazySet::Records(fields_in(input, symbols)?.into())),
+        PRODUCT => lazy(LazySet::Product(items(input, symbols)?.into())),
+        _ => return Err(ValueError::Snapshot("an unknown tag")),
+    })
+}
+
+fn items(input: &mut &[u8], symbols: &Symbols) -> Result<Vec<Value>, ValueError> {
+    let n = read_len(input)?;
+    // Not trusting `n` for the allocation: each element is a byte at least.
+    let mut out = Vec::with_capacity(n.min(input.len()));
+    for _ in 0..n {
+        out.push(read(input, symbols)?);
+    }
+    Ok(out)
+}
+
+fn fields_in(input: &mut &[u8], symbols: &Symbols) -> Result<Vec<(Symbol, Value)>, ValueError> {
+    let n = read_len(input)?;
+    let mut out = Vec::with_capacity(n.min(input.len()));
+    for _ in 0..n {
+        let name = symbol(input, symbols)?;
+        out.push((name, read(input, symbols)?));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod snapshot_tests;

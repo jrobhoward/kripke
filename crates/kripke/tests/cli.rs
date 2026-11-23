@@ -95,11 +95,32 @@ fn kripke____result_option____writes_json() {
 }
 
 #[test]
-fn kripke____recover____is_refused() {
-    let got = kripke("Counter", "Counter", &["-recover", "somewhere"]);
+fn kripke____recover_without_a_checkpoint____is_refused_saying_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_str().unwrap();
+
+    let got = kripke("Counter", "Counter", &["-recover", dir]);
 
     assert_eq!(got.status.code(), Some(255));
-    assert!(String::from_utf8_lossy(&got.stderr).contains("-recover is not supported yet"));
+    assert!(stdout(&got).contains(&format!("Starting recovery from checkpoint {dir}")));
+    assert!(stdout(&got).contains(&format!(
+        "Error: cannot recover the checkpoint: no checkpoint in {dir}"
+    )));
+}
+
+#[test]
+fn kripke____checkpoint_zero____writes_no_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let metadir = tmp.path().join("run");
+
+    let got = kripke(
+        "Counter",
+        "Counter",
+        &["-checkpoint", "0", "-metadir", metadir.to_str().unwrap()],
+    );
+
+    assert_eq!(got.status.code(), Some(0));
+    assert!(!metadir.exists());
 }
 
 #[test]

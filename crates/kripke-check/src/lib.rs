@@ -9,9 +9,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod checkpoint;
 mod fingerprint;
 pub mod report;
 mod search;
 
+pub use checkpoint::Checkpointing;
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use search::{BATCH, CheckError, Event, Options, Outcome, Progress, Step, Verdict, check};

@@ -19,7 +19,18 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
         | Verdict::InvariantViolatedInitial(_)
         | Verdict::ActionPropertyViolated(_) => 12,
         Verdict::Error(_) => 75,
+        // TLC's status for a run that did not finish.
+        Verdict::Stopped => 255,
     }
+}
+
+/// TLC's name for a run's directory, `yy-MM-dd-HH-mm-ss`, in UTC.
+#[must_use]
+pub fn run_dir_name(at: SystemTime) -> String {
+    timestamp(at)
+        .get(2..)
+        .unwrap_or_default()
+        .replace([' ', ':'], "-")
 }
 
 /// `YYYY-MM-DD HH:MM:SS` in UTC.
@@ -172,6 +183,7 @@ pub fn result_lines(
                 behavior(&mut out);
             }
         }
+        Verdict::Stopped => out.push("The search was stopped before it finished.".to_owned()),
     }
     if !matches!(outcome.verdict, Verdict::AssumptionFalse(_)) {
         out.push(format!(

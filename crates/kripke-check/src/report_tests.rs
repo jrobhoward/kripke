@@ -4,8 +4,15 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::{elapsed, exit_status, grouped, initial_line, timestamp};
+use super::{elapsed, exit_status, grouped, initial_line, run_dir_name, timestamp};
 use crate::search::Verdict;
+
+#[test]
+fn run_dir_name____an_instant____is_tlcs_states_directory_name() {
+    let got = run_dir_name(UNIX_EPOCH + Duration::from_secs(1_795_374_468));
+
+    assert_eq!(got, "26-11-22-19-07-48");
+}
 
 #[test]
 fn timestamp____known_instants____give_utc_dates() {

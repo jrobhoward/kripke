@@ -21,6 +21,7 @@ mod error;
 mod order;
 mod permute;
 mod set;
+pub mod snapshot;
 mod symbol;
 mod value;
 
