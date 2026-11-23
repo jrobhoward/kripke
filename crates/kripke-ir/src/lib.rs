@@ -25,7 +25,7 @@ mod spec;
 
 pub use builtin::BuiltIn;
 pub use expr::{Arg, Bound, Expr, ExprKind, OpRef, Subst};
-pub use ids::{DeclId, DefId, ModuleId, ParamId};
+pub use ids::{DeclId, DefId, ModuleId, ParamId, StrId};
 pub use loc::{Level, Loc};
 pub use print::{Printed, PrintedDef};
 pub use spec::{Assume, Decl, DeclKind, Instance, Module, OpDef, Param, STANDARD_MODULES, Spec};

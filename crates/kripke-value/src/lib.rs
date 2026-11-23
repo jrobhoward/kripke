@@ -31,4 +31,4 @@ pub use order::{tlc_cmp, tlc_eq, try_sort};
 pub use permute::permute;
 pub use set::{MAX_ELEMENTS, cardinality, contains, elements};
 pub use symbol::{Symbol, Symbols, model_type};
-pub use value::{Fcn, LazySet, Value};
+pub use value::{Fcn, LazySet, Pairs, Value};

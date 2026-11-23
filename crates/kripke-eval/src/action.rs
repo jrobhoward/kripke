@@ -94,9 +94,22 @@ impl Model {
         found: &mut dyn FnMut(State) -> Result<(), EvalError>,
     ) -> Result<(), EvalError> {
         let mut part: Partial = vec![None; self.variables.len()];
+        self.walk_next_in(e, env, state, &mut part, found)
+    }
+
+    /// As [`Model::walk_next`], in `part`, which has no values and is left
+    /// with none: the walk takes back every value it gives, error or not.
+    pub(crate) fn walk_next_in<'a>(
+        &'a self,
+        e: &'a Expr,
+        env: &Env<'a>,
+        state: &[Value],
+        part: &mut Partial,
+        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
+    ) -> Result<(), EvalError> {
         let mut done =
             |p: &mut Partial| -> Result<(), EvalError> { found(self.complete(p, "Successor")?) };
-        self.action(e, env, Mode::Next(state), &mut part, &mut done)
+        self.action(e, env, Mode::Next(state), part, &mut done)
     }
 
     /// Whether a state predicate (an invariant, a constraint) holds.
@@ -231,8 +244,9 @@ impl Model {
     ) -> Result<(), EvalError> {
         let loc = e.loc.as_ref();
         match &e.kind {
-            ExprKind::Label { body, .. } | ExprKind::Let { body, .. } => {
-                return self.action(body, env, mode, part, k);
+            ExprKind::Label { body, .. } => return self.action(body, env, mode, part, k),
+            ExprKind::Let { defs, body } => {
+                return self.action(body, &self.bind_lets(defs, env), mode, part, k);
             }
             ExprKind::Apply { op, args, bounds } => match (op, args.as_slice()) {
                 (OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), _) => {
@@ -247,6 +261,8 @@ impl Model {
                     return Ok(());
                 }
                 (OpRef::BuiltIn(BuiltIn::BoundedExists), [Arg::Expr(body)]) => {
+                    // Collected first: the domains read `part`, which the
+                    // bodies then give values to.
                     let envs = self.bindings(bounds, env, Self::ctx(mode, part))?;
                     for inner in envs {
                         self.action(body, &inner, mode, part, k)?;
@@ -349,7 +365,7 @@ impl Model {
                     return self.action(&def.body, &inner, mode, part, k);
                 }
                 (OpRef::Param(p), []) => {
-                    if let Some(Binding::Thunk(body, captured)) = lookup_binding(env, *p) {
+                    if let Some(Binding::Thunk(body, captured, _)) = lookup_binding(env, *p) {
                         let captured = captured.clone();
                         return self.action(body, &captured, mode, part, k);
                     }
@@ -382,7 +398,7 @@ impl Model {
             else {
                 return Err(EvalError::eval("internal: expected a $Pair", loc));
             };
-            if matches!(&guard.kind, ExprKind::Str(s) if s == "$Other") {
+            if matches!(&guard.kind, ExprKind::Str(s) if self.spec.string(*s) == "$Other") {
                 other = Some(body);
                 continue;
             }
@@ -441,7 +457,7 @@ impl Model {
                 self.unchanged_slots(&self.spec.def(d).body, env, out)
             }
             Some((OpRef::Param(p), [], _)) => match lookup_binding(env, p) {
-                Some(Binding::Thunk(body, captured)) => {
+                Some(Binding::Thunk(body, captured, _)) => {
                     let captured = captured.clone();
                     self.unchanged_slots(body, &captured, out)
                 }

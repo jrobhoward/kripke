@@ -7,6 +7,7 @@
 //! (`crate::order`) and the encoding fingerprints hash (`crate::encode`)
 //! rely on it.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::error::ValueError;
@@ -152,14 +153,23 @@ impl Value {
         }
         let mut slots: Vec<Option<(Self, Self)>> = pairs.drain(..).map(Some).collect();
         let sorted: Vec<(Self, Self)> = order.into_iter().filter_map(|i| slots[i].take()).collect();
+        Ok(Self::function_sorted(sorted))
+    }
 
+    /// The function of `(argument, value)` pairs whose arguments are
+    /// already in TLC's order and distinct, as [`Value::function`] gives
+    /// it without sorting: a function built from a quantifier's bindings
+    /// over normalized sets. Pairs out of order give a value that compares
+    /// wrongly; [`Value::function`] is the constructor for any others.
+    #[must_use]
+    pub fn function_sorted(sorted: Vec<(Self, Self)>) -> Self {
         if sorted.is_empty()
             || sorted
                 .iter()
                 .enumerate()
                 .all(|(i, (k, _))| matches!(k, Self::Int(n) if i64::from(*n) == i as i64 + 1))
         {
-            return Ok(Self::tuple(sorted.into_iter().map(|(_, v)| v).collect()));
+            return Self::tuple(sorted.into_iter().map(|(_, v)| v).collect());
         }
         if sorted.iter().all(|(k, _)| matches!(k, Self::Str(_))) {
             let fields = sorted
@@ -169,13 +179,13 @@ impl Value {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            return Ok(Self::Record(fields.into()));
+            return Self::Record(fields.into());
         }
         let (domain, values): (Vec<_>, Vec<_>) = sorted.into_iter().unzip();
-        Ok(Self::Fcn(Arc::new(Fcn {
+        Self::Fcn(Arc::new(Fcn {
             domain: domain.into(),
             values: values.into(),
-        })))
+        }))
     }
 
     /// A lazy set.
@@ -219,6 +229,53 @@ impl Value {
     }
 
     /// A function's `(argument, value)` pairs in TLC's order of the
+    /// arguments, borrowed: a tuple's and a record's arguments are made on
+    /// the fly, nothing is copied. `None` for a value that is not a
+    /// function.
+    #[must_use]
+    pub fn pairs(&self) -> Option<Pairs<'_>> {
+        Some(Pairs(match self {
+            Self::Tuple(items) => PairsInner::Tuple(items.iter().enumerate()),
+            Self::Record(fields) => PairsInner::Record(fields.iter()),
+            Self::Fcn(f) => PairsInner::Fcn(f.domain.iter().zip(f.values.iter())),
+            _ => return None,
+        }))
+    }
+
+    /// Whether two values are the same value by identity: equal scalars,
+    /// or the same shared set, function, record or tuple. Cheap, and never
+    /// true of values that differ; `false` does not mean they differ. A
+    /// successor that leaves a variable unchanged holds its parent's value
+    /// itself, which this tells without comparing.
+    #[must_use]
+    pub fn same(a: &Self, b: &Self) -> bool {
+        match (a, b) {
+            (Self::Bool(x), Self::Bool(y)) => x == y,
+            (Self::Int(x), Self::Int(y)) => x == y,
+            (Self::Str(x), Self::Str(y)) => x == y,
+            (Self::Model { name: x, .. }, Self::Model { name: y, .. }) => x == y,
+            (Self::Interval(a1, b1), Self::Interval(a2, b2)) => a1 == a2 && b1 == b2,
+            (Self::Set(x), Self::Set(y)) | (Self::Tuple(x), Self::Tuple(y)) => Arc::ptr_eq(x, y),
+            (Self::Record(x), Self::Record(y)) => Arc::ptr_eq(x, y),
+            (Self::Fcn(x), Self::Fcn(y)) => Arc::ptr_eq(x, y),
+            (Self::Lazy(x), Self::Lazy(y)) => Arc::ptr_eq(x, y),
+            _ => false,
+        }
+    }
+
+    /// The number of arguments of a function; `None` for a value that is
+    /// not one.
+    #[must_use]
+    pub fn function_len(&self) -> Option<usize> {
+        match self {
+            Self::Tuple(items) => Some(items.len()),
+            Self::Record(fields) => Some(fields.len()),
+            Self::Fcn(f) => Some(f.domain.len()),
+            _ => None,
+        }
+    }
+
+    /// A function's `(argument, value)` pairs in TLC's order of the
     /// arguments; `None` for a value that is not a function.
     #[must_use]
     pub fn function_pairs(&self) -> Option<Vec<(Self, Self)>> {
@@ -249,6 +306,34 @@ impl Value {
                     .collect(),
             ),
             _ => None,
+        }
+    }
+}
+
+/// A function's pairs, borrowed ([`Value::pairs`]).
+#[derive(Debug, Clone)]
+pub struct Pairs<'a>(PairsInner<'a>);
+
+#[derive(Debug, Clone)]
+enum PairsInner<'a> {
+    Tuple(std::iter::Enumerate<std::slice::Iter<'a, Value>>),
+    Record(std::slice::Iter<'a, (Symbol, Value)>),
+    Fcn(std::iter::Zip<std::slice::Iter<'a, Value>, std::slice::Iter<'a, Value>>),
+}
+
+impl<'a> Iterator for Pairs<'a> {
+    type Item = (Cow<'a, Value>, &'a Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            PairsInner::Tuple(it) => it.next().map(|(i, v)| {
+                (
+                    Cow::Owned(Value::Int(i32::try_from(i + 1).unwrap_or(i32::MAX))),
+                    v,
+                )
+            }),
+            PairsInner::Record(it) => it.next().map(|(n, v)| (Cow::Owned(Value::Str(*n)), v)),
+            PairsInner::Fcn(it) => it.next().map(|(k, v)| (Cow::Borrowed(k), v)),
         }
     }
 }

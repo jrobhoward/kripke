@@ -173,7 +173,7 @@ impl Printer<'_, '_, '_> {
         match &expr.kind {
             ExprKind::Num(n) => write!(self.f, "{n}"),
             ExprKind::Decimal { mantissa, exponent } => write!(self.f, "{mantissa}e{exponent}"),
-            ExprKind::Str(s) => write!(self.f, "{s:?}"),
+            ExprKind::Str(s) => write!(self.f, "{:?}", self.spec.string(*s)),
             ExprKind::At { .. } => write!(self.f, "@"),
             ExprKind::Label { name, params, body } => {
                 write!(self.f, "{name}")?;
@@ -293,7 +293,7 @@ impl Printer<'_, '_, '_> {
             Arg::Expr(Expr {
                 kind: ExprKind::Str(s),
                 ..
-            }) => write!(self.f, "{s}"),
+            }) => write!(self.f, "{}", self.spec.string(*s)),
             other => self.arg(other),
         }
     }
@@ -495,7 +495,7 @@ impl Printer<'_, '_, '_> {
                                 ..
                             }),
                             value,
-                        )) if s == "$Other" => {
+                        )) if self.spec.string(*s) == "$Other" => {
                             write!(self.f, "OTHER -> ")?;
                             self.arg(value)?;
                         }

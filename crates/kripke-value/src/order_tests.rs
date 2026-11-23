@@ -266,3 +266,41 @@ proptest! {
         prop_assert_eq!(equal, ordering == Ordering::Equal);
     }
 }
+
+#[test]
+fn function_sorted____pairs_in_order____equal_function_of_them() {
+    let pairs = vec![
+        (
+            Value::tuple(vec![Value::Int(1), Value::Int(2)]),
+            Value::Int(7),
+        ),
+        (
+            Value::tuple(vec![Value::Int(2), Value::Int(1)]),
+            Value::Int(8),
+        ),
+    ];
+
+    let got = Value::function_sorted(pairs.clone());
+
+    assert!(tlc_eq(&got, &Value::function(pairs).unwrap()).unwrap());
+}
+
+#[test]
+fn tlc_eq____tuples_with_untyped_model_value_and_integer____are_unequal_as_in_tlc() {
+    let mut symbols = Symbols::new();
+    let a = Value::model(&mut symbols, "A");
+
+    let got = tlc_eq(&Value::tuple(vec![a]), &Value::tuple(vec![int(1)]));
+
+    assert!(!got.unwrap());
+}
+
+#[test]
+fn tlc_eq____tuples_of_different_lengths____are_unequal() {
+    let got = tlc_eq(
+        &Value::tuple(vec![int(1)]),
+        &Value::tuple(vec![int(1), int(2)]),
+    );
+
+    assert!(!got.unwrap());
+}

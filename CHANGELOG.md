@@ -117,3 +117,16 @@ All notable changes are recorded here. The format follows
   number of workers (and so on the 36 bulkhead configurations that match
   TLC at 12 workers too). `DrF_Vac_Leased`: 94.6 s on one worker, 20.5 s
   on 12. The binary uses mimalloc as its allocator.
+
+### Changed
+
+- Evaluation is faster (ROADMAP E3), with the same counts: on one worker
+  `DrR_Vac_Failback` takes 4.5 s instead of 7.4 and `DrF_Vac_Leased` 69 s
+  instead of 101 (BASELINE.md). Functions' pairs are read in place;
+  string literals are resolved once; arguments passed by name and `LET`
+  definitions without parameters keep their values where they cannot
+  change, as TLC's `LazyValue`s; quantifier bindings are iterated, their
+  domains evaluated once as TLC does; functions built from bindings are
+  not sorted again; tuples and records are compared for equality element
+  by element, as TLC does, so `<<m>> = <<1>>` with `m` an untyped model
+  value is `FALSE` rather than an error.

@@ -256,15 +256,15 @@ fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
             Ok(true)
         }
         LazySet::Functions { domain, range } => {
-            let Some(pairs) = element.function_pairs() else {
+            let (Some(pairs), Some(n)) = (element.pairs(), element.function_len()) else {
                 return Ok(false);
             };
             let domain = elements(domain)?;
-            if pairs.len() != domain.len() {
+            if n != domain.len() {
                 return Ok(false);
             }
-            for ((k, v), d) in pairs.iter().zip(domain.iter()) {
-                if !tlc_eq(k, d)? || !contains(range, v)? {
+            for ((k, v), d) in pairs.zip(domain.iter()) {
+                if !tlc_eq(&k, d)? || !contains(range, v)? {
                     return Ok(false);
                 }
             }

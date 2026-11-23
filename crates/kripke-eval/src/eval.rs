@@ -5,10 +5,15 @@
 //! state (possibly still being built, so a primed variable may not have a
 //! value yet). Operator arguments are passed by name: an argument that is
 //! not constant is bound as a thunk evaluated where it is used, so that
-//! `Op(e) == e'` primes `e` as TLA+ says.
+//! `Op(e) == e'` primes `e` as TLA+ says. A `LET` definition without
+//! parameters is bound the same way where the `LET` is entered, as TLC
+//! binds it to a `LazyValue`. A thunk keeps its value once computed where
+//! the value cannot change ([`Model::force`]).
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::sync::Arc;
+use std::ops::ControlFlow;
+use std::sync::{Arc, OnceLock};
 
 use kripke_ir::{Arg, Bound, BuiltIn, DefId, Expr, ExprKind, Level, Loc, OpRef, ParamId};
 use kripke_value::{LazySet, Symbol, Value, contains, elements, tlc_eq, try_sort};
@@ -22,49 +27,71 @@ use crate::stdlib::{self, StdOp};
 pub(crate) enum Binding<'a> {
     /// A value.
     Value(Value),
-    /// An argument passed by name: the expression and its environment.
-    Thunk(&'a Expr, Env<'a>),
+    /// An argument passed by name, or a `LET` definition without
+    /// parameters: the expression, its environment, and its value once
+    /// kept.
+    Thunk(&'a Expr, Env<'a>, OnceLock<Value>),
     /// An operator passed as an argument.
     Op(OpRef),
     /// The name of a recursive function inside its own definition.
     FcnDef(DefId),
 }
 
+/// What a frame binds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Key {
+    /// A parameter or bound variable.
+    Param(ParamId),
+    /// A `LET` definition without parameters.
+    Let(DefId),
+    /// The value `@` stands for.
+    At,
+}
+
 #[derive(Debug)]
 pub(crate) struct Frame<'a> {
-    param: Option<ParamId>,
+    key: Key,
     binding: Binding<'a>,
     next: Env<'a>,
 }
 
-/// The parameters in scope, innermost first. A frame without a parameter
-/// is the value `@` stands for.
+/// The names in scope, innermost first.
 pub(crate) type Env<'a> = Option<Arc<Frame<'a>>>;
 
-pub(crate) fn bind<'a>(env: &Env<'a>, param: ParamId, binding: Binding<'a>) -> Env<'a> {
+fn push<'a>(env: &Env<'a>, key: Key, binding: Binding<'a>) -> Env<'a> {
     Some(Arc::new(Frame {
-        param: Some(param),
+        key,
         binding,
         next: env.clone(),
     }))
 }
 
+pub(crate) fn bind<'a>(env: &Env<'a>, param: ParamId, binding: Binding<'a>) -> Env<'a> {
+    push(env, Key::Param(param), binding)
+}
+
 fn bind_at<'a>(env: &Env<'a>, value: Value) -> Env<'a> {
-    Some(Arc::new(Frame {
-        param: None,
-        binding: Binding::Value(value),
-        next: env.clone(),
-    }))
+    push(env, Key::At, Binding::Value(value))
+}
+
+/// Called with each binding of a quantifier's variables: the environment
+/// and the bound values in order; breaks to stop.
+pub(crate) type OnBinding<'f, 'a, B> =
+    dyn FnMut(&Env<'a>, &[Value]) -> Result<ControlFlow<B>, EvalError> + 'f;
+
+/// A thunk of `e` in `env`, its value not yet computed.
+pub(crate) fn thunk<'a>(e: &'a Expr, env: &Env<'a>) -> Binding<'a> {
+    Binding::Thunk(e, env.clone(), OnceLock::new())
 }
 
 pub(crate) fn lookup_binding<'e, 'a>(env: &'e Env<'a>, param: ParamId) -> Option<&'e Binding<'a>> {
-    lookup(env, param)
+    lookup(env, Key::Param(param))
 }
 
-fn lookup<'e, 'a>(env: &'e Env<'a>, param: ParamId) -> Option<&'e Binding<'a>> {
+fn lookup<'e, 'a>(env: &'e Env<'a>, key: Key) -> Option<&'e Binding<'a>> {
     let mut frame = env.as_deref();
     while let Some(f) = frame {
-        if f.param == Some(param) {
+        if f.key == key {
             return Some(&f.binding);
         }
         frame = f.next.as_deref();
@@ -73,14 +100,10 @@ fn lookup<'e, 'a>(env: &'e Env<'a>, param: ParamId) -> Option<&'e Binding<'a>> {
 }
 
 fn lookup_at<'e, 'a>(env: &'e Env<'a>) -> Option<&'e Value> {
-    let mut frame = env.as_deref();
-    while let Some(f) = frame {
-        if let (None, Binding::Value(v)) = (f.param, &f.binding) {
-            return Some(v);
-        }
-        frame = f.next.as_deref();
+    match lookup(env, Key::At) {
+        Some(Binding::Value(v)) => Some(v),
+        _ => None,
     }
-    None
 }
 
 /// The variables of one state: all of them, some (a state being built),
@@ -142,22 +165,16 @@ impl Model {
             ExprKind::Num(n) => i32::try_from(*n).map(Value::Int).map_err(|_| {
                 EvalError::eval(format!("integer {n} is past TLC's 32-bit integers"), loc)
             }),
-            ExprKind::Str(s) => Ok(Value::Str(self.symbol(s, loc)?)),
+            ExprKind::Str(s) => Ok(Value::Str(self.literals[s.index()])),
             ExprKind::Decimal { .. } => Err(EvalError::unsupported("real numbers", loc)),
             ExprKind::Label { body, .. } => self.eval(body, env, ctx),
-            ExprKind::Let { body, .. } => self.eval(body, env, ctx),
+            ExprKind::Let { defs, body } => self.eval(body, &self.bind_lets(defs, env), ctx),
             ExprKind::At { .. } => lookup_at(env)
                 .cloned()
                 .ok_or_else(|| EvalError::eval("@ outside an EXCEPT", loc)),
             ExprKind::SubstIn { .. } => Err(EvalError::unsupported("INSTANCE substitutions", loc)),
             ExprKind::Apply { op, args, bounds } => self.apply(*op, args, bounds, e, env, ctx),
         }
-    }
-
-    pub(crate) fn symbol(&self, text: &str, loc: Option<&Loc>) -> Result<Symbol, EvalError> {
-        self.symbols.get(text).ok_or_else(|| {
-            EvalError::eval(format!("internal: string {text:?} was not interned"), loc)
-        })
     }
 
     pub(crate) fn eval_bool<'a>(
@@ -215,6 +232,56 @@ impl Model {
             })
     }
 
+    /// A thunk's value: kept once computed if the thunk's expression is
+    /// constant or state level and is evaluated unprimed in a complete
+    /// state. Its value then depends only on its environment and the
+    /// current state, which are fixed for the thunk's lifetime. Primed, or
+    /// while the initial predicate is still giving the current state its
+    /// values, it is evaluated each time.
+    pub(crate) fn force<'a>(
+        &'a self,
+        body: &'a Expr,
+        captured: &Env<'a>,
+        kept: &OnceLock<Value>,
+        ctx: Ctx<'_>,
+    ) -> Result<Value, EvalError> {
+        let keep = !ctx.primed
+            && matches!(ctx.cur, Vars::Full(_))
+            && matches!(body.level, Some(Level::Constant | Level::State));
+        if keep && let Some(v) = kept.get() {
+            return Ok(v.clone());
+        }
+        let value = self.eval(body, captured, ctx)?;
+        if keep {
+            let _ = kept.set(value.clone());
+        }
+        Ok(value)
+    }
+
+    /// `env` with a `LET`'s definitions that have no parameters bound as
+    /// thunks, each in the environment of those before it. A definition
+    /// whose value cannot be kept (action level, or a recursive function)
+    /// is left to [`Model::apply_def`] to evaluate at each use.
+    pub(crate) fn bind_lets<'a>(&'a self, defs: &[DefId], env: &Env<'a>) -> Env<'a> {
+        let mut out = env.clone();
+        for &d in defs {
+            let def = self.spec.def(d);
+            let recursive = matches!(
+                def.body.as_apply(),
+                Some((OpRef::BuiltIn(BuiltIn::RecursiveFcnSpec), _, _))
+            );
+            if def.params.is_empty()
+                && !recursive
+                && self.plain_def(d)
+                && matches!(def.body.level, Some(Level::Constant | Level::State))
+            {
+                let binding = thunk(&def.body, &out);
+                out = push(&out, Key::Let(d), binding);
+            }
+        }
+        out
+    }
+
     /// Binds an operator's parameters to its arguments: operators as
     /// operators, constant expressions by value, others by name.
     pub(crate) fn bind_args<'a>(
@@ -242,7 +309,7 @@ impl Model {
                 Arg::Expr(e) if e.level == Some(Level::Constant) => {
                     Binding::Value(self.eval(e, env, ctx)?)
                 }
-                Arg::Expr(e) => Binding::Thunk(e, env.clone()),
+                Arg::Expr(e) => thunk(e, env),
             };
             out = bind(&out, p, binding);
         }
@@ -252,7 +319,7 @@ impl Model {
     /// The body of a definition to evaluate in place of an application,
     /// unless it is a standard operator or overridden.
     pub(crate) fn plain_def(&self, d: DefId) -> bool {
-        self.std_ops[d.index()].is_none() && !self.overrides.contains_key(&d)
+        self.std_ops[d.index()].is_none() && self.overrides[d.index()].is_none()
     }
 
     fn apply<'a>(
@@ -285,10 +352,10 @@ impl Model {
                     )),
                 }
             }
-            OpRef::Param(p) => match lookup(env, p) {
+            OpRef::Param(p) => match lookup(env, Key::Param(p)) {
                 Some(Binding::Value(v)) if args.is_empty() => Ok(v.clone()),
-                Some(Binding::Thunk(body, captured)) if args.is_empty() => {
-                    self.eval(body, &captured.clone(), ctx)
+                Some(Binding::Thunk(body, captured, kept)) if args.is_empty() => {
+                    self.force(body, captured, kept, ctx)
                 }
                 Some(Binding::Op(op)) => self.apply_op(*op, args, env, ctx, loc),
                 Some(Binding::FcnDef(d)) if args.is_empty() => {
@@ -315,7 +382,7 @@ impl Model {
     ) -> Result<Value, EvalError> {
         match op {
             OpRef::Def(d) => self.apply_def(d, args, env, ctx, loc),
-            OpRef::Param(p) => match lookup(env, p) {
+            OpRef::Param(p) => match lookup(env, Key::Param(p)) {
                 Some(Binding::Op(inner)) => self.apply_op(*inner, args, env, ctx, loc),
                 _ => Err(EvalError::unsupported("this operator argument", loc)),
             },
@@ -337,7 +404,7 @@ impl Model {
     ) -> Result<Value, EvalError> {
         let OpRef::Def(d) = op else {
             return match op {
-                OpRef::Param(p) => match lookup(env, p) {
+                OpRef::Param(p) => match lookup(env, Key::Param(p)) {
                     Some(Binding::Op(inner)) => self.apply_op_values(*inner, values, env, ctx, loc),
                     _ => Err(EvalError::unsupported("this operator argument", loc)),
                 },
@@ -366,7 +433,7 @@ impl Model {
         ctx: Ctx<'_>,
         loc: Option<&Loc>,
     ) -> Result<Value, EvalError> {
-        if let Some(o) = self.overrides.get(&d) {
+        if let Some(o) = &self.overrides[d.index()] {
             return match o {
                 Override::Value(v) if args.is_empty() => Ok(v.clone()),
                 Override::Value(_) => Err(EvalError::eval(
@@ -378,6 +445,12 @@ impl Model {
         }
         if let Some(op) = self.std_ops[d.index()] {
             return self.apply_std(op, d, args, env, ctx, loc);
+        }
+        if args.is_empty()
+            && self.let_defs[d.index()]
+            && let Some(Binding::Thunk(body, captured, kept)) = lookup(env, Key::Let(d))
+        {
+            return self.force(body, captured, kept, ctx);
         }
         let def = self.spec.def(d);
         let cacheable = args.is_empty() && self.precomputed[d.index()];
@@ -407,7 +480,7 @@ impl Model {
             && let [p] = name.params.as_slice()
         {
             let inner = bind(env, *p, Binding::FcnDef(d));
-            return self.function(rest, arg_expr(body_arg)?, &inner, ctx, body.loc.as_ref());
+            return self.function(rest, arg_expr(body_arg)?, &inner, ctx);
         }
         self.eval(body, env, ctx)
     }
@@ -492,25 +565,39 @@ impl Model {
                 }
             }
             _ => {
-                let values = args
-                    .iter()
-                    .map(|a| self.arg_value(a, env, ctx))
-                    .collect::<Result<Vec<_>, _>>()?;
                 let symbols = &self.symbols;
-                stdlib::apply(op, &values, &mut |v| println!("{}", v.show(symbols))).map_err(fail)
+                let print = &mut |v: &Value| println!("{}", v.show(symbols));
+                let v = |a| self.arg_value(a, env, ctx);
+                // Most operators take one to three arguments: on the stack,
+                // not collected into a vector.
+                match args {
+                    [] => stdlib::apply(op, &[], print),
+                    [a] => stdlib::apply(op, &[v(a)?], print),
+                    [a, b] => stdlib::apply(op, &[v(a)?, v(b)?], print),
+                    [a, b, c] => stdlib::apply(op, &[v(a)?, v(b)?, v(c)?], print),
+                    _ => {
+                        let values = args.iter().map(v).collect::<Result<Vec<_>, _>>()?;
+                        stdlib::apply(op, &values, print)
+                    }
+                }
+                .map_err(fail)
             }
         }
     }
 
-    /// Every binding of `bounds`' variables to elements of their domains,
-    /// in TLC's order (the first bound outermost), as environments.
-    pub(crate) fn bindings<'a>(
+    /// Calls `f` with each binding of `bounds`' variables to elements of
+    /// their domains, in TLC's order (the first bound outermost), and the
+    /// bound values in that order, until `f` breaks. Every domain is
+    /// evaluated first, in `env`, as TLC's `Tool.contexts` does: a domain
+    /// cannot name a variable bound beside it (SANY refuses it).
+    pub(crate) fn for_each_binding<'a, B>(
         &'a self,
         bounds: &'a [Bound],
         env: &Env<'a>,
         ctx: Ctx<'_>,
-    ) -> Result<Vec<Env<'a>>, EvalError> {
-        let mut envs = vec![env.clone()];
+        f: &mut OnBinding<'_, 'a, B>,
+    ) -> Result<ControlFlow<B>, EvalError> {
+        let mut domains = Vec::with_capacity(bounds.len());
         for b in bounds {
             let Some(domain) = &b.domain else {
                 return Err(EvalError::unsupported(
@@ -518,48 +605,98 @@ impl Model {
                     None,
                 ));
             };
-            let mut next = Vec::new();
-            for env in &envs {
-                let set = self.eval(domain, env, ctx)?;
-                let items =
-                    elements(&set).map_err(|e| EvalError::value(&e, domain.loc.as_ref()))?;
-                if b.tuple {
-                    for item in items.iter() {
-                        let Value::Tuple(parts) = item else {
-                            return Err(EvalError::eval(
-                                "a tuple pattern over a set of non-tuples",
-                                domain.loc.as_ref(),
-                            ));
-                        };
-                        if parts.len() != b.params.len() {
-                            return Err(EvalError::eval(
-                                "a tuple pattern of the wrong length",
-                                domain.loc.as_ref(),
-                            ));
-                        }
-                        let mut inner = env.clone();
-                        for (&p, v) in b.params.iter().zip(parts.iter()) {
-                            inner = bind(&inner, p, Binding::Value(v.clone()));
-                        }
-                        next.push(inner);
-                    }
-                } else {
-                    let mut partial = vec![env.clone()];
-                    for &p in &b.params {
-                        partial = partial
-                            .iter()
-                            .flat_map(|e| {
-                                items
-                                    .iter()
-                                    .map(move |v| bind(e, p, Binding::Value(v.clone())))
-                            })
-                            .collect();
-                    }
-                    next.extend(partial);
-                }
-            }
-            envs = next;
+            domains.push(self.eval(domain, env, ctx)?);
         }
+        let mut lists = Vec::with_capacity(bounds.len());
+        for (b, set) in bounds.iter().zip(&domains) {
+            let loc = b.domain.as_ref().and_then(|d| d.loc.as_ref());
+            lists.push(elements(set).map_err(|e| EvalError::value(&e, loc))?);
+        }
+        let mut values = Vec::new();
+        self.bind_bounds(bounds, &lists, env, &mut values, f)
+    }
+
+    fn bind_bounds<'a, B>(
+        &'a self,
+        bounds: &'a [Bound],
+        lists: &[Cow<'_, [Value]>],
+        env: &Env<'a>,
+        values: &mut Vec<Value>,
+        f: &mut OnBinding<'_, 'a, B>,
+    ) -> Result<ControlFlow<B>, EvalError> {
+        let (Some((b, rest)), Some((items, more))) = (bounds.split_first(), lists.split_first())
+        else {
+            return f(env, values);
+        };
+        if !b.tuple {
+            return self.bind_params(&b.params, items, rest, more, env, values, f);
+        }
+        let loc = b.domain.as_ref().and_then(|d| d.loc.as_ref());
+        for item in items.iter() {
+            let Value::Tuple(parts) = item else {
+                return Err(EvalError::eval(
+                    "a tuple pattern over a set of non-tuples",
+                    loc,
+                ));
+            };
+            if parts.len() != b.params.len() {
+                return Err(EvalError::eval("a tuple pattern of the wrong length", loc));
+            }
+            let mut inner = env.clone();
+            for (&p, v) in b.params.iter().zip(parts.iter()) {
+                inner = bind(&inner, p, Binding::Value(v.clone()));
+                values.push(v.clone());
+            }
+            let flow = self.bind_bounds(rest, more, &inner, values, f);
+            values.truncate(values.len() - parts.len());
+            if let ControlFlow::Break(x) = flow? {
+                return Ok(ControlFlow::Break(x));
+            }
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// The variables `params` of one bound, each over `items`, the first
+    /// outermost; then the bounds after it.
+    #[allow(clippy::too_many_arguments)]
+    fn bind_params<'a, B>(
+        &'a self,
+        params: &[ParamId],
+        items: &[Value],
+        bounds: &'a [Bound],
+        lists: &[Cow<'_, [Value]>],
+        env: &Env<'a>,
+        values: &mut Vec<Value>,
+        f: &mut OnBinding<'_, 'a, B>,
+    ) -> Result<ControlFlow<B>, EvalError> {
+        let Some((&p, ps)) = params.split_first() else {
+            return self.bind_bounds(bounds, lists, env, values, f);
+        };
+        for v in items {
+            let inner = bind(env, p, Binding::Value(v.clone()));
+            values.push(v.clone());
+            let flow = self.bind_params(ps, items, bounds, lists, &inner, values, f);
+            values.pop();
+            if let ControlFlow::Break(x) = flow? {
+                return Ok(ControlFlow::Break(x));
+            }
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// Every binding of `bounds`' variables, as [`Model::for_each_binding`],
+    /// collected as environments.
+    pub(crate) fn bindings<'a>(
+        &'a self,
+        bounds: &'a [Bound],
+        env: &Env<'a>,
+        ctx: Ctx<'_>,
+    ) -> Result<Vec<Env<'a>>, EvalError> {
+        let mut envs = Vec::new();
+        let _: ControlFlow<()> = self.for_each_binding(bounds, env, ctx, &mut |inner, _| {
+            envs.push(inner.clone());
+            Ok(ControlFlow::Continue(()))
+        })?;
         Ok(envs)
     }
 
@@ -570,28 +707,22 @@ impl Model {
         body: &'a Expr,
         env: &Env<'a>,
         ctx: Ctx<'_>,
-        loc: Option<&Loc>,
     ) -> Result<Value, EvalError> {
-        let names: Vec<ParamId> = bounds
-            .iter()
-            .flat_map(|b| b.params.iter().copied())
-            .collect();
         let mut pairs = Vec::new();
-        for inner in self.bindings(bounds, env, ctx)? {
-            let mut key: Vec<Value> = Vec::new();
-            for &p in &names {
-                if let Some(Binding::Value(v)) = lookup(&inner, p) {
-                    key.push(v.clone());
-                }
-            }
-            let key = if key.len() == 1 {
-                key.remove(0)
-            } else {
-                Value::tuple(key)
-            };
-            pairs.push((key, self.eval(body, &inner, ctx)?));
-        }
-        Value::function(pairs).map_err(|e| EvalError::value(&e, loc))
+        let _: ControlFlow<()> =
+            self.for_each_binding(bounds, env, ctx, &mut |inner, values| {
+                let key = match values {
+                    [one] => one.clone(),
+                    _ => Value::tuple(values.to_vec()),
+                };
+                pairs.push((key, self.eval(body, inner, ctx)?));
+                Ok(ControlFlow::Continue(()))
+            })?;
+        // The keys come in TLC's order without duplicates: each domain's
+        // elements are normalized, and the keys of several variables are
+        // tuples in nested order, which is lexicographic, TLC's order on
+        // tuples of one length. No sort is needed.
+        Ok(Value::function_sorted(pairs))
     }
 
     /// `f[arg]` for a function value.
@@ -718,7 +849,7 @@ impl Model {
 
     fn field(&self, arg: &Arg, loc: Option<&Loc>) -> Result<Symbol, EvalError> {
         match &arg_expr(arg)?.kind {
-            ExprKind::Str(s) => self.symbol(s, loc),
+            ExprKind::Str(s) => Ok(self.literals[s.index()]),
             _ => Err(EvalError::eval("internal: expected a field name", loc)),
         }
     }
@@ -782,7 +913,7 @@ impl Model {
             (OpRef::Def(d), [], _) if self.plain_def(d) && self.spec.def(d).params.is_empty() => {
                 Some(d)
             }
-            (OpRef::Param(p), [], _) => match lookup(env, p)? {
+            (OpRef::Param(p), [], _) => match lookup(env, Key::Param(p))? {
                 Binding::FcnDef(d) => Some(*d),
                 _ => None,
             },
@@ -798,12 +929,14 @@ impl Model {
         ctx: Ctx<'_>,
         exists: bool,
     ) -> Result<bool, EvalError> {
-        for inner in self.bindings(bounds, env, ctx)? {
-            if self.arg_bool(body, &inner, ctx)? == exists {
-                return Ok(exists);
-            }
-        }
-        Ok(!exists)
+        let found = self.for_each_binding(bounds, env, ctx, &mut |inner, _| {
+            Ok(if self.arg_bool(body, inner, ctx)? == exists {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            })
+        })?;
+        Ok(if found.is_break() { exists } else { !exists })
     }
 
     fn set_of(&self, items: Vec<Value>, loc: Option<&Loc>) -> Result<Value, EvalError> {
@@ -992,22 +1125,19 @@ impl Model {
                 let [bound] = bounds else {
                     return Err(EvalError::unsupported("CHOOSE over several bounds", loc));
                 };
-                for inner in self.bindings(bounds, env, ctx)? {
-                    if self.arg_bool(body, &inner, ctx)? {
-                        let chosen: Vec<Value> = bound
-                            .params
-                            .iter()
-                            .filter_map(|&p| match lookup(&inner, p) {
-                                Some(Binding::Value(v)) => Some(v.clone()),
-                                _ => None,
-                            })
-                            .collect();
-                        return Ok(if bound.tuple {
-                            Value::tuple(chosen)
+                let chosen = self.for_each_binding(bounds, env, ctx, &mut |inner, values| {
+                    Ok(if self.arg_bool(body, inner, ctx)? {
+                        ControlFlow::Break(if bound.tuple {
+                            Value::tuple(values.to_vec())
                         } else {
-                            chosen.into_iter().next().unwrap_or(Value::FALSE)
-                        });
-                    }
+                            values.first().cloned().unwrap_or(Value::FALSE)
+                        })
+                    } else {
+                        ControlFlow::Continue(())
+                    })
+                })?;
+                if let ControlFlow::Break(v) = chosen {
+                    return Ok(v);
                 }
                 return Err(EvalError::eval(
                     "attempted to compute the value of CHOOSE x \\in S : P, but no element of S satisfies P",
@@ -1019,9 +1149,11 @@ impl Model {
                     .first()
                     .ok_or_else(|| EvalError::eval("internal: missing body", loc))?;
                 let mut out = Vec::new();
-                for inner in self.bindings(bounds, env, ctx)? {
-                    out.push(self.arg_value(body, &inner, ctx)?);
-                }
+                let _: ControlFlow<()> =
+                    self.for_each_binding(bounds, env, ctx, &mut |inner, _| {
+                        out.push(self.arg_value(body, inner, ctx)?);
+                        Ok(ControlFlow::Continue(()))
+                    })?;
                 self.set_of(out, loc)?
             }
             BuiltIn::SubsetOf => {
@@ -1034,20 +1166,22 @@ impl Model {
                         loc,
                     ));
                 };
-                let set = match &bound.domain {
-                    Some(d) => self.eval(d, env, ctx)?,
-                    None => return Err(EvalError::unsupported("an unbounded set filter", loc)),
-                };
-                let mut out = Vec::new();
-                for (item, inner) in self
-                    .elements_of(&set, loc)?
-                    .iter()
-                    .zip(self.bindings(bounds, env, ctx)?)
-                {
-                    if self.arg_bool(body, &inner, ctx)? {
-                        out.push(item.clone());
-                    }
+                if bound.domain.is_none() {
+                    return Err(EvalError::unsupported("an unbounded set filter", loc));
                 }
+                // The element kept is the bound's value: the element itself,
+                // or the tuple of a tuple pattern's parts.
+                let mut out = Vec::new();
+                let _: ControlFlow<()> =
+                    self.for_each_binding(bounds, env, ctx, &mut |inner, values| {
+                        if self.arg_bool(body, inner, ctx)? {
+                            out.push(match values {
+                                [one] if !bound.tuple => one.clone(),
+                                _ => Value::tuple(values.to_vec()),
+                            });
+                        }
+                        Ok(ControlFlow::Continue(()))
+                    })?;
                 self.set_of(out, loc)?
             }
             BuiltIn::SetEnumerate => {
@@ -1101,7 +1235,7 @@ impl Model {
                 let body = args
                     .first()
                     .ok_or_else(|| EvalError::eval("internal: missing body", loc))?;
-                self.function(bounds, arg_expr(body)?, env, ctx, loc)?
+                self.function(bounds, arg_expr(body)?, env, ctx)?
             }
             BuiltIn::RecursiveFcnSpec => {
                 return Err(EvalError::unsupported(
@@ -1120,7 +1254,8 @@ impl Model {
                 let mut other = None;
                 for a in args {
                     let (guard, v) = Self::pair(a, loc)?;
-                    if matches!(&arg_expr(guard)?.kind, ExprKind::Str(s) if s == "$Other") {
+                    if matches!(&arg_expr(guard)?.kind, ExprKind::Str(s) if self.spec.string(*s) == "$Other")
+                    {
                         other = Some(v);
                         continue;
                     }

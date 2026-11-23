@@ -40,3 +40,8 @@ id!(
     /// quantifier, set constructor, function or `CHOOSE`.
     ParamId
 );
+id!(
+    /// A distinct string literal of a [`crate::Spec`]: each text once,
+    /// however many times it is written.
+    StrId
+);

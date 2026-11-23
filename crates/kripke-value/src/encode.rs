@@ -70,11 +70,10 @@ pub fn encode(value: &Value, symbols: &Symbols, out: &mut Vec<u8>) -> Result<(),
             }
         }
         function => {
-            let pairs = function.function_pairs().unwrap_or_default();
             out.push(FUNCTION);
-            length(out, pairs.len());
-            for (k, v) in &pairs {
-                encode(k, symbols, out)?;
+            length(out, function.function_len().unwrap_or(0));
+            for (k, v) in function.pairs().into_iter().flatten() {
+                encode(&k, symbols, out)?;
                 encode(v, symbols, out)?;
             }
         }

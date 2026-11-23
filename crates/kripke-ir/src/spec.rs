@@ -2,7 +2,7 @@
 //! declarations and parameters live in.
 
 use crate::expr::{Expr, Subst};
-use crate::ids::{DeclId, DefId, ModuleId, ParamId};
+use crate::ids::{DeclId, DefId, ModuleId, ParamId, StrId};
 use crate::loc::{Level, Loc};
 
 /// Whether a declaration is a constant or a variable.
@@ -127,6 +127,8 @@ pub struct Spec {
     pub decls: Vec<Decl>,
     /// Every parameter and bound variable, indexed by [`ParamId`].
     pub params: Vec<Param>,
+    /// The text of every distinct string literal, indexed by [`StrId`].
+    pub strings: Vec<String>,
 }
 
 /// The standard modules whose operators the evaluator implements itself
@@ -163,6 +165,12 @@ impl Spec {
     #[must_use]
     pub fn def(&self, id: DefId) -> &OpDef {
         &self.defs[id.index()]
+    }
+
+    /// A string literal's text.
+    #[must_use]
+    pub fn string(&self, id: StrId) -> &str {
+        &self.strings[id.index()]
     }
 
     /// A declaration.

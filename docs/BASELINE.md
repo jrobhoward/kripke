@@ -86,3 +86,14 @@ The same machine, load about 1.5. A whole `kripke -deadlock` run: SANY's export,
 
 At 12 workers kripke generates about 135,000 states a second and TLC about 174,000.
 
+### Evaluator (E3, 2026-11-22)
+
+The same machine, one worker, the search alone (`-xml` from a saved SANY export, which takes about 0.6 s more in a whole run). The machine was running other work (load 1 to 9), so the build before E3 (the K2 commit) and the one after were run in turn, best and worst of each given. Counts as TLC's in every run.
+
+| Config | before E3 | after E3 | TLC, whole run (above) |
+| --- | --- | --- | --- |
+| `DrR_Vac_Failback` | 7.37 to 7.61 s (10 runs) | 4.47 to 4.63 s (3 runs) | 6.5 s |
+| `DrF_Vac_Leased` | 101.1 s (1 run) | 68.6 to 69.2 s (2 runs) | 67.8 s |
+
+What each change gave, measured as it went in (`DrR_Vac_Failback` unless named): functions' pairs iterated in place rather than copied, for encoding, comparison and membership, 7.85 to 6.20 s as whole runs, 5.6 s for the search alone; string literals resolved to symbols once and overrides kept in a table by definition, 5.6 to 5.5 s; thunks and `LET` definitions without parameters keeping their values, with standard-module operators' arguments on the stack, 5.5 to 4.8 s; one buffer for a state's successors across its actions, and quantifier bindings iterated rather than collected, 4.8 to 4.5 s. On `DrF_Vac_Leased`, after those: functions built from bindings without sorting their arguments, 77 to 75 and 77 s (within the noise); tuples and records compared for equality element by element, and a value equal to itself without comparing, 75 to 69 s.
+

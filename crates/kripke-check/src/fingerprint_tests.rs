@@ -56,3 +56,21 @@ fn collision_estimate____billions____is_negligible_at_128_bits() {
 
     assert!(got < 1e-18, "{got}");
 }
+
+#[test]
+fn of_successor____unchanged_variables____give_the_full_fingerprint() {
+    let model = counter();
+    let fp = Fingerprinter::new(3, Vec::new());
+    let parent = [Value::Int(1)];
+    let hashes = fp.variables(&model, &parent).unwrap();
+
+    let got = (
+        fp.of_successor(&model, &parent, &hashes, &[Value::Int(1)])
+            .unwrap(),
+        fp.of_successor(&model, &parent, &hashes, &[Value::Int(2)])
+            .unwrap(),
+    );
+
+    assert_eq!(got.0, fp.of(&model, &[Value::Int(1)]).unwrap());
+    assert_eq!(got.1, fp.of(&model, &[Value::Int(2)]).unwrap());
+}

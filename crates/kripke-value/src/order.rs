@@ -73,6 +73,11 @@ pub fn tlc_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
 /// [`ValueError::Incomparable`] for values TLC does not test for
 /// equality, and the errors of enumerating a lazy set.
 pub fn tlc_eq(a: &Value, b: &Value) -> Result<bool, ValueError> {
+    // A value is equal to itself: a function application's argument is
+    // often the very value in the function's domain.
+    if !matches!(a, Value::Lazy(_)) && Value::same(a, b) {
+        return Ok(true);
+    }
     match (a, b) {
         (Value::Model { typ: None, .. }, other) | (other, Value::Model { typ: None, .. })
             if !matches!(other, Value::Model { .. }) =>
@@ -80,6 +85,30 @@ pub fn tlc_eq(a: &Value, b: &Value) -> Result<bool, ValueError> {
             Ok(false)
         }
         (Value::Lazy(x), Value::Lazy(y)) if same_infinite(x, y) => Ok(true),
+        // Element by element, stopping at the first difference, as TLC's
+        // `TupleValue.equals` and `RecordValue.equals`.
+        (Value::Tuple(xs), Value::Tuple(ys)) => {
+            if xs.len() != ys.len() {
+                return Ok(false);
+            }
+            for (x, y) in xs.iter().zip(ys.iter()) {
+                if !tlc_eq(x, y)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        (Value::Record(xs), Value::Record(ys)) => {
+            if xs.len() != ys.len() {
+                return Ok(false);
+            }
+            for ((nx, x), (ny, y)) in xs.iter().zip(ys.iter()) {
+                if nx != ny || !tlc_eq(x, y)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
         _ => Ok(tlc_cmp(a, b)? == Ordering::Equal),
     }
 }
@@ -104,19 +133,25 @@ fn interval_len(lo: i32, hi: i32) -> i64 {
 
 /// Functions by domain size, then domain elements in order, then values.
 fn function_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
-    let (Some(xs), Some(ys)) = (a.function_pairs(), b.function_pairs()) else {
+    let (Some(na), Some(nb)) = (a.function_len(), b.function_len()) else {
         return Err(incomparable(a, b));
     };
-    if xs.len() != ys.len() {
-        return Ok(xs.len().cmp(&ys.len()));
+    if na != nb {
+        return Ok(na.cmp(&nb));
     }
-    for ((kx, _), (ky, _)) in xs.iter().zip(ys.iter()) {
-        let c = tlc_cmp(kx, ky)?;
+    let (Some(xs), Some(ys)) = (a.pairs(), b.pairs()) else {
+        return Err(incomparable(a, b));
+    };
+    for ((kx, _), (ky, _)) in xs.zip(ys) {
+        let c = tlc_cmp(&kx, &ky)?;
         if c != Ordering::Equal {
             return Ok(c);
         }
     }
-    for ((_, vx), (_, vy)) in xs.iter().zip(ys.iter()) {
+    let (Some(xs), Some(ys)) = (a.pairs(), b.pairs()) else {
+        return Err(incomparable(a, b));
+    };
+    for ((_, vx), (_, vy)) in xs.zip(ys) {
         let c = tlc_cmp(vx, vy)?;
         if c != Ordering::Equal {
             return Ok(c);

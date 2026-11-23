@@ -1,12 +1,11 @@
 //! A specification bound to a configuration: constants, overrides,
 //! variables, interned strings, and the standard operators recognized.
 
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
 use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, OpRef, Spec};
-use kripke_value::{Symbols, Value};
+use kripke_value::{Symbol, Symbols, Value};
 
 use crate::error::EvalError;
 use crate::stdlib::StdOp;
@@ -52,7 +51,10 @@ pub struct Model {
     pub(crate) spec: Spec,
     pub(crate) symbols: Symbols,
     pub(crate) constants: Vec<Option<ConstBinding>>,
-    pub(crate) overrides: HashMap<DefId, Override>,
+    /// Each definition's replacement from the configuration, by [`DefId`].
+    pub(crate) overrides: Vec<Option<Override>>,
+    /// Each string literal's symbol, by [`kripke_ir::StrId`].
+    pub(crate) literals: Vec<Symbol>,
     pub(crate) std_ops: Vec<Option<StdOp>>,
     pub(crate) variables: Vec<DeclId>,
     pub(crate) slots: Vec<Option<usize>>,
@@ -61,6 +63,9 @@ pub struct Model {
     /// module (not of a `LET`, whose body may use the parameters around
     /// it), with no parameters, at constant level.
     pub(crate) precomputed: Vec<bool>,
+    /// The definitions of a `LET` (not of a module), which may be bound
+    /// in an environment where the `LET` is entered.
+    pub(crate) let_defs: Vec<bool>,
 }
 
 impl Model {
@@ -99,13 +104,15 @@ impl Model {
             }
         }
         for def in &spec.defs {
-            intern_literals(&mut symbols, &def.body);
+            intern_literals(&mut symbols, &spec.strings, &def.body);
         }
         for module in &spec.modules {
             for assume in &module.assumes {
-                intern_literals(&mut symbols, &assume.body);
+                intern_literals(&mut symbols, &spec.strings, &assume.body);
             }
         }
+        // Every literal is interned by now; this only looks them up.
+        let literals = spec.strings.iter().map(|t| symbols.intern(t)).collect();
 
         let std_ops = (0..spec.defs.len())
             .map(|i| {
@@ -122,8 +129,10 @@ impl Model {
         }
         let cache = (0..spec.defs.len()).map(|_| OnceLock::new()).collect();
         let mut precomputed = vec![false; spec.defs.len()];
+        let mut let_defs = vec![true; spec.defs.len()];
         for module in &spec.modules {
             for &d in &module.defs {
+                let_defs[d.index()] = false;
                 let def = spec.def(d);
                 precomputed[d.index()] =
                     def.params.is_empty() && def.level == Some(Level::Constant);
@@ -132,12 +141,14 @@ impl Model {
 
         let mut model = Self {
             constants: vec![None; spec.decls.len()],
-            overrides: HashMap::new(),
+            overrides: vec![None; spec.defs.len()],
+            literals,
             std_ops,
             variables,
             slots,
             cache,
             precomputed,
+            let_defs,
             symbols,
             spec,
         };
@@ -199,7 +210,7 @@ impl Model {
                         ConstBinding::Value(v) => Override::Value(v),
                         ConstBinding::Def(other) => Override::Def(other),
                     };
-                    self.overrides.insert(d, o);
+                    self.overrides[d.index()] = Some(o);
                 }
                 (None, None) => {
                     return Err(EvalError::Config(format!(
@@ -355,7 +366,7 @@ impl Model {
                 ..
             } if args.is_empty()
                 && self.std_ops[d.index()].is_none()
-                && !self.overrides.contains_key(d) =>
+                && self.overrides[d.index()].is_none() =>
             {
                 self.split_spec(&self.spec.def(*d).body, out)
             }
@@ -439,29 +450,31 @@ fn intern_cfg(symbols: &mut Symbols, value: &CfgValue) {
     }
 }
 
-fn intern_literals(symbols: &mut Symbols, e: &Expr) {
+fn intern_literals(symbols: &mut Symbols, strings: &[String], e: &Expr) {
     match &e.kind {
         ExprKind::Str(s) => {
-            symbols.intern(s);
+            symbols.intern(&strings[s.index()]);
         }
         ExprKind::Apply { args, bounds, .. } => {
             for b in bounds {
                 if let Some(d) = &b.domain {
-                    intern_literals(symbols, d);
+                    intern_literals(symbols, strings, d);
                 }
             }
             for a in args {
                 if let Arg::Expr(a) = a {
-                    intern_literals(symbols, a);
+                    intern_literals(symbols, strings, a);
                 }
             }
         }
-        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => intern_literals(symbols, body),
-        ExprKind::At { base, path } => {
-            intern_literals(symbols, base);
-            intern_literals(symbols, path);
+        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => {
+            intern_literals(symbols, strings, body)
         }
-        ExprKind::SubstIn { body, .. } => intern_literals(symbols, body),
+        ExprKind::At { base, path } => {
+            intern_literals(symbols, strings, base);
+            intern_literals(symbols, strings, path);
+        }
+        ExprKind::SubstIn { body, .. } => intern_literals(symbols, strings, body),
         ExprKind::Num(_) | ExprKind::Decimal { .. } => {}
     }
 }

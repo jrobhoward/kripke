@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use kripke_ir::{
     Arg, Assume, Bound, BuiltIn, Decl, DeclId, DeclKind, DefId, Expr, ExprKind, Instance, Level,
-    Loc, Module, ModuleId, OpDef, OpRef, Param, ParamId, Spec, Subst,
+    Loc, Module, ModuleId, OpDef, OpRef, Param, ParamId, Spec, StrId, Subst,
 };
 use roxmltree::{Document, Node};
 
@@ -87,6 +87,8 @@ struct Converter<'a, 'input> {
     params: Vec<Param>,
     param_ids: HashMap<u64, ParamId>,
     builtins: HashMap<u64, BuiltIn>,
+    strings: Vec<String>,
+    string_ids: HashMap<String, StrId>,
 }
 
 impl<'a, 'input> Converter<'a, 'input> {
@@ -117,6 +119,8 @@ impl<'a, 'input> Converter<'a, 'input> {
             params: Vec::new(),
             param_ids: HashMap::new(),
             builtins: HashMap::new(),
+            strings: Vec::new(),
+            string_ids: HashMap::new(),
         })
     }
 
@@ -177,7 +181,19 @@ impl<'a, 'input> Converter<'a, 'input> {
             defs,
             decls: self.decls,
             params: self.params,
+            strings: self.strings,
         })
+    }
+
+    /// The id of a string literal's text, numbered as first met.
+    fn string(&mut self, text: &str) -> StrId {
+        if let Some(id) = self.string_ids.get(text) {
+            return *id;
+        }
+        let id = StrId::new(self.strings.len());
+        self.strings.push(text.to_owned());
+        self.string_ids.insert(text.to_owned(), id);
+        id
     }
 
     // Locations and levels.
@@ -516,7 +532,7 @@ impl<'a, 'input> Converter<'a, 'input> {
                 mantissa: need_text(node, "mantissa")?.trim().to_owned(),
                 exponent: need_text(node, "exponent")?.trim().to_owned(),
             },
-            "StringNode" => ExprKind::Str(need_text(node, "StringValue")?.to_owned()),
+            "StringNode" => ExprKind::Str(self.string(need_text(node, "StringValue")?)),
             "OpApplNode" => {
                 let op = self.op_ref(first(need(node, "operator")?, "operator")?)?;
                 let args = elements(need(node, "operands")?)

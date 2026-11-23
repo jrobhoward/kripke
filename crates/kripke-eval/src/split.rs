@@ -136,4 +136,24 @@ impl Model {
     ) -> Result<(), EvalError> {
         self.walk_next(action.expr, &action.env, state, found)
     }
+
+    /// Calls `found` with each successor of `state` under each of
+    /// `actions` in turn, as [`Model::action_states`] for each; one buffer
+    /// for the variables' values serves them all.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::next_states`]; the first error stops the walk.
+    pub fn all_action_states(
+        &self,
+        actions: &[Action<'_>],
+        state: &[kripke_value::Value],
+        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
+    ) -> Result<(), EvalError> {
+        let mut part = vec![None; self.variables.len()];
+        for action in actions {
+            self.walk_next_in(action.expr, &action.env, state, &mut part, found)?;
+        }
+        Ok(())
+    }
 }

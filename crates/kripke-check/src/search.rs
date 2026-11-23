@@ -329,15 +329,23 @@ fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
 /// Phase 1 for one frontier state: its successors, each with its
 /// constraints, fingerprint and properties.
 fn expand(model: &Model, plan: &Plan<'_>, state: &State) -> Expanded {
-    let mut successors = Vec::new();
-    for action in &plan.actions {
-        let found = model.action_states(action, state, &mut |t| {
-            successors.push(t);
-            Ok(())
-        });
-        if let Err(e) = found {
-            return Expanded::Failed(e);
+    // The parent's variables' hashes, for successors that keep some
+    // variables unchanged; not used under symmetry.
+    let parent_hashes = if plan.fingerprints.symmetric() {
+        Vec::new()
+    } else {
+        match plan.fingerprints.variables(model, state) {
+            Ok(h) => h,
+            Err(e) => return Expanded::Failed(eval_value_error(&e)),
         }
+    };
+    let mut successors = Vec::new();
+    let found = model.all_action_states(&plan.actions, state, &mut |t| {
+        successors.push(t);
+        Ok(())
+    });
+    if let Err(e) = found {
+        return Expanded::Failed(e);
     }
     let succs = successors
         .into_iter()
@@ -364,7 +372,7 @@ fn expand(model: &Model, plan: &Plan<'_>, state: &State) -> Expanded {
                 }
                 succ.fp = plan
                     .fingerprints
-                    .of(model, &succ.state)
+                    .of_successor(model, state, &parent_hashes, &succ.state)
                     .map_err(|e| eval_value_error(&e))?;
                 Ok(())
             })();

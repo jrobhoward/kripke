@@ -128,12 +128,13 @@ Scripts written for TLC (`dr-run.sh` greps `is violated|No error has been found`
 - **Every user definition is walked, guards included,** except the module-level constants TLC computes once (no parameters, constant level). A guard's `\/` and `\E` therefore branch as an action's do: `Ready(n) == turn = n \/ \E m : ...` with both disjuncts true gives the same successor twice, and TLC counts both as generated. Evaluating such a guard as a boolean gave the same distinct states and fewer generated (layer 1: 20,669 against TLC's 20,821).
 - **`LET` definitions are never precomputed.** One at constant level may use the parameters around it (`Send(n, m) == LET c == <<n, m>> IN ...`); caching it by definition reused the first application's value and lost states. TLC precomputes only definitions a module lists.
 - **The rest:** `x' = e` and `x' \in S` assign an unassigned variable and test an assigned one; `UNCHANGED` and `[A]_v` assign the current values; `<<A>>_v` requires a change; `IF`, `CASE` (first true guard) and `P => Q` evaluate their condition and walk the chosen branch; `\A x \in S : A` walks each instance as a conjunct. Operator arguments are passed by name (a thunk unless constant), so `Op(e) == e'` primes `e`.
+- **Thunks keep their values where they cannot change.** A `LET` definition without parameters is bound as a thunk where the `LET` is entered, as TLC binds it to a `LazyValue`. A thunk of constant or state level evaluated unprimed in a complete state keeps its value for the rest of its scope; primed, or while the initial predicate is still giving the current state its values, it is evaluated at each use. The walk above still expands definitions in place, so this changes no count.
 
 Checked 2026-11-22 against TLC 2026.02.28 at one worker: `tests/specs`' three models and 31 bulkhead configurations (layer 1 and spike S16's twelve, and twenty vacuity configurations of the other five specifications) give TLC's verdict, violated name, distinct states, states generated and depth.
 
 ### An interpreter first
 
-Evaluation walks the tree, lowered first to closures once constants are fixed. tla-mc and tlx get 2 to 4 times more by compiling a spec to native code, at the cost of a compiler at run time and a second evaluator to keep equivalent. That waits until profiles of the interpreter show where the time goes.
+Evaluation walks the semantic tree. After E3 (BASELINE.md, "Evaluator") a one-worker run takes about TLC's time on `DrF_Vac_Leased` and less on `DrR_Vac_Failback`, and the profile is flat: no function of the evaluator takes more than about 8% of a run. What is left is spread over environments (a linked list of reference-counted frames, 20 million of them in 300,000 states of `DrFailover`), reference counts on values, and re-encoding each expanded state for its successors' fingerprints (ROADMAP E3b). Lowering the tree to closures with parameters resolved to slots is the next step for the evaluator; tla-mc and tlx get 2 to 4 times more by compiling a spec to native code, at the cost of a compiler at run time and a second evaluator to keep equivalent.
 
 ## Improvements beyond TLC
 
@@ -151,7 +152,7 @@ Planned in the roadmap, each to be measured against TLC on the same machine:
 
 Each difference kripke keeps on purpose: what TLC does, what kripke does, and why.
 
-- **Fingerprints.** TLC hashes states to 64 bits with its own polynomial; kripke hashes each state's canonical encoding with XXH3's 128 bits, seeded by `-fp` (not a polynomial index). Counts agree; the estimate of a collision differs, and kripke's message says "kripke" and "128-bit".
+- **Fingerprints.** TLC hashes states to 64 bits with its own polynomial; kripke hashes each variable's canonical encoding with XXH3's 128 bits, then the variables' hashes, seeded by `-fp` (not a polynomial index); a successor keeps the hash of a variable it holds unchanged from its parent. Counts agree; the estimate of a collision differs, and kripke's message says "kripke" and "128-bit".
 - **Times are UTC.** TLC prints local time in `Starting...`, `Progress(...)` and `Finished...`; kripke prints UTC, to need no time-zone data.
 - **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW`, `ALIAS`, `POSTCONDITION`, `-recover`, `-simulate`. It accepts `-checkpoint` with a warning that no checkpoint is written (ROADMAP K4), which changes no result.
 - **Workers do not change results.** With several workers TLC's counts, depth and counterexample after a violation depend on timing; kripke's are one worker's for any number of workers ("Breadth first, level by level").

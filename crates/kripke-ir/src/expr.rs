@@ -1,7 +1,7 @@
 //! Expressions.
 
 use crate::builtin::BuiltIn;
-use crate::ids::{DeclId, DefId, ParamId};
+use crate::ids::{DeclId, DefId, ParamId, StrId};
 use crate::loc::{Level, Loc};
 
 /// What an operator application applies, or what an operator argument
@@ -67,8 +67,8 @@ pub enum ExprKind {
         /// The exponent, as SANY writes it.
         exponent: String,
     },
-    /// A string literal.
-    Str(String),
+    /// A string literal; its text is [`crate::Spec::string`].
+    Str(StrId),
     /// An operator applied to operands, with bound variables for the
     /// built-ins that bind them.
     Apply {
