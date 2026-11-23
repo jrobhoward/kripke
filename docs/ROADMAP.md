@@ -31,8 +31,6 @@ Exit: every safety configuration in `bulkhead` that TLC finishes in under 10 min
 - **O1b TLC's records for the bulkhead corpus** (S, machine time). `kripke-oracle run --corpus corpus/bulkhead.toml --workers 1 --timeout 600` on the idle 16-core machine, then the same at `--workers 12`, so phase 1's exit has TLC's results for every configuration under 10 minutes and a timeout record for the rest. Twelve (L1 and S16, 1 worker) are recorded so far, all matching VERIFICATION.md's counts.
 - **E2 The rest of the language** (M). In `kripke-eval`: unbounded quantifiers and `CHOOSE` (refused now), `ENABLED`, `ACTION_CONSTRAINT`, operator definitions with arguments in the configuration (`F(a) = v`), module-scoped configuration entries, string `\o`, `ToString`, and lazy functions (`[x \in Nat |-> e]` as a value). Each refused now with a message naming it.
 - **E3 Evaluator speed** (M). From BASELINE.md's profile, in order of the time it may save: standard-module operators applied without collecting their arguments into vectors; string literals resolved to symbols once, not by a hash lookup per evaluation; quantifier and `CHOOSE` bindings iterated, not built as a vector of environments; arguments passed by name evaluated once per application when they are state-level. Measured before and after on `DrR_Vac_Failback` and `DrF_Vac_Leased`, with the counts unchanged.
-- **K2 Search, many workers** (M). The evaluator's environments are already `Arc`-based for it. Level-synchronous workers; counts equal to one worker's; the first counterexample by BFS order. After S3.
-- **S3 Spike: work distribution** (S). Rayon against a block queue of its own, on a synthetic level of 10⁷ states with uneven successor counts, at 1 to 16 workers.
 
 ## Phase 2: long runs
 
@@ -40,6 +38,7 @@ Exit: `DrF_Apart_Site1_Link` (5.79 billion states, TLC 16 h 02 min on 12 workers
 
 - **S1 Spike: fingerprint store** (M). The quotient table (DESIGN.md, "Fingerprints"): insert and lookup rates at 1 to 16 threads against a sharded `HashSet` of `u128`; Elias-Fano runs on disk: bytes per fingerprint and lookup cost with a sparse index and Bloom filters, at 10⁹ entries.
 - **S2 Spike: state encoding** (S). Collapse compression and zstd on states dumped from `DrFailover.tla`: bytes per state against TLC's 1.4 KB (BASELINE.md), and encode and decode rates.
+- **K2b Scaling past 12 workers** (M). K2 gives 4.6 times one worker's speed at 12 workers and 5.7 at 16 on `DrF_Vac_Leased` (BASELINE.md): each batch's phase 2, deciding in TLC's order which successors are new, runs on one thread. A fingerprint set sharded by fingerprint lets workers insert in parallel and leaves the in-order pass only the counting; measured against K2 at 4, 12 and 16 workers. Belongs with S1.
 - **K3 Disk tier** (L). The fingerprint store from S1 and the queue from S2, spilling past `-fpmem` and `-queue-mem`; trace records on disk.
 - **K4 Checkpoints and `-recover`** (M). At level boundaries, without stopping workers for longer than a level boundary takes (DESIGN.md); refused when the spec, configuration or version changed. Tested by killing a run and comparing with an uninterrupted one.
 - **K5 Simulation** (M). `-simulate num=N`, `-depth`, `-seed`, many workers; distinct states and actions covered reported at the end.

@@ -71,3 +71,18 @@ The same machine, load about 1.5. A whole `kripke -deadlock` run: SANY's export,
 | --- | --- | --- |
 | `DrR_Vac_Failback` | 6.2 s, 0.17 GB peak | 6.5 s |
 | `DrF_Vac_Leased` | 93.9 s, 1.19 GB peak | 67.8 s, 5.9 GB peak (14 GB heap) |
+
+### Workers (2026-11-22)
+
+`DrF_Vac_Leased` (1,849,568 distinct states at its violation), the same machine, load under 1, whole runs. Kripke's counts are the same at every worker count; TLC's, after a violation with several workers, are not (it stops earlier, at 1,639,943 distinct states with 12 workers and 1,494,206 with 16), so the fair comparison is states generated a second.
+
+| Workers | kripke, glibc malloc | kripke, mimalloc | TLC |
+| --- | --- | --- | --- |
+| 1 | 116.6 s | 94.6 s, 1.5 GB | 67.8 s |
+| 4 | 43.3 s | | |
+| 8 | 28.6 s | | |
+| 12 | 23.1 s | 20.5 s, 1.5 GB | 14.1 s (2,445,031 generated), 6.0 GB |
+| 16 | 20.3 s | | 13.3 s (2,227,580 generated) |
+
+At 12 workers kripke generates about 135,000 states a second and TLC about 174,000.
+

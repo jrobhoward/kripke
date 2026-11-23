@@ -113,3 +113,59 @@ fn check____liveness_property____is_refused() {
 
     assert!(matches!(got, Err(super::CheckError::Unsupported(m)) if m.contains("PROPERTY Spec")));
 }
+
+/// The `tests/specs` configurations, with deadlock checking as each needs.
+const CONFIGS: [(&str, &str, bool); 8] = [
+    ("Counter", "Counter", true),
+    ("Counter", "CounterSmall", true),
+    ("Shapes", "Shapes", true),
+    ("Shapes", "Shapes", false),
+    ("Walk", "Walk", false),
+    ("Symmetric", "Symmetric", true),
+    ("Symmetric", "SymmetricFull", true),
+    ("Strings", "Strings", true),
+];
+
+/// What must not depend on workers or batches: verdict, counts, depth,
+/// states left, and the counterexample's labels and states.
+fn summary(model: &Model, o: &Outcome) -> String {
+    let trace: Vec<String> = o
+        .trace
+        .iter()
+        .map(|s| format!("{} {}", s.label, model.show_state(&s.state)))
+        .collect();
+    format!(
+        "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?}",
+        o.verdict, o.initial, o.distinct, o.generated, o.depth, o.left, trace
+    )
+}
+
+#[test]
+fn check____workers_and_batches____give_one_workers_results() {
+    for (spec, cfg, check_deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let one = Options {
+            check_deadlock,
+            ..Options::default()
+        };
+        let expected = summary(&model, &check(&model, &config, &one, &mut |_| {}).unwrap());
+
+        for (workers, batch) in [(1, 1), (2, 3), (8, 1), (8, 7), (8, super::BATCH)] {
+            let options = Options {
+                check_deadlock,
+                workers,
+                batch,
+                ..Options::default()
+            };
+            let got = summary(
+                &model,
+                &check(&model, &config, &options, &mut |_| {}).unwrap(),
+            );
+
+            assert_eq!(
+                got, expected,
+                "{spec}/{cfg} with {workers} workers, batch {batch}"
+            );
+        }
+    }
+}

@@ -14,4 +14,4 @@ pub mod report;
 mod search;
 
 pub use fingerprint::{Fingerprint, Fingerprinter};
-pub use search::{CheckError, Event, Options, Outcome, Progress, Step, Verdict, check};
+pub use search::{BATCH, CheckError, Event, Options, Outcome, Progress, Step, Verdict, check};

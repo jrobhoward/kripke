@@ -8,11 +8,38 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{Settings, run};
+use super::{Ran, Settings};
 use crate::cache::Cache;
+use crate::error::OracleError;
 use crate::manifest::Model;
 use crate::oracle::Oracle;
 use crate::outcome::Verdict;
+
+/// `run`, retried while the fake checker is busy: a test writing its
+/// script while another test's thread forks leaves the new child holding
+/// the script open for writing until it execs, and running the script then
+/// fails with "Text file busy" (ETXTBSY), a race of the tests, not of the
+/// harness.
+fn run(
+    oracle: &Oracle,
+    corpus: &str,
+    model: &Model,
+    settings: Settings,
+    cache: &Cache,
+    rerun: bool,
+) -> Result<Ran, OracleError> {
+    for _ in 0..50 {
+        match super::run(oracle, corpus, model, settings, cache, rerun) {
+            Err(OracleError::Spawn { source, .. })
+                if source.kind() == std::io::ErrorKind::ExecutableFileBusy =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
+    super::run(oracle, corpus, model, settings, cache, rerun)
+}
 
 /// A stand-in checker: a shell script that prints `body` (TLC-style
 /// output) and exits with `status`, or with `sleep` above zero becomes a

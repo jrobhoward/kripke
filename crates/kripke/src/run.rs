@@ -83,11 +83,6 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             "Warning: -checkpoint is not supported yet (ROADMAP K4); no checkpoints will be written."
         );
     }
-    if args.workers != Workers::Count(std::num::NonZeroUsize::MIN) {
-        println!(
-            "Warning: kripke checks with one worker until ROADMAP K2; the results are the same."
-        );
-    }
     let spec = spec_file(&args.spec);
     let cfg = args
         .config
@@ -95,9 +90,14 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         .unwrap_or_else(|| spec.with_extension("cfg"));
     let seed = u64::from(args.fp.unwrap_or(0));
     let cpus = thread::available_parallelism().map_or(1, usize::from);
+    let workers = match args.workers {
+        Workers::Count(n) => n.get(),
+        Workers::Auto => cpus,
+    };
     println!(
-        "Running breadth-first search Model-Checking with fp {seed} and seed {} with 1 worker on {cpus} cores (128-bit fingerprints).",
-        args.seed.unwrap_or(0)
+        "Running breadth-first search Model-Checking with fp {seed} and seed {} with {workers} worker{} on {cpus} cores (128-bit fingerprints).",
+        args.seed.unwrap_or(0),
+        if workers == 1 { "" } else { "s" }
     );
 
     let config = match kripke_cfg::read(&cfg) {
@@ -169,6 +169,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     let options = Options {
         check_deadlock: args.check_deadlock,
         fp_seed: seed,
+        workers,
         ..Options::default()
     };
     let outcome = match check(&model, &config, &options, &mut events) {
@@ -192,7 +193,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             &cfg,
             &outcome,
             start.elapsed().as_secs_f64(),
-            cpus,
+            (workers, cpus),
             seed,
         );
     }
@@ -205,7 +206,7 @@ fn write_result(
     cfg: &Path,
     o: &Outcome,
     seconds: f64,
-    cpus: usize,
+    (workers, cpus): (usize, usize),
     seed: u64,
 ) {
     let (verdict, name) = verdict_name(&o.verdict);
@@ -227,7 +228,7 @@ fn write_result(
         depth: o.depth,
         trace_length: (!o.trace.is_empty()).then_some(o.trace.len()),
         seconds,
-        workers: 1,
+        workers,
         cpus,
         fingerprint_bits: 128,
         fingerprint_seed: seed,

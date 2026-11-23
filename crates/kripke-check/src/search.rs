@@ -1,4 +1,5 @@
-//! Breadth-first search with one worker, as TLC's `ModelChecker`.
+//! Breadth-first search, as TLC's `ModelChecker` with one worker, on any
+//! number of workers.
 //!
 //! For each successor, in TLC's order (`ModelChecker.doNext`): the
 //! constraints decide whether it is in the model; a new state in the
@@ -9,13 +10,14 @@
 //! rebuilt by running the actions again from an initial state, as TLC
 //! rebuilds its traces.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
 use kripke_eval::{Action, EvalError, Model, State};
 use kripke_ir::{Arg, BuiltIn, Expr, OpRef};
 use kripke_value::{Value, elements};
+use rayon::prelude::*;
 use thiserror::Error;
 
 use crate::fingerprint::{Fingerprint, Fingerprinter};
@@ -27,6 +29,11 @@ pub struct Options {
     pub check_deadlock: bool,
     /// The fingerprint seed (`-fp`).
     pub fp_seed: u64,
+    /// Worker threads; any number gives one worker's results.
+    pub workers: usize,
+    /// Frontier states per batch ([`BATCH`]); any size gives the same
+    /// results.
+    pub batch: usize,
     /// How often to report progress.
     pub progress_every: Duration,
 }
@@ -36,6 +43,8 @@ impl Default for Options {
         Self {
             check_deadlock: true,
             fp_seed: 0,
+            workers: 1,
+            batch: BATCH,
             progress_every: Duration::from_secs(60),
         }
     }
@@ -261,12 +270,148 @@ struct Stop {
     then: Option<State>,
 }
 
+/// How many frontier states each batch takes by default: enough to keep
+/// the workers busy, few enough that a batch's successors fit in memory.
+pub const BATCH: usize = 4096;
+
+/// What phase 1 finds for one successor: everything that does not depend
+/// on which states have been seen.
+struct Succ {
+    state: State,
+    /// Every constraint and action constraint holds.
+    in_model: bool,
+    /// Its fingerprint, when in the model.
+    fp: Fingerprint,
+    /// An error deciding the constraints or the fingerprint.
+    admit_error: Option<EvalError>,
+    /// The first property the step violates (`Ok`), or an error
+    /// evaluating one (`Err`).
+    property: Option<Result<String, EvalError>>,
+}
+
+/// Phase 1's result for one frontier state.
+enum Expanded {
+    Successors(Vec<Succ>),
+    Failed(EvalError),
+}
+
+/// A successor that phase 2 kept, in TLC's order.
+struct Kept {
+    /// Its frontier state's place in the batch, and its own among that
+    /// state's successors.
+    i: usize,
+    j: usize,
+    /// Not seen before (or outside the model): its invariants are checked.
+    unseen: bool,
+    /// Its place in the trace log, when new and in the model.
+    recorded: Option<u32>,
+}
+
+/// What stops a batch before phase 4 looks at invariants.
+enum Early {
+    /// Successor generation failed for frontier state `i`.
+    Failed(usize, EvalError),
+    /// Frontier state `i` has no successors.
+    Deadlock(usize),
+    /// Successor `j` of frontier state `i` could not be admitted.
+    Admit(usize, EvalError),
+    /// The kept successor at this place violates a property.
+    Property(usize),
+}
+
+fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
+    EvalError::Eval {
+        message: e.to_string(),
+        loc: None,
+    }
+}
+
+/// Phase 1 for one frontier state: its successors, each with its
+/// constraints, fingerprint and properties.
+fn expand(model: &Model, plan: &Plan<'_>, state: &State) -> Expanded {
+    let mut successors = Vec::new();
+    for action in &plan.actions {
+        let found = model.action_states(action, state, &mut |t| {
+            successors.push(t);
+            Ok(())
+        });
+        if let Err(e) = found {
+            return Expanded::Failed(e);
+        }
+    }
+    let succs = successors
+        .into_iter()
+        .map(|t| {
+            let mut succ = Succ {
+                state: t,
+                in_model: true,
+                fp: 0,
+                admit_error: None,
+                property: None,
+            };
+            let admitted = (|| -> Result<(), EvalError> {
+                for c in &plan.constraints {
+                    if !model.holds(c, &succ.state)? {
+                        succ.in_model = false;
+                        return Ok(());
+                    }
+                }
+                for c in &plan.action_constraints {
+                    if !model.holds_on_step(c, state, &succ.state)? {
+                        succ.in_model = false;
+                        return Ok(());
+                    }
+                }
+                succ.fp = plan
+                    .fingerprints
+                    .of(model, &succ.state)
+                    .map_err(|e| eval_value_error(&e))?;
+                Ok(())
+            })();
+            if let Err(e) = admitted {
+                succ.admit_error = Some(e);
+                return succ;
+            }
+            for (name, p) in &plan.properties {
+                match model.holds_on_step(p, state, &succ.state) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        succ.property = Some(Ok(name.clone()));
+                        break;
+                    }
+                    Err(e) => {
+                        succ.property = Some(Err(e));
+                        break;
+                    }
+                }
+            }
+            succ
+        })
+        .collect();
+    Expanded::Successors(succs)
+}
+
+/// Phase 3 for one state: the first invariant it violates (`Ok`), or an
+/// error evaluating one (`Err`).
+fn invariants(model: &Model, plan: &Plan<'_>, state: &State) -> Option<Result<String, EvalError>> {
+    for (name, inv) in &plan.invariants {
+        match model.holds(inv, state) {
+            Ok(true) => {}
+            Ok(false) => return Some(Ok(name.clone())),
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    None
+}
+
 struct Search<'m, 'a> {
     model: &'m Model,
     plan: &'m Plan<'a>,
+    pool: &'m rayon::ThreadPool,
     seen: HashSet<Fingerprint>,
     log: Vec<(Fingerprint, u32)>,
-    queue: VecDeque<(State, u32, u64)>,
+    /// The next level's states, in TLC's order.
+    next: Vec<(State, u32)>,
     out: Outcome,
 }
 
@@ -279,87 +424,55 @@ impl Search<'_, '_> {
         }
     }
 
-    /// One generated state, in TLC's order; `Err` stops the search.
-    fn admit(
-        &mut self,
-        state: State,
-        parent: u32,
-        level: u64,
-        from: Option<&State>,
-    ) -> Result<(), Stop> {
+    /// An initial state, in TLC's order; `Err` stops the search.
+    fn admit_initial(&mut self, state: State) -> Result<(), Stop> {
         let mut in_model = true;
         for c in &self.plan.constraints {
             if !self
                 .model
                 .holds(c, &state)
-                .map_err(|e| Self::eval_error(e, Some(parent)))?
+                .map_err(|e| Self::eval_error(e, None))?
             {
                 in_model = false;
                 break;
             }
         }
-        if in_model && let Some(from) = from {
-            for c in &self.plan.action_constraints {
-                if !self
-                    .model
-                    .holds_on_step(c, from, &state)
-                    .map_err(|e| Self::eval_error(e, Some(parent)))?
-                {
-                    in_model = false;
-                    break;
-                }
-            }
-        }
-        let parent_at = (parent != ROOT).then_some(parent);
         let mut recorded = None;
         let unseen = if in_model {
-            let fp = self.plan.fingerprints.of(self.model, &state).map_err(|e| {
-                Self::eval_error(
-                    EvalError::Eval {
-                        message: e.to_string(),
-                        loc: None,
-                    },
-                    parent_at,
-                )
-            })?;
+            let fp = self
+                .plan
+                .fingerprints
+                .of(self.model, &state)
+                .map_err(|e| Self::eval_error(eval_value_error(&e), None))?;
             let new = self.seen.insert(fp);
             if new {
-                self.log.push((fp, parent));
+                self.log.push((fp, ROOT));
                 recorded = Some(u32::try_from(self.log.len() - 1).unwrap_or(u32::MAX));
                 self.out.distinct += 1;
-                self.out.depth = self.out.depth.max(level);
+                self.out.depth = 1;
             }
             new
         } else {
             true
         };
-        if unseen {
-            for (name, inv) in &self.plan.invariants {
-                let holds = self.model.holds(inv, &state).map_err(|e| Stop {
-                    verdict: Verdict::Error(e),
-                    at: recorded.or(parent_at),
-                    then: recorded.is_none().then(|| state.clone()),
-                })?;
-                if !holds {
-                    return Err(Stop {
-                        verdict: if level == 1 {
-                            Verdict::InvariantViolatedInitial(name.clone())
-                        } else {
-                            Verdict::InvariantViolated(name.clone())
-                        },
-                        at: recorded.or(parent_at),
-                        then: recorded.is_none().then(|| state.clone()),
-                    });
-                }
-            }
+        if unseen && let Some(found) = invariants(self.model, self.plan, &state) {
+            return Err(Stop {
+                verdict: match found {
+                    Ok(name) => Verdict::InvariantViolatedInitial(name),
+                    Err(e) => Verdict::Error(e),
+                },
+                at: recorded,
+                then: recorded.is_none().then(|| state.clone()),
+            });
         }
         if let Some(idx) = recorded {
-            self.queue.push_back((state, idx, level));
+            self.next.push((state, idx));
         }
         Ok(())
     }
 
-    fn run(&mut self, progress_every: Duration, events: &mut dyn FnMut(Event)) -> Result<(), Stop> {
+    fn run(&mut self, options: &Options, events: &mut dyn FnMut(Event)) -> Result<(), Stop> {
+        let (progress_every, batch_size) = (options.progress_every, options.batch.max(1));
         let mut initial = Vec::new();
         self.model
             .init_states(&self.plan.init, &mut |s| {
@@ -369,59 +482,196 @@ impl Search<'_, '_> {
             .map_err(|e| Self::eval_error(e, None))?;
         for s in initial {
             self.out.generated += 1;
-            self.admit(s, ROOT, 1, None)?;
+            if let Err(stop) = self.admit_initial(s) {
+                self.out.left = self.next.len() as u64;
+                return Err(stop);
+            }
         }
         self.out.initial = self.out.distinct;
         events(Event::InitialStates(self.out.initial));
 
         let mut last_report = Instant::now();
         let mut level = 1;
-        while let Some((state, idx, at_level)) = self.queue.pop_front() {
-            level = level.max(at_level);
-            let mut successors = Vec::new();
-            for action in &self.plan.actions {
-                self.model
-                    .action_states(action, &state, &mut |t| {
-                        successors.push(t);
-                        Ok(())
-                    })
-                    .map_err(|e| Self::eval_error(e, Some(idx)))?;
-            }
-            if successors.is_empty() && self.plan.check_deadlock {
-                return Err(Stop {
-                    verdict: Verdict::Deadlock,
-                    at: Some(idx),
-                    then: None,
-                });
-            }
-            for t in successors {
-                self.out.generated += 1;
-                self.admit(t.clone(), idx, at_level + 1, Some(&state))?;
-                for (name, p) in &self.plan.properties {
-                    let holds = self
-                        .model
-                        .holds_on_step(p, &state, &t)
-                        .map_err(|e| Self::eval_error(e, Some(idx)))?;
-                    if !holds {
-                        return Err(Stop {
-                            verdict: Verdict::ActionPropertyViolated(name.clone()),
-                            at: Some(idx),
-                            then: Some(t),
-                        });
-                    }
+        while !self.next.is_empty() {
+            let frontier = std::mem::take(&mut self.next);
+            for (b, batch) in frontier.chunks(batch_size).enumerate() {
+                let after = frontier.len() - (b * batch_size + batch.len());
+                self.batch(batch, level, after)?;
+                if last_report.elapsed() >= progress_every {
+                    last_report = Instant::now();
+                    events(Event::Progress(Progress {
+                        level,
+                        generated: self.out.generated,
+                        distinct: self.out.distinct,
+                        left: (after + self.next.len()) as u64,
+                    }));
                 }
             }
-            if last_report.elapsed() >= progress_every {
-                last_report = Instant::now();
-                events(Event::Progress(Progress {
-                    level,
-                    generated: self.out.generated,
-                    distinct: self.out.distinct,
-                    left: self.queue.len() as u64,
-                }));
-            }
+            level += 1;
         }
         Ok(())
+    }
+
+    /// One batch of a level's frontier, `after` more frontier states
+    /// behind it, in four phases: successors, constraints, fingerprints
+    /// and properties in parallel; which successors are new in TLC's
+    /// order; invariants of the new ones in parallel; and the first
+    /// violation in TLC's order, with the counts as of that moment. The
+    /// result is that of one worker taking the states in turn.
+    fn batch(&mut self, batch: &[(State, u32)], level: u64, after: usize) -> Result<(), Stop> {
+        let (model, plan) = (self.model, self.plan);
+        let expanded: Vec<Expanded> = self.pool.install(|| {
+            batch
+                .par_iter()
+                .map(|(s, _)| expand(model, plan, s))
+                .collect()
+        });
+
+        let mut kept: Vec<Kept> = Vec::new();
+        let mut early = None;
+        'states: for (i, ex) in expanded.iter().enumerate() {
+            let succs = match ex {
+                Expanded::Failed(e) => {
+                    early = Some(Early::Failed(i, e.clone()));
+                    break;
+                }
+                Expanded::Successors(succs) => succs,
+            };
+            if succs.is_empty() && plan.check_deadlock {
+                early = Some(Early::Deadlock(i));
+                break;
+            }
+            for (j, s) in succs.iter().enumerate() {
+                if let Some(e) = &s.admit_error {
+                    early = Some(Early::Admit(i, e.clone()));
+                    break 'states;
+                }
+                let unseen = !s.in_model || self.seen.insert(s.fp);
+                let recorded = (s.in_model && unseen).then(|| {
+                    self.log.push((s.fp, batch[i].1));
+                    u32::try_from(self.log.len() - 1).unwrap_or(u32::MAX)
+                });
+                kept.push(Kept {
+                    i,
+                    j,
+                    unseen,
+                    recorded,
+                });
+                if s.property.is_some() {
+                    early = Some(Early::Property(kept.len() - 1));
+                    break 'states;
+                }
+            }
+        }
+
+        let succ = |k: &Kept| match &expanded[k.i] {
+            Expanded::Successors(succs) => succs.get(k.j),
+            Expanded::Failed(_) => None,
+        };
+        let checked: Vec<Option<Result<String, EvalError>>> = self.pool.install(|| {
+            kept.par_iter()
+                .map(|k| match succ(k) {
+                    Some(s) if k.unseen => invariants(model, plan, &s.state),
+                    _ => None,
+                })
+                .collect()
+        });
+
+        // The first violation in TLC's order: an invariant of a kept
+        // successor, then a property of the same one, then whatever
+        // stopped phase 2 after the kept ones.
+        let mut stop = None;
+        for (k, found) in checked.into_iter().enumerate() {
+            let parent = batch[kept[k].i].1;
+            let state = succ(&kept[k]).map(|s| s.state.clone());
+            if let Some(found) = found {
+                stop = Some((
+                    kept[k].i,
+                    Stop {
+                        verdict: match found {
+                            Ok(name) => Verdict::InvariantViolated(name),
+                            Err(e) => Verdict::Error(e),
+                        },
+                        at: kept[k].recorded.or(Some(parent)),
+                        then: if kept[k].recorded.is_none() {
+                            state
+                        } else {
+                            None
+                        },
+                    },
+                ));
+                // The violating state is counted, but not queued.
+                self.count(&kept[..=k], &expanded, Some(k), level);
+                break;
+            }
+            if let Some(Early::Property(at)) = early
+                && at == k
+            {
+                let property = succ(&kept[k]).and_then(|s| s.property.clone());
+                stop = Some((
+                    kept[k].i,
+                    Stop {
+                        verdict: match property {
+                            Some(Ok(name)) => Verdict::ActionPropertyViolated(name),
+                            Some(Err(e)) => Verdict::Error(e),
+                            None => Verdict::Pass,
+                        },
+                        at: Some(parent),
+                        then: state,
+                    },
+                ));
+                self.count(&kept[..=k], &expanded, None, level);
+                break;
+            }
+        }
+        if stop.is_none() {
+            self.count(&kept, &expanded, None, level);
+            match early {
+                Some(Early::Failed(i, e)) => {
+                    stop = Some((i, Self::eval_error(e, Some(batch[i].1))))
+                }
+                Some(Early::Deadlock(i)) => {
+                    stop = Some((
+                        i,
+                        Stop {
+                            verdict: Verdict::Deadlock,
+                            at: Some(batch[i].1),
+                            then: None,
+                        },
+                    ));
+                }
+                Some(Early::Admit(i, e)) => {
+                    // The successor that failed to be admitted was generated.
+                    self.out.generated += 1;
+                    stop = Some((i, Self::eval_error(e, Some(batch[i].1))));
+                }
+                Some(Early::Property(_)) | None => {}
+            }
+        }
+        match stop {
+            Some((i, stop)) => {
+                self.out.left = (batch.len() - i - 1 + after + self.next.len()) as u64;
+                Err(stop)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Counts the kept successors as generated, the recorded ones as
+    /// distinct, and queues the recorded ones except `skip`.
+    fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
+        self.out.generated += kept.len() as u64;
+        for (k, item) in kept.iter().enumerate() {
+            let Some(idx) = item.recorded else { continue };
+            self.out.distinct += 1;
+            self.out.depth = self.out.depth.max(level + 1);
+            if Some(k) != skip
+                && let Expanded::Successors(succs) = &expanded[item.i]
+                && let Some(s) = succs.get(item.j)
+            {
+                self.next.push((s.state.clone(), idx));
+            }
+        }
     }
 
     /// The states from an initial state to the recorded state `at`, then
@@ -544,19 +794,23 @@ pub fn check(
             return Ok(Outcome { verdict, ..empty });
         }
     }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(options.workers.max(1))
+        .build()
+        .map_err(|e| CheckError::Unsupported(format!("{} workers: {e}", options.workers)))?;
     let mut search = Search {
         model,
         plan: &plan,
+        pool: &pool,
         seen: HashSet::new(),
         log: Vec::new(),
-        queue: VecDeque::new(),
+        next: Vec::new(),
         out: empty,
     };
-    if let Err(stop) = search.run(options.progress_every, events) {
+    if let Err(stop) = search.run(options, events) {
         search.out.trace = search.trace(stop.at, stop.then);
         search.out.verdict = stop.verdict;
     }
-    search.out.left = search.queue.len() as u64;
     search.out.collision = Fingerprinter::collision_estimate(search.out.distinct);
     Ok(search.out)
 }

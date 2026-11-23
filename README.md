@@ -2,7 +2,7 @@
 
 A TLA+ model checker in Rust, for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC and takes TLC's command line, and aims to give TLC's answers faster and in less memory on runs of billions of states.
 
-Status: safety checking with one worker. `kripke` checks invariants, `[][A]_v` properties, constraints, deadlock, `SYMMETRY` and `ASSUME` on modules read through SANY, and prints TLC's messages, counts and counterexamples with TLC's exit statuses. On 36 of the user's bulkhead configurations it gives TLC's results exactly, strings ordered as TLC orders them (docs/ROADMAP.md, phase 1). Not yet: liveness, several workers, checkpoints, simulation, and a parser of its own. [docs/ROADMAP.md](docs/ROADMAP.md) has the plan.
+Status: safety checking, on any number of workers with one worker's results. `kripke` checks invariants, `[][A]_v` properties, constraints, deadlock, `SYMMETRY` and `ASSUME` on modules read through SANY, and prints TLC's messages, counts and counterexamples with TLC's exit statuses. On 36 of the user's bulkhead configurations it gives TLC's results exactly, strings ordered as TLC orders them (docs/ROADMAP.md, phase 1). Not yet: liveness, checkpoints, simulation, and a parser of its own. [docs/ROADMAP.md](docs/ROADMAP.md) has the plan.
 
 ## Building
 

@@ -14,6 +14,7 @@ kripke-cfg = { workspace = true }
 kripke-check = { workspace = true }
 kripke-eval = { workspace = true }
 kripke-sany = { workspace = true }
+mimalloc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

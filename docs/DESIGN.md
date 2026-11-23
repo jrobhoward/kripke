@@ -98,7 +98,16 @@ As built in K1: the search keeps, per distinct state, its fingerprint and its pa
 
 ### Breadth first, level by level
 
-Workers expand one BFS level at a time and meet at its end. Counts, depth and the first counterexample are then the same for any number of workers, every safety counterexample is a shortest one, and a level boundary is a natural place for a checkpoint. tla-mc and tlx do the same. The cost is waiting at each barrier for the slowest worker, small when levels are large (bulkhead's runs have levels of tens of millions of states). Threads are `std::thread`s with work handed out in blocks; there is no async runtime. Whether rayon's scheduler is enough or a work-stealing queue of blocks is needed is a question for spike S3.
+Workers expand one BFS level at a time. Counts, depth and the first counterexample are then the same for any number of workers, every safety counterexample is a shortest one, and a level boundary is a natural place for a checkpoint. tla-mc and tlx do the same.
+
+As built in K2, each level's frontier is taken in batches of 4,096 states, each batch in four phases:
+
+1. **In parallel:** each state's successors, and for each successor its constraints, fingerprint and `[][A]_v` properties, which do not depend on what has been seen.
+2. **In TLC's order, on one thread:** which successors are new (the fingerprint set), recorded in the trace log.
+3. **In parallel:** the invariants of the new ones (and of those outside the model), as TLC checks them.
+4. **In TLC's order:** the first violation, with the counts, depth and queue as of that moment.
+
+The result is one worker's for any number of workers or any batch size (`check____workers_and_batches____give_one_workers_results` tests batch sizes down to one state). Workers are rayon's, whose parallel iterators keep results in order; spike S3's question (rayon or a queue of blocks) was settled by measuring K2 itself. Phase 2 is the limit on scaling (ROADMAP K2b). The `kripke` binary uses mimalloc: with glibc's allocator, freeing a batch's states on other threads than those that allocated them cost a fifth of the run.
 
 ### States in the queue are small
 
@@ -144,7 +153,8 @@ Each difference kripke keeps on purpose: what TLC does, what kripke does, and wh
 
 - **Fingerprints.** TLC hashes states to 64 bits with its own polynomial; kripke hashes each state's canonical encoding with XXH3's 128 bits, seeded by `-fp` (not a polynomial index). Counts agree; the estimate of a collision differs, and kripke's message says "kripke" and "128-bit".
 - **Times are UTC.** TLC prints local time in `Starting...`, `Progress(...)` and `Finished...`; kripke prints UTC, to need no time-zone data.
-- **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW`, `ALIAS`, `POSTCONDITION`, `-recover`, `-simulate`. It accepts `-checkpoint` with a warning that no checkpoint is written (ROADMAP K4), and `-workers N` with a warning that it checks with one (K2); neither changes a result.
+- **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW`, `ALIAS`, `POSTCONDITION`, `-recover`, `-simulate`. It accepts `-checkpoint` with a warning that no checkpoint is written (ROADMAP K4), which changes no result.
+- **Workers do not change results.** With several workers TLC's counts, depth and counterexample after a violation depend on timing; kripke's are one worker's for any number of workers ("Breadth first, level by level").
 - **The first message.** kripke prints `kripke 0.1.0` where TLC prints `TLC2 Version ...`, and no `Parsing file` or `Semantic processing` lines (SANY runs quietly).
 
 ## Risks

@@ -109,3 +109,11 @@ All notable changes are recorded here. The format follows
   `LICENSES/`. `CHOOSE` over strings now picks TLC's element
   (`tests/specs/Strings`), and spike S12's six configurations that
   differed now give TLC's counts: 36 bulkhead configurations match TLC.
+- `-workers N` and `-workers auto` check with that many workers (ROADMAP
+  K2): each level is taken in batches whose successors, constraints,
+  fingerprints and properties are computed in parallel, then decided in
+  TLC's order, then checked against the invariants in parallel; the
+  verdict, counts, depth and counterexample are one worker's for any
+  number of workers (and so on the 36 bulkhead configurations that match
+  TLC at 12 workers too). `DrF_Vac_Leased`: 94.6 s on one worker, 20.5 s
+  on 12. The binary uses mimalloc as its allocator.

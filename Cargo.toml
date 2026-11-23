@@ -36,6 +36,12 @@ proptest = "1"
 toml = "1"
 # SANY's XML export, read into a tree (kripke-sany).
 roxmltree = "0.21"
+# Workers for the search (K2): batches of states expanded in parallel,
+# results collected in order.
+rayon = "1"
+# MIT. The kripke binary's allocator: the search frees states on other
+# threads than allocated them, which glibc's malloc does slowly (BASELINE.md).
+mimalloc = { version = "0.1", default-features = false }
 # BSL-1.0. Fingerprints: XXH3's 128-bit hash of a state's encoding (K1).
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
