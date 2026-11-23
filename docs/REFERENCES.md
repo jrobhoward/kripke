@@ -36,6 +36,7 @@ Surveyed 2026-11-22. Sizes are approximate, from each repository's file sizes.
 | Oracle | Version | First used | Notes |
 | --- | --- | --- | --- |
 | TLC | 2026.02.28.011556 (rev b9e4b69), `tla2tools.jar` SHA-256 `054f7d7e67fd23c6ec96031ad1a09f9b5c761a278c3cf50ff5f086b8049c8125` | 2026-11-22 | Temurin OpenJDK 21; the build bulkhead's VERIFICATION.md runs used |
+| manyan | 0.16.1, commit 9d7a3fbbe476a3db725e897fb6df407e0284f8ca, built from source with GCC 13.3 (`-O2 -g`, profile-guided as its `make` does, trained on its conformance suite) | 2026-11-22 | its own parser; no Java. Run by hand so far (BASELINE.md, "Manyan"), not through `kripke-oracle` (ROADMAP O2). Under a long build directory GCC looked for the training profile under other names than it wrote; the profile was copied to them by hand |
 
 ## Adapted code
 

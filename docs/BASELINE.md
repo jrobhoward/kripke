@@ -148,3 +148,28 @@ After K2b the 12-worker run takes 1.35 times one worker's CPU time, most of it i
 
 `DrR_Vac_Failback`: 4.44 s and 0.18 GB on one worker, 0.62 s on 12. A checkpoint of `DrF_Vac_Leased` at 1,732,315 distinct states with 256,915 to expand: `states-1.bin` 11.9 MB (175 MB in K4's format at 1.57 million states), the search's wait 0.17 s (1.24 s); `-recover` on 12 workers 0.86 s to the end, 0.38 GB peak (2.8 GB), with the uninterrupted run's output.
 
+### Manyan (2026-11-22)
+
+Manyan 0.16.1 (REFERENCES.md), built from source on the same machine, load about 1.4, reading the `.tla` files with its own parser. Both configurations gave TLC's verdict, states generated, distinct states, states left and depth. Kripke's are K3a's rows, its search alone (`-xml`).
+
+| Config | Workers | manyan | kripke | TLC (above) |
+| --- | --- | --- | --- | --- |
+| `DrR_Vac_Failback` | 1 | 2.09 s, 17 MB peak (plain build 2.07 s) | 4.44 s, 0.18 GB | 6.5 s |
+| `DrR_Vac_Failback` | 12 | 0.23 s, 24 MB | 0.62 s | |
+| `DrF_Vac_Leased` | 1 | 29.5 s, 0.22 GB (plain build 30.4 s) | 64.5 s, 0.30 GB | 67.8 s, 5.9 GB |
+| `DrF_Vac_Leased` | 12 | 2.77 s, 0.27 GB, 1,116% CPU | 7.5 s, 0.41 GB | 14.1 s |
+| `DrF_Vac_Leased` | 16 | 2.20 s, 1,435% CPU | 6.0 s | 13.3 s |
+
+Where the time goes on `DrF_Vac_Leased`, one worker, `perf` samples grouped by function into kinds of work (seconds of the run):
+
+| Work | kripke | manyan |
+| --- | --- | --- |
+| Evaluating expressions | 25.5 | 9.0 |
+| Allocating and freeing, reference counts | 15.7 | 1.7 |
+| Fingerprints and the set of seen states | 10.0 | 1.3 |
+| Walking actions (assignments, `UNCHANGED`) | 7.1 | 6.5 |
+| The queue's encoding (manyan: its store of every state) | 1.9 | 8.8 |
+| The rest | 4.3 | 2.2 |
+
+Manyan's fingerprints are 64 bits, TLC's width; its workers are forked processes, which share no reference counts.
+
