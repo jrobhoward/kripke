@@ -65,9 +65,9 @@ fn of_successor____unchanged_variables____give_the_full_fingerprint() {
     let hashes = fp.variables(&model, &parent).unwrap();
 
     let got = (
-        fp.of_successor(&model, &parent, &hashes, &[Value::Int(1)])
+        fp.of_successor(&model, &parent, &hashes, &[Value::Int(1)], &mut Vec::new())
             .unwrap(),
-        fp.of_successor(&model, &parent, &hashes, &[Value::Int(2)])
+        fp.of_successor(&model, &parent, &hashes, &[Value::Int(2)], &mut Vec::new())
             .unwrap(),
     );
 

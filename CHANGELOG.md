@@ -128,6 +128,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A state's successors' fingerprints take its variables' hashes from the
+  queue's tables instead of encoding it again (ROADMAP E3b):
+  `DrF_Vac_Leased` takes 57.8 s on one worker instead of 64.5, and 6.9 s
+  on 12 instead of 7.5.
 - The queue holds states as rows of indices into each variable's table
   of values (collapse compression, ROADMAP K3a): `DrF_Vac_Leased` peaks
   at 0.30 GB on one worker instead of 1.52, and takes 7.5 s on 12

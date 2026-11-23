@@ -173,3 +173,17 @@ Where the time goes on `DrF_Vac_Leased`, one worker, `perf` samples grouped by f
 
 Manyan's fingerprints are 64 bits, TLC's width; its workers are forked processes, which share no reference counts.
 
+### Fingerprints from the queue's tables (E3b, 2026-11-23)
+
+The same machine, load about 1, `-xml` from a saved SANY export, whole runs. Each value in the queue's tables keeps its fingerprint hash, so an expanded state's variables are not encoded again for its successors' fingerprints. Output identical to K3a's at every worker count.
+
+| Config | Workers | K3a | now |
+| --- | --- | --- | --- |
+| `DrF_Vac_Leased` | 1 | 64.5 s | 57.8 s, 0.29 GB |
+| `DrF_Vac_Leased` | 12 | 7.5 s | 6.9 s |
+| `DrF_Vac_Leased` | 16 | 6.0 s | 5.5 s |
+| `DrR_Vac_Failback` | 1 | 4.44 s | 4.33 s |
+| `DrR_Vac_Failback` | 12 | 0.62 s | 0.59 s |
+
+Profiled as in "Manyan" on `DrF_Vac_Leased`, one worker: fingerprints and the set of seen states 3.9 s (10.0 before), most of it encoding successors' changed variables.
+

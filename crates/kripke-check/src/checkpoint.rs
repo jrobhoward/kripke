@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kripke_eval::Model;
-use kripke_value::snapshot;
+use kripke_value::{Value, snapshot};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
@@ -69,7 +69,7 @@ pub(crate) struct Recovered {
     pub(crate) depth: u64,
     pub(crate) log: Vec<(Fingerprint, u32)>,
     /// Each variable's values, as the queue's rows index them.
-    pub(crate) tables: Tables,
+    pub(crate) values: Vec<Vec<Value>>,
     /// The states of the level being expanded not yet expanded.
     pub(crate) rest: Vec<Block>,
     /// The next level's states found so far.
@@ -433,7 +433,6 @@ pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, St
     if (states(&rest), states(&next)) != (m.rest, m.next) {
         return Err(corrupt("its counts do not match the checkpoint"));
     }
-    let tables = Tables::from_snapshot(values);
 
     let writer = Writer {
         cfg,
@@ -450,7 +449,7 @@ pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, St
         distinct: m.distinct,
         depth: m.depth,
         log,
-        tables,
+        values,
         rest,
         next,
         writer,

@@ -393,24 +393,17 @@ fn expand(
     tables: &Tables,
     row: &[u8],
 ) -> Expanded {
-    let mut ids = Vec::new();
-    let Ok(state) = tables.decode(row, &mut ids) else {
+    // The parent's indices, and its variables' hashes for successors that
+    // keep some variables unchanged (not used under symmetry), from the
+    // queue's tables rather than encoded again.
+    let (mut ids, mut parent_hashes) = (Vec::new(), Vec::new());
+    let Ok(state) = tables.decode(row, &mut ids, &mut parent_hashes) else {
         return Expanded::Failed(EvalError::Eval {
             message: "internal: a queued state does not decode".to_owned(),
             loc: None,
         });
     };
     let state = &state;
-    // The parent's variables' hashes, for successors that keep some
-    // variables unchanged; not used under symmetry.
-    let parent_hashes = if plan.fingerprints.symmetric() {
-        Vec::new()
-    } else {
-        match plan.fingerprints.variables(model, state) {
-            Ok(h) => h,
-            Err(e) => return Expanded::Failed(eval_value_error(&e)),
-        }
-    };
     let mut successors = Vec::new();
     let found = model.all_action_states(&plan.actions, state, &mut |t| {
         successors.push(t);
@@ -431,6 +424,7 @@ fn expand(
                 invariant: None,
                 row: None,
             };
+            let mut hashes = Vec::new();
             let admitted = (|| -> Result<(), EvalError> {
                 for c in &plan.constraints {
                     if !model.holds(c, &t)? {
@@ -446,7 +440,7 @@ fn expand(
                 }
                 succ.fp = plan
                     .fingerprints
-                    .of_successor(model, state, &parent_hashes, &t)
+                    .of_successor(model, state, &parent_hashes, &t, &mut hashes)
                     .map_err(|e| eval_value_error(&e))?;
                 Ok(())
             })();
@@ -472,7 +466,7 @@ fn expand(
                 succ.invariant = invariants(model, plan, &t);
                 if succ.in_model {
                     let mut row = Vec::new();
-                    tables.encode(&t, Some((state, &ids)), &mut row);
+                    tables.encode(&t, Some((state, &ids)), &hashes, &mut row);
                     succ.row = Some(row);
                 }
             }
@@ -562,10 +556,18 @@ impl Search<'_, '_> {
                 then: recorded.is_none().then(|| state.clone()),
             });
         }
+        let hashes = if self.plan.fingerprints.symmetric() {
+            Vec::new()
+        } else {
+            self.plan
+                .fingerprints
+                .variables(self.model, &state)
+                .map_err(|e| Self::eval_error(eval_value_error(&e), None))?
+        };
         if let Some(idx) = recorded {
             let tables = &self.tables;
             self.next
-                .push_with(idx, |out| tables.encode(&state, None, out));
+                .push_with(idx, |out| tables.encode(&state, None, &hashes, out));
         }
         Ok(())
     }
@@ -977,7 +979,17 @@ pub fn check(
             let r = checkpoint::recover(model, cfg.clone()).map_err(CheckError::Checkpoint)?;
             search.seen = r.log.iter().map(|(fp, _)| *fp).collect();
             search.log = r.log;
-            search.tables = r.tables;
+            let fingerprints = &plan.fingerprints;
+            let hash = |v: &Value| -> Result<u128, CheckError> {
+                if fingerprints.symmetric() {
+                    return Ok(0);
+                }
+                let h = fingerprints
+                    .variables(model, std::slice::from_ref(v))
+                    .map_err(|e| CheckError::Checkpoint(e.to_string()))?;
+                Ok(h.first().copied().unwrap_or(0))
+            };
+            search.tables = Tables::from_snapshot(r.values, &hash)?;
             search.next = Level::from_blocks(r.next, options.batch);
             search.out.initial = r.initial;
             search.out.generated = r.generated;

@@ -16,6 +16,11 @@
 //! keeps its own copies of the values it decodes and a cache of the
 //! indices it has looked up, so that threads seldom share a lock or a
 //! reference count (BASELINE.md, "Workers, continued").
+//!
+//! Each value is kept with its fingerprint hash (the
+//! [`crate::Fingerprinter`]'s hash of one variable), given when it is
+//! first stored, so a state taken off the queue comes with its variables'
+//! hashes and its successors' fingerprints need not encode it again.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,11 +40,11 @@ const SEGMENTS: usize = 32;
 
 /// Values in the order they were added, read without a lock.
 #[derive(Debug)]
-struct Store {
-    segments: [OnceLock<Box<[OnceLock<Value>]>>; SEGMENTS],
+struct Store<T> {
+    segments: [OnceLock<Box<[OnceLock<T>]>>; SEGMENTS],
 }
 
-impl Store {
+impl<T> Store<T> {
     fn new() -> Self {
         Self {
             segments: std::array::from_fn(|_| OnceLock::new()),
@@ -52,12 +57,12 @@ impl Store {
         (segment, (n - (1 << segment)) as usize)
     }
 
-    fn get(&self, id: u32) -> Option<&Value> {
+    fn get(&self, id: u32) -> Option<&T> {
         let (segment, offset) = Self::place(id);
         self.segments.get(segment)?.get()?.get(offset)?.get()
     }
 
-    fn set(&self, id: u32, value: Value) {
+    fn set(&self, id: u32, value: T) {
         let (segment, offset) = Self::place(id);
         if let Some(cells) = self.segments.get(segment) {
             let cells =
@@ -73,7 +78,7 @@ impl Store {
 #[derive(Debug)]
 struct Table {
     ids: RwLock<HashMap<u128, u32>>,
-    values: Store,
+    values: Store<(Value, u128)>,
 }
 
 /// Each variable's table, shared by the workers.
@@ -90,7 +95,7 @@ static NEXT_TABLES: AtomicU64 = AtomicU64::new(0);
 /// One thread's copies of decoded values and cache of looked-up indices.
 struct Local {
     tables: u64,
-    copies: Vec<Vec<Option<Value>>>,
+    copies: Vec<Vec<Option<(Value, u128)>>>,
     ids: HashMap<(usize, u128), u32>,
     buf: Vec<u8>,
 }
@@ -135,42 +140,42 @@ impl Tables {
         })
     }
 
-    /// The index of `value` in variable `var`'s table, added if new.
-    fn index(&self, local: &mut Local, var: usize, value: &Value) -> u32 {
+    /// The index of `value` in variable `var`'s table, added if new with
+    /// its fingerprint hash `hash`.
+    fn index(&self, local: &mut Local, var: usize, value: &Value, hash: u128) -> u32 {
         local.buf.clear();
         snapshot::write(value, &mut local.buf);
-        let hash = xxh3_128(&local.buf);
-        if let Some(&id) = local.ids.get(&(var, hash)) {
+        let key = xxh3_128(&local.buf);
+        if let Some(&id) = local.ids.get(&(var, key)) {
             return id;
         }
         let table = &self.vars[var];
-        let found = table
-            .ids
-            .read()
-            .ok()
-            .and_then(|ids| ids.get(&hash).copied());
+        let found = table.ids.read().ok().and_then(|ids| ids.get(&key).copied());
         let id = found.unwrap_or_else(|| {
             let mut ids = table
                 .ids
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let next = u32::try_from(ids.len()).unwrap_or(u32::MAX);
-            *ids.entry(hash).or_insert_with(|| {
-                table.values.set(next, value.clone());
+            *ids.entry(key).or_insert_with(|| {
+                table.values.set(next, (value.clone(), hash));
                 next
             })
         });
-        local.ids.insert((var, hash), id);
+        local.ids.insert((var, key), id);
         id
     }
 
     /// Appends the row of `state` to `out`. With `parent`, a predecessor
     /// and its indices, a variable that holds the very value the parent
     /// does ([`Value::same`]) takes the parent's index without a lookup.
+    /// `hashes` are `state`'s variables' fingerprint hashes, kept with
+    /// values new to their tables (0 when not given, under symmetry).
     pub(crate) fn encode(
         &self,
         state: &[Value],
         parent: Option<(&[Value], &[u32])>,
+        hashes: &[u128],
         out: &mut Vec<u8>,
     ) {
         self.with_local(|local| {
@@ -181,7 +186,7 @@ impl Tables {
                     {
                         ids[var]
                     }
-                    _ => self.index(local, var, value),
+                    _ => self.index(local, var, value, hashes.get(var).copied().unwrap_or(0)),
                 };
                 snapshot::write_len(id as usize, out);
             }
@@ -189,9 +194,16 @@ impl Tables {
     }
 
     /// The state a row stands for, from this thread's copies of the
-    /// tables' values; `ids` receives its indices.
-    pub(crate) fn decode(&self, row: &[u8], ids: &mut Vec<u32>) -> Result<State, BadRow> {
+    /// tables' values; `ids` receives its indices and `hashes` its
+    /// variables' fingerprint hashes.
+    pub(crate) fn decode(
+        &self,
+        row: &[u8],
+        ids: &mut Vec<u32>,
+        hashes: &mut Vec<u128>,
+    ) -> Result<State, BadRow> {
         ids.clear();
+        hashes.clear();
         let mut input = row;
         self.with_local(|local| {
             let mut values = Vec::with_capacity(self.vars.len());
@@ -203,18 +215,19 @@ impl Tables {
                 if copies.len() <= at {
                     copies.resize(at + 1, None);
                 }
-                let value = match &copies[at] {
-                    Some(v) => v.clone(),
+                let (value, hash) = match &copies[at] {
+                    Some((v, h)) => (v.clone(), *h),
                     None => {
-                        let shared = table.values.get(id).ok_or(BadRow)?;
+                        let (shared, hash) = table.values.get(id).ok_or(BadRow)?;
                         let own = shared
                             .unshared(COPY_BUDGET)
                             .unwrap_or_else(|| shared.clone());
-                        copies[at] = Some(own.clone());
-                        own
+                        copies[at] = Some((own.clone(), *hash));
+                        (own, *hash)
                     }
                 };
                 ids.push(id);
+                hashes.push(hash);
                 values.push(value);
             }
             if input.is_empty() {
@@ -232,15 +245,22 @@ impl Tables {
             .map(|t| {
                 let n = t.ids.read().map_or(0, |ids| ids.len());
                 (0..n)
-                    .filter_map(|id| t.values.get(u32::try_from(id).ok()?).cloned())
+                    .filter_map(|id| {
+                        t.values
+                            .get(u32::try_from(id).ok()?)
+                            .map(|(v, _)| v.clone())
+                    })
                     .collect()
             })
             .collect()
     }
 
     /// Tables holding `values` at the indices they come in, from a
-    /// checkpoint.
-    pub(crate) fn from_snapshot(values: Vec<Vec<Value>>) -> Self {
+    /// checkpoint, each with its fingerprint hash from `hash`.
+    pub(crate) fn from_snapshot<E>(
+        values: Vec<Vec<Value>>,
+        hash: &dyn Fn(&Value) -> Result<u128, E>,
+    ) -> Result<Self, E> {
         let tables = Self::new(values.len());
         let mut buf = Vec::new();
         for (table, vals) in tables.vars.iter().zip(values) {
@@ -253,10 +273,11 @@ impl Tables {
                 snapshot::write(&v, &mut buf);
                 let id = u32::try_from(id).unwrap_or(u32::MAX);
                 ids.insert(xxh3_128(&buf), id);
-                table.values.set(id, v);
+                let h = hash(&v)?;
+                table.values.set(id, (v, h));
             }
         }
-        tables
+        Ok(tables)
     }
 }
 

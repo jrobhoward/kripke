@@ -26,9 +26,11 @@ fn decode____encoded_state____gives_it_back() {
     let tables = Tables::new(3);
     let s = state(&[1, 2, 3]);
     let mut row = Vec::new();
-    tables.encode(&s, None, &mut row);
+    tables.encode(&s, None, &[], &mut row);
 
-    let got = tables.decode(&row, &mut Vec::new()).unwrap();
+    let got = tables
+        .decode(&row, &mut Vec::new(), &mut Vec::new())
+        .unwrap();
 
     assert!(same_values(&got, &s));
 }
@@ -38,15 +40,17 @@ fn encode____unchanged_variable____takes_the_parents_index() {
     let tables = Tables::new(2);
     let parent = state(&[1, 2]);
     let mut row = Vec::new();
-    tables.encode(&parent, None, &mut row);
+    tables.encode(&parent, None, &[], &mut row);
     let mut ids = Vec::new();
-    let decoded = tables.decode(&row, &mut ids).unwrap();
+    let decoded = tables.decode(&row, &mut ids, &mut Vec::new()).unwrap();
     let child = vec![decoded[0].clone(), Value::tuple(vec![int(9)])];
 
     let mut child_row = Vec::new();
-    tables.encode(&child, Some((&decoded, &ids)), &mut child_row);
+    tables.encode(&child, Some((&decoded, &ids)), &[], &mut child_row);
     let mut child_ids = Vec::new();
-    let got = tables.decode(&child_row, &mut child_ids).unwrap();
+    let got = tables
+        .decode(&child_row, &mut child_ids, &mut Vec::new())
+        .unwrap();
 
     assert_eq!(child_ids[0], ids[0]);
     assert_ne!(child_ids[1], ids[1]);
@@ -58,8 +62,8 @@ fn encode____equal_values____share_an_index() {
     let tables = Tables::new(1);
     let (mut a, mut b) = (Vec::new(), Vec::new());
 
-    tables.encode(&state(&[4]), None, &mut a);
-    tables.encode(&state(&[4]), None, &mut b);
+    tables.encode(&state(&[4]), None, &[], &mut a);
+    tables.encode(&state(&[4]), None, &[], &mut b);
 
     assert_eq!(a, b);
 }
@@ -76,7 +80,7 @@ fn encode____from_many_threads____every_row_decodes_to_its_state() {
                         .map(|i| {
                             let st = state(&[i % 17, (i * t) % 23]);
                             let mut row = Vec::new();
-                            tables.encode(&st, None, &mut row);
+                            tables.encode(&st, None, &[], &mut row);
                             (st, row)
                         })
                         .collect::<Vec<_>>()
@@ -90,7 +94,9 @@ fn encode____from_many_threads____every_row_decodes_to_its_state() {
     });
 
     for (st, row) in &rows {
-        let got = tables.decode(row, &mut Vec::new()).unwrap();
+        let got = tables
+            .decode(row, &mut Vec::new(), &mut Vec::new())
+            .unwrap();
         assert!(same_values(&got, st));
     }
 }
@@ -102,7 +108,7 @@ fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states
     let states: Vec<Vec<Value>> = (0..5).map(|i| state(&[i, i * 2])).collect();
     for (i, st) in states.iter().enumerate() {
         level.push_with(u32::try_from(i).unwrap(), |out| {
-            tables.encode(st, None, out)
+            tables.encode(st, None, &[], out)
         });
     }
     let mut bytes = Vec::new();
@@ -110,7 +116,7 @@ fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states
         b.write(&mut bytes);
     }
 
-    let restored = Tables::from_snapshot(tables.snapshot());
+    let restored = Tables::from_snapshot(tables.snapshot(), &|_| Ok::<u128, ()>(0)).unwrap();
     let mut input = bytes.as_slice();
     let blocks: Vec<Block> = (0..level.blocks().len())
         .map(|_| Block::read(&mut input).unwrap())
@@ -123,7 +129,9 @@ fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states
         for j in 0..b.len() {
             assert_eq!(b.parent(j), u32::try_from(i).unwrap());
             assert!(same_values(
-                &restored.decode(b.row(j), &mut Vec::new()).unwrap(),
+                &restored
+                    .decode(b.row(j), &mut Vec::new(), &mut Vec::new())
+                    .unwrap(),
                 &states[i]
             ));
             i += 1;
@@ -135,7 +143,7 @@ fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states
 fn decode____index_past_the_table____is_a_bad_row() {
     let tables = Tables::new(1);
 
-    let got = tables.decode(&[5], &mut Vec::new());
+    let got = tables.decode(&[5], &mut Vec::new(), &mut Vec::new());
 
     assert_eq!(got.unwrap_err(), BadRow);
 }
@@ -153,4 +161,16 @@ fn level____more_states_than_a_block_holds____splits_into_blocks() {
         level.blocks().iter().map(Block::len).collect::<Vec<_>>(),
         [2, 2, 1]
     );
+}
+
+#[test]
+fn decode____values_stored_with_hashes____give_them_back() {
+    let tables = Tables::new(2);
+    let mut row = Vec::new();
+    tables.encode(&state(&[1, 2]), None, &[11, 22], &mut row);
+
+    let mut hashes = Vec::new();
+    tables.decode(&row, &mut Vec::new(), &mut hashes).unwrap();
+
+    assert_eq!(hashes, [11, 22]);
 }

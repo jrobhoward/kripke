@@ -96,7 +96,8 @@ impl Fingerprinter {
     /// The fingerprint of `state`, a successor of `parent` whose variables'
     /// hashes are `parent_hashes`: a variable `state` holds unchanged
     /// (the same value, [`Value::same`]) keeps its hash. Equal to
-    /// [`Fingerprinter::of`]; under symmetry it is that.
+    /// [`Fingerprinter::of`]; under symmetry it is that. `hashes` receives
+    /// `state`'s variables' hashes, and stays empty under symmetry.
     ///
     /// # Errors
     ///
@@ -107,12 +108,13 @@ impl Fingerprinter {
         parent: &[Value],
         parent_hashes: &[u128],
         state: &[Value],
+        hashes: &mut Vec<u128>,
     ) -> Result<Fingerprint, ValueError> {
+        hashes.clear();
         if self.symmetric() || parent_hashes.len() != state.len() {
             return self.of(model, state);
         }
         let mut buf = Vec::with_capacity(256);
-        let mut hashes = Vec::with_capacity(state.len());
         for ((v, p), h) in state.iter().zip(parent).zip(parent_hashes) {
             hashes.push(if Value::same(v, p) {
                 *h
@@ -120,7 +122,7 @@ impl Fingerprinter {
                 self.variable(model, v, &mut buf)?
             });
         }
-        Ok(self.combine(&hashes))
+        Ok(self.combine(hashes))
     }
 
     /// TLC's optimistic estimate that two of `n` distinct states had the
