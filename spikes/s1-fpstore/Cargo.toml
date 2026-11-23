@@ -1,0 +1,13 @@
+[package]
+name = "s1-fpstore"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Spike S1: fingerprint stores in memory and on disk"
+
+[dependencies]
+# MIT OR Apache-2.0.
+rayon = "1"
+# MIT OR Apache-2.0: posix_fadvise, to read a run from the disk rather than the page cache.
+libc = "0.2"

@@ -1,0 +1,9 @@
+# Spikes: throwaway programs answering design questions (CLAUDE.md). A
+# workspace of their own, with their own lock file, outside the main
+# workspace's conventions and checks.
+[workspace]
+resolver = "3"
+members = ["s1-fpstore"]
+
+[profile.release]
+debug = 1

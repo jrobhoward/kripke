@@ -82,13 +82,14 @@ TLC stores 64-bit fingerprints. At 5.79 billion states its estimate of a collisi
 | Bits | 5.79 billion states | 8.4 billion states |
 | --- | --- | --- |
 | 64 | about 1 | about 2 |
+| 85 (the in-memory table at load 0.93, S1) | about 4 × 10⁻⁷ | about 9 × 10⁻⁷ |
 | 96 | about 2 × 10⁻¹⁰ | about 4.5 × 10⁻¹⁰ |
 | 128 | about 5 × 10⁻²⁰ | about 1 × 10⁻¹⁹ |
 
-The plan, to be measured by spike S1 before it is built:
+The plan, measured by spike S1 (`spikes/s1-fpstore/README.md`, 2026-11-22) before it is built:
 
-- **In memory**, an open-addressing table indexed by the top k bits of a 128-bit fingerprint stores the next 62 bits in an 8-byte slot (two bits for the slot's state). Each entry then stands for k + 62 bits: about 92 at 2³⁰ slots. Same bytes per state as TLC.
-- **On disk**, full tables become sorted runs of 96-bit fingerprints, coded with Elias-Fano: about 2 + (96 − log₂ n) bits each, about 8.2 bytes per state at 5.8 billion, again about TLC's cost for 32 more bits. A sparse index and a Bloom filter per run keep most lookups of new states off the disk (tla-mc's layout).
+- **In memory**, an open-addressing table indexed by the top k bits of a 128-bit fingerprint stores the next 62 bits in an 8-byte slot (one bit marks it taken), filled lock-free by compare-and-swap with linear probing. An entry keeps 62 + log₂(n / slots a lookup compares) bits: 85.2 at 10⁹ entries in 2³⁰ slots (8.6 bytes an entry, load 0.93), 91.6 in 2³¹ (load 0.47). Inserts: 7 to 10 million a second on one thread, 73 to 97 million on 16, three to four times a sharded SipHash `HashSet` of `u128` at less than half its memory.
+- **On disk**, full tables become sorted runs of 96-bit fingerprints in blocks of 1,024, each coded with Elias-Fano: 8.53 bytes a fingerprint at 10⁹ (2 + (96 − log₂ n) bits, so about 8.2 at 5.8 billion), again about TLC's cost for 32 more bits. An index entry a block in memory (0.02 bytes a fingerprint) makes a lookup one read of about 8.7 KB: 2 million a second from the page cache on 16 threads, 93,000 from the disk. A Bloom filter a run (1.25 bytes a fingerprint in memory, 0.8% false positives) keeps most lookups of new states off the disk (tla-mc's layout); duplicates of spilled states still read it, which K3 measures before choosing between lookups and a merge of each level's candidates against the runs.
 
 `-fp N` stays, as a seed for the hash, so a run can still be repeated with other fingerprints.
 
@@ -171,5 +172,5 @@ Each difference kripke keeps on purpose: what TLC does, what kripke does, and wh
 - **TLC's ordering is intricate.** Exact counts under `CHOOSE`, `SYMMETRY` and enumeration order depend on reproducing TLC's value ordering exactly; tla-mc found `SYMMETRY` with `VIEW` needed TLC's internal ordering too. The oracle harness finds the differences; the references explain them.
 - **SANY's XML export has gaps.** F1 found two (above), both worked around. Configuration overrides (`Op <- Other`) are the checker's to apply, by name, and are untested until K1.
 - **SANY's variable order must be reproduced by kripke's parser.** TLC's state printing, and anything else that follows TLC's variable order, depends on it; P1 has to find out how SANY orders declarations.
-- **The fingerprint store is the hardest part to get right and fast.** Spike S1 comes before the disk tier, and the store gets property tests against a plain `HashSet`.
+- **The fingerprint store is the hardest part to get right and fast.** Spike S1 measured it before the disk tier (above); the store gets property tests against a plain `HashSet`.
 - **Others are moving fast.** At least five native TLA+ checkers appeared between September and November 2026 (REFERENCES.md). Kripke's reasons to exist are the improvements above, fit to the user's models, and its conventions; if one of them makes kripke's goals moot, that is worth knowing early.
