@@ -23,7 +23,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use crate::fingerprint::Fingerprint;
+use crate::fingerprint::{Fingerprint, Folded};
 
 /// Bits of a fingerprint kept in a slot past its home slot's.
 const REM_BITS: u32 = 55;
@@ -294,10 +294,10 @@ impl RunWriter {
 /// The set of fingerprints seen.
 pub(crate) struct FpStore {
     /// Whole fingerprints, until the table is made.
-    small: HashSet<Fingerprint>,
+    small: HashSet<Fingerprint, Folded>,
     table: Option<Table>,
     /// Fingerprints the table could not place.
-    overflow: HashSet<Fingerprint>,
+    overflow: HashSet<Fingerprint, Folded>,
     runs: Vec<Run>,
     /// The table's bits.
     bits: u32,
@@ -322,9 +322,9 @@ impl FpStore {
     /// removed when the first is written.
     pub(crate) fn new(bits: u32, dir: Option<PathBuf>) -> Self {
         Self {
-            small: HashSet::new(),
+            small: HashSet::default(),
             table: None,
-            overflow: HashSet::new(),
+            overflow: HashSet::default(),
             runs: Vec::new(),
             bits: bits.clamp(MIN_BITS, 40),
             dir,
@@ -419,7 +419,7 @@ impl FpStore {
                     self.overflow.insert(fp);
                 }
             }
-            self.small = HashSet::new();
+            self.small = HashSet::default();
             self.table = Some(table);
         }
         let full = self
@@ -487,7 +487,7 @@ impl FpStore {
         self.runs.push(writer.finish()?);
         table.slots.fill(0);
         table.len = 0;
-        self.overflow = HashSet::new();
+        self.overflow = HashSet::default();
         Ok(())
     }
 }

@@ -335,15 +335,31 @@ fn free<T: Send>(items: Vec<T>) {
 }
 
 /// What phase 1 finds for one successor: everything that does not depend
-/// on which states have been seen.
+/// on which states have been seen. Phase 2 reads every successor of a
+/// batch on one thread, so what is seldom set is boxed apart: 64 bytes a
+/// successor, where 288 made reading them most of phase 2 (BASELINE.md,
+/// "Phase 2 in TLC's order").
 struct Succ {
     /// The state; dropped in phase 1 when its fingerprint was already
     /// seen and nothing needs it again.
     state: Option<State>,
-    /// Every constraint and action constraint holds.
-    in_model: bool,
     /// Its fingerprint, when in the model.
     fp: Fingerprint,
+    /// Its row for the queue, when it was not seen before this batch: a
+    /// range of its frontier state's `rows`.
+    row: Option<(u32, u32)>,
+    /// Every constraint and action constraint holds.
+    in_model: bool,
+    /// In the set of seen states' runs on disk, which do not change
+    /// during a batch, so phase 2 need not read them again.
+    on_disk: bool,
+    /// Errors and violations, when there are any.
+    rare: Option<Box<Rare>>,
+}
+
+/// What phase 1 seldom finds for a successor.
+#[derive(Default)]
+struct Rare {
     /// An error deciding the constraints or the fingerprint.
     admit_error: Option<EvalError>,
     /// The first property the step violates (`Ok`), or an error
@@ -353,19 +369,53 @@ struct Succ {
     /// it was not seen before this batch; phase 2 uses it only if the
     /// successor turns out new in TLC's order.
     invariant: Option<Result<String, EvalError>>,
-    /// Its row for the queue, when it was not seen before this batch.
-    row: Option<Vec<u8>>,
-    /// In the set of seen states' runs on disk, which do not change
-    /// during a batch, so phase 2 need not read them again.
-    on_disk: bool,
-    /// An error reading those runs.
+    /// An error reading the set of seen states' runs on disk.
     store_error: Option<String>,
+}
+
+impl Succ {
+    fn rare(&mut self) -> &mut Rare {
+        self.rare.get_or_insert_with(Box::default)
+    }
+
+    fn admit_error(&self) -> Option<&EvalError> {
+        self.rare.as_ref()?.admit_error.as_ref()
+    }
+
+    fn property(&self) -> Option<&Result<String, EvalError>> {
+        self.rare.as_ref()?.property.as_ref()
+    }
+
+    fn invariant(&self) -> Option<&Result<String, EvalError>> {
+        self.rare.as_ref()?.invariant.as_ref()
+    }
+
+    fn store_error(&self) -> Option<&String> {
+        self.rare.as_ref()?.store_error.as_ref()
+    }
 }
 
 /// Phase 1's result for one frontier state.
 enum Expanded {
-    Successors(Vec<Succ>),
+    /// Its successors, and their rows for the queue end to end.
+    Successors(Vec<Succ>, Vec<u8>),
     Failed(EvalError),
+}
+
+impl Expanded {
+    /// Successor `j` and its row.
+    fn get(&self, j: usize) -> Option<(&Succ, Option<&[u8]>)> {
+        match self {
+            Self::Successors(succs, rows) => {
+                let s = succs.get(j)?;
+                let row = s
+                    .row
+                    .and_then(|(start, end)| rows.get(start as usize..end as usize));
+                Some((s, row))
+            }
+            Self::Failed(_) => None,
+        }
+    }
 }
 
 /// A successor that phase 2 kept, in TLC's order.
@@ -427,6 +477,7 @@ fn expand<'a>(
         });
     };
     let state = &state;
+    let mut rows = Vec::new();
     let mut successors = Vec::new();
     let found = model.all_action_states_in(scratch, &plan.actions, state, &mut |t| {
         successors.push(t);
@@ -440,14 +491,11 @@ fn expand<'a>(
         .map(|t| {
             let mut succ = Succ {
                 state: None,
-                in_model: true,
                 fp: 0,
-                admit_error: None,
-                property: None,
-                invariant: None,
                 row: None,
+                in_model: true,
                 on_disk: false,
-                store_error: None,
+                rare: None,
             };
             let mut hashes = Vec::new();
             let admitted = (|| -> Result<(), EvalError> {
@@ -470,18 +518,18 @@ fn expand<'a>(
                 Ok(())
             })();
             if let Err(e) = admitted {
-                succ.admit_error = Some(e);
+                succ.rare().admit_error = Some(e);
                 return succ;
             }
             for (name, p) in &plan.properties {
                 match model.holds_on_step_in(scratch, p, state, &t) {
                     Ok(true) => {}
                     Ok(false) => {
-                        succ.property = Some(Ok(name.clone()));
+                        succ.rare().property = Some(Ok(name.clone()));
                         break;
                     }
                     Err(e) => {
-                        succ.property = Some(Err(e));
+                        succ.rare().property = Some(Err(e));
                         break;
                     }
                 }
@@ -495,25 +543,28 @@ fn expand<'a>(
                         true
                     }
                     Err(e) => {
-                        succ.store_error = Some(e);
+                        succ.rare().store_error = Some(e);
                         return succ;
                     }
                 };
             if !known {
-                succ.invariant = invariants(model, plan, scratch, &t);
+                if let Some(found) = invariants(model, plan, scratch, &t) {
+                    succ.rare().invariant = Some(found);
+                }
                 if succ.in_model {
-                    let mut row = Vec::new();
-                    tables.encode(&t, Some((state, &ids)), &hashes, &mut row);
-                    succ.row = Some(row);
+                    let start = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+                    tables.encode(&t, Some((state, &ids)), &hashes, &mut rows);
+                    let end = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+                    succ.row = Some((start, end));
                 }
             }
-            if !known || succ.property.is_some() {
+            if !known || succ.property().is_some() {
                 succ.state = Some(t);
             }
             succ
         })
         .collect();
-    Expanded::Successors(succs)
+    Expanded::Successors(succs, rows)
 }
 
 /// The first invariant a state violates (`Ok`), or an error evaluating
@@ -738,7 +789,7 @@ impl Search<'_, '_> {
     /// one worker taking the states in turn.
     fn batch(&mut self, batch: &Block, level: u64, after: usize) -> Result<(), Stop> {
         let (model, plan, seen, tables) = (self.model, self.plan, &self.seen, &self.tables);
-        let mut expanded: Vec<Expanded> = self.pool.install(|| {
+        let expanded: Vec<Expanded> = self.pool.install(|| {
             (0..batch.len())
                 .into_par_iter()
                 .map_init(Scratch::default, |scratch, i| {
@@ -755,18 +806,18 @@ impl Search<'_, '_> {
                     early = Some(Early::Failed(i, e.clone()));
                     break;
                 }
-                Expanded::Successors(succs) => succs,
+                Expanded::Successors(succs, _) => succs,
             };
             if succs.is_empty() && plan.check_deadlock {
                 early = Some(Early::Deadlock(i));
                 break;
             }
             for (j, s) in succs.iter().enumerate() {
-                if let Some(e) = &s.admit_error {
+                if let Some(e) = s.admit_error() {
                     early = Some(Early::Admit(i, e.clone()));
                     break 'states;
                 }
-                if let Some(e) = &s.store_error {
+                if let Some(e) = s.store_error() {
                     return Err(Self::failed(e.clone()));
                 }
                 let unseen = !s.in_model || (!s.on_disk && self.seen.insert(s.fp));
@@ -781,17 +832,14 @@ impl Search<'_, '_> {
                     unseen,
                     recorded,
                 });
-                if s.property.is_some() {
+                if s.property().is_some() {
                     early = Some(Early::Property(kept.len() - 1));
                     break 'states;
                 }
             }
         }
 
-        let succ = |k: &Kept| match &expanded[k.i] {
-            Expanded::Successors(succs) => succs.get(k.j),
-            Expanded::Failed(_) => None,
-        };
+        let succ = |k: &Kept| expanded[k.i].get(k.j).map(|(s, _)| s);
 
         // The first violation in TLC's order: an invariant of a kept
         // successor, then a property of the same one, then whatever
@@ -802,9 +850,9 @@ impl Search<'_, '_> {
         for (k, item) in kept.iter().enumerate() {
             let parent = batch.parent(item.i);
             let s = succ(item);
-            let state = s.and_then(|s| s.state.clone());
+            let state = || s.and_then(|s| s.state.clone());
             if item.unseen
-                && let Some(found) = s.and_then(|s| s.invariant.clone())
+                && let Some(found) = s.and_then(Succ::invariant).cloned()
             {
                 stop = Some((
                     item.i,
@@ -814,7 +862,11 @@ impl Search<'_, '_> {
                             Err(e) => Verdict::Error(e),
                         },
                         at: item.recorded.or(Some(parent)),
-                        then: if item.recorded.is_none() { state } else { None },
+                        then: if item.recorded.is_none() {
+                            state()
+                        } else {
+                            None
+                        },
                     },
                 ));
                 (counted, skip) = (k + 1, Some(k));
@@ -823,7 +875,7 @@ impl Search<'_, '_> {
             if let Some(Early::Property(at)) = early
                 && at == k
             {
-                let property = s.and_then(|s| s.property.clone());
+                let property = s.and_then(Succ::property).cloned();
                 stop = Some((
                     item.i,
                     Stop {
@@ -833,14 +885,14 @@ impl Search<'_, '_> {
                             None => Verdict::Pass,
                         },
                         at: Some(parent),
-                        then: state,
+                        then: state(),
                     },
                 ));
                 counted = k + 1;
                 break;
             }
         }
-        self.count(&kept[..counted], &mut expanded, skip, level);
+        self.count(&kept[..counted], &expanded, skip, level);
         if stop.is_none() {
             match early {
                 Some(Early::Failed(i, e)) => {
@@ -882,7 +934,7 @@ impl Search<'_, '_> {
 
     /// Counts the kept successors as generated, the recorded ones as
     /// distinct, and queues the recorded ones except `skip`.
-    fn count(&mut self, kept: &[Kept], expanded: &mut [Expanded], skip: Option<usize>, level: u64) {
+    fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
         self.out.generated += kept.len() as u64;
         for (k, item) in kept.iter().enumerate() {
             let Some(idx) = item.recorded else { continue };
@@ -891,10 +943,9 @@ impl Search<'_, '_> {
             // A recorded state was not seen before the batch, so phase 1
             // wrote its row.
             if Some(k) != skip
-                && let Expanded::Successors(succs) = &mut expanded[item.i]
-                && let Some(row) = succs.get_mut(item.j).and_then(|s| s.row.take())
+                && let Some((_, Some(row))) = expanded[item.i].get(item.j)
             {
-                self.next.push(idx, &row);
+                self.next.push(idx, row);
             }
         }
     }

@@ -31,6 +31,7 @@ use kripke_eval::State;
 use kripke_value::{Value, snapshot};
 use xxhash_rust::xxh3::xxh3_128;
 
+use crate::fingerprint::Folded;
 use crate::tracelog::Place;
 
 /// The largest value a thread copies for itself, in sets, tuples, records
@@ -79,7 +80,7 @@ impl<T> Store<T> {
 /// One variable's distinct values.
 #[derive(Debug)]
 struct Table {
-    ids: RwLock<HashMap<u128, u32>>,
+    ids: RwLock<HashMap<u128, u32, Folded>>,
     values: Store<(Value, u128)>,
 }
 
@@ -98,7 +99,7 @@ static NEXT_TABLES: AtomicU64 = AtomicU64::new(0);
 struct Local {
     tables: u64,
     copies: Vec<Vec<Option<(Value, u128)>>>,
-    ids: HashMap<(usize, u128), u32>,
+    ids: HashMap<(usize, u128), u32, Folded>,
     buf: Vec<u8>,
 }
 
@@ -106,7 +107,7 @@ thread_local! {
     static LOCAL: RefCell<Local> = RefCell::new(Local {
         tables: u64::MAX,
         copies: Vec::new(),
-        ids: HashMap::new(),
+        ids: HashMap::default(),
         buf: Vec::new(),
     });
 }
@@ -123,7 +124,7 @@ impl Tables {
             id: NEXT_TABLES.fetch_add(1, Ordering::Relaxed),
             vars: (0..vars)
                 .map(|_| Table {
-                    ids: RwLock::new(HashMap::new()),
+                    ids: RwLock::new(HashMap::default()),
                     values: Store::new(),
                 })
                 .collect(),

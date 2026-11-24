@@ -280,3 +280,25 @@ The default run's peak is the move into the table at 268 million states, when bo
 - **Writing a fingerprint run** (about 800 million keys) paused the search about 3 minutes each, seven times; lookups of duplicates on disk did not show in the pace.
 - **The estimate before the run** was 7 to 10 hours, 20 to 25 GB, about 200 GB.
 
+
+### Phase 2 in TLC's order (2026-11-24)
+
+The same machine, `-xml` from a saved SANY export, whole runs; each row the median of runs alternating with the build before (three for `DrF_Vac_Leased`, five for `DrR_Vac_Failback`), load 4 to 7 from another build. Output identical to the build before's at 1 and 12 workers on all 36 bulkhead configurations of the determinism check.
+
+| Config | Workers | before | now |
+| --- | --- | --- | --- |
+| `DrF_Vac_Leased` | 1 | 55.8 s, 287 MB | 54.0 s, 278 MB |
+| `DrF_Vac_Leased` | 12 | 6.68 s | 6.11 s |
+| `DrF_Vac_Leased` | 16 | 5.45 s | 5.00 s |
+| `DrR_Vac_Failback` | 1 | 4.20 s, 183 MB | 4.00 s, 160 MB |
+| `DrR_Vac_Failback` | 12 | 0.55 s | 0.50 s |
+
+On 16 workers `DrF_Vac_Leased` used 993% CPU before: phase 1 took 3.84 s of the run, phases 2 and 3, on one thread, 1.07 s, and freeing the batches 0.35 s (timers in a measurement build, one run each, load about 1). Each step, phases 2 and 3 on 16 workers:
+
+| Step | Phases 2 and 3 | Run |
+| --- | --- | --- |
+| before | 1.07 s | 5.42 s |
+| The set of seen states and the queue's maps hash fingerprints by folding them, not with SipHash (a third of phase 2) | 0.85 s | 5.18 s |
+| Successors 64 bytes, not 288: errors and violations boxed apart, each state's rows in one buffer, states cloned only to report one | 0.64 s | 4.87 s, 1,300% CPU |
+
+What is left of phase 2 is inserting into the set of seen states, reading the successors made on other threads, and growing the next level's rows.

@@ -10,6 +10,8 @@
 //! under the permutations, so that symmetric states count once, as TLC
 //! does with its own fingerprints.
 
+use std::hash::{BuildHasherDefault, Hasher};
+
 use kripke_eval::Model;
 use kripke_value::{Symbol, Value, ValueError, encode, permute};
 use xxhash_rust::xxh3::xxh3_128_with_seed;
@@ -134,6 +136,36 @@ impl Fingerprinter {
         n * n / 2f64.powi(i32::try_from(bits).unwrap_or(128) + 1)
     }
 }
+
+/// Hashes keys that are already uniform, fingerprints and other XXH3
+/// hashes, by folding them rather than hashing them again: the standard
+/// library's SipHash of each fingerprint was a third of the search's work
+/// in TLC's order (BASELINE.md, "Phase 2 in TLC's order").
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct FoldHasher(u64);
+
+impl Hasher for FoldHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn write_u128(&mut self, x: u128) {
+        self.0 ^= x as u64 ^ (x >> 64) as u64;
+    }
+
+    fn write_usize(&mut self, x: usize) {
+        self.0 = (self.0 ^ x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+/// Hash maps and sets keyed by fingerprints or XXH3 hashes ([`FoldHasher`]).
+pub(crate) type Folded = BuildHasherDefault<FoldHasher>;
 
 #[cfg(test)]
 #[path = "fingerprint_tests.rs"]

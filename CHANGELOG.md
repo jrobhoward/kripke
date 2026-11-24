@@ -130,6 +130,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Less of each batch runs on one thread: the set of seen states and the
+  queue's maps hash fingerprints by folding them rather than with
+  SipHash, and a successor waiting for phase 2 takes 64 bytes rather
+  than 288. `DrF_Vac_Leased` takes 5.0 s on 16 workers instead of 5.45,
+  6.1 s on 12 instead of 6.7 and 54.0 s on one instead of 55.8, with the
+  same results.
 - The set of seen states goes to disk once it outgrows memory (ROADMAP
   K3c): whole fingerprints in a `HashSet` while few, then a table sized
   by `-fpmem`, written when three quarters full to the run's directory
