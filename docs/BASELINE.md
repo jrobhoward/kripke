@@ -258,3 +258,25 @@ The default run's peak is the move into the table at 268 million states, when bo
 | now | 55.51 s, 288 MB | 6.69 s, 401 MB |
 | now, `-fpmem 0.00007` (2¹⁹ slots, 4 runs) | 56.46 s, 190 MB | 6.73 s, 292 MB |
 
+### Phase 2's exit run (2026-11-23 to 24)
+
+`DrF_Apart_Site1_Link` (bulkhead's DrFailover as committed 2026-11-21, unchanged since TLC's run), the 16-core machine idle otherwise, kripke at the K3c commit with TLC's options of that run (`-deadlock -checkpoint 30`, `nice -n 10`) on 16 workers, the default `-fpmem` (a table of 2³⁰ slots), SANY from tla2tools.jar. Killed with SIGKILL 3 h 05 min in, five minutes after its sixth checkpoint, and recovered with `-recover` (`~/tla-runs/kripke-2026-11-24`: the driver, both logs, samples every 30 s).
+
+| | TLC (2026-11-21 to 22) | kripke |
+| --- | --- | --- |
+| Verdict | no error | no error |
+| States generated | 9,790,461,065 | 9,790,461,065 |
+| Distinct states | 5,786,226,695 | 5,786,226,695 |
+| Depth | 392 | 392 |
+| Workers | 12, `-fp 16` | 16 |
+| Time | 16 h 02 min, uninterrupted | 7 h 05 min wall, kill and recovery included: 3 h 05 min 40 s, then 3 h 58 min 29 s recovered |
+| Peak memory | 27,307 MB heap | 23.8 GB resident (20.2 GB before the kill) |
+| Least memory free during the run | | 37.8 GB of 62 |
+| Peak disk | 68 GB at 38.5 million queued states (BASELINE above) | 182 GB: the trace log (121.5 GB, 21 bytes a state), 7 fingerprint runs (about 8.7 GB each), the states file |
+| Collision estimate | 1.3 (optimistic), 1.0 (actual fingerprints) | 4.3 × 10⁻⁷ (85 bits kept) |
+
+- **The kill.** The sixth checkpoint (2,689,086,460 distinct states, level 156, 24,349,747 to expand) completed at 00:00:58; the kill came at 2,759,397,206 distinct, so about five minutes' work was done twice. Recovery rebuilt the set of seen states from `log.bin` on one thread, writing new runs as it filled, and resumed about 16 minutes after the restart; checkpoints hard-linking the runs would remove most of that (ROADMAP K3c).
+- **Pace.** About 16 million distinct states a minute (27 million generated) in the first hour, 14 to 15 million through most of the run, 12 million at the end; 2.2 times TLC's pace at the same distinct count throughout, and the queue the same as TLC's there to within a few hundred thousand states (peaks of 42.5 million near 1.1 billion states and 30.6 million near 3.4 billion).
+- **Writing a fingerprint run** (about 800 million keys) paused the search about 3 minutes each, seven times; lookups of duplicates on disk did not show in the pace.
+- **The estimate before the run** was 7 to 10 hours, 20 to 25 GB, about 200 GB.
+
