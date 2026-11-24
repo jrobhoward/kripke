@@ -317,3 +317,18 @@ The same machine, load 0.8 to 1.7 rising to 6 near the end, `-xml` from a saved 
 | `DrR_Vac_Failback` | 16 | 0.42 s | 0.33 s | |
 
 Against manyan: 1.35 and 1.47 times its time on one worker, 1.62 and 1.70 times on 12, 1.65 times on 16 (2.0 to 2.4 times before E3b's last steps and this). Profiled as in "Manyan" on `DrF_Vac_Leased`, one worker: allocating, freeing and dropping went from about a fifth of the samples to about 3.5%; the largest parts left outside evaluation are encoding values for fingerprints and the queue (`encode`, the queue's snapshots and their hashes), about a seventh. Memory fell most on `DrR_Vac_Failback`, where each thread's copies of the tables' values had been most of it.
+
+### Phases 2 and 3 beside the next batch (K2c, 2026-11-24)
+
+The same machine, load 3.5 to 7 from builds running beside, `-xml` from a saved SANY export, whole runs; each row the median of runs alternating with the build before (five, three for `DrF_Vac_Leased` on one worker). Output identical to the build before's at 1 and 12 workers on all 36 bulkhead configurations of the determinism check.
+
+| Config | Workers | before | now | manyan |
+| --- | --- | --- | --- | --- |
+| `DrF_Vac_Leased` | 1 | 40.65 s | 39.39 s | 29.5 s |
+| `DrF_Vac_Leased` | 12 | 4.49 s | 3.94 s | 2.77 s |
+| `DrF_Vac_Leased` | 16 | 3.63 s | 3.21 s | 2.20 s |
+| `DrR_Vac_Failback` | 1 | 3.07 s | 3.09 s | 2.09 s |
+| `DrR_Vac_Failback` | 12 | 0.39 s | 0.38 s | 0.23 s |
+| `DrR_Vac_Failback` | 16 | 0.34 s | 0.33 s | |
+
+`DrF_Vac_Leased` on 16 workers is 1.46 times manyan's time (1.65 before), on 12 1.42 times (1.62). Before, timers in a measurement build gave phases 2 and 3 0.59 to 0.74 s of a 16-worker run on one thread. `DrR_Vac_Failback` does not change: most of its levels fit in one batch, and a level's last batch has no next batch to run beside.

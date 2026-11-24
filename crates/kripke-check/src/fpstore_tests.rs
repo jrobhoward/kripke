@@ -45,7 +45,7 @@ fn assert_all_seen(store: &FpStore, fps: &[u128]) {
 
 #[test]
 fn insert____again____is_not_new() {
-    let mut store = FpStore::new(MIN_BITS, None);
+    let store = FpStore::new(MIN_BITS, None);
 
     assert!(store.insert(fp(1)));
     assert!(!store.insert(fp(1)));
@@ -61,7 +61,7 @@ fn between_batches____past_a_quarter____moves_into_the_table() {
 
     fill(&mut store, &fps, 50);
 
-    assert!(store.table.is_some());
+    assert!(store.has_table());
     assert_all_seen(&store, &fps);
     for i in 400..2000 {
         assert_eq!(store.seen(fp(i)).unwrap(), Seen::No);
@@ -130,7 +130,7 @@ fn insert____crowded_home____overflows_and_is_still_found() {
     fill(&mut in_memory, &fps[300..], 400);
 
     assert!(on_disk.runs() >= 1);
-    assert!(!in_memory.overflow.is_empty());
+    assert!(in_memory.overflow_len() > 0);
     assert_all_seen(&on_disk, &fps);
     assert_all_seen(&in_memory, &fps);
 }
@@ -146,8 +146,34 @@ fn spill____table_smaller_than_reach____writes_each_key_once() {
     assert!(store.runs() >= 10);
     assert_all_seen(&store, &fps);
     let written: usize = store.runs.iter().map(|r| r.len).sum();
-    let in_memory = store.table.as_ref().map_or(store.small.len(), |t| t.len);
-    assert_eq!(written + in_memory + store.overflow.len(), fps.len());
+    assert_eq!(written + store.in_memory_len(), fps.len());
+}
+
+#[test]
+fn insert____from_many_threads_while_others_look____each_fingerprint_new_once() {
+    let mut store = FpStore::new(MIN_BITS, None);
+    fill(&mut store, &(0..300).map(fp).collect::<Vec<_>>(), 300);
+    assert!(store.has_table());
+    let fps: Vec<u128> = (1000..1400).map(fp).collect();
+
+    let news: usize = std::thread::scope(|s| {
+        let store = &store;
+        let fps = &fps;
+        for _ in 0..4 {
+            s.spawn(move || {
+                for &f in fps {
+                    let _ = store.seen(f).unwrap();
+                }
+            });
+        }
+        let inserters: Vec<_> = (0..4)
+            .map(|_| s.spawn(move || fps.iter().filter(|&&f| store.insert(f)).count()))
+            .collect();
+        inserters.into_iter().map(|h| h.join().unwrap()).sum()
+    });
+
+    assert_eq!(news, fps.len());
+    assert_all_seen(&store, &fps);
 }
 
 #[test]
@@ -165,9 +191,8 @@ fn spill____entries_wrapped_past_the_end____are_written_once_and_found() {
     assert_eq!(store.len(), fps.len() as u64);
     assert_all_seen(&store, &fps);
     let written: usize = store.runs.iter().map(|r| r.len).sum();
-    let in_table = store.table.as_ref().map_or(0, |t| t.len);
     assert_eq!(
-        written + in_table + store.overflow.len(),
+        written + store.in_memory_len(),
         fps.len(),
         "each fingerprint once"
     );

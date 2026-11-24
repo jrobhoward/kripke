@@ -594,6 +594,230 @@ where
     None
 }
 
+/// Phase 1 of a batch: its successors as [`expand`] finds them, and how
+/// many runs of seen states there were when it looked.
+struct Ahead {
+    expanded: Vec<Expanded>,
+    runs: usize,
+}
+
+/// Phase 1 of `batch`, on `pool`'s workers.
+fn phase1(
+    model: &Model,
+    plan: &Plan<'_>,
+    pool: &rayon::ThreadPool,
+    seen: &FpStore,
+    tables: &Tables<'_>,
+    batch: &Block,
+) -> Ahead {
+    let runs = seen.runs_len();
+    let expanded = pool.install(|| {
+        (0..batch.len())
+            .into_par_iter()
+            .map_init(Bump::new, |arena, i| {
+                // A state's values are freed together when it is done.
+                arena.reset();
+                expand(model, plan, arena, seen, tables, batch.row(i))
+            })
+            .collect()
+    });
+    Ahead { expanded, runs }
+}
+
+/// What phases 2 and 3 write, in TLC's order, beside the next batch's
+/// phase 1, which reads only the model, the plan, the queue's tables and
+/// the set of seen states.
+struct InOrder<'s, 'p> {
+    plan: &'s Plan<'p>,
+    seen: &'s FpStore,
+    log: &'s mut TraceLog,
+    next: &'s mut Level,
+    out: &'s mut Outcome,
+}
+
+impl InOrder<'_, '_> {
+    /// Phases 2 and 3 of a batch whose phase 1 is `done`, `after` more
+    /// frontier states behind it: in TLC's order, which successors are
+    /// new; in TLC's order, the first violation, with the counts as of
+    /// that moment. The batch is then freed, by `pool`'s workers if given.
+    /// The result is that of one worker taking the states in turn.
+    fn finish(
+        &mut self,
+        batch: &Block,
+        done: Ahead,
+        level: u64,
+        after: usize,
+        pool: Option<&rayon::ThreadPool>,
+    ) -> Result<(), Stop> {
+        let (plan, seen) = (self.plan, self.seen);
+        let Ahead { expanded, runs } = done;
+
+        let mut kept: Vec<Kept> = Vec::new();
+        let mut early = None;
+        'states: for (i, ex) in expanded.iter().enumerate() {
+            let succs = match ex {
+                Expanded::Failed(e) => {
+                    early = Some(Early::Failed(i, e.clone()));
+                    break;
+                }
+                Expanded::Successors(succs, _) => succs,
+            };
+            if succs.is_empty() && plan.check_deadlock {
+                early = Some(Early::Deadlock(i));
+                break;
+            }
+            for (j, s) in succs.iter().enumerate() {
+                if let Some(e) = s.admit_error() {
+                    early = Some(Early::Admit(i, e.clone()));
+                    break 'states;
+                }
+                if let Some(e) = s.store_error() {
+                    return Err(Search::failed(e.clone()));
+                }
+                // On disk since phase 1 looked, if runs were written in
+                // between: then not in memory, and not to be inserted.
+                let later_on_disk = !s.on_disk
+                    && s.in_model
+                    && seen.on_disk_since(s.fp, runs).map_err(Search::failed)?;
+                let unseen = !s.in_model || (!s.on_disk && !later_on_disk && seen.insert(s.fp));
+                let recorded = if s.in_model && unseen {
+                    Some(
+                        self.log
+                            .push(s.fp, batch.parent(i))
+                            .map_err(Search::failed)?,
+                    )
+                } else {
+                    None
+                };
+                kept.push(Kept {
+                    i,
+                    j,
+                    unseen,
+                    recorded,
+                });
+                if s.property().is_some() {
+                    early = Some(Early::Property(kept.len() - 1));
+                    break 'states;
+                }
+            }
+        }
+
+        let succ = |k: &Kept| expanded[k.i].get(k.j).map(|(s, _)| s);
+
+        // The first violation in TLC's order: an invariant of a kept
+        // successor, then a property of the same one, then whatever
+        // stopped phase 2 after the kept ones. `counted` kept successors
+        // are counted; `skip`, violating an invariant, is not queued.
+        let mut stop = None;
+        let (mut counted, mut skip) = (kept.len(), None);
+        for (k, item) in kept.iter().enumerate() {
+            let parent = batch.parent(item.i);
+            let s = succ(item);
+            let state = || s.and_then(|s| s.state);
+            if item.unseen
+                && let Some(found) = s.and_then(Succ::invariant).cloned()
+            {
+                stop = Some((
+                    item.i,
+                    Stop {
+                        verdict: match found {
+                            Ok(name) => Verdict::InvariantViolated(name),
+                            Err(e) => Verdict::Error(e),
+                        },
+                        at: item.recorded.or(Some(parent)),
+                        then: if item.recorded.is_none() {
+                            state()
+                        } else {
+                            None
+                        },
+                    },
+                ));
+                (counted, skip) = (k + 1, Some(k));
+                break;
+            }
+            if let Some(Early::Property(at)) = early
+                && at == k
+            {
+                let property = s.and_then(Succ::property).cloned();
+                stop = Some((
+                    item.i,
+                    Stop {
+                        verdict: match property {
+                            Some(Ok(name)) => Verdict::ActionPropertyViolated(name),
+                            Some(Err(e)) => Verdict::Error(e),
+                            None => Verdict::Pass,
+                        },
+                        at: Some(parent),
+                        then: state(),
+                    },
+                ));
+                counted = k + 1;
+                break;
+            }
+        }
+        self.count(&kept[..counted], &expanded, skip, level);
+        if stop.is_none() {
+            match early {
+                Some(Early::Failed(i, e)) => {
+                    stop = Some((i, Search::eval_error(e, Some(batch.parent(i)))))
+                }
+                Some(Early::Deadlock(i)) => {
+                    stop = Some((
+                        i,
+                        Stop {
+                            verdict: Verdict::Deadlock,
+                            at: Some(batch.parent(i)),
+                            then: None,
+                        },
+                    ));
+                }
+                Some(Early::Admit(i, e)) => {
+                    // The successor that failed to be admitted was generated.
+                    self.out.generated += 1;
+                    stop = Some((i, Search::eval_error(e, Some(batch.parent(i)))));
+                }
+                Some(Early::Property(_)) | None => {}
+            }
+        }
+        // The batch's successors, freed by the workers when they are not
+        // busy with the next batch: one thread freeing them, and each
+        // finished level, was more than a quarter of a 12-worker run of
+        // `DrF_Vac_Leased` before E5 (BASELINE.md).
+        match pool {
+            Some(pool) => pool.install(|| {
+                free(expanded);
+                free(kept);
+            }),
+            None => drop((expanded, kept)),
+        }
+        match stop {
+            Some((i, stop)) => {
+                self.out.left = (batch.len() - i - 1 + after + self.next.len()) as u64;
+                Err(stop)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Counts the kept successors as generated, the recorded ones as
+    /// distinct, and queues the recorded ones except `skip`.
+    fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
+        self.out.generated += kept.len() as u64;
+        for (k, item) in kept.iter().enumerate() {
+            let Some(idx) = item.recorded else { continue };
+            self.out.distinct += 1;
+            self.out.depth = self.out.depth.max(level + 1);
+            // A recorded state was not seen before the batch, so phase 1
+            // wrote its row.
+            if Some(k) != skip
+                && let Some((_, Some(row))) = expanded[item.i].get(item.j)
+            {
+                self.next.push(idx, row);
+            }
+        }
+    }
+}
+
 struct Search<'m, 'a, 'h> {
     model: &'m Model,
     plan: &'m Plan<'a>,
@@ -700,9 +924,47 @@ impl Search<'_, '_, '_> {
         let mut last_report = Instant::now();
         loop {
             let mut after: usize = frontier.iter().map(Block::len).sum();
+            // Phase 1 of the batch after the one being finished: run on
+            // the workers while the main thread finishes this one in TLC's
+            // order (ROADMAP K2c), until the level's last batch.
+            let mut ahead: Option<Ahead> = None;
             for b in 0..frontier.len() {
                 after -= frontier[b].len();
-                self.batch(&frontier[b], level, after)?;
+                let Self {
+                    model,
+                    plan,
+                    pool,
+                    seen,
+                    log,
+                    tables,
+                    next,
+                    out,
+                    ..
+                } = self;
+                let (model, plan, pool): (&Model, &Plan<'_>, &rayon::ThreadPool) =
+                    (model, plan, pool);
+                let (seen, tables): (&FpStore, &Tables<'_>) = (seen, tables);
+                let this = match ahead.take() {
+                    Some(done) => done,
+                    None => phase1(model, plan, pool, seen, tables, &frontier[b]),
+                };
+                let mut order = InOrder {
+                    plan,
+                    seen,
+                    log,
+                    next,
+                    out,
+                };
+                let finished = match frontier.get(b + 1) {
+                    Some(following) => pool.in_place_scope(|scope| {
+                        scope.spawn(|_| {
+                            ahead = Some(phase1(model, plan, pool, seen, tables, following));
+                        });
+                        order.finish(&frontier[b], this, level, after, None)
+                    }),
+                    None => order.finish(&frontier[b], this, level, after, Some(pool)),
+                };
+                finished?;
                 self.seen.between_batches().map_err(Self::failed)?;
                 if last_report.elapsed() >= progress_every {
                     last_report = Instant::now();
@@ -785,178 +1047,6 @@ impl Search<'_, '_, '_> {
         ) {
             Ok(()) => events(Event::CheckpointWritten),
             Err(e) => events(Event::CheckpointFailed(e)),
-        }
-    }
-
-    /// One batch of a level's frontier, `after` more frontier states
-    /// behind it, in three phases: in parallel, successors with their
-    /// constraints, fingerprints, properties and (unless seen before the
-    /// batch) invariants; in TLC's order, which successors are new; in
-    /// TLC's order, the first violation, with the counts as of that
-    /// moment. The batch is then freed in parallel. The result is that of
-    /// one worker taking the states in turn.
-    fn batch(&mut self, batch: &Block, level: u64, after: usize) -> Result<(), Stop> {
-        let (model, plan, seen, tables) = (self.model, self.plan, &self.seen, &self.tables);
-        let expanded: Vec<Expanded> = self.pool.install(|| {
-            (0..batch.len())
-                .into_par_iter()
-                .map_init(Bump::new, |arena, i| {
-                    // A state's values are freed together when it is done.
-                    arena.reset();
-                    expand(model, plan, arena, seen, tables, batch.row(i))
-                })
-                .collect()
-        });
-
-        let mut kept: Vec<Kept> = Vec::new();
-        let mut early = None;
-        'states: for (i, ex) in expanded.iter().enumerate() {
-            let succs = match ex {
-                Expanded::Failed(e) => {
-                    early = Some(Early::Failed(i, e.clone()));
-                    break;
-                }
-                Expanded::Successors(succs, _) => succs,
-            };
-            if succs.is_empty() && plan.check_deadlock {
-                early = Some(Early::Deadlock(i));
-                break;
-            }
-            for (j, s) in succs.iter().enumerate() {
-                if let Some(e) = s.admit_error() {
-                    early = Some(Early::Admit(i, e.clone()));
-                    break 'states;
-                }
-                if let Some(e) = s.store_error() {
-                    return Err(Self::failed(e.clone()));
-                }
-                let unseen = !s.in_model || (!s.on_disk && self.seen.insert(s.fp));
-                let recorded = if s.in_model && unseen {
-                    Some(self.log.push(s.fp, batch.parent(i)).map_err(Self::failed)?)
-                } else {
-                    None
-                };
-                kept.push(Kept {
-                    i,
-                    j,
-                    unseen,
-                    recorded,
-                });
-                if s.property().is_some() {
-                    early = Some(Early::Property(kept.len() - 1));
-                    break 'states;
-                }
-            }
-        }
-
-        let succ = |k: &Kept| expanded[k.i].get(k.j).map(|(s, _)| s);
-
-        // The first violation in TLC's order: an invariant of a kept
-        // successor, then a property of the same one, then whatever
-        // stopped phase 2 after the kept ones. `counted` kept successors
-        // are counted; `skip`, violating an invariant, is not queued.
-        let mut stop = None;
-        let (mut counted, mut skip) = (kept.len(), None);
-        for (k, item) in kept.iter().enumerate() {
-            let parent = batch.parent(item.i);
-            let s = succ(item);
-            let state = || s.and_then(|s| s.state);
-            if item.unseen
-                && let Some(found) = s.and_then(Succ::invariant).cloned()
-            {
-                stop = Some((
-                    item.i,
-                    Stop {
-                        verdict: match found {
-                            Ok(name) => Verdict::InvariantViolated(name),
-                            Err(e) => Verdict::Error(e),
-                        },
-                        at: item.recorded.or(Some(parent)),
-                        then: if item.recorded.is_none() {
-                            state()
-                        } else {
-                            None
-                        },
-                    },
-                ));
-                (counted, skip) = (k + 1, Some(k));
-                break;
-            }
-            if let Some(Early::Property(at)) = early
-                && at == k
-            {
-                let property = s.and_then(Succ::property).cloned();
-                stop = Some((
-                    item.i,
-                    Stop {
-                        verdict: match property {
-                            Some(Ok(name)) => Verdict::ActionPropertyViolated(name),
-                            Some(Err(e)) => Verdict::Error(e),
-                            None => Verdict::Pass,
-                        },
-                        at: Some(parent),
-                        then: state(),
-                    },
-                ));
-                counted = k + 1;
-                break;
-            }
-        }
-        self.count(&kept[..counted], &expanded, skip, level);
-        if stop.is_none() {
-            match early {
-                Some(Early::Failed(i, e)) => {
-                    stop = Some((i, Self::eval_error(e, Some(batch.parent(i)))))
-                }
-                Some(Early::Deadlock(i)) => {
-                    stop = Some((
-                        i,
-                        Stop {
-                            verdict: Verdict::Deadlock,
-                            at: Some(batch.parent(i)),
-                            then: None,
-                        },
-                    ));
-                }
-                Some(Early::Admit(i, e)) => {
-                    // The successor that failed to be admitted was generated.
-                    self.out.generated += 1;
-                    stop = Some((i, Self::eval_error(e, Some(batch.parent(i)))));
-                }
-                Some(Early::Property(_)) | None => {}
-            }
-        }
-        // The batch's successors, freed by the workers: one thread freeing
-        // them, and each finished level, was more than a quarter of a
-        // 12-worker run of `DrF_Vac_Leased` (BASELINE.md).
-        self.pool.install(|| {
-            free(expanded);
-            free(kept);
-        });
-        match stop {
-            Some((i, stop)) => {
-                self.out.left = (batch.len() - i - 1 + after + self.next.len()) as u64;
-                Err(stop)
-            }
-            None => Ok(()),
-        }
-    }
-
-    /// Counts the kept successors as generated, the recorded ones as
-    /// distinct, and queues the recorded ones except `skip`.
-    fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
-        self.out.generated += kept.len() as u64;
-        for (k, item) in kept.iter().enumerate() {
-            let Some(idx) = item.recorded else { continue };
-            self.out.distinct += 1;
-            self.out.depth = self.out.depth.max(level + 1);
-            // A recorded state was not seen before the batch, so phase 1
-            // wrote its row.
-            if Some(k) != skip
-                && let Some((_, Some(row))) = expanded[item.i].get(item.j)
-            {
-                self.next.push(idx, row);
-            }
         }
     }
 

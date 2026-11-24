@@ -17,11 +17,21 @@
 //! and on disk; phase 2 inserts, in TLC's order, the successors phase 1
 //! did not find. Runs are written only between batches, so phase 1's
 //! answers about the disk hold for the whole batch.
+//!
+//! The set is read while it is written ([`FpStore::insert`] takes
+//! `&self`; ROADMAP K2c): the whole fingerprints are in shards, each a
+//! `HashSet` behind a lock; the table's slots are atomics, and an insert
+//! only fills an empty slot, by compare and swap, so a reader finds a
+//! slot empty or whole. A lookup racing an insert of the same fingerprint
+//! may miss it, which callers allow for. Moving into the table and
+//! writing runs take `&mut self`.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{PoisonError, RwLock};
 
 use crate::fingerprint::{Fingerprint, Folded};
 
@@ -80,21 +90,28 @@ pub(crate) enum Seen {
     Disk,
 }
 
-/// Open addressing with linear probing on 2^`bits` slots, written by one
-/// thread at a time.
+/// Shards of the whole fingerprints, by their top bits.
+const SHARDS: usize = 64;
+
+/// Open addressing with linear probing on 2^`bits` slots, read and
+/// written by any thread.
 struct Table {
-    slots: Vec<u64>,
+    slots: Vec<AtomicU64>,
     bits: u32,
-    len: usize,
+    len: AtomicUsize,
 }
 
 impl Table {
     fn new(bits: u32) -> Self {
         Self {
-            slots: vec![0; 1 << bits],
+            slots: (0..1usize << bits).map(|_| AtomicU64::new(0)).collect(),
             bits,
-            len: 0,
+            len: AtomicUsize::new(0),
         }
+    }
+
+    fn len(&self) -> usize {
+        self.len.load(Ordering::Relaxed)
     }
 
     fn mask(&self) -> usize {
@@ -112,7 +129,7 @@ impl Table {
     fn contains(&self, fp: Fingerprint) -> bool {
         let (mut i, want) = (self.home(fp), self.rem(fp) | TAKEN);
         for _ in 0..=DISP_MAX {
-            let slot = self.slots[i];
+            let slot = self.slots[i].load(Ordering::Acquire);
             if slot == 0 {
                 return false;
             }
@@ -126,14 +143,24 @@ impl Table {
 
     /// Inserts `fp`: `Some(true)` if new, `Some(false)` if there, `None`
     /// if no slot within reach of its home is free.
-    fn insert(&mut self, fp: Fingerprint) -> Option<bool> {
+    fn insert(&self, fp: Fingerprint) -> Option<bool> {
         let (mut i, want) = (self.home(fp), self.rem(fp) | TAKEN);
         for d in 0..=DISP_MAX {
-            let slot = self.slots[i];
+            let mut slot = self.slots[i].load(Ordering::Acquire);
             if slot == 0 {
-                self.slots[i] = want | (d << DISP_SHIFT);
-                self.len += 1;
-                return Some(true);
+                match self.slots[i].compare_exchange(
+                    0,
+                    want | (d << DISP_SHIFT),
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => {
+                        self.len.fetch_add(1, Ordering::Relaxed);
+                        return Some(true);
+                    }
+                    // Filled meanwhile: by this fingerprint, or another.
+                    Err(now) => slot = now,
+                }
             }
             if slot & (TAKEN | REM) == want {
                 return Some(false);
@@ -146,7 +173,7 @@ impl Table {
     /// The key of the entry in slot `i`, if any: its home slot's bits and
     /// the bits kept.
     fn key_at(&self, i: usize) -> Option<u128> {
-        let slot = self.slots[i];
+        let slot = self.slots[i].load(Ordering::Relaxed);
         if slot == 0 {
             return None;
         }
@@ -291,19 +318,30 @@ impl RunWriter {
     }
 }
 
+/// A set of whole fingerprints readable while written.
+type Shard = RwLock<HashSet<Fingerprint, Folded>>;
+
+fn read(shard: &Shard) -> std::sync::RwLockReadGuard<'_, HashSet<Fingerprint, Folded>> {
+    shard.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write(shard: &Shard) -> std::sync::RwLockWriteGuard<'_, HashSet<Fingerprint, Folded>> {
+    shard.write().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The set of fingerprints seen.
 pub(crate) struct FpStore {
-    /// Whole fingerprints, until the table is made.
-    small: HashSet<Fingerprint, Folded>,
+    /// Whole fingerprints, until the table is made, by their top bits.
+    small: Vec<Shard>,
     table: Option<Table>,
     /// Fingerprints the table could not place.
-    overflow: HashSet<Fingerprint, Folded>,
+    overflow: Shard,
     runs: Vec<Run>,
     /// The table's bits.
     bits: u32,
     /// The run's directory; `None` keeps every fingerprint in memory.
     dir: Option<PathBuf>,
-    len: u64,
+    len: AtomicU64,
 }
 
 impl std::fmt::Debug for FpStore {
@@ -322,20 +360,46 @@ impl FpStore {
     /// removed when the first is written.
     pub(crate) fn new(bits: u32, dir: Option<PathBuf>) -> Self {
         Self {
-            small: HashSet::default(),
+            small: (0..SHARDS).map(|_| RwLock::default()).collect(),
             table: None,
-            overflow: HashSet::default(),
+            overflow: RwLock::default(),
             runs: Vec::new(),
             bits: bits.clamp(MIN_BITS, 40),
             dir,
-            len: 0,
+            len: AtomicU64::new(0),
         }
     }
 
     /// Fingerprints in the set.
     #[cfg(test)]
     pub(crate) fn len(&self) -> u64 {
-        self.len
+        self.len.load(Ordering::Relaxed)
+    }
+
+    /// Fingerprints the table could not place.
+    #[cfg(test)]
+    pub(crate) fn overflow_len(&self) -> usize {
+        read(&self.overflow).len()
+    }
+
+    /// Fingerprints in memory: in the shards, or in the table and beside
+    /// it.
+    #[cfg(test)]
+    pub(crate) fn in_memory_len(&self) -> usize {
+        match &self.table {
+            None => self.small.iter().map(|s| read(s).len()).sum(),
+            Some(t) => t.len() + self.overflow_len(),
+        }
+    }
+
+    /// Whether the table is made.
+    #[cfg(test)]
+    pub(crate) fn has_table(&self) -> bool {
+        self.table.is_some()
+    }
+
+    fn shard(&self, fp: Fingerprint) -> &Shard {
+        &self.small[(fp >> 122) as usize % SHARDS]
     }
 
     /// Runs on disk.
@@ -365,8 +429,8 @@ impl FpStore {
 
     fn in_memory(&self, fp: Fingerprint) -> bool {
         match &self.table {
-            None => self.small.contains(&fp),
-            Some(t) => t.contains(fp) || self.overflow.contains(&fp),
+            None => read(self.shard(fp)).contains(&fp),
+            Some(t) => t.contains(fp) || read(&self.overflow).contains(&fp),
         }
     }
 
@@ -388,17 +452,42 @@ impl FpStore {
         Ok(Seen::No)
     }
 
+    /// Runs on disk, for [`FpStore::on_disk_since`].
+    pub(crate) fn runs_len(&self) -> usize {
+        self.runs.len()
+    }
+
+    /// Whether `fp` is in a run written since there were `runs`: one a
+    /// lookup made before then did not read.
+    ///
+    /// # Errors
+    ///
+    /// A message naming a run that could not be read.
+    pub(crate) fn on_disk_since(&self, fp: Fingerprint, runs: usize) -> Result<bool, String> {
+        let later = self.runs.get(runs..).unwrap_or(&[]);
+        if later.is_empty() {
+            return Ok(false);
+        }
+        let key = self.key(fp);
+        for run in later {
+            if run.contains(key)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Adds `fp`, which is not on disk; whether it was new.
-    pub(crate) fn insert(&mut self, fp: Fingerprint) -> bool {
-        let new = match &mut self.table {
-            None => self.small.insert(fp),
+    pub(crate) fn insert(&self, fp: Fingerprint) -> bool {
+        let new = match &self.table {
+            None => write(self.shard(fp)).insert(fp),
             Some(t) => match t.insert(fp) {
                 Some(new) => new,
-                None => self.overflow.insert(fp),
+                None => write(&self.overflow).insert(fp),
             },
         };
         if new {
-            self.len += 1;
+            self.len.fetch_add(1, Ordering::Relaxed);
         }
         new
     }
@@ -412,20 +501,28 @@ impl FpStore {
     /// A message naming a run that could not be written.
     pub(crate) fn between_batches(&mut self) -> Result<(), String> {
         let slots = 1usize << self.bits;
-        if self.table.is_none() && self.small.len() >= slots / 4 {
-            let mut table = Table::new(self.bits);
-            for &fp in &self.small {
-                if table.insert(fp).is_none() {
-                    self.overflow.insert(fp);
+        let small: usize = self.small.iter_mut().map(|s| write(s).len()).sum();
+        if self.table.is_none() && small >= slots / 4 {
+            let table = Table::new(self.bits);
+            let overflow = self
+                .overflow
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner);
+            for shard in &mut self.small {
+                let shard = std::mem::take(shard.get_mut().unwrap_or_else(PoisonError::into_inner));
+                for fp in shard {
+                    if table.insert(fp).is_none() {
+                        overflow.insert(fp);
+                    }
                 }
             }
-            self.small = HashSet::default();
             self.table = Some(table);
         }
+        let overflowed = !read(&self.overflow).is_empty();
         let full = self
             .table
             .as_ref()
-            .is_some_and(|t| t.len >= slots / 4 * 3 || !self.overflow.is_empty());
+            .is_some_and(|t| t.len() >= slots / 4 * 3 || overflowed);
         if full && self.dir.is_some() {
             self.spill()?;
         }
@@ -441,15 +538,19 @@ impl FpStore {
         let Some(table) = self.table.as_mut() else {
             return Ok(());
         };
+        let overflow = self
+            .overflow
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
         fs::create_dir_all(&dir).map_err(|e| io_error(&dir, &e))?;
         if self.runs.is_empty() {
             remove_runs(&dir);
         }
         let path = dir.join(format!("fp-{}.bin", self.runs.len()));
         let width = (self.bits + REM_BITS).div_ceil(8) as usize;
-        let mut writer = RunWriter::create(path, width, table.len + self.overflow.len())?;
+        let mut writer = RunWriter::create(path, width, table.len() + overflow.len())?;
         let shift = 128 - (self.bits + REM_BITS);
-        let mut extra: Vec<u128> = self.overflow.iter().map(|fp| fp >> shift).collect();
+        let mut extra: Vec<u128> = overflow.iter().map(|fp| fp >> shift).collect();
         extra.sort_unstable();
         // Slots in order give keys in order of home slot, each at most
         // DISP_MAX past its home (wrapping past the end): keys are sorted
@@ -485,9 +586,11 @@ impl FpStore {
             }
         }
         self.runs.push(writer.finish()?);
-        table.slots.fill(0);
-        table.len = 0;
-        self.overflow = HashSet::default();
+        for slot in &mut table.slots {
+            *slot.get_mut() = 0;
+        }
+        *table.len.get_mut() = 0;
+        overflow.clear();
         Ok(())
     }
 }

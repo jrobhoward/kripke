@@ -130,6 +130,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Phases 2 and 3 of a batch, which run in TLC's order on one thread, run
+  beside phase 1 of the next batch on the workers (ROADMAP K2c): the set
+  of seen states is read while written, its table's slots atomics.
+  `DrF_Vac_Leased` takes 3.2 s on 16 workers instead of 3.6 and 3.9 s on
+  12 instead of 4.5, with the same results; the main thread works beside
+  the `-workers` threads.
 - Values live in arenas (ROADMAP E5; DESIGN.md, "Values in arenas"):
   a value is `Copy`, its sets, tuples, records and functions references
   into an arena rather than reference-counted allocations. Each worker
