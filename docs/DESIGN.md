@@ -149,6 +149,18 @@ Checked 2026-11-22 against TLC 2026.02.28 at one worker: `tests/specs`' three mo
 
 Evaluation walks the semantic tree. After E3 (BASELINE.md, "Evaluator") a one-worker run takes about TLC's time on `DrF_Vac_Leased` and less on `DrR_Vac_Failback`, and the profile is flat: no function of the evaluator takes more than about 8% of a run. Since E3b an environment is an index into one vector of frames per evaluation, which each worker keeps (`Scratch`): a frame is pushed where a name is bound and taken off when the expression it was bound for has been evaluated, and an action's frames, made when the next-state relation was split, are read in place below them. A thunk's kept value lives in its frame, so it lasts one state at most. A lookup walks 1.4 frames on average on `DrF_Vac_Leased` (BASELINE.md, "Evaluator frames and results"), so resolving parameters to slots would save little. What is left is spread over allocation, freeing and atomic reference counts on values, and dispatch over the tree (ROADMAP E3b); tla-mc and tlx get 2 to 4 times more by compiling a spec to native code, at the cost of a compiler at run time and a second evaluator to keep equivalent (ROADMAP E4).
 
+### Values in arenas
+
+Planned for E5. A value is a `Value<'v>`: scalars inline, and sets, tuples, records, functions and described sets as references into an arena (`&'v [Value<'v>]`), 24 bytes and `Copy`, with no reference count and nothing to drop. Before E5 they were `Arc`-shared trees, and allocating, freeing, dropping and counting them were about a fifth of a one-worker run of `DrF_Vac_Leased` (BASELINE.md, "Phase 2 in TLC's order"), spread over the evaluator; manyan, about twice as fast on one worker, keeps a state's temporaries in an arena reset after each state.
+
+Values live in three kinds of arena, by how long they last:
+
+- **A worker's arena** (a `bumpalo::Bump` in its `Scratch`) holds what evaluating one frontier state makes: its successors and every temporary. It is reset when the state's successors have been reduced to what leaves phase 1, fingerprints, rows and errors, so a state's values cost a pointer bump each and are freed together.
+- **The search's arena** (a `bumpalo_herd::Herd`, made by `check` and dropped with it) holds the queue's tables' values. A worker copies a successor's variable into it only when the value is new to its table, the only values that outlive a state. Each thread allocates into its own part of it, so workers do not share a lock, and the values, read-only once made, are read by every worker in place: there are no reference counts for workers to contend on, and threads no longer keep their own copies of the tables' values.
+- **The model's arena** (a `Herd` the model makes and never frees, one per model) holds the configuration's values, constant-level definitions computed once, and the states of a counterexample, which outlive the search. These are made once each, and their memory is given back only when the process ends.
+
+Lifetimes say which arena a value may point into: a value in the search's arena outlives a worker's, so it may be used where a worker's value is expected, and the compiler rejects any value kept past its arena's reset. The arenas are references, not indices (handles) into vectors: an element is read as a slice, not looked up through the arena each time, and reading needs no borrow of an arena that evaluating may also be appending to. `bumpalo` and `bumpalo-herd` (both MIT OR Apache-2.0) hold the `unsafe` code, and kripke's crates keep `#![forbid(unsafe_code)]`.
+
 ## Improvements beyond TLC
 
 Planned in the roadmap, each to be measured against TLC on the same machine:
