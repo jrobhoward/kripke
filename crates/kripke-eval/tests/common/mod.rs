@@ -10,9 +10,9 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use kripke_cfg::Config;
-use kripke_eval::{EvalError, Model, State};
+use kripke_eval::{EvalError, Model};
 use kripke_ir::{Arg, BuiltIn, Expr, OpRef};
-use kripke_value::encode;
+use kripke_value::{Bump, Value, encode};
 
 /// What a search found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,13 +56,16 @@ fn step_property(e: &Expr) -> Option<&Expr> {
     }
 }
 
-fn key(model: &Model, state: &State) -> Vec<u8> {
+fn key<'v>(model: &Model, state: &[Value<'v>], arena: &'v Bump) -> Vec<u8> {
     let mut out = Vec::new();
-    for v in state.iter() {
-        encode(v, model.symbols(), &mut out).unwrap();
+    for v in state {
+        encode(v, model.symbols(), arena, &mut out).unwrap();
     }
     out
 }
+
+/// A state, in the exploration's arena.
+type State<'v> = &'v [Value<'v>];
 
 /// Explores the model breadth first, as TLC with one worker.
 pub fn explore(
@@ -70,6 +73,8 @@ pub fn explore(
     config: &Config,
     check_deadlock: bool,
 ) -> Result<Explored, EvalError> {
+    // One arena for the whole exploration: the models tested are small.
+    let arena = &Bump::new();
     let behavior = model.behavior(config)?;
     let next = behavior.next.expect("a next-state action");
     let invariants: Vec<(&str, &Expr)> = config
@@ -90,7 +95,7 @@ pub fn explore(
         .collect();
 
     let mut seen = HashSet::new();
-    let mut queue = VecDeque::new();
+    let mut queue: VecDeque<(State<'_>, usize)> = VecDeque::new();
     let mut out = Explored {
         initial: 0,
         distinct: 0,
@@ -104,52 +109,50 @@ pub fn explore(
     // not seen before is counted; one not seen before, or outside the
     // model, has its invariants checked; and only one in the model is
     // explored further.
-    let mut admit = |state: State,
-                     level: usize,
-                     out: &mut Explored,
-                     queue: &mut VecDeque<(State, usize)>|
-     -> Result<bool, EvalError> {
-        let mut in_model = true;
-        for c in &constraints {
-            if !model.holds(c, &state)? {
-                in_model = false;
-                break;
-            }
-        }
-        let unseen = !in_model || seen.insert(key(model, &state));
-        if in_model && unseen {
-            out.distinct += 1;
-            out.depth = out.depth.max(level);
-        }
-        if unseen {
-            for (name, inv) in &invariants {
-                if !model.holds(inv, &state)? {
-                    out.violation = Some((*name).to_owned());
-                    return Ok(false);
+    // `None` stops the exploration; `Some(queued)` says whether the state
+    // goes on the queue.
+    let mut admit =
+        |state: State<'_>, level: usize, out: &mut Explored| -> Result<Option<bool>, EvalError> {
+            let mut in_model = true;
+            for c in &constraints {
+                if !model.holds(c, state, arena)? {
+                    in_model = false;
+                    break;
                 }
             }
-        }
-        if in_model && unseen {
-            queue.push_back((state, level));
-        }
-        Ok(true)
-    };
+            let unseen = !in_model || seen.insert(key(model, state, arena));
+            if in_model && unseen {
+                out.distinct += 1;
+                out.depth = out.depth.max(level);
+            }
+            if unseen {
+                for (name, inv) in &invariants {
+                    if !model.holds(inv, state, arena)? {
+                        out.violation = Some((*name).to_owned());
+                        return Ok(None);
+                    }
+                }
+            }
+            Ok(Some(in_model && unseen))
+        };
 
     let mut initial = Vec::new();
-    model.init_states(&behavior.init, &mut |s| {
+    model.init_states(&behavior.init, arena, &mut |s| {
         initial.push(s);
         Ok(())
     })?;
     for s in initial {
         out.generated += 1;
         out.initial += 1;
-        if !admit(s, 1, &mut out, &mut queue)? {
-            return Ok(out);
+        match admit(s, 1, &mut out)? {
+            None => return Ok(out),
+            Some(true) => queue.push_back((s, 1)),
+            Some(false) => {}
         }
     }
     while let Some((state, level)) = queue.pop_front() {
         let mut successors = Vec::new();
-        model.next_states(next, &state, &mut |t| {
+        model.next_states(next, state, arena, &mut |t| {
             successors.push(t);
             Ok(())
         })?;
@@ -159,12 +162,14 @@ pub fn explore(
         }
         for t in successors {
             out.generated += 1;
-            if !admit(t.clone(), level + 1, &mut out, &mut queue)? {
-                return Ok(out);
+            match admit(t, level + 1, &mut out)? {
+                None => return Ok(out),
+                Some(true) => queue.push_back((t, level + 1)),
+                Some(false) => {}
             }
             // Action properties hold of every step, to a new state or not.
             for (name, p) in &properties {
-                if !model.holds_on_step(p, &state, &t)? {
+                if !model.holds_on_step(p, state, t, arena)? {
                     out.violation = Some((*name).to_owned());
                     return Ok(out);
                 }

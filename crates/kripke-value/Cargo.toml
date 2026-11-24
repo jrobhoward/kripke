@@ -10,6 +10,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bumpalo = { workspace = true }
+bumpalo-herd = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

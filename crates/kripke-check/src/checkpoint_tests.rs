@@ -46,7 +46,7 @@ fn summary(model: &Model, o: &Outcome) -> String {
     let trace: Vec<String> = o
         .trace
         .iter()
-        .map(|s| format!("{} {}", s.label, model.show_state(&s.state)))
+        .map(|s| format!("{} {}", s.label, model.show_state(s.state)))
         .collect();
     format!(
         "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?}",

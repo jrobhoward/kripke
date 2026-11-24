@@ -13,7 +13,7 @@
 use std::hash::{BuildHasherDefault, Hasher};
 
 use kripke_eval::Model;
-use kripke_value::{Symbol, Value, ValueError, encode, permute};
+use kripke_value::{Bump, Symbol, Value, ValueError, encode, permute};
 use xxhash_rust::xxh3::xxh3_128_with_seed;
 
 /// A state's fingerprint.
@@ -25,13 +25,13 @@ pub struct Fingerprinter {
     seed: u64,
     /// The symmetry permutations, as renamings of model values; empty
     /// without `SYMMETRY`.
-    perms: Vec<Vec<(Symbol, Value)>>,
+    perms: Vec<Vec<(Symbol, Value<'static>)>>,
 }
 
 impl Fingerprinter {
     /// Fingerprints seeded with `seed`, reduced by `perms`.
     #[must_use]
-    pub fn new(seed: u64, perms: Vec<Vec<(Symbol, Value)>>) -> Self {
+    pub fn new(seed: u64, perms: Vec<Vec<(Symbol, Value<'static>)>>) -> Self {
         Self { seed, perms }
     }
 
@@ -42,27 +42,34 @@ impl Fingerprinter {
         !self.perms.is_empty()
     }
 
-    fn variable(
+    fn variable<'v>(
         &self,
         model: &Model,
-        value: &Value,
+        value: &Value<'v>,
+        arena: &'v Bump,
         buf: &mut Vec<u8>,
     ) -> Result<u128, ValueError> {
         buf.clear();
-        encode(value, model.symbols(), buf)?;
+        encode(value, model.symbols(), arena, buf)?;
         Ok(xxh3_128_with_seed(buf, self.seed))
     }
 
-    /// The hash of each variable of `state`.
+    /// The hash of each variable of `state`; `arena` holds what encoding
+    /// lists of a described set.
     ///
     /// # Errors
     ///
     /// The errors of encoding a value.
-    pub fn variables(&self, model: &Model, state: &[Value]) -> Result<Vec<u128>, ValueError> {
+    pub fn variables<'v>(
+        &self,
+        model: &Model,
+        state: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<Vec<u128>, ValueError> {
         let mut buf = Vec::with_capacity(256);
         state
             .iter()
-            .map(|v| self.variable(model, v, &mut buf))
+            .map(|v| self.variable(model, v, arena, &mut buf))
             .collect()
     }
 
@@ -74,22 +81,28 @@ impl Fingerprinter {
         xxh3_128_with_seed(&bytes, self.seed)
     }
 
-    /// The fingerprint of `state`.
+    /// The fingerprint of `state`; `arena` holds what encoding and
+    /// permuting make.
     ///
     /// # Errors
     ///
     /// The errors of encoding or permuting a value.
-    pub fn of(&self, model: &Model, state: &[Value]) -> Result<Fingerprint, ValueError> {
+    pub fn of<'v>(
+        &self,
+        model: &Model,
+        state: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<Fingerprint, ValueError> {
         if self.perms.is_empty() {
-            return Ok(self.combine(&self.variables(model, state)?));
+            return Ok(self.combine(&self.variables(model, state, arena)?));
         }
         let mut least = None;
         for perm in &self.perms {
-            let image: Vec<Value> = state
+            let image: Vec<Value<'v>> = state
                 .iter()
-                .map(|v| permute(v, perm))
+                .map(|v| permute(v, perm, arena))
                 .collect::<Result<_, _>>()?;
-            let fp = self.combine(&self.variables(model, &image)?);
+            let fp = self.combine(&self.variables(model, &image, arena)?);
             least = Some(least.map_or(fp, |l: Fingerprint| l.min(fp)));
         }
         Ok(least.unwrap_or_default())
@@ -104,24 +117,25 @@ impl Fingerprinter {
     /// # Errors
     ///
     /// The errors of encoding or permuting a value.
-    pub fn of_successor(
+    pub fn of_successor<'v>(
         &self,
         model: &Model,
-        parent: &[Value],
+        parent: &[Value<'v>],
         parent_hashes: &[u128],
-        state: &[Value],
+        state: &[Value<'v>],
         hashes: &mut Vec<u128>,
+        arena: &'v Bump,
     ) -> Result<Fingerprint, ValueError> {
         hashes.clear();
         if self.symmetric() || parent_hashes.len() != state.len() {
-            return self.of(model, state);
+            return self.of(model, state, arena);
         }
         let mut buf = Vec::with_capacity(256);
         for ((v, p), h) in state.iter().zip(parent).zip(parent_hashes) {
             hashes.push(if Value::same(v, p) {
                 *h
             } else {
-                self.variable(model, v, &mut buf)?
+                self.variable(model, v, arena, &mut buf)?
             });
         }
         Ok(self.combine(hashes))

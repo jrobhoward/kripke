@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use std::sync::Arc;
+use crate::test_support::{arena, vfunction, vlazy, vset, vtuple};
+use crate::value::BOOLEAN;
 
 use proptest::prelude::*;
 
@@ -20,20 +21,20 @@ fn table() -> Symbols {
     symbols
 }
 
-fn bytes(value: &Value) -> Vec<u8> {
+fn bytes(value: &Value<'static>) -> Vec<u8> {
     let mut out = Vec::new();
     write(value, &mut out);
     out
 }
 
-fn round_trip(value: &Value, symbols: &Symbols) -> (Value, usize) {
+fn round_trip(value: &Value<'static>, symbols: &Symbols) -> (Value<'static>, usize) {
     let written = bytes(value);
     let mut input = written.as_slice();
-    let got = read(&mut input, symbols).unwrap();
+    let got = read(&mut input, symbols, &arena()).unwrap();
     (got, input.len())
 }
 
-fn value() -> impl Strategy<Value = Value> {
+fn value() -> impl Strategy<Value = Value<'static>> {
     let leaf = prop_oneof![
         (-300..300i32).prop_map(Value::Int),
         any::<bool>().prop_map(Value::Bool),
@@ -50,19 +51,23 @@ fn value() -> impl Strategy<Value = Value> {
     ];
     leaf.prop_recursive(3, 16, 3, |inner| {
         prop_oneof![
-            proptest::collection::vec(inner.clone(), 0..3).prop_map(Value::tuple),
-            proptest::collection::vec(inner.clone(), 0..3)
-                .prop_map(|v| Value::set(v).unwrap_or(Value::boolean())),
+            proptest::collection::vec(inner.clone(), 0..3).prop_map(vtuple),
+            proptest::collection::vec(inner.clone(), 0..3).prop_map(|v| vset(v).unwrap_or(BOOLEAN)),
             proptest::collection::vec(inner.clone(), 1..3).prop_map(|v| {
                 let pairs = v
                     .into_iter()
                     .enumerate()
                     .map(|(i, x)| (Value::Int(i32::try_from(i).unwrap() + 5), x));
-                Value::function(pairs.collect()).unwrap()
+                vfunction(pairs.collect()).unwrap()
             }),
             (inner.clone(), inner).prop_map(|(x, y)| {
                 let symbols = table();
-                Value::Record(vec![(symbols.at(0).unwrap(), x), (symbols.at(1).unwrap(), y)].into())
+                Value::Record(
+                    arena().alloc_slice_copy(&[
+                        (symbols.at(0).unwrap(), x),
+                        (symbols.at(1).unwrap(), y),
+                    ]),
+                )
             }),
         ]
     })
@@ -77,7 +82,7 @@ proptest! {
 
         prop_assert_eq!(left, 0);
         prop_assert_eq!(bytes(&got), bytes(&v));
-        if let Ok(equal) = tlc_eq(&got, &v) {
+        if let Ok(equal) = tlc_eq(&got, &v, arena()) {
             prop_assert!(equal);
         }
     }
@@ -97,23 +102,23 @@ proptest! {
 #[test]
 fn read____lazy_sets____come_back_as_written() {
     let symbols = table();
-    let base = Value::set(vec![Value::Int(1), Value::Int(2)]).unwrap();
+    let base = vset(vec![Value::Int(1), Value::Int(2)]).unwrap();
     let lazies = [
         LazySet::Nat,
         LazySet::Int,
         LazySet::Strings,
-        LazySet::Seq(base.clone()),
-        LazySet::Subset(base.clone()),
+        LazySet::Seq(base),
+        LazySet::Subset(base),
         LazySet::Functions {
-            domain: base.clone(),
-            range: base.clone(),
+            domain: base,
+            range: base,
         },
-        LazySet::Records(vec![(symbols.at(0).unwrap(), base.clone())].into()),
-        LazySet::Product(vec![base.clone(), base].into()),
+        LazySet::Records(arena().alloc_slice_copy(&[(symbols.at(0).unwrap(), base)])),
+        LazySet::Product(arena().alloc_slice_copy(&[base, base])),
     ];
 
     for lazy in lazies {
-        let v = Value::Lazy(Arc::new(lazy));
+        let v = vlazy(lazy);
 
         let (got, left) = round_trip(&v, &symbols);
 
@@ -127,7 +132,7 @@ fn read____symbol_past_the_table____is_refused() {
     let far = big.intern("far");
     let written = bytes(&Value::Str(far));
 
-    let got = read(&mut written.as_slice(), &table());
+    let got = read(&mut written.as_slice(), &table(), &arena());
 
     assert_eq!(
         got.unwrap_err(),
@@ -137,16 +142,16 @@ fn read____symbol_past_the_table____is_refused() {
 
 #[test]
 fn read____input_cut_short____is_refused() {
-    let written = bytes(&Value::tuple(vec![Value::Int(1), Value::Int(2)]));
+    let written = bytes(&vtuple(vec![Value::Int(1), Value::Int(2)]));
 
-    let got = read(&mut &written[..written.len() - 1], &table());
+    let got = read(&mut &written[..written.len() - 1], &table(), &arena());
 
     assert_eq!(got.unwrap_err(), ValueError::Snapshot("cut short"));
 }
 
 #[test]
 fn read____unknown_tag____is_refused() {
-    let got = read(&mut [200u8].as_slice(), &table());
+    let got = read(&mut [200u8].as_slice(), &table(), &arena());
 
     assert_eq!(got.unwrap_err(), ValueError::Snapshot("an unknown tag"));
 }

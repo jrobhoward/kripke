@@ -11,16 +11,19 @@ use crate::value::{LazySet, Value};
 /// A value to print, with the symbols its strings come from.
 #[derive(Debug, Clone, Copy)]
 pub struct Shown<'a> {
-    value: &'a Value,
+    value: Value<'a>,
     symbols: &'a Symbols,
 }
 
-impl Value {
+impl<'v> Value<'v> {
     /// The value as TLC prints it.
     #[must_use]
-    pub fn show<'a>(&'a self, symbols: &'a Symbols) -> Shown<'a> {
+    pub fn show<'a>(&self, symbols: &'a Symbols) -> Shown<'a>
+    where
+        'v: 'a,
+    {
         Shown {
-            value: self,
+            value: *self,
             symbols,
         }
     }
@@ -29,7 +32,7 @@ impl Value {
 fn list<'a>(
     f: &mut Formatter<'_>,
     symbols: &Symbols,
-    items: impl IntoIterator<Item = &'a Value>,
+    items: impl IntoIterator<Item = &'a Value<'a>>,
     sep: &str,
 ) -> fmt::Result {
     for (i, v) in items.into_iter().enumerate() {
@@ -44,7 +47,7 @@ fn list<'a>(
 impl Display for Shown<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let s = self.symbols;
-        match self.value {
+        match &self.value {
             Value::Bool(true) => f.write_str("TRUE"),
             Value::Bool(false) => f.write_str("FALSE"),
             Value::Int(n) => write!(f, "{n}"),
@@ -81,7 +84,7 @@ impl Display for Shown<'_> {
                 }
                 f.write_str(")")
             }
-            Value::Lazy(lazy) => match &**lazy {
+            Value::Lazy(lazy) => match lazy {
                 LazySet::Nat => f.write_str("Nat"),
                 LazySet::Int => f.write_str("Int"),
                 LazySet::Strings => f.write_str("STRING"),

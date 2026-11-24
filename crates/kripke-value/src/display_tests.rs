@@ -3,6 +3,8 @@
 #![allow(clippy::expect_used)]
 
 use crate::symbol::Symbols;
+use crate::test_support::{vfunction, vlazy, vrecord, vset, vtuple};
+use crate::value::BOOLEAN;
 use crate::value::{LazySet, Value};
 
 #[test]
@@ -12,19 +14,18 @@ fn show____state_values____print_as_tlc_prints_them() {
         Value::model(&mut symbols, "A"),
         Value::model(&mut symbols, "B"),
     );
-    let epoch =
-        Value::function(vec![(a.clone(), Value::Int(1)), (b.clone(), Value::Int(1))]).unwrap();
+    let epoch = vfunction(vec![(a, Value::Int(1)), (b, Value::Int(1))]).unwrap();
     let mode = Value::string(&mut symbols, "sync");
     let (kind, e) = (symbols.intern("kind"), symbols.intern("e"));
-    let msg = Value::record(vec![(e, Value::Int(2)), (kind, mode.clone())]).unwrap();
-    let q = Value::tuple(vec![a.clone(), b.clone()]);
+    let msg = vrecord(vec![(e, Value::Int(2)), (kind, mode)]).unwrap();
+    let q = vtuple(vec![a, b]);
 
     let got = [
         epoch.show(&symbols).to_string(),
         msg.show(&symbols).to_string(),
         q.show(&symbols).to_string(),
-        Value::tuple(vec![]).show(&symbols).to_string(),
-        Value::set(vec![b, a]).unwrap().show(&symbols).to_string(),
+        vtuple(vec![]).show(&symbols).to_string(),
+        vset(vec![b, a]).unwrap().show(&symbols).to_string(),
         Value::TRUE.show(&symbols).to_string(),
     ];
 
@@ -44,14 +45,14 @@ fn show____state_values____print_as_tlc_prints_them() {
 #[test]
 fn show____lazy_sets____print_their_description() {
     let symbols = Symbols::new();
-    let functions = Value::lazy(LazySet::Functions {
+    let functions = vlazy(LazySet::Functions {
         domain: Value::Interval(1, 2),
-        range: Value::boolean(),
+        range: BOOLEAN,
     });
 
     let got = [
         functions.show(&symbols).to_string(),
-        Value::lazy(LazySet::Nat).show(&symbols).to_string(),
+        vlazy(LazySet::Nat).show(&symbols).to_string(),
     ];
 
     assert_eq!(got, ["[1..2 -> {FALSE, TRUE}]", "Nat"]);

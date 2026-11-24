@@ -3,7 +3,7 @@
 //! standard module is recognized by its name and arity wherever it is
 //! (SANY copies Naturals' operators into Sequences and FiniteSets).
 
-use kripke_value::{LazySet, Value, cardinality, elements, tlc_eq};
+use kripke_value::{Bump, LazySet, Pairs, Value, Values, cardinality, elements, tlc_eq};
 
 /// A standard-module operator kripke evaluates natively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,15 +84,15 @@ impl StdOp {
     }
 }
 
-fn int(v: &Value) -> Result<i32, String> {
+fn int(v: &Value<'_>) -> Result<i32, String> {
     match v {
         Value::Int(n) => Ok(*n),
         other => Err(format!("expected an integer, found a {}", other.kind())),
     }
 }
 
-fn seq(v: &Value) -> Result<&[Value], String> {
-    match v {
+fn seq<'v>(v: &Value<'v>) -> Result<&'v [Value<'v>], String> {
+    match *v {
         Value::Tuple(items) => Ok(items),
         other => Err(format!("expected a sequence, found a {}", other.kind())),
     }
@@ -102,7 +102,7 @@ fn overflow<T>(r: Option<T>, what: &str) -> Result<T, String> {
     r.ok_or_else(|| format!("integer overflow in {what} (TLC's integers are 32-bit)"))
 }
 
-fn length(n: usize) -> Result<Value, String> {
+fn length(n: usize) -> Result<Value<'static>, String> {
     i32::try_from(n)
         .map(Value::Int)
         .map_err(|_| "length past TLC's 32-bit integers".to_owned())
@@ -120,13 +120,15 @@ fn floor_div(a: i32, b: i32) -> Option<i32> {
 
 /// Applies a standard operator whose arguments are all values (every one
 /// but `SelectSeq` and `SortSeq`, which take an operator). `print` is
-/// given what `Print` and `PrintT` print.
-pub(crate) fn apply(
+/// given what `Print` and `PrintT` print; results are made in `arena`.
+pub(crate) fn apply<'v>(
     op: StdOp,
-    args: &[Value],
-    print: &mut dyn FnMut(&Value),
-) -> Result<Value, String> {
+    args: &[Value<'v>],
+    arena: &'v Bump,
+    print: &mut dyn FnMut(&Value<'v>),
+) -> Result<Value<'v>, String> {
     let a = |i: usize| args.get(i).ok_or_else(|| "missing argument".to_owned());
+    let tuple = |items: &[Value<'v>]| Value::Tuple(arena.alloc_slice_copy(items));
     Ok(match op {
         StdOp::Plus => Value::Int(overflow(int(a(0)?)?.checked_add(int(a(1)?)?), "+")?),
         StdOp::Minus => Value::Int(overflow(int(a(0)?)?.checked_sub(int(a(1)?)?), "-")?),
@@ -157,33 +159,41 @@ pub(crate) fn apply(
             Value::Int(overflow(floor_div(x, y), "\\div")?)
         }
         StdOp::Range => Value::Interval(int(a(0)?)?, int(a(1)?)?),
-        StdOp::Nat => Value::lazy(LazySet::Nat),
-        StdOp::Int => Value::lazy(LazySet::Int),
+        StdOp::Nat => Value::lazy(LazySet::Nat, arena),
+        StdOp::Int => Value::lazy(LazySet::Int, arena),
         StdOp::Neg => Value::Int(overflow(int(a(0)?)?.checked_neg(), "-")?),
-        StdOp::Seq => Value::lazy(LazySet::Seq(a(0)?.clone())),
+        StdOp::Seq => Value::lazy(LazySet::Seq(*a(0)?), arena),
         StdOp::Len => length(seq(a(0)?)?.len())?,
-        StdOp::Concat => Value::tuple(seq(a(0)?)?.iter().chain(seq(a(1)?)?).cloned().collect()),
+        StdOp::Concat => {
+            let (x, y) = (seq(a(0)?)?, seq(a(1)?)?);
+            let mut items = Values::with_capacity_in(x.len() + y.len(), arena);
+            items.extend_from_slice(x);
+            items.extend_from_slice(y);
+            Value::tuple(items)
+        }
         StdOp::Append => {
-            let mut items = seq(a(0)?)?.to_vec();
-            items.push(a(1)?.clone());
+            let x = seq(a(0)?)?;
+            let mut items = Values::with_capacity_in(x.len() + 1, arena);
+            items.extend_from_slice(x);
+            items.push(*a(1)?);
             Value::tuple(items)
         }
         StdOp::Head => seq(a(0)?)?
             .first()
-            .cloned()
+            .copied()
             .ok_or_else(|| "Head of the empty sequence".to_owned())?,
         StdOp::Tail => {
             let items = seq(a(0)?)?;
             if items.is_empty() {
                 return Err("Tail of the empty sequence".to_owned());
             }
-            Value::tuple(items[1..].to_vec())
+            tuple(&items[1..])
         }
         StdOp::SubSeq => {
             let items = seq(a(0)?)?;
             let (m, n) = (int(a(1)?)?, int(a(2)?)?);
             if m > n {
-                Value::tuple(Vec::new())
+                Value::EMPTY_TUPLE
             } else {
                 let len = i64::try_from(items.len()).unwrap_or(i64::MAX);
                 if m < 1 || i64::from(n) > len {
@@ -193,7 +203,7 @@ pub(crate) fn apply(
                     usize::try_from(m - 1).unwrap_or(0),
                     usize::try_from(n).unwrap_or(0),
                 );
-                Value::tuple(items[lo..hi].to_vec())
+                tuple(&items[lo..hi])
             }
         }
         StdOp::IsFiniteSet => Value::Bool(cardinality(a(0)?).is_ok_and(|n| n.is_some())),
@@ -204,17 +214,20 @@ pub(crate) fn apply(
             length(usize::try_from(n).unwrap_or(usize::MAX))?
         }
         StdOp::SingletonFn => {
-            Value::function(vec![(a(0)?.clone(), a(1)?.clone())]).map_err(|e| e.to_string())?
+            let mut pairs = Pairs::with_capacity_in(1, arena);
+            pairs.push((*a(0)?, *a(1)?));
+            Value::function(pairs).map_err(|e| e.to_string())?
         }
         StdOp::Merge => {
             let (f, g) = (a(0)?, a(1)?);
-            let (Some(mut pairs), Some(more)) = (f.function_pairs(), g.function_pairs()) else {
+            let (Some(first), Some(more)) = (f.pairs(), g.pairs()) else {
                 return Err("@@ of values that are not functions".to_owned());
             };
+            let mut pairs = Pairs::from_iter_in(first, arena);
             for (k, v) in more {
                 let mut present = false;
-                for (existing, _) in &pairs {
-                    if tlc_eq(existing, &k).map_err(|e| e.to_string())? {
+                for (existing, _) in pairs.iter() {
+                    if tlc_eq(existing, &k, arena).map_err(|e| e.to_string())? {
                         present = true;
                         break;
                     }
@@ -227,17 +240,17 @@ pub(crate) fn apply(
         }
         StdOp::Print => {
             print(a(0)?);
-            a(1)?.clone()
+            *a(1)?
         }
         StdOp::PrintT => {
             print(a(0)?);
             Value::TRUE
         }
-        StdOp::TlcEval => a(0)?.clone(),
+        StdOp::TlcEval => *a(0)?,
         StdOp::Permutations => {
-            let items = elements(a(0)?).map_err(|e| e.to_string())?.into_owned();
-            let mut perms = Vec::new();
-            permute(&items, &mut (0..items.len()).collect(), 0, &mut perms)?;
+            let items = elements(a(0)?, arena).map_err(|e| e.to_string())?;
+            let mut perms = Values::new_in(arena);
+            permute(items, &mut (0..items.len()).collect(), 0, &mut perms)?;
             Value::set(perms).map_err(|e| e.to_string())?
         }
         StdOp::Assert | StdOp::SelectSeq | StdOp::SortSeq | StdOp::Unsupported => {
@@ -247,18 +260,15 @@ pub(crate) fn apply(
 }
 
 /// Every permutation of `items` as a function, by swapping in turn.
-fn permute(
-    items: &[Value],
+fn permute<'v>(
+    items: &[Value<'v>],
     order: &mut Vec<usize>,
     k: usize,
-    out: &mut Vec<Value>,
+    out: &mut Values<'v>,
 ) -> Result<(), String> {
     if k == order.len() {
-        let pairs = items
-            .iter()
-            .cloned()
-            .zip(order.iter().map(|&i| items[i].clone()))
-            .collect();
+        let mut pairs = Pairs::with_capacity_in(items.len(), out.bump());
+        pairs.extend(items.iter().copied().zip(order.iter().map(|&i| items[i])));
         out.push(Value::function(pairs).map_err(|e| e.to_string())?);
         return Ok(());
     }

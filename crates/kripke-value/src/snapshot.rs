@@ -10,8 +10,7 @@
 //! table is the same (a checkpoint records digests of the inputs that
 //! decide it). Lengths and indices are LEB128; integers are 4 bytes.
 
-use std::sync::Arc;
-
+use crate::arena::Arena;
 use crate::error::ValueError;
 use crate::symbol::{Symbol, Symbols};
 use crate::value::{Fcn, LazySet, Value};
@@ -85,7 +84,7 @@ fn symbol(input: &mut &[u8], symbols: &Symbols) -> Result<Symbol, ValueError> {
 }
 
 /// Appends `value` to `out`.
-pub fn write(value: &Value, out: &mut Vec<u8>) {
+pub fn write(value: &Value<'_>, out: &mut Vec<u8>) {
     match value {
         Value::Bool(b) => out.push(if *b { TRUE } else { FALSE }),
         Value::Int(n) => {
@@ -123,7 +122,7 @@ pub fn write(value: &Value, out: &mut Vec<u8>) {
                 write(v, out);
             }
         }
-        Value::Lazy(lazy) => match &**lazy {
+        Value::Lazy(lazy) => match lazy {
             LazySet::Nat => out.push(NAT),
             LazySet::Int => out.push(INTS),
             LazySet::Strings => out.push(STRINGS),
@@ -149,7 +148,7 @@ pub fn write(value: &Value, out: &mut Vec<u8>) {
     }
 }
 
-fn list(tag: u8, items: &[Value], out: &mut Vec<u8>) {
+fn list(tag: u8, items: &[Value<'_>], out: &mut Vec<u8>) {
     out.push(tag);
     write_len(items.len(), out);
     for v in items {
@@ -157,7 +156,7 @@ fn list(tag: u8, items: &[Value], out: &mut Vec<u8>) {
     }
 }
 
-fn fields_out(fields: &[(Symbol, Value)], out: &mut Vec<u8>) {
+fn fields_out(fields: &[(Symbol, Value<'_>)], out: &mut Vec<u8>) {
     write_len(fields.len(), out);
     for (name, v) in fields {
         write_len(name.index(), out);
@@ -166,14 +165,18 @@ fn fields_out(fields: &[(Symbol, Value)], out: &mut Vec<u8>) {
 }
 
 /// Reads a value written by [`write()`] from the front of `input`, with the
-/// symbol table it was written with.
+/// symbol table it was written with, into `to`.
 ///
 /// # Errors
 ///
 /// [`ValueError::Snapshot`] for bytes [`write()`] does not produce: an
 /// unknown tag, a symbol past the table, input cut short.
-pub fn read(input: &mut &[u8], symbols: &Symbols) -> Result<Value, ValueError> {
-    let lazy = |set: LazySet| Value::Lazy(Arc::new(set));
+pub fn read<'t, A: Arena<'t>>(
+    input: &mut &[u8],
+    symbols: &Symbols,
+    to: &A,
+) -> Result<Value<'t>, ValueError> {
+    let lazy = |set: LazySet<'t>| Value::Lazy(to.lazy(set));
     Ok(match byte(input)? {
         FALSE => Value::FALSE,
         TRUE => Value::TRUE,
@@ -188,54 +191,62 @@ pub fn read(input: &mut &[u8], symbols: &Symbols) -> Result<Value, ValueError> {
             };
             Value::Model { name, typ }
         }
-        SET => Value::Set(items(input, symbols)?.into()),
+        SET => Value::Set(to.values(&items(input, symbols, to)?)),
         INTERVAL => Value::Interval(int(input)?, int(input)?),
-        TUPLE => Value::Tuple(items(input, symbols)?.into()),
-        RECORD => Value::Record(fields_in(input, symbols)?.into()),
+        TUPLE => Value::Tuple(to.values(&items(input, symbols, to)?)),
+        RECORD => Value::Record(to.fields(&fields_in(input, symbols, to)?)),
         FCN => {
             let n = read_len(input)?;
             let (mut domain, mut values) = (Vec::new(), Vec::new());
             for _ in 0..n {
-                domain.push(read(input, symbols)?);
-                values.push(read(input, symbols)?);
+                domain.push(read(input, symbols, to)?);
+                values.push(read(input, symbols, to)?);
             }
-            Value::Fcn(Arc::new(Fcn {
-                domain: domain.into(),
-                values: values.into(),
+            Value::Fcn(to.fcn(Fcn {
+                domain: to.values(&domain),
+                values: to.values(&values),
             }))
         }
         NAT => lazy(LazySet::Nat),
         INTS => lazy(LazySet::Int),
         STRINGS => lazy(LazySet::Strings),
-        SEQ => lazy(LazySet::Seq(read(input, symbols)?)),
-        SUBSET => lazy(LazySet::Subset(read(input, symbols)?)),
+        SEQ => lazy(LazySet::Seq(read(input, symbols, to)?)),
+        SUBSET => lazy(LazySet::Subset(read(input, symbols, to)?)),
         FUNCTIONS => {
-            let domain = read(input, symbols)?;
-            let range = read(input, symbols)?;
+            let domain = read(input, symbols, to)?;
+            let range = read(input, symbols, to)?;
             lazy(LazySet::Functions { domain, range })
         }
-        RECORDS => lazy(LazySet::Records(fields_in(input, symbols)?.into())),
-        PRODUCT => lazy(LazySet::Product(items(input, symbols)?.into())),
+        RECORDS => lazy(LazySet::Records(to.fields(&fields_in(input, symbols, to)?))),
+        PRODUCT => lazy(LazySet::Product(to.values(&items(input, symbols, to)?))),
         _ => return Err(ValueError::Snapshot("an unknown tag")),
     })
 }
 
-fn items(input: &mut &[u8], symbols: &Symbols) -> Result<Vec<Value>, ValueError> {
+fn items<'t, A: Arena<'t>>(
+    input: &mut &[u8],
+    symbols: &Symbols,
+    to: &A,
+) -> Result<Vec<Value<'t>>, ValueError> {
     let n = read_len(input)?;
     // Not trusting `n` for the allocation: each element is a byte at least.
     let mut out = Vec::with_capacity(n.min(input.len()));
     for _ in 0..n {
-        out.push(read(input, symbols)?);
+        out.push(read(input, symbols, to)?);
     }
     Ok(out)
 }
 
-fn fields_in(input: &mut &[u8], symbols: &Symbols) -> Result<Vec<(Symbol, Value)>, ValueError> {
+fn fields_in<'t, A: Arena<'t>>(
+    input: &mut &[u8],
+    symbols: &Symbols,
+    to: &A,
+) -> Result<Vec<(Symbol, Value<'t>)>, ValueError> {
     let n = read_len(input)?;
     let mut out = Vec::with_capacity(n.min(input.len()));
     for _ in 0..n {
         let name = symbol(input, symbols)?;
-        out.push((name, read(input, symbols)?));
+        out.push((name, read(input, symbols, to)?));
     }
     Ok(out)
 }

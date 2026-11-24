@@ -6,14 +6,16 @@ use super::{cardinality, contains, elements};
 use crate::error::ValueError;
 use crate::order::tlc_eq;
 use crate::symbol::Symbols;
+use crate::test_support::{arena, vfunction, vlazy, vrecord, vset, vtuple};
+use crate::value::BOOLEAN;
 use crate::value::{LazySet, Value};
 
-fn int(n: i32) -> Value {
+fn int(n: i32) -> Value<'static> {
     Value::Int(n)
 }
 
-fn set(elements: Vec<Value>) -> Value {
-    Value::set(elements).unwrap()
+fn set(elements: Vec<Value<'static>>) -> Value<'static> {
+    vset(elements).unwrap()
 }
 
 #[test]
@@ -22,8 +24,8 @@ fn set____duplicates_and_order____are_normalized() {
 
     let got = set(given);
 
-    assert!(tlc_eq(&got, &set(vec![int(1), int(2), int(3)])).unwrap());
-    assert_eq!(elements(&got).unwrap().len(), 3);
+    assert!(tlc_eq(&got, &set(vec![int(1), int(2), int(3)]), arena()).unwrap());
+    assert_eq!(elements(&got, arena()).unwrap().len(), 3);
 }
 
 #[test]
@@ -31,7 +33,7 @@ fn set____mixed_kinds____is_refused_as_in_tlc() {
     let mut symbols = Symbols::new();
     let given = vec![int(1), Value::string(&mut symbols, "a")];
 
-    let got = Value::set(given);
+    let got = vset(given);
 
     assert!(matches!(got, Err(ValueError::Incomparable { .. })));
 }
@@ -39,12 +41,12 @@ fn set____mixed_kinds____is_refused_as_in_tlc() {
 #[test]
 fn cardinality____lazy_sets____multiply_out() {
     let nodes = set(vec![int(1), int(2), int(3)]);
-    let roles = Value::boolean();
+    let roles = BOOLEAN;
 
     let got = [
-        cardinality(&Value::lazy(LazySet::Subset(nodes.clone()))).unwrap(),
-        cardinality(&Value::lazy(LazySet::Functions {
-            domain: nodes.clone(),
+        cardinality(&vlazy(LazySet::Subset(nodes))).unwrap(),
+        cardinality(&vlazy(LazySet::Functions {
+            domain: nodes,
             range: roles,
         }))
         .unwrap(),
@@ -58,7 +60,7 @@ fn cardinality____lazy_sets____multiply_out() {
 
 #[test]
 fn cardinality____infinite_set____is_an_error() {
-    let nat = Value::lazy(LazySet::Nat);
+    let nat = vlazy(LazySet::Nat);
 
     let got = cardinality(&nat);
 
@@ -67,9 +69,9 @@ fn cardinality____infinite_set____is_an_error() {
 
 #[test]
 fn elements____subset____lists_subsets_in_tlc_order() {
-    let subsets = Value::lazy(LazySet::Subset(set(vec![int(1), int(2)])));
+    let subsets = vlazy(LazySet::Subset(set(vec![int(1), int(2)])));
 
-    let got = elements(&subsets).unwrap().into_owned();
+    let got = elements(&subsets, arena()).unwrap();
 
     let expected = [
         set(vec![]),
@@ -79,22 +81,22 @@ fn elements____subset____lists_subsets_in_tlc_order() {
     ];
     assert_eq!(got.len(), expected.len());
     for (g, e) in got.iter().zip(expected.iter()) {
-        assert!(tlc_eq(g, e).unwrap());
+        assert!(tlc_eq(g, e, arena()).unwrap());
     }
 }
 
 #[test]
 fn elements____function_set____lists_every_function() {
-    let functions = Value::lazy(LazySet::Functions {
+    let functions = vlazy(LazySet::Functions {
         domain: set(vec![int(1), int(2)]),
-        range: Value::boolean(),
+        range: BOOLEAN,
     });
 
-    let got = elements(&functions).unwrap();
+    let got = elements(&functions, arena()).unwrap();
 
     assert_eq!(got.len(), 4);
     // Domain 1..2: each is a tuple, the smallest <<FALSE, FALSE>>.
-    assert!(tlc_eq(&got[0], &Value::tuple(vec![Value::FALSE, Value::FALSE])).unwrap());
+    assert!(tlc_eq(&got[0], &vtuple(vec![Value::FALSE, Value::FALSE]), arena()).unwrap());
 }
 
 #[test]
@@ -104,25 +106,25 @@ fn contains____function_set____checks_without_enumerating() {
         Value::model(&mut symbols, "A"),
         Value::model(&mut symbols, "B"),
     );
-    let nodes = set(vec![a.clone(), b.clone()]);
+    let nodes = set(vec![a, b]);
     let roles = set(vec![
         Value::string(&mut symbols, "Primary"),
         Value::string(&mut symbols, "Standby"),
     ]);
-    let role = Value::function(vec![
-        (a.clone(), Value::string(&mut symbols, "Primary")),
+    let role = vfunction(vec![
+        (a, Value::string(&mut symbols, "Primary")),
         (b, Value::string(&mut symbols, "Standby")),
     ])
     .unwrap();
-    let partial = Value::function(vec![(a, Value::string(&mut symbols, "Primary"))]).unwrap();
-    let functions = Value::lazy(LazySet::Functions {
+    let partial = vfunction(vec![(a, Value::string(&mut symbols, "Primary"))]).unwrap();
+    let functions = vlazy(LazySet::Functions {
         domain: nodes,
         range: roles,
     });
 
     let got = (
-        contains(&functions, &role).unwrap(),
-        contains(&functions, &partial).unwrap(),
+        contains(&functions, &role, arena()).unwrap(),
+        contains(&functions, &partial, arena()).unwrap(),
     );
 
     assert_eq!(got, (true, false));
@@ -130,13 +132,13 @@ fn contains____function_set____checks_without_enumerating() {
 
 #[test]
 fn contains____nat_and_interval____check_integers() {
-    let nat = Value::lazy(LazySet::Nat);
+    let nat = vlazy(LazySet::Nat);
 
     let got = [
-        contains(&nat, &int(0)).unwrap(),
-        contains(&nat, &int(-1)).unwrap(),
-        contains(&Value::Interval(1, 3), &int(3)).unwrap(),
-        contains(&Value::Interval(1, 3), &int(4)).unwrap(),
+        contains(&nat, &int(0), arena()).unwrap(),
+        contains(&nat, &int(-1), arena()).unwrap(),
+        contains(&Value::Interval(1, 3), &int(3), arena()).unwrap(),
+        contains(&Value::Interval(1, 3), &int(4), arena()).unwrap(),
     ];
 
     assert_eq!(got, [true, false, true, false]);
@@ -147,7 +149,7 @@ fn contains____untyped_model_value____is_not_in_an_interval() {
     let mut symbols = Symbols::new();
     let a = Value::model(&mut symbols, "A");
 
-    let got = contains(&Value::Interval(1, 3), &a).unwrap();
+    let got = contains(&Value::Interval(1, 3), &a, arena()).unwrap();
 
     assert!(!got);
 }
@@ -157,7 +159,7 @@ fn contains____string_in_interval____is_an_error() {
     let mut symbols = Symbols::new();
     let s = Value::string(&mut symbols, "a");
 
-    let got = contains(&Value::Interval(1, 3), &s);
+    let got = contains(&Value::Interval(1, 3), &s, arena());
 
     assert!(got.is_err());
 }
@@ -167,15 +169,16 @@ fn contains____records_set____checks_fields_and_values() {
     let mut symbols = Symbols::new();
     let (kind, e) = (symbols.intern("kind"), symbols.intern("e"));
     let beat = Value::string(&mut symbols, "beat");
-    let msgs = Value::lazy(LazySet::Records(
-        vec![(kind, set(vec![beat.clone()])), (e, Value::Interval(0, 2))].into(),
-    ));
-    let msg = Value::record(vec![(e, int(1)), (kind, beat.clone())]).unwrap();
-    let too_big = Value::record(vec![(e, int(3)), (kind, beat)]).unwrap();
+    let msgs = vlazy(LazySet::Records(arena().alloc_slice_copy(&[
+        (kind, set(vec![beat])),
+        (e, Value::Interval(0, 2)),
+    ])));
+    let msg = vrecord(vec![(e, int(1)), (kind, beat)]).unwrap();
+    let too_big = vrecord(vec![(e, int(3)), (kind, beat)]).unwrap();
 
     let got = (
-        contains(&msgs, &msg).unwrap(),
-        contains(&msgs, &too_big).unwrap(),
+        contains(&msgs, &msg, arena()).unwrap(),
+        contains(&msgs, &too_big, arena()).unwrap(),
     );
 
     assert_eq!(got, (true, false));
@@ -185,10 +188,10 @@ fn contains____records_set____checks_fields_and_values() {
 fn function____domain_one_to_n____is_a_tuple() {
     let pairs = vec![(int(2), int(20)), (int(1), int(10))];
 
-    let got = Value::function(pairs).unwrap();
+    let got = vfunction(pairs).unwrap();
 
     assert!(matches!(&got, Value::Tuple(t) if t.len() == 2));
-    assert!(tlc_eq(&got, &Value::tuple(vec![int(10), int(20)])).unwrap());
+    assert!(tlc_eq(&got, &vtuple(vec![int(10), int(20)]), arena()).unwrap());
 }
 
 #[test]
@@ -196,7 +199,7 @@ fn function____string_domain____is_a_record() {
     let mut symbols = Symbols::new();
     let pairs = vec![(Value::string(&mut symbols, "a"), int(1))];
 
-    let got = Value::function(pairs).unwrap();
+    let got = vfunction(pairs).unwrap();
 
     assert!(matches!(got, Value::Record(_)));
 }
@@ -205,7 +208,7 @@ fn function____string_domain____is_a_record() {
 fn function____empty_domain____is_the_empty_tuple() {
     let pairs = vec![];
 
-    let got = Value::function(pairs).unwrap();
+    let got = vfunction(pairs).unwrap();
 
     assert!(matches!(&got, Value::Tuple(t) if t.is_empty()));
 }
@@ -214,7 +217,7 @@ fn function____empty_domain____is_the_empty_tuple() {
 fn function____argument_twice____is_refused() {
     let pairs = vec![(int(5), int(1)), (int(5), int(2))];
 
-    let got = Value::function(pairs);
+    let got = vfunction(pairs);
 
     assert!(matches!(got, Err(ValueError::DuplicateArgument)));
 }
@@ -224,20 +227,20 @@ fn record____field_twice____is_refused() {
     let mut symbols = Symbols::new();
     let a = symbols.intern("a");
 
-    let got = Value::record(vec![(a, int(1)), (a, int(2))]);
+    let got = vrecord(vec![(a, int(1)), (a, int(2))]);
 
     assert!(matches!(got, Err(ValueError::DuplicateField)));
 }
 
 #[test]
 fn contains____seq____checks_each_element() {
-    let seqs = Value::lazy(LazySet::Seq(Value::Interval(0, 2)));
+    let seqs = vlazy(LazySet::Seq(Value::Interval(0, 2)));
 
     let got = [
-        contains(&seqs, &Value::tuple(vec![])).unwrap(),
-        contains(&seqs, &Value::tuple(vec![int(0), int(2)])).unwrap(),
-        contains(&seqs, &Value::tuple(vec![int(3)])).unwrap(),
-        contains(&seqs, &int(1)).unwrap(),
+        contains(&seqs, &vtuple(vec![]), arena()).unwrap(),
+        contains(&seqs, &vtuple(vec![int(0), int(2)]), arena()).unwrap(),
+        contains(&seqs, &vtuple(vec![int(3)]), arena()).unwrap(),
+        contains(&seqs, &int(1), arena()).unwrap(),
     ];
 
     assert_eq!(got, [true, true, false, false]);

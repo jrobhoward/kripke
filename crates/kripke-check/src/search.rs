@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{Action, EvalError, Model, Scratch, State};
+use kripke_eval::{Action, EvalError, Model, State};
 use kripke_ir::{Arg, BuiltIn, Expr, OpRef};
-use kripke_value::{Value, elements};
+use kripke_value::{Bump, Herd, Value, elements};
 use rayon::prelude::*;
 use thiserror::Error;
 
@@ -270,11 +270,12 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
     }
     let mut perms = Vec::new();
     if let Some(name) = &config.symmetry {
-        let set = model.constant(body(model, name)?)?;
-        let items = elements(&set)
+        let arena = Bump::new();
+        let set = model.constant(body(model, name)?, &arena)?;
+        let items = elements(&set, &arena)
             .map_err(|e| CheckError::Config(format!("SYMMETRY {}: {e}", name.text)))?;
-        for perm in items.iter() {
-            let pairs = perm.function_pairs().ok_or_else(|| {
+        for perm in items {
+            let pairs = perm.pairs().ok_or_else(|| {
                 CheckError::Config(format!("SYMMETRY {}: not a set of permutations", name.text))
             })?;
             let mut map = Vec::new();
@@ -285,7 +286,7 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
                         name.text
                     )));
                 };
-                map.push((symbol, to));
+                map.push((symbol, model.keep_value(&to)));
             }
             perms.push(map);
         }
@@ -458,28 +459,31 @@ fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
 /// not in it may still be a duplicate of an earlier one in the batch; its
 /// invariants then give the same result as that one's, which TLC's order
 /// checks first, so checking them here changes no result.
-fn expand<'a>(
+fn expand<'a, 'h, 'v>(
     model: &'a Model,
     plan: &'a Plan<'a>,
-    scratch: &Scratch<'a>,
+    arena: &'v Bump,
     seen: &FpStore,
-    tables: &Tables,
+    tables: &Tables<'h>,
     row: &[u8],
-) -> Expanded {
+) -> Expanded
+where
+    'a: 'v,
+    'h: 'v,
+{
     // The parent's indices, and its variables' hashes for successors that
     // keep some variables unchanged (not used under symmetry), from the
     // queue's tables rather than encoded again.
     let (mut ids, mut parent_hashes) = (Vec::new(), Vec::new());
-    let Ok(state) = tables.decode(row, &mut ids, &mut parent_hashes) else {
+    let Ok(state) = tables.decode(row, &mut ids, &mut parent_hashes, arena) else {
         return Expanded::Failed(EvalError::Eval {
             message: "internal: a queued state does not decode".to_owned(),
             loc: None,
         });
     };
-    let state = &state;
     let mut rows = Vec::new();
     let mut successors = Vec::new();
-    let found = model.all_action_states_in(scratch, &plan.actions, state, &mut |t| {
+    let found = model.all_action_states(&plan.actions, state, arena, &mut |t| {
         successors.push(t);
         Ok(())
     });
@@ -500,20 +504,20 @@ fn expand<'a>(
             let mut hashes = Vec::new();
             let admitted = (|| -> Result<(), EvalError> {
                 for c in &plan.constraints {
-                    if !model.holds_in(scratch, c, &t)? {
+                    if !model.holds(c, t, arena)? {
                         succ.in_model = false;
                         return Ok(());
                     }
                 }
                 for c in &plan.action_constraints {
-                    if !model.holds_on_step_in(scratch, c, state, &t)? {
+                    if !model.holds_on_step(c, state, t, arena)? {
                         succ.in_model = false;
                         return Ok(());
                     }
                 }
                 succ.fp = plan
                     .fingerprints
-                    .of_successor(model, state, &parent_hashes, &t, &mut hashes)
+                    .of_successor(model, state, &parent_hashes, t, &mut hashes, arena)
                     .map_err(|e| eval_value_error(&e))?;
                 Ok(())
             })();
@@ -522,7 +526,7 @@ fn expand<'a>(
                 return succ;
             }
             for (name, p) in &plan.properties {
-                match model.holds_on_step_in(scratch, p, state, &t) {
+                match model.holds_on_step(p, state, t, arena) {
                     Ok(true) => {}
                     Ok(false) => {
                         succ.rare().property = Some(Ok(name.clone()));
@@ -548,18 +552,20 @@ fn expand<'a>(
                     }
                 };
             if !known {
-                if let Some(found) = invariants(model, plan, scratch, &t) {
+                if let Some(found) = invariants(model, plan, arena, t) {
                     succ.rare().invariant = Some(found);
                 }
                 if succ.in_model {
                     let start = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-                    tables.encode(&t, Some((state, &ids)), &hashes, &mut rows);
+                    tables.encode(t, Some(&ids), &hashes, &mut rows);
                     let end = u32::try_from(rows.len()).unwrap_or(u32::MAX);
                     succ.row = Some((start, end));
                 }
             }
-            if !known || succ.property().is_some() {
-                succ.state = Some(t);
+            // Kept, in the model's arena, only to be reported: the
+            // worker's arena is reset when this state is done.
+            if succ.property().is_some() || (!known && succ.invariant().is_some()) {
+                succ.state = Some(model.keep(t));
             }
             succ
         })
@@ -569,14 +575,17 @@ fn expand<'a>(
 
 /// The first invariant a state violates (`Ok`), or an error evaluating
 /// one (`Err`).
-fn invariants<'a>(
+fn invariants<'a, 'v>(
     model: &'a Model,
     plan: &Plan<'a>,
-    scratch: &Scratch<'a>,
-    state: &State,
-) -> Option<Result<String, EvalError>> {
+    arena: &'v Bump,
+    state: &[Value<'v>],
+) -> Option<Result<String, EvalError>>
+where
+    'a: 'v,
+{
     for (name, inv) in &plan.invariants {
-        match model.holds_in(scratch, inv, state) {
+        match model.holds(inv, state, arena) {
             Ok(true) => {}
             Ok(false) => return Some(Ok(name.clone())),
             Err(e) => return Some(Err(e)),
@@ -585,21 +594,21 @@ fn invariants<'a>(
     None
 }
 
-struct Search<'m, 'a> {
+struct Search<'m, 'a, 'h> {
     model: &'m Model,
     plan: &'m Plan<'a>,
     pool: &'m rayon::ThreadPool,
     seen: FpStore,
     log: TraceLog,
     /// Each variable's values, for the queue's rows.
-    tables: Tables,
+    tables: Tables<'h>,
     /// The next level's states, in TLC's order.
     next: Level,
     out: Outcome,
     writer: Option<Writer>,
 }
 
-impl Search<'_, '_> {
+impl Search<'_, '_, '_> {
     /// The search cannot go on: the trace log could not be written.
     fn failed(message: String) -> Stop {
         Stop {
@@ -618,12 +627,12 @@ impl Search<'_, '_> {
     }
 
     /// An initial state, in TLC's order; `Err` stops the search.
-    fn admit_initial(&mut self, state: State) -> Result<(), Stop> {
+    fn admit_initial(&mut self, state: &[Value<'_>], arena: &Bump) -> Result<(), Stop> {
         let mut in_model = true;
         for c in &self.plan.constraints {
             if !self
                 .model
-                .holds(c, &state)
+                .holds(c, state, arena)
                 .map_err(|e| Self::eval_error(e, None))?
             {
                 in_model = false;
@@ -635,7 +644,7 @@ impl Search<'_, '_> {
             let fp = self
                 .plan
                 .fingerprints
-                .of(self.model, &state)
+                .of(self.model, state, arena)
                 .map_err(|e| Self::eval_error(eval_value_error(&e), None))?;
             let new = self.seen.insert(fp);
             if new {
@@ -647,16 +656,14 @@ impl Search<'_, '_> {
         } else {
             true
         };
-        if unseen
-            && let Some(found) = invariants(self.model, self.plan, &Scratch::default(), &state)
-        {
+        if unseen && let Some(found) = invariants(self.model, self.plan, arena, state) {
             return Err(Stop {
                 verdict: match found {
                     Ok(name) => Verdict::InvariantViolatedInitial(name),
                     Err(e) => Verdict::Error(e),
                 },
                 at: recorded,
-                then: recorded.is_none().then(|| state.clone()),
+                then: recorded.is_none().then(|| self.model.keep(state)),
             });
         }
         let hashes = if self.plan.fingerprints.symmetric() {
@@ -664,13 +671,13 @@ impl Search<'_, '_> {
         } else {
             self.plan
                 .fingerprints
-                .variables(self.model, &state)
+                .variables(self.model, state, arena)
                 .map_err(|e| Self::eval_error(eval_value_error(&e), None))?
         };
         if let Some(idx) = recorded {
             let tables = &self.tables;
             self.next
-                .push_with(idx, |out| tables.encode(&state, None, &hashes, out));
+                .push_with(idx, |out| tables.encode(state, None, &hashes, out));
         }
         Ok(())
     }
@@ -730,16 +737,17 @@ impl Search<'_, '_> {
 
     /// The initial states, in TLC's order.
     fn initial(&mut self, events: &mut dyn FnMut(Event)) -> Result<(), Stop> {
+        let arena = Bump::new();
         let mut initial = Vec::new();
         self.model
-            .init_states(&self.plan.init, &mut |s| {
+            .init_states(&self.plan.init, &arena, &mut |s| {
                 initial.push(s);
                 Ok(())
             })
             .map_err(|e| Self::eval_error(e, None))?;
         for s in initial {
             self.out.generated += 1;
-            if let Err(stop) = self.admit_initial(s) {
+            if let Err(stop) = self.admit_initial(s, &arena) {
                 self.out.left = self.next.len() as u64;
                 return Err(stop);
             }
@@ -792,8 +800,10 @@ impl Search<'_, '_> {
         let expanded: Vec<Expanded> = self.pool.install(|| {
             (0..batch.len())
                 .into_par_iter()
-                .map_init(Scratch::default, |scratch, i| {
-                    expand(model, plan, scratch, seen, tables, batch.row(i))
+                .map_init(Bump::new, |arena, i| {
+                    // A state's values are freed together when it is done.
+                    arena.reset();
+                    expand(model, plan, arena, seen, tables, batch.row(i))
                 })
                 .collect()
         });
@@ -850,7 +860,7 @@ impl Search<'_, '_> {
         for (k, item) in kept.iter().enumerate() {
             let parent = batch.parent(item.i);
             let s = succ(item);
-            let state = || s.and_then(|s| s.state.clone());
+            let state = || s.and_then(|s| s.state);
             if item.unseen
                 && let Some(found) = s.and_then(Succ::invariant).cloned()
             {
@@ -965,16 +975,20 @@ impl Search<'_, '_> {
         }
         chain.reverse();
 
-        let fp_of = |s: &State| self.plan.fingerprints.of(self.model, s).ok();
+        let arena = Bump::new();
+        let fp_of = |s: &[Value<'_>]| {
+            let scratch = Bump::new();
+            self.plan.fingerprints.of(self.model, s, &scratch).ok()
+        };
         let mut steps: Vec<Step> = Vec::new();
         for (i, target) in chain.iter().enumerate() {
             let found = if i == 0 {
                 let mut hit = None;
-                let _ = self.model.init_states(&self.plan.init, &mut |s| {
-                    if hit.is_none() && fp_of(&s) == Some(*target) {
+                let _ = self.model.init_states(&self.plan.init, &arena, &mut |s| {
+                    if hit.is_none() && fp_of(s) == Some(*target) {
                         hit = Some(Step {
                             label: "<Initial predicate>".to_owned(),
-                            state: s,
+                            state: self.model.keep(s),
                         });
                     }
                     Ok(())
@@ -983,7 +997,7 @@ impl Search<'_, '_> {
             } else {
                 steps
                     .last()
-                    .and_then(|prev| self.successor(&prev.state, |s| fp_of(s) == Some(*target)))
+                    .and_then(|prev| self.successor(prev.state, |s| fp_of(s) == Some(*target)))
             };
             match found {
                 Some(step) => steps.push(step),
@@ -994,8 +1008,8 @@ impl Search<'_, '_> {
             let label = steps
                 .last()
                 .and_then(|prev| {
-                    let want = fp_of(&last);
-                    self.successor(&prev.state, |s| fp_of(s) == want)
+                    let want = fp_of(last);
+                    self.successor(prev.state, |s| fp_of(s) == want)
                         .map(|s| s.label)
                 })
                 .unwrap_or_else(|| {
@@ -1011,12 +1025,13 @@ impl Search<'_, '_> {
     }
 
     /// The first successor of `from`, by action, that `matches`.
-    fn successor(&self, from: &State, matches: impl Fn(&State) -> bool) -> Option<Step> {
+    fn successor(&self, from: State, matches: impl Fn(&[Value<'_>]) -> bool) -> Option<Step> {
         for action in &self.plan.actions {
+            let arena = Bump::new();
             let mut hit = None;
-            let _ = self.model.action_states(action, from, &mut |t| {
-                if hit.is_none() && matches(&t) {
-                    hit = Some(t);
+            let _ = self.model.action_states(action, from, &arena, &mut |t| {
+                if hit.is_none() && matches(t) {
+                    hit = Some(self.model.keep(t));
                 }
                 Ok(())
             });
@@ -1057,7 +1072,7 @@ pub fn check(
     };
     for module in &model.spec().modules {
         for assume in &module.assumes {
-            let verdict = match model.constant(&assume.body) {
+            let verdict = match model.constant(&assume.body, &Bump::new()) {
                 Ok(Value::Bool(true)) => continue,
                 Ok(_) => Verdict::AssumptionFalse(
                     assume
@@ -1080,13 +1095,15 @@ pub fn check(
         .as_ref()
         .map(|c| c.dir.clone())
         .or_else(|| options.metadir.clone());
+    // The queue's tables' values, for the whole search.
+    let herd = Herd::new();
     let mut search = Search {
         model,
         plan: &plan,
         pool: &pool,
         seen: FpStore::new(options.fp_bits, dir.clone()),
         log: TraceLog::new(dir.clone(), options.log_mem),
-        tables: Tables::new(model.variables().len()),
+        tables: Tables::new(model.variables().len(), &herd),
         next: Level::new(options.batch),
         out: empty,
         writer: None,
@@ -1096,7 +1113,7 @@ pub fn check(
             // The set of seen states, rebuilt from the log, its runs
             // written as it fills, as between batches.
             let (seen, mut store_error, mut n) = (&mut search.seen, None, 0usize);
-            let r = checkpoint::recover(model, cfg.clone(), options.log_mem, &mut |fp| {
+            let r = checkpoint::recover(model, cfg.clone(), options.log_mem, &herd, &mut |fp| {
                 seen.insert(fp);
                 n += 1;
                 if n.is_multiple_of(options.batch.max(1))
@@ -1112,16 +1129,16 @@ pub fn check(
             }
             search.log = r.log;
             let fingerprints = &plan.fingerprints;
-            let hash = |v: &Value| -> Result<u128, CheckError> {
+            let hash = |v: &Value<'_>| -> Result<u128, CheckError> {
                 if fingerprints.symmetric() {
                     return Ok(0);
                 }
                 let h = fingerprints
-                    .variables(model, std::slice::from_ref(v))
+                    .variables(model, std::slice::from_ref(v), &Bump::new())
                     .map_err(|e| CheckError::Checkpoint(e.to_string()))?;
                 Ok(h.first().copied().unwrap_or(0))
             };
-            search.tables = Tables::from_snapshot(r.values, &hash)?;
+            search.tables = Tables::from_snapshot(r.values, &herd, &hash)?;
             search.next = Level::from_blocks(r.next, options.batch);
             search.out.initial = r.initial;
             search.out.generated = r.generated;

@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kripke_eval::Model;
-use kripke_value::{Value, snapshot};
+use kripke_value::{Herd, Value, snapshot};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_128;
 
@@ -63,7 +63,7 @@ pub struct Checkpointing {
 
 /// What a checkpoint holds, recovered.
 #[derive(Debug)]
-pub(crate) struct Recovered {
+pub(crate) struct Recovered<'h> {
     pub(crate) level: u64,
     pub(crate) initial: u64,
     pub(crate) generated: u64,
@@ -71,7 +71,7 @@ pub(crate) struct Recovered {
     pub(crate) depth: u64,
     pub(crate) log: TraceLog,
     /// Each variable's values, as the queue's rows index them.
-    pub(crate) values: Vec<Vec<Value>>,
+    pub(crate) values: Vec<Vec<Value<'h>>>,
     /// The states of the level being expanded not yet expanded.
     pub(crate) rest: Vec<Block>,
     /// The next level's states found so far.
@@ -161,7 +161,7 @@ impl Writer {
         model: &Model,
         at: At,
         log: &mut TraceLog,
-        tables: &Tables,
+        tables: &Tables<'_>,
         rest: &[Block],
         next: &[Block],
     ) -> Result<(), String> {
@@ -275,12 +275,13 @@ pub fn exists(dir: &Path) -> bool {
 /// The log's entries are read from `log.bin` as it stands, without
 /// holding them in memory: `each` is given each one's fingerprint, and the
 /// recovered log keeps `cap` entries in memory before writing them.
-pub(crate) fn recover(
+pub(crate) fn recover<'h>(
     model: &Model,
     cfg: Checkpointing,
     cap: usize,
+    herd: &'h Herd,
     each: &mut dyn FnMut(Fingerprint),
-) -> Result<Recovered, String> {
+) -> Result<Recovered<'h>, String> {
     let dir = cfg.dir.clone();
     let manifest_path = dir.join(MANIFEST);
     let text = fs::read_to_string(&manifest_path).map_err(|e| {
@@ -353,13 +354,15 @@ pub(crate) fn recover(
     if variables != model.variables().len() as u64 {
         return Err(corrupt("its states have another number of variables"));
     }
+    let member = herd.get();
     let mut values = Vec::new();
     for _ in 0..variables {
         let n = snapshot::read_len(&mut input).map_err(|e| corrupt(&e.to_string()))?;
         let mut table = Vec::with_capacity(n.min(input.len()));
         for _ in 0..n {
             table.push(
-                snapshot::read(&mut input, model.symbols()).map_err(|e| corrupt(&e.to_string()))?,
+                snapshot::read(&mut input, model.symbols(), &member)
+                    .map_err(|e| corrupt(&e.to_string()))?,
             );
         }
         values.push(table);

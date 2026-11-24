@@ -302,3 +302,18 @@ On 16 workers `DrF_Vac_Leased` used 993% CPU before: phase 1 took 3.84 s of the 
 | Successors 64 bytes, not 288: errors and violations boxed apart, each state's rows in one buffer, states cloned only to report one | 0.64 s | 4.87 s, 1,300% CPU |
 
 What is left of phase 2 is inserting into the set of seen states, reading the successors made on other threads, and growing the next level's rows.
+
+### Values in arenas (E5, 2026-11-24)
+
+The same machine, load 0.8 to 1.7 rising to 6 near the end, `-xml` from a saved SANY export, whole runs; each row the median of runs alternating with the build before (three for `DrF_Vac_Leased`, five for `DrR_Vac_Failback`). Output identical to the build before's at 1 and 12 workers on all 36 bulkhead configurations of the determinism check. Manyan's times are from "Manyan" above; TLC's (2026.02.28) from the first tables: 67.8 s and 14.1 s on `DrF_Vac_Leased`, 6.5 s on `DrR_Vac_Failback`, on one and 12 workers.
+
+| Config | Workers | before | now | manyan |
+| --- | --- | --- | --- | --- |
+| `DrF_Vac_Leased` | 1 | 54.2 s, 279 MB | 39.9 s, 229 MB | 29.5 s |
+| `DrF_Vac_Leased` | 12 | 6.07 s, 383 MB | 4.50 s, 329 MB | 2.77 s |
+| `DrF_Vac_Leased` | 16 | 4.86 s | 3.63 s | 2.20 s |
+| `DrR_Vac_Failback` | 1 | 3.97 s, 160 MB | 3.08 s, 58 MB | 2.09 s |
+| `DrR_Vac_Failback` | 12 | 0.49 s | 0.39 s | 0.23 s |
+| `DrR_Vac_Failback` | 16 | 0.42 s | 0.33 s | |
+
+Against manyan: 1.35 and 1.47 times its time on one worker, 1.62 and 1.70 times on 12, 1.65 times on 16 (2.0 to 2.4 times before E3b's last steps and this). Profiled as in "Manyan" on `DrF_Vac_Leased`, one worker: allocating, freeing and dropping went from about a fifth of the samples to about 3.5%; the largest parts left outside evaluation are encoding values for fingerprints and the queue (`encode`, the queue's snapshots and their hashes), about a seventh. Memory fell most on `DrR_Vac_Failback`, where each thread's copies of the tables' values had been most of it.

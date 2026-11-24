@@ -10,6 +10,8 @@
 //! their representation (`<<a>>` and `[x \in {1} |-> a]` encode alike).
 //! The infinite sets are encoded by name.
 
+use bumpalo::Bump;
+
 use crate::error::ValueError;
 use crate::set::elements;
 use crate::symbol::Symbols;
@@ -33,12 +35,18 @@ fn text(out: &mut Vec<u8>, tag: u8, text: &str) {
     out.extend_from_slice(text.as_bytes());
 }
 
-/// Appends the canonical encoding of `value` to `out`.
+/// Appends the canonical encoding of `value` to `out`; `arena` holds the
+/// elements of a described set listed to encode it.
 ///
 /// # Errors
 ///
 /// [`ValueError::TooLarge`] for a lazy set too large to enumerate.
-pub fn encode(value: &Value, symbols: &Symbols, out: &mut Vec<u8>) -> Result<(), ValueError> {
+pub fn encode<'v>(
+    value: &Value<'v>,
+    symbols: &Symbols,
+    arena: &'v Bump,
+    out: &mut Vec<u8>,
+) -> Result<(), ValueError> {
     match value {
         Value::Bool(b) => out.extend_from_slice(&[BOOL, u8::from(*b)]),
         Value::Int(n) => {
@@ -50,7 +58,7 @@ pub fn encode(value: &Value, symbols: &Symbols, out: &mut Vec<u8>) -> Result<(),
         Value::Lazy(lazy) if matches!(**lazy, LazySet::Seq(_)) => {
             out.extend_from_slice(&[INFINITE, 3]);
             if let LazySet::Seq(base) = &**lazy {
-                encode(base, symbols, out)?;
+                encode(base, symbols, arena, out)?;
             }
         }
         Value::Lazy(lazy) if matches!(**lazy, LazySet::Nat | LazySet::Int | LazySet::Strings) => {
@@ -62,19 +70,19 @@ pub fn encode(value: &Value, symbols: &Symbols, out: &mut Vec<u8>) -> Result<(),
             out.extend_from_slice(&[INFINITE, name]);
         }
         set if set.is_set() => {
-            let elements = elements(set)?;
+            let elements = elements(set, arena)?;
             out.push(SET);
             length(out, elements.len());
             for e in elements.iter() {
-                encode(e, symbols, out)?;
+                encode(e, symbols, arena, out)?;
             }
         }
         function => {
             out.push(FUNCTION);
             length(out, function.function_len().unwrap_or(0));
             for (k, v) in function.pairs().into_iter().flatten() {
-                encode(&k, symbols, out)?;
-                encode(v, symbols, out)?;
+                encode(&k, symbols, arena, out)?;
+                encode(&v, symbols, arena, out)?;
             }
         }
     }

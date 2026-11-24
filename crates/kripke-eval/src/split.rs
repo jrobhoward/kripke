@@ -7,6 +7,7 @@
 //! trace labels each step with the action that took it.
 
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Loc, OpRef};
+use kripke_value::Bump;
 
 use crate::error::{EvalError, Fail};
 use crate::eval::{Binding, Ctx, Env, Frames, Link};
@@ -17,8 +18,8 @@ use crate::model::Model;
 pub struct Action<'a> {
     pub(crate) expr: &'a Expr,
     /// The frames of the environment it was split in, and the innermost
-    /// one's index plus one.
-    pub(crate) links: Vec<Link<'a>>,
+    /// one's index plus one; their values are in the model's arena.
+    pub(crate) links: Vec<Link<'a, 'static>>,
     pub(crate) top: u32,
     /// TLC's name for it: a definition with its arguments.
     pub label: String,
@@ -46,7 +47,8 @@ impl Model {
     /// The errors of evaluating an argument for a label.
     pub fn split<'a>(&'a self, next: &'a Expr) -> Result<Vec<Action<'a>>, EvalError> {
         let mut out = Vec::new();
-        let frames = Frames::default();
+        let arena = Bump::new();
+        let frames = Frames::new(&arena);
         self.split_into(
             next,
             Env::new(&frames, 0),
@@ -61,7 +63,7 @@ impl Model {
     fn split_into<'a>(
         &'a self,
         e: &'a Expr,
-        env: Env<'_, 'a>,
+        env: Env<'_, 'a, '_>,
         label: String,
         loc: Option<Loc>,
         out: &mut Vec<Action<'a>>,
@@ -125,9 +127,24 @@ impl Model {
             }
             _ => {}
         }
+        let links = env
+            .frames
+            .links(env.top)
+            .into_iter()
+            .map(|link| Link {
+                binding: match link.binding {
+                    Binding::Value(v) => Binding::Value(self.keep_value(&v)),
+                    Binding::Thunk(e, top) => Binding::Thunk(e, top),
+                    Binding::Op(op) => Binding::Op(op),
+                    Binding::FcnDef(d) => Binding::FcnDef(d),
+                },
+                key: link.key,
+                next: link.next,
+            })
+            .collect();
         out.push(Action {
             expr: e,
-            links: env.frames.links(env.top),
+            links,
             top: env.top,
             label,
             loc,

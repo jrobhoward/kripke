@@ -130,6 +130,18 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Values live in arenas (ROADMAP E5; DESIGN.md, "Values in arenas"):
+  a value is `Copy`, its sets, tuples, records and functions references
+  into an arena rather than reference-counted allocations. Each worker
+  makes a state's values in its own arena, freed together when the state
+  is done; the queue's tables keep their values in an arena of the
+  search's, copied there only when new and sharing what they have in
+  common with the parent's value; constants are in an arena of the
+  model's, read by every thread in place. `DrF_Vac_Leased` takes 39.9 s
+  on one worker instead of 54.2 and 3.6 s on 16 instead of 4.9;
+  `DrR_Vac_Failback` peaks at 58 MB instead of 160. Same results. The
+  evaluator's calls take the arena to make values in (`Scratch` is gone),
+  and `bumpalo` and `bumpalo-herd` are new dependencies.
 - Less of each batch runs on one thread: the set of seen states and the
   queue's maps hash fingerprints by folding them rather than with
   SipHash, and a successor waiting for phase 2 takes 64 bytes rather

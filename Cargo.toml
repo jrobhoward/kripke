@@ -44,6 +44,11 @@ rayon = "1"
 mimalloc = { version = "0.1", default-features = false }
 # BSL-1.0. Fingerprints: XXH3's 128-bit hash of a state's encoding (K1).
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+# MIT OR Apache-2.0. Values in arenas (E5; DESIGN.md, "Values in arenas"):
+# a worker's arena of one state's values, reset after it, and an arena
+# shared by threads for values that outlive a state.
+bumpalo = { version = "3", features = ["collections"] }
+bumpalo-herd = "0.1"
 
 kripke-cfg = { path = "crates/kripke-cfg" }
 kripke-check = { path = "crates/kripke-check" }

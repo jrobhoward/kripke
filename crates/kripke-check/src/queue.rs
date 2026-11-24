@@ -13,11 +13,13 @@
 //! insert values, which depends on timing; nothing else does, since a row
 //! always decodes to the values it was made from. A successor's unchanged
 //! variable takes its parent's index without a lookup, and each thread
-//! keeps its own copies of the values it decodes and a cache of the
-//! indices it has looked up, so that threads seldom share a lock or a
-//! reference count (BASELINE.md, "Workers, continued").
+//! keeps a cache of the indices it has looked up, so that threads seldom
+//! share a lock.
 //!
-//! Each value is kept with its fingerprint hash (the
+//! The tables' values live in the search's arena (DESIGN.md, "Values in
+//! arenas"), copied there from a worker's arena when new to their table,
+//! sharing what they have in common with the parent's value; every worker
+//! reads them in place. Each value is kept with its fingerprint hash (the
 //! [`crate::Fingerprinter`]'s hash of one variable), given when it is
 //! first stored, so a state taken off the queue comes with its variables'
 //! hashes and its successors' fingerprints need not encode it again.
@@ -27,16 +29,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
-use kripke_eval::State;
-use kripke_value::{Value, snapshot};
+use kripke_value::{Bump, Herd, Value, snapshot};
 use xxhash_rust::xxh3::xxh3_128;
 
 use crate::fingerprint::Folded;
 use crate::tracelog::Place;
 
-/// The largest value a thread copies for itself, in sets, tuples, records
-/// and functions; larger ones are shared.
-const COPY_BUDGET: usize = 4096;
 /// Segments of a table's values: segment k holds 2^k values, so 32 hold
 /// every `u32` index.
 const SEGMENTS: usize = 32;
@@ -79,26 +77,27 @@ impl<T> Store<T> {
 
 /// One variable's distinct values.
 #[derive(Debug)]
-struct Table {
+struct Table<'h> {
     ids: RwLock<HashMap<u128, u32, Folded>>,
-    values: Store<(Value, u128)>,
+    values: Store<(Value<'h>, u128)>,
 }
 
-/// Each variable's table, shared by the workers.
+/// Each variable's table, shared by the workers, its values in `'h`.
 #[derive(Debug)]
-pub(crate) struct Tables {
+pub(crate) struct Tables<'h> {
     /// These tables among all made in the process, for each thread's
     /// caches.
     id: u64,
-    vars: Vec<Table>,
+    /// The search's arena, which holds the tables' values.
+    herd: &'h Herd,
+    vars: Vec<Table<'h>>,
 }
 
 static NEXT_TABLES: AtomicU64 = AtomicU64::new(0);
 
-/// One thread's copies of decoded values and cache of looked-up indices.
+/// One thread's cache of looked-up indices.
 struct Local {
     tables: u64,
-    copies: Vec<Vec<Option<(Value, u128)>>>,
     ids: HashMap<(usize, u128), u32, Folded>,
     buf: Vec<u8>,
 }
@@ -106,7 +105,6 @@ struct Local {
 thread_local! {
     static LOCAL: RefCell<Local> = RefCell::new(Local {
         tables: u64::MAX,
-        copies: Vec::new(),
         ids: HashMap::default(),
         buf: Vec::new(),
     });
@@ -118,10 +116,11 @@ thread_local! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BadRow;
 
-impl Tables {
-    pub(crate) fn new(vars: usize) -> Self {
+impl<'h> Tables<'h> {
+    pub(crate) fn new(vars: usize, herd: &'h Herd) -> Self {
         Self {
             id: NEXT_TABLES.fetch_add(1, Ordering::Relaxed),
+            herd,
             vars: (0..vars)
                 .map(|_| Table {
                     ids: RwLock::new(HashMap::default()),
@@ -136,16 +135,28 @@ impl Tables {
             let mut local = local.borrow_mut();
             if local.tables != self.id {
                 local.tables = self.id;
-                local.copies = vec![Vec::new(); self.vars.len()];
                 local.ids.clear();
             }
             f(&mut local)
         })
     }
 
+    /// Variable `var`'s value at `id`.
+    fn value(&self, var: usize, id: u32) -> Option<(Value<'h>, u128)> {
+        self.vars.get(var)?.values.get(id).copied()
+    }
+
     /// The index of `value` in variable `var`'s table, added if new with
-    /// its fingerprint hash `hash`.
-    fn index(&self, local: &mut Local, var: usize, value: &Value, hash: u128) -> u32 {
+    /// its fingerprint hash `hash`, copied into the search's arena sharing
+    /// what it can of `like`.
+    fn index(
+        &self,
+        local: &mut Local,
+        var: usize,
+        value: &Value<'_>,
+        hash: u128,
+        like: Option<Value<'h>>,
+    ) -> u32 {
         local.buf.clear();
         snapshot::write(value, &mut local.buf);
         let key = xxh3_128(&local.buf);
@@ -155,13 +166,16 @@ impl Tables {
         let table = &self.vars[var];
         let found = table.ids.read().ok().and_then(|ids| ids.get(&key).copied());
         let id = found.unwrap_or_else(|| {
+            // Copied before the lock is taken; a value another thread adds
+            // meanwhile leaves this copy unused in the arena.
+            let kept = value.copied(&self.herd.get(), like);
             let mut ids = table
                 .ids
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let next = u32::try_from(ids.len()).unwrap_or(u32::MAX);
             *ids.entry(key).or_insert_with(|| {
-                table.values.set(next, (value.clone(), hash));
+                table.values.set(next, (kept, hash));
                 next
             })
         });
@@ -169,102 +183,93 @@ impl Tables {
         id
     }
 
-    /// Appends the row of `state` to `out`. With `parent`, a predecessor
-    /// and its indices, a variable that holds the very value the parent
-    /// does ([`Value::same`]) takes the parent's index without a lookup.
-    /// `hashes` are `state`'s variables' fingerprint hashes, kept with
-    /// values new to their tables (0 when not given, under symmetry).
+    /// Appends the row of `state` to `out`. With `parent`, the indices of
+    /// a predecessor taken off this queue, a variable that holds the very
+    /// value the parent does ([`Value::same`]) takes the parent's index
+    /// without a lookup. `hashes` are `state`'s variables' fingerprint
+    /// hashes, kept with values new to their tables (0 when not given,
+    /// under symmetry).
     pub(crate) fn encode(
         &self,
-        state: &[Value],
-        parent: Option<(&[Value], &[u32])>,
+        state: &[Value<'_>],
+        parent: Option<&[u32]>,
         hashes: &[u128],
         out: &mut Vec<u8>,
     ) {
         self.with_local(|local| {
             for (var, value) in state.iter().enumerate() {
-                let id = match parent {
-                    Some((values, ids))
-                        if values.get(var).is_some_and(|p| Value::same(p, value)) =>
-                    {
-                        ids[var]
-                    }
-                    _ => self.index(local, var, value, hashes.get(var).copied().unwrap_or(0)),
+                let was = parent
+                    .and_then(|ids| ids.get(var))
+                    .and_then(|&id| Some((id, self.value(var, id)?.0)));
+                let id = match was {
+                    Some((id, p)) if Value::same(&p, value) => id,
+                    _ => self.index(
+                        local,
+                        var,
+                        value,
+                        hashes.get(var).copied().unwrap_or(0),
+                        was.map(|(_, p)| p),
+                    ),
                 };
                 snapshot::write_len(id as usize, out);
             }
         });
     }
 
-    /// The state a row stands for, from this thread's copies of the
-    /// tables' values; `ids` receives its indices and `hashes` its
-    /// variables' fingerprint hashes.
-    pub(crate) fn decode(
+    /// The state a row stands for, its values the tables' own, listed in
+    /// `arena`; `ids` receives its indices and `hashes` its variables'
+    /// fingerprint hashes.
+    pub(crate) fn decode<'v>(
         &self,
         row: &[u8],
         ids: &mut Vec<u32>,
         hashes: &mut Vec<u128>,
-    ) -> Result<State, BadRow> {
+        arena: &'v Bump,
+    ) -> Result<&'v [Value<'v>], BadRow>
+    where
+        'h: 'v,
+    {
         ids.clear();
         hashes.clear();
         let mut input = row;
-        self.with_local(|local| {
-            let mut values = Vec::with_capacity(self.vars.len());
-            for (var, table) in self.vars.iter().enumerate() {
-                let id = u32::try_from(snapshot::read_len(&mut input).map_err(|_| BadRow)?)
-                    .map_err(|_| BadRow)?;
-                let copies = &mut local.copies[var];
-                let at = id as usize;
-                if copies.len() <= at {
-                    copies.resize(at + 1, None);
-                }
-                let (value, hash) = match &copies[at] {
-                    Some((v, h)) => (v.clone(), *h),
-                    None => {
-                        let (shared, hash) = table.values.get(id).ok_or(BadRow)?;
-                        let own = shared
-                            .unshared(COPY_BUDGET)
-                            .unwrap_or_else(|| shared.clone());
-                        copies[at] = Some((own.clone(), *hash));
-                        (own, *hash)
-                    }
-                };
-                ids.push(id);
-                hashes.push(hash);
-                values.push(value);
-            }
-            if input.is_empty() {
-                Ok(values.into())
-            } else {
-                Err(BadRow)
-            }
-        })
+        let mut values = bumpalo::collections::Vec::with_capacity_in(self.vars.len(), arena);
+        for var in 0..self.vars.len() {
+            let id = u32::try_from(snapshot::read_len(&mut input).map_err(|_| BadRow)?)
+                .map_err(|_| BadRow)?;
+            let (value, hash) = self.value(var, id).ok_or(BadRow)?;
+            ids.push(id);
+            hashes.push(hash);
+            values.push(value);
+        }
+        if input.is_empty() {
+            Ok(values.into_bump_slice())
+        } else {
+            Err(BadRow)
+        }
     }
 
     /// Each variable's values in index order, for a checkpoint.
-    pub(crate) fn snapshot(&self) -> Vec<Vec<Value>> {
+    pub(crate) fn snapshot(&self) -> Vec<Vec<Value<'h>>> {
         self.vars
             .iter()
             .map(|t| {
                 let n = t.ids.read().map_or(0, |ids| ids.len());
                 (0..n)
-                    .filter_map(|id| {
-                        t.values
-                            .get(u32::try_from(id).ok()?)
-                            .map(|(v, _)| v.clone())
-                    })
+                    .filter_map(|id| t.values.get(u32::try_from(id).ok()?).map(|(v, _)| *v))
                     .collect()
             })
             .collect()
     }
 
-    /// Tables holding `values` at the indices they come in, from a
-    /// checkpoint, each with its fingerprint hash from `hash`.
+    /// Tables holding `values`, already in the search's arena `herd`, at
+    /// the indices they come in, from a checkpoint, each with its
+    /// fingerprint hash from `hash`.
     pub(crate) fn from_snapshot<E>(
-        values: Vec<Vec<Value>>,
-        hash: &dyn Fn(&Value) -> Result<u128, E>,
+        values: Vec<Vec<Value<'h>>>,
+        herd: &'h Herd,
+        hash: &dyn Fn(&Value<'h>) -> Result<u128, E>,
     ) -> Result<Self, E> {
-        let tables = Self::new(values.len());
+        let tables = Self::new(values.len(), herd);
         let mut buf = Vec::new();
         for (table, vals) in tables.vars.iter().zip(values) {
             let mut ids = table

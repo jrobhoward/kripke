@@ -1,77 +1,68 @@
 //! Renaming model values: what a symmetry permutation does to a state.
 
-use std::sync::Arc;
+use bumpalo::Bump;
 
 use crate::error::ValueError;
 use crate::symbol::Symbol;
-use crate::value::{LazySet, Value, normalize};
+use crate::value::{Fields, LazySet, Pairs, Value, Values};
 
 /// `value` with each model value named in `map` replaced by its image,
-/// sets and functions normalized again (their order may change).
+/// sets and functions normalized again (their order may change), made in
+/// `arena`.
 ///
 /// # Errors
 ///
 /// [`ValueError::Incomparable`] if renaming makes elements incomparable
 /// (an image of another kind), and the errors of building the results.
-pub fn permute(value: &Value, map: &[(Symbol, Value)]) -> Result<Value, ValueError> {
-    Ok(match value {
+pub fn permute<'v>(
+    value: &Value<'v>,
+    map: &[(Symbol, Value<'v>)],
+    arena: &'v Bump,
+) -> Result<Value<'v>, ValueError> {
+    let each = |items: &[Value<'v>]| -> Result<Values<'v>, ValueError> {
+        let mut out = Values::with_capacity_in(items.len(), arena);
+        for v in items {
+            out.push(permute(v, map, arena)?);
+        }
+        Ok(out)
+    };
+    let fields = |items: &[(Symbol, Value<'v>)]| -> Result<Fields<'v>, ValueError> {
+        let mut out = Fields::with_capacity_in(items.len(), arena);
+        for (n, v) in items {
+            out.push((*n, permute(v, map, arena)?));
+        }
+        Ok(out)
+    };
+    Ok(match *value {
         Value::Model { name, .. } => map
             .iter()
-            .find(|(from, _)| from == name)
-            .map_or_else(|| value.clone(), |(_, to)| to.clone()),
-        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Interval(..) => value.clone(),
-        Value::Set(items) => Value::Set(
-            normalize(
-                items
-                    .iter()
-                    .map(|v| permute(v, map))
-                    .collect::<Result<_, _>>()?,
-            )?
-            .into(),
-        ),
-        Value::Tuple(items) => Value::Tuple(
-            items
-                .iter()
-                .map(|v| permute(v, map))
-                .collect::<Result<Vec<_>, _>>()?
-                .into(),
-        ),
-        Value::Record(fields) => Value::Record(
-            fields
-                .iter()
-                .map(|(n, v)| Ok((*n, permute(v, map)?)))
-                .collect::<Result<Vec<_>, ValueError>>()?
-                .into(),
-        ),
-        Value::Fcn(f) => Value::function(
-            f.domain
-                .iter()
-                .zip(f.values.iter())
-                .map(|(k, v)| Ok((permute(k, map)?, permute(v, map)?)))
-                .collect::<Result<_, ValueError>>()?,
-        )?,
-        Value::Lazy(lazy) => Value::Lazy(Arc::new(match &**lazy {
-            LazySet::Subset(s) => LazySet::Subset(permute(s, map)?),
-            LazySet::Seq(s) => LazySet::Seq(permute(s, map)?),
-            LazySet::Functions { domain, range } => LazySet::Functions {
-                domain: permute(domain, map)?,
-                range: permute(range, map)?,
+            .find(|(from, _)| *from == name)
+            .map_or(*value, |(_, to)| *to),
+        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Interval(..) => *value,
+        Value::Set(items) => Value::set(each(items)?)?,
+        Value::Tuple(items) => Value::tuple(each(items)?),
+        Value::Record(items) => Value::Record(fields(items)?.into_bump_slice()),
+        Value::Fcn(f) => {
+            let mut pairs = Pairs::with_capacity_in(f.domain.len(), arena);
+            for (k, v) in f.domain.iter().zip(f.values.iter()) {
+                pairs.push((permute(k, map, arena)?, permute(v, map, arena)?));
+            }
+            Value::function(pairs)?
+        }
+        Value::Lazy(lazy) => Value::lazy(
+            match *lazy {
+                LazySet::Subset(s) => LazySet::Subset(permute(&s, map, arena)?),
+                LazySet::Seq(s) => LazySet::Seq(permute(&s, map, arena)?),
+                LazySet::Functions { domain, range } => LazySet::Functions {
+                    domain: permute(&domain, map, arena)?,
+                    range: permute(&range, map, arena)?,
+                },
+                LazySet::Records(items) => LazySet::Records(fields(items)?.into_bump_slice()),
+                LazySet::Product(sets) => LazySet::Product(each(sets)?.into_bump_slice()),
+                other => other,
             },
-            LazySet::Records(fields) => LazySet::Records(
-                fields
-                    .iter()
-                    .map(|(n, s)| Ok((*n, permute(s, map)?)))
-                    .collect::<Result<Vec<_>, ValueError>>()?
-                    .into(),
-            ),
-            LazySet::Product(sets) => LazySet::Product(
-                sets.iter()
-                    .map(|s| permute(s, map))
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into(),
-            ),
-            other => other.clone(),
-        })),
+            arena,
+        ),
     })
 }
 

@@ -12,18 +12,21 @@
 
 use std::cmp::Ordering;
 
+use bumpalo::Bump;
+
 use crate::error::ValueError;
 use crate::set::elements;
-use crate::value::Value;
+use crate::value::{LazySet, Value};
 
-/// TLC's comparison of two values.
+/// TLC's comparison of two values. `arena` holds the elements of a
+/// described set that must be listed to be compared.
 ///
 /// # Errors
 ///
 /// [`ValueError::Incomparable`] for values TLC does not compare, and the
 /// errors of enumerating a lazy set that must be compared element by
 /// element.
-pub fn tlc_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
+pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ordering, ValueError> {
     use Value::{Bool, Int, Interval, Model, Str};
     match (a, b) {
         (Model { name: x, typ: tx }, Model { name: y, typ: ty }) => match (tx, ty) {
@@ -47,19 +50,19 @@ pub fn tlc_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
             }))
         }
         _ if a.is_set() && b.is_set() => {
-            let (xs, ys) = (elements(a)?, elements(b)?);
+            let (xs, ys) = (elements(a, arena)?, elements(b, arena)?);
             if xs.len() != ys.len() {
                 return Ok(xs.len().cmp(&ys.len()));
             }
             for (x, y) in xs.iter().zip(ys.iter()) {
-                let c = tlc_cmp(x, y)?;
+                let c = tlc_cmp(x, y, arena)?;
                 if c != Ordering::Equal {
                     return Ok(c);
                 }
             }
             Ok(Ordering::Equal)
         }
-        _ if a.is_function() && b.is_function() => function_cmp(a, b),
+        _ if a.is_function() && b.is_function() => function_cmp(a, b, arena),
         _ => Err(incomparable(a, b)),
     }
 }
@@ -72,7 +75,7 @@ pub fn tlc_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
 ///
 /// [`ValueError::Incomparable`] for values TLC does not test for
 /// equality, and the errors of enumerating a lazy set.
-pub fn tlc_eq(a: &Value, b: &Value) -> Result<bool, ValueError> {
+pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
     // A value is equal to itself: a function application's argument is
     // often the very value in the function's domain.
     if !matches!(a, Value::Lazy(_)) && Value::same(a, b) {
@@ -92,7 +95,7 @@ pub fn tlc_eq(a: &Value, b: &Value) -> Result<bool, ValueError> {
                 return Ok(false);
             }
             for (x, y) in xs.iter().zip(ys.iter()) {
-                if !tlc_eq(x, y)? {
+                if !tlc_eq(x, y, arena)? {
                     return Ok(false);
                 }
             }
@@ -103,24 +106,24 @@ pub fn tlc_eq(a: &Value, b: &Value) -> Result<bool, ValueError> {
                 return Ok(false);
             }
             for ((nx, x), (ny, y)) in xs.iter().zip(ys.iter()) {
-                if nx != ny || !tlc_eq(x, y)? {
+                if nx != ny || !tlc_eq(x, y, arena)? {
                     return Ok(false);
                 }
             }
             Ok(true)
         }
-        _ => Ok(tlc_cmp(a, b)? == Ordering::Equal),
+        _ => Ok(tlc_cmp(a, b, arena)? == Ordering::Equal),
     }
 }
 
 /// `Nat = Nat`, `Int = Int` and `STRING = STRING`, which cannot be
 /// decided by enumeration.
-fn same_infinite(a: &crate::value::LazySet, b: &crate::value::LazySet) -> bool {
-    use crate::value::LazySet::{Int, Nat, Strings};
+fn same_infinite(a: &LazySet<'_>, b: &LazySet<'_>) -> bool {
+    use LazySet::{Int, Nat, Strings};
     matches!((a, b), (Nat, Nat) | (Int, Int) | (Strings, Strings))
 }
 
-fn incomparable(a: &Value, b: &Value) -> ValueError {
+fn incomparable(a: &Value<'_>, b: &Value<'_>) -> ValueError {
     ValueError::Incomparable {
         left: a.kind(),
         right: b.kind(),
@@ -132,7 +135,7 @@ fn interval_len(lo: i32, hi: i32) -> i64 {
 }
 
 /// Functions by domain size, then domain elements in order, then values.
-fn function_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
+fn function_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ordering, ValueError> {
     let (Some(na), Some(nb)) = (a.function_len(), b.function_len()) else {
         return Err(incomparable(a, b));
     };
@@ -143,7 +146,7 @@ fn function_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
         return Err(incomparable(a, b));
     };
     for ((kx, _), (ky, _)) in xs.zip(ys) {
-        let c = tlc_cmp(&kx, &ky)?;
+        let c = tlc_cmp(&kx, &ky, arena)?;
         if c != Ordering::Equal {
             return Ok(c);
         }
@@ -152,7 +155,7 @@ fn function_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
         return Err(incomparable(a, b));
     };
     for ((_, vx), (_, vy)) in xs.zip(ys) {
-        let c = tlc_cmp(vx, vy)?;
+        let c = tlc_cmp(&vx, &vy, arena)?;
         if c != Ordering::Equal {
             return Ok(c);
         }
@@ -160,51 +163,66 @@ fn function_cmp(a: &Value, b: &Value) -> Result<Ordering, ValueError> {
     Ok(Ordering::Equal)
 }
 
-/// A stable merge sort with a comparison that can fail: the first error
-/// ends the sort. (The standard library's sorts may panic when a
-/// comparison is not a total order, which an erring one is not.)
+/// Sorts `items` in place: a stable merge sort with a comparison that can
+/// fail, the first error ending the sort and leaving `items` in no
+/// particular order. (The standard library's sorts may panic when a
+/// comparison is not a total order, which an erring one is not.) The
+/// halves are split and merged as they always were here, so the same
+/// items are compared in the same order and fail alike.
 ///
 /// # Errors
 ///
 /// The first error `cmp` returns.
-pub fn try_sort<T, E>(
-    items: Vec<T>,
+pub fn try_sort<T: Copy, E>(
+    items: &mut [T],
     mut cmp: impl FnMut(&T, &T) -> Result<Ordering, E>,
-) -> Result<Vec<T>, E> {
-    fn merge<T, E>(
-        left: Vec<T>,
-        right: Vec<T>,
-        cmp: &mut impl FnMut(&T, &T) -> Result<Ordering, E>,
-    ) -> Result<Vec<T>, E> {
-        let mut out = Vec::with_capacity(left.len() + right.len());
-        let mut left = left.into_iter().peekable();
-        let mut right = right.into_iter().peekable();
-        while let (Some(l), Some(r)) = (left.peek(), right.peek()) {
-            let take_right = cmp(l, r)? == Ordering::Greater;
-            let next = if take_right {
-                right.next()
-            } else {
-                left.next()
-            };
-            out.extend(next);
-        }
-        out.extend(left);
-        out.extend(right);
-        Ok(out)
+) -> Result<(), E> {
+    let Some(&first) = items.first() else {
+        return Ok(());
+    };
+    let half = items.len() / 2 + 1;
+    let mut stack = [first; 16];
+    let mut heap = Vec::new();
+    let buf: &mut [T] = if half <= stack.len() {
+        &mut stack[..]
+    } else {
+        heap.resize(half, first);
+        &mut heap[..]
+    };
+    sort(items, buf, &mut cmp)
+}
+
+fn sort<T: Copy, E>(
+    items: &mut [T],
+    buf: &mut [T],
+    cmp: &mut impl FnMut(&T, &T) -> Result<Ordering, E>,
+) -> Result<(), E> {
+    if items.len() <= 1 {
+        return Ok(());
     }
-    fn sort<T, E>(
-        mut items: Vec<T>,
-        cmp: &mut impl FnMut(&T, &T) -> Result<Ordering, E>,
-    ) -> Result<Vec<T>, E> {
-        if items.len() <= 1 {
-            return Ok(items);
+    let mid = items.len() / 2;
+    sort(&mut items[..mid], buf, cmp)?;
+    sort(&mut items[mid..], buf, cmp)?;
+    // The left half aside, then merged back from the front: the next
+    // place written is never past the next of the right half to read.
+    buf[..mid].copy_from_slice(&items[..mid]);
+    let (mut i, mut j, mut k) = (0, mid, 0);
+    while i < mid && j < items.len() {
+        if cmp(&buf[i], &items[j])? == Ordering::Greater {
+            items[k] = items[j];
+            j += 1;
+        } else {
+            items[k] = buf[i];
+            i += 1;
         }
-        let right = items.split_off(items.len() / 2);
-        let left = sort(items, cmp)?;
-        let right = sort(right, cmp)?;
-        merge(left, right, cmp)
+        k += 1;
     }
-    sort(items, &mut cmp)
+    while i < mid {
+        items[k] = buf[i];
+        i += 1;
+        k += 1;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

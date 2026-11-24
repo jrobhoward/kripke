@@ -64,7 +64,7 @@ fn check____counter_small____gives_tlc_counterexample() {
             "<Next line 13, col 9 to line 13, col 39 of module Counter>",
         ]
     );
-    assert_eq!(model.show_state(&got.trace[3].state), "/\\ x = 3");
+    assert_eq!(model.show_state(got.trace[3].state), "/\\ x = 3");
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn summary(model: &Model, o: &Outcome) -> String {
     let trace: Vec<String> = o
         .trace
         .iter()
-        .map(|s| format!("{} {}", s.label, model.show_state(&s.state)))
+        .map(|s| format!("{} {}", s.label, model.show_state(s.state)))
         .collect();
     format!(
         "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?}",

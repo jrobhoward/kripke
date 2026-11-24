@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use kripke_eval::Model;
-use kripke_value::Value;
+use kripke_value::{Bump, Value};
 
 use super::Fingerprinter;
 
@@ -23,9 +23,9 @@ fn of____equal_states____give_equal_fingerprints() {
     let fp = Fingerprinter::new(0, Vec::new());
 
     let got = (
-        fp.of(&model, &[Value::Int(1)]).unwrap(),
-        fp.of(&model, &[Value::Int(1)]).unwrap(),
-        fp.of(&model, &[Value::Int(2)]).unwrap(),
+        fp.of(&model, &[Value::Int(1)], &Bump::new()).unwrap(),
+        fp.of(&model, &[Value::Int(1)], &Bump::new()).unwrap(),
+        fp.of(&model, &[Value::Int(2)], &Bump::new()).unwrap(),
     );
 
     assert_eq!(got.0, got.1);
@@ -38,10 +38,10 @@ fn of____other_seed____gives_other_fingerprints() {
 
     let got = (
         Fingerprinter::new(0, Vec::new())
-            .of(&model, &[Value::Int(1)])
+            .of(&model, &[Value::Int(1)], &Bump::new())
             .unwrap(),
         Fingerprinter::new(7, Vec::new())
-            .of(&model, &[Value::Int(1)])
+            .of(&model, &[Value::Int(1)], &Bump::new())
             .unwrap(),
     );
 
@@ -62,15 +62,35 @@ fn of_successor____unchanged_variables____give_the_full_fingerprint() {
     let model = counter();
     let fp = Fingerprinter::new(3, Vec::new());
     let parent = [Value::Int(1)];
-    let hashes = fp.variables(&model, &parent).unwrap();
+    let hashes = fp.variables(&model, &parent, &Bump::new()).unwrap();
 
     let got = (
-        fp.of_successor(&model, &parent, &hashes, &[Value::Int(1)], &mut Vec::new())
-            .unwrap(),
-        fp.of_successor(&model, &parent, &hashes, &[Value::Int(2)], &mut Vec::new())
-            .unwrap(),
+        fp.of_successor(
+            &model,
+            &parent,
+            &hashes,
+            &[Value::Int(1)],
+            &mut Vec::new(),
+            &Bump::new(),
+        )
+        .unwrap(),
+        fp.of_successor(
+            &model,
+            &parent,
+            &hashes,
+            &[Value::Int(2)],
+            &mut Vec::new(),
+            &Bump::new(),
+        )
+        .unwrap(),
     );
 
-    assert_eq!(got.0, fp.of(&model, &[Value::Int(1)]).unwrap());
-    assert_eq!(got.1, fp.of(&model, &[Value::Int(2)]).unwrap());
+    assert_eq!(
+        got.0,
+        fp.of(&model, &[Value::Int(1)], &Bump::new()).unwrap()
+    );
+    assert_eq!(
+        got.1,
+        fp.of(&model, &[Value::Int(2)], &Bump::new()).unwrap()
+    );
 }

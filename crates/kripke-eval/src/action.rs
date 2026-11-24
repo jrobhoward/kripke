@@ -10,31 +10,35 @@
 //! conjunct is a guard, evaluated to a boolean. A state is complete when
 //! every variable has a value.
 
+use bumpalo::collections::Vec as BumpVec;
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef};
-use kripke_value::{Value, elements, tlc_eq};
+use kripke_value::{Bump, Value, elements, tlc_eq};
 
 use crate::error::{EvalError, Fail};
-use crate::eval::{Binding, Ctx, Env, Frames, Scratch, Vars};
-use crate::model::{Model, State};
+use crate::eval::{Binding, Ctx, Env, Frames, Vars};
+use crate::model::Model;
 use crate::split::Action;
 
 /// Which variables an assignment gives values to.
 #[derive(Debug, Clone, Copy)]
-enum Mode<'s> {
+enum Mode<'s, 'v> {
     /// The initial predicate: unprimed variables.
     Init,
     /// The next-state action from this state: primed variables.
-    Next(&'s [Value]),
+    Next(&'s [Value<'v>]),
 }
 
-/// The values given so far, one per variable.
-type Partial = Vec<Option<Value>>;
+/// The values given so far, one per variable, in the arena.
+type Partial<'v> = BumpVec<'v, Option<Value<'v>>>;
 
 /// Called with each complete assignment.
-type Cont<'k> = dyn FnMut(&mut Partial) -> Result<(), Fail> + 'k;
+type Cont<'k, 'v> = dyn FnMut(&mut Partial<'v>) -> Result<(), Fail> + 'k;
+
+/// Called with each state found, made in the arena given.
+pub type Found<'f, 'v> = dyn FnMut(&'v [Value<'v>]) -> Result<(), EvalError> + 'f;
 
 impl Model {
-    fn ctx<'s>(mode: Mode<'s>, part: &'s Partial) -> Ctx<'s> {
+    fn ctx<'s, 'v>(mode: Mode<'s, 'v>, part: &'s Partial<'v>) -> Ctx<'s, 'v> {
         match mode {
             Mode::Init => Ctx {
                 cur: Vars::Partial(part),
@@ -50,44 +54,52 @@ impl Model {
     }
 
     /// Calls `found` with each initial state of the predicate whose
-    /// conjuncts are `init`, in TLC's order.
+    /// conjuncts are `init`, in TLC's order, made in `arena`.
     ///
     /// # Errors
     ///
     /// The errors of evaluation, those `found` returns, and
     /// [`EvalError::NotSpecified`] when a branch leaves a variable without
     /// a value.
-    pub fn init_states(
-        &self,
-        init: &[&Expr],
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
-        let mut part: Partial = vec![None; self.variables.len()];
+    pub fn init_states<'a, 'v>(
+        &'a self,
+        init: &[&'a Expr],
+        arena: &'v Bump,
+        found: &mut Found<'_, 'v>,
+    ) -> Result<(), EvalError>
+    where
+        'a: 'v,
+    {
+        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), arena);
         let mut done =
-            |p: &mut Partial| -> Result<(), Fail> { Ok(found(self.complete(p, "Initial")?)?) };
-        let frames = Frames::default();
+            |p: &mut Partial<'v>| -> Result<(), Fail> { Ok(found(self.complete(p, "Initial")?)?) };
+        let frames = Frames::new(arena);
         let env = Env::new(&frames, 0);
-        let items: Vec<(&Expr, Env<'_, '_>)> = init.iter().map(|&e| (e, env)).collect();
+        let items: Vec<(&Expr, Env<'_, '_, 'v>)> = init.iter().map(|&e| (e, env)).collect();
         self.conj(&items, Mode::Init, &mut part, &mut done)
             .map_err(|e| *e)
     }
 
     /// Calls `found` with each successor of `state` under `next`, in TLC's
-    /// order (a successor reached twice is passed twice).
+    /// order (a successor reached twice is passed twice), made in `arena`.
     ///
     /// # Errors
     ///
     /// The errors of evaluation, those `found` returns, and
     /// [`EvalError::NotSpecified`] when a branch leaves a primed variable
     /// without a value.
-    pub fn next_states(
-        &self,
-        next: &Expr,
-        state: &[Value],
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
-        let frames = Frames::default();
-        let mut part: Partial = vec![None; self.variables.len()];
+    pub fn next_states<'a, 'v>(
+        &'a self,
+        next: &'a Expr,
+        state: &[Value<'v>],
+        arena: &'v Bump,
+        found: &mut Found<'_, 'v>,
+    ) -> Result<(), EvalError>
+    where
+        'a: 'v,
+    {
+        let frames = Frames::new(arena);
+        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), arena);
         self.walk_next_in(next, Env::new(&frames, 0), state, &mut part, found)
             .map_err(|e| *e)
     }
@@ -97,104 +109,90 @@ impl Model {
     /// # Errors
     ///
     /// As [`Model::next_states`].
-    pub fn action_states<'a>(
+    pub fn action_states<'a, 'v>(
         &'a self,
         action: &'a Action<'a>,
-        state: &[Value],
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
-        self.all_action_states(std::slice::from_ref(action), state, found)
+        state: &[Value<'v>],
+        arena: &'v Bump,
+        found: &mut Found<'_, 'v>,
+    ) -> Result<(), EvalError>
+    where
+        'a: 'v,
+    {
+        self.all_action_states(std::slice::from_ref(action), state, arena, found)
     }
 
     /// Calls `found` with each successor of `state` under each of
-    /// `actions` in turn, in TLC's order; one buffer for the variables'
-    /// values and one for the frames serve them all. Each action's walk
-    /// starts from the frames it was split in, each thunk without a value.
+    /// `actions` in turn, in TLC's order, made in `arena`; one buffer for
+    /// the variables' values and one for the frames serve them all. Each
+    /// action's walk starts from the frames it was split in, each thunk
+    /// without a value.
     ///
     /// # Errors
     ///
     /// As [`Model::next_states`]; the first error stops the walk.
-    pub fn all_action_states<'a>(
+    pub fn all_action_states<'a, 'v>(
         &'a self,
         actions: &'a [Action<'a>],
-        state: &[Value],
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
-        self.all_action_states_in(&Scratch::default(), actions, state, found)
-    }
-
-    /// As [`Model::all_action_states`], with `scratch`'s buffers, which
-    /// must hold nothing of an evaluation still going on.
-    ///
-    /// # Errors
-    ///
-    /// As [`Model::next_states`]; the first error stops the walk.
-    pub fn all_action_states_in<'a>(
-        &'a self,
-        scratch: &Scratch<'a>,
-        actions: &'a [Action<'a>],
-        state: &[Value],
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
-    ) -> Result<(), EvalError> {
-        let frames = &scratch.frames;
-        let mut part: Partial = vec![None; self.variables.len()];
+        state: &[Value<'v>],
+        arena: &'v Bump,
+        found: &mut Found<'_, 'v>,
+    ) -> Result<(), EvalError>
+    where
+        'a: 'v,
+    {
+        let frames = Frames::new(arena);
+        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), arena);
         for action in actions {
             frames.reset(&action.links);
-            let env = Env::new(frames, action.top);
+            let env = Env::new(&frames, action.top);
             self.walk_next_in(action.expr, env, state, &mut part, found)
                 .map_err(|e| *e)?;
         }
-        frames.reset(&[]);
         Ok(())
     }
 
     /// Calls `found` with each successor of `state` under `e` walked in
     /// `env`, in `part`, which has no values and is left with none: the
     /// walk takes back every value it gives, error or not.
-    pub(crate) fn walk_next_in<'a>(
+    pub(crate) fn walk_next_in<'a, 'v>(
         &'a self,
         e: &'a Expr,
-        env: Env<'_, 'a>,
-        state: &[Value],
-        part: &mut Partial,
-        found: &mut dyn FnMut(State) -> Result<(), EvalError>,
+        env: Env<'_, 'a, 'v>,
+        state: &[Value<'v>],
+        part: &mut Partial<'v>,
+        found: &mut Found<'_, 'v>,
     ) -> Result<(), Fail> {
-        let mut done =
-            |p: &mut Partial| -> Result<(), Fail> { Ok(found(self.complete(p, "Successor")?)?) };
+        let mut done = |p: &mut Partial<'v>| -> Result<(), Fail> {
+            Ok(found(self.complete(p, "Successor")?)?)
+        };
         self.action(e, env, Mode::Next(state), part, &mut done)
     }
 
-    /// Whether a state predicate (an invariant, a constraint) holds.
+    /// Whether a state predicate (an invariant, a constraint) holds; what
+    /// evaluating it makes is made in `arena`.
     ///
     /// # Errors
     ///
     /// The errors of evaluation, including a predicate that is not a
     /// boolean.
-    pub fn holds(&self, predicate: &Expr, state: &[Value]) -> Result<bool, EvalError> {
-        self.holds_in(&Scratch::default(), predicate, state)
-    }
-
-    /// As [`Model::holds`], with `scratch`'s buffers.
-    ///
-    /// # Errors
-    ///
-    /// As [`Model::holds`].
-    pub fn holds_in<'a>(
+    pub fn holds<'a, 'v>(
         &'a self,
-        scratch: &Scratch<'a>,
         predicate: &'a Expr,
-        state: &[Value],
-    ) -> Result<bool, EvalError> {
+        state: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<bool, EvalError>
+    where
+        'a: 'v,
+    {
         let ctx = Ctx {
             cur: Vars::Full(state),
             next: Vars::Absent,
             primed: false,
         };
-        let env = Env::new(&scratch.frames, 0);
-        let mark = env.mark();
-        let holds = self.eval_bool(predicate, env, ctx);
-        env.end(mark);
-        holds.map_err(|e| *e)
+        let frames = Frames::new(arena);
+        self.eval_bool(predicate, Env::new(&frames, 0), ctx)
+            .map_err(|e| *e)
     }
 
     /// Whether an action predicate (`[A]_v` of a property, an action
@@ -203,71 +201,62 @@ impl Model {
     /// # Errors
     ///
     /// The errors of evaluation.
-    pub fn holds_on_step(
-        &self,
-        action: &Expr,
-        state: &[Value],
-        next: &[Value],
-    ) -> Result<bool, EvalError> {
-        self.holds_on_step_in(&Scratch::default(), action, state, next)
-    }
-
-    /// As [`Model::holds_on_step`], with `scratch`'s buffers.
-    ///
-    /// # Errors
-    ///
-    /// As [`Model::holds_on_step`].
-    pub fn holds_on_step_in<'a>(
+    pub fn holds_on_step<'a, 'v>(
         &'a self,
-        scratch: &Scratch<'a>,
         action: &'a Expr,
-        state: &[Value],
-        next: &[Value],
-    ) -> Result<bool, EvalError> {
+        state: &[Value<'v>],
+        next: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<bool, EvalError>
+    where
+        'a: 'v,
+    {
         let ctx = Ctx {
             cur: Vars::Full(state),
             next: Vars::Full(next),
             primed: false,
         };
-        let env = Env::new(&scratch.frames, 0);
-        let mark = env.mark();
-        let holds = self.eval_bool(action, env, ctx);
-        env.end(mark);
-        holds.map_err(|e| *e)
+        let frames = Frames::new(arena);
+        self.eval_bool(action, Env::new(&frames, 0), ctx)
+            .map_err(|e| *e)
     }
 
-    /// The value of a constant expression.
+    /// The value of a constant expression, made in `arena`.
     ///
     /// # Errors
     ///
     /// The errors of evaluation, including a variable in the expression.
-    pub fn constant(&self, e: &Expr) -> Result<Value, EvalError> {
-        let frames = Frames::default();
+    pub fn constant<'a, 'v>(&'a self, e: &'a Expr, arena: &'v Bump) -> Result<Value<'v>, EvalError>
+    where
+        'a: 'v,
+    {
+        let frames = Frames::new(arena);
         self.eval(e, Env::new(&frames, 0), Ctx::CONSTANT)
             .map_err(|e| *e)
     }
 
-    fn complete(&self, part: &Partial, which: &'static str) -> Result<State, Fail> {
+    fn complete<'v>(
+        &self,
+        part: &Partial<'v>,
+        which: &'static str,
+    ) -> Result<&'v [Value<'v>], Fail> {
         if let Some(slot) = part.iter().position(Option::is_none) {
             return Err(Box::new(EvalError::NotSpecified {
                 which,
                 variable: self.spec.decl(self.variables[slot]).name.clone(),
             }));
         }
-        // Collected from an iterator of known length, the state is
-        // allocated once, in place.
         Ok(part
-            .iter()
-            .map(|v| v.clone().unwrap_or(Value::FALSE))
-            .collect())
+            .bump()
+            .alloc_slice_fill_iter(part.iter().map(|v| v.unwrap_or(Value::FALSE))))
     }
 
-    fn conj<'a>(
+    fn conj<'a, 'v>(
         &'a self,
-        items: &[(&'a Expr, Env<'_, 'a>)],
-        mode: Mode<'_>,
-        part: &mut Partial,
-        k: &mut Cont<'_>,
+        items: &[(&'a Expr, Env<'_, 'a, 'v>)],
+        mode: Mode<'_, 'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
         match items.split_first() {
             None => k(part),
@@ -278,13 +267,13 @@ impl Model {
     }
 
     /// The conjunction of `args`, all in `env`, without collecting them.
-    fn conj_args<'a>(
+    fn conj_args<'a, 'v>(
         &'a self,
         args: &'a [Arg],
-        env: Env<'_, 'a>,
-        mode: Mode<'_>,
-        part: &mut Partial,
-        k: &mut Cont<'_>,
+        env: Env<'_, 'a, 'v>,
+        mode: Mode<'_, 'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
         match args.split_first() {
             None => k(part),
@@ -300,7 +289,7 @@ impl Model {
 
     /// The variable an assignment's left side names: `x` in the initial
     /// predicate, `x'` in the next-state action.
-    fn target(&self, lhs: &Arg, mode: Mode<'_>) -> Option<usize> {
+    fn target(&self, lhs: &Arg, mode: Mode<'_, '_>) -> Option<usize> {
         let Arg::Expr(lhs) = lhs else { return None };
         let var = match mode {
             Mode::Init => lhs,
@@ -324,13 +313,13 @@ impl Model {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn action<'a>(
+    fn action<'a, 'v>(
         &'a self,
         e: &'a Expr,
-        env: Env<'_, 'a>,
-        mode: Mode<'_>,
-        part: &mut Partial,
-        k: &mut Cont<'_>,
+        env: Env<'_, 'a, 'v>,
+        mode: Mode<'_, 'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
         let loc = e.loc.as_ref();
         match &e.kind {
@@ -368,7 +357,7 @@ impl Model {
                 }
                 (OpRef::BuiltIn(BuiltIn::AngleAct), [Arg::Expr(a), Arg::Expr(vars)]) => {
                     if let Mode::Next(cur) = mode {
-                        let mut changed = |p: &mut Partial| -> Result<(), Fail> {
+                        let mut changed = |p: &mut Partial<'v>| -> Result<(), Fail> {
                             let ctx = Ctx {
                                 cur: Vars::Full(cur),
                                 next: Vars::Partial(p),
@@ -383,7 +372,9 @@ impl Model {
                                     ..ctx
                                 },
                             )?;
-                            if tlc_eq(&now, &then).map_err(|e| EvalError::value(&e, loc))? {
+                            if tlc_eq(&now, &then, env.arena())
+                                .map_err(|e| EvalError::value(&e, loc))?
+                            {
                                 Ok(())
                             } else {
                                 k(p)
@@ -419,10 +410,9 @@ impl Model {
                         && part[slot].is_none()
                     {
                         let set = self.eval(set, env, Self::ctx(mode, part))?;
-                        let items = elements(&set)
-                            .map_err(|err| EvalError::value(&err, loc))?
-                            .into_owned();
-                        for v in items {
+                        let items = elements(&set, env.arena())
+                            .map_err(|err| EvalError::value(&err, loc))?;
+                        for &v in items {
                             self.assign(slot, v, part, k)?;
                         }
                         return Ok(());
@@ -469,15 +459,15 @@ impl Model {
     /// first: their domains read `part`, which the bodies then give
     /// values to.
     #[allow(clippy::too_many_arguments)]
-    fn quantified<'a>(
+    fn quantified<'a, 'v>(
         &'a self,
         bounds: &'a [kripke_ir::Bound],
         body: &'a Expr,
         exists: bool,
-        env: Env<'_, 'a>,
-        mode: Mode<'_>,
-        part: &mut Partial,
-        k: &mut Cont<'_>,
+        env: Env<'_, 'a, 'v>,
+        mode: Mode<'_, 'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
         let mark = env.mark();
         let walked = self
@@ -487,7 +477,7 @@ impl Model {
                     envs.into_iter()
                         .try_for_each(|inner| self.action(body, inner, mode, part, k))
                 } else {
-                    let items: Vec<(&Expr, Env<'_, 'a>)> =
+                    let items: Vec<(&Expr, Env<'_, 'a, 'v>)> =
                         envs.into_iter().map(|inner| (body, inner)).collect();
                     self.conj(&items, mode, part, k)
                 }
@@ -496,13 +486,13 @@ impl Model {
         walked
     }
 
-    fn case<'a>(
+    fn case<'a, 'v>(
         &'a self,
         args: &'a [Arg],
-        env: Env<'_, 'a>,
-        mode: Mode<'_>,
-        part: &mut Partial,
-        k: &mut Cont<'_>,
+        env: Env<'_, 'a, 'v>,
+        mode: Mode<'_, 'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
         loc: Option<&kripke_ir::Loc>,
     ) -> Result<(), Fail> {
         let mut other = None;
@@ -530,12 +520,12 @@ impl Model {
         }
     }
 
-    fn assign(
+    fn assign<'v>(
         &self,
         slot: usize,
-        v: Value,
-        part: &mut Partial,
-        k: &mut Cont<'_>,
+        v: Value<'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
         part[slot] = Some(v);
         let result = k(part);
@@ -545,11 +535,11 @@ impl Model {
 
     /// The variables of `UNCHANGED e`: a variable, a tuple of them, or a
     /// definition of either.
-    fn unchanged_slots<'a>(
+    fn unchanged_slots<'a, 'v>(
         &'a self,
         e: &'a Expr,
-        env: Env<'_, 'a>,
-        out: &mut Vec<usize>,
+        env: Env<'_, 'a, 'v>,
+        out: &mut BumpVec<'_, usize>,
     ) -> Result<(), Fail> {
         match e.as_apply() {
             Some((OpRef::Decl(d), [], _)) if self.slots[d.index()].is_some() => {
@@ -591,13 +581,13 @@ impl Model {
     /// checks it has it, then continues. The variables, and those given a
     /// value here, are kept on the frames' list of slots above what an
     /// enclosing `UNCHANGED` keeps there, and taken off after.
-    fn unchanged<'a>(
+    fn unchanged<'a, 'v>(
         &'a self,
         vars: &'a Expr,
-        env: Env<'_, 'a>,
-        cur: &[Value],
-        part: &mut Partial,
-        k: &mut Cont<'_>,
+        env: Env<'_, 'a, 'v>,
+        cur: &[Value<'v>],
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
         let list = &env.frames.slots;
         let start = list.borrow().len();
@@ -609,11 +599,12 @@ impl Model {
             let slot = list.borrow()[i];
             match &part[slot] {
                 None => {
-                    part[slot] = Some(cur[slot].clone());
+                    part[slot] = Some(cur[slot]);
                     list.borrow_mut().push(slot);
                 }
                 Some(v) => {
-                    result = tlc_eq(v, &cur[slot]).map_err(|e| EvalError::value(&e, None));
+                    result =
+                        tlc_eq(v, &cur[slot], env.arena()).map_err(|e| EvalError::value(&e, None));
                 }
             }
         }

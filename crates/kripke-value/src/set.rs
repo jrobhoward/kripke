@@ -5,12 +5,11 @@
 //! where the set's description allows it (`f \in [S -> T]` checks `f`'s
 //! domain and values; `x \in Nat` checks `x`).
 
-use std::borrow::Cow;
-use std::sync::Arc;
+use bumpalo::Bump;
 
 use crate::error::ValueError;
 use crate::order::tlc_eq;
-use crate::value::{LazySet, Value, normalize};
+use crate::value::{LazySet, Value, Values, normalize};
 
 /// The most elements kripke enumerates: TLC's sets are indexed by 32-bit
 /// integers.
@@ -22,7 +21,7 @@ pub const MAX_ELEMENTS: u64 = i32::MAX as u64;
 ///
 /// [`ValueError::Infinite`] for an infinite set and
 /// [`ValueError::TooLarge`] past [`MAX_ELEMENTS`].
-pub fn cardinality(set: &Value) -> Result<Option<u64>, ValueError> {
+pub fn cardinality(set: &Value<'_>) -> Result<Option<u64>, ValueError> {
     let n = match set {
         Value::Set(elements) => elements.len() as u64,
         Value::Interval(lo, hi) => (i64::from(*hi) - i64::from(*lo) + 1).max(0).unsigned_abs(),
@@ -32,14 +31,14 @@ pub fn cardinality(set: &Value) -> Result<Option<u64>, ValueError> {
     Ok(Some(n))
 }
 
-fn size_of(set: &Value) -> Result<u64, ValueError> {
+fn size_of(set: &Value<'_>) -> Result<u64, ValueError> {
     cardinality(set)?.ok_or(ValueError::Incomparable {
         left: "set",
         right: set.kind(),
     })
 }
 
-fn lazy_cardinality(lazy: &LazySet) -> Result<u64, ValueError> {
+fn lazy_cardinality(lazy: &LazySet<'_>) -> Result<u64, ValueError> {
     let too_large = |n: Option<u64>| {
         n.filter(|&n| n <= MAX_ELEMENTS)
             .ok_or(ValueError::TooLarge(u64::MAX))
@@ -66,26 +65,29 @@ fn lazy_cardinality(lazy: &LazySet) -> Result<u64, ValueError> {
     }
 }
 
-/// A set's elements, normalized.
+/// A set's elements, normalized: a finite set's own, or listed in
+/// `arena`.
 ///
 /// # Errors
 ///
 /// [`ValueError::Incomparable`] for a value that is not a set,
 /// [`ValueError::Infinite`] for an infinite set, and
 /// [`ValueError::TooLarge`] past [`MAX_ELEMENTS`].
-pub fn elements(set: &Value) -> Result<Cow<'_, [Value]>, ValueError> {
-    match set {
-        Value::Set(elements) => Ok(Cow::Borrowed(elements)),
-        Value::Interval(lo, hi) => {
-            size_of(set)?;
-            Ok(Cow::Owned((*lo..=*hi).map(Value::Int).collect()))
+pub fn elements<'v>(set: &Value<'v>, arena: &'v Bump) -> Result<&'v [Value<'v>], ValueError> {
+    match *set {
+        Value::Set(elements) => Ok(elements),
+        Value::Interval(lo, _) => {
+            let n = usize::try_from(size_of(set)?).map_err(|_| ValueError::TooLarge(u64::MAX))?;
+            Ok(arena.alloc_slice_fill_iter(
+                (0..n).map(|i| Value::Int(lo.wrapping_add(i32::try_from(i).unwrap_or(i32::MAX)))),
+            ))
         }
         Value::Lazy(lazy) => {
             let n = lazy_cardinality(lazy)?;
             if n > MAX_ELEMENTS {
                 return Err(ValueError::TooLarge(n));
             }
-            Ok(Cow::Owned(enumerate(lazy)?))
+            enumerate(lazy, arena)
         }
         other => Err(ValueError::Incomparable {
             left: "set",
@@ -95,75 +97,67 @@ pub fn elements(set: &Value) -> Result<Cow<'_, [Value]>, ValueError> {
 }
 
 /// A lazy set's elements, normalized; its size has been checked.
-fn enumerate(lazy: &LazySet) -> Result<Vec<Value>, ValueError> {
-    match lazy {
+fn enumerate<'v>(lazy: &LazySet<'v>, arena: &'v Bump) -> Result<&'v [Value<'v>], ValueError> {
+    let mut out = Values::new_in(arena);
+    match *lazy {
         LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_) => {
-            Err(ValueError::Infinite("an infinite set"))
+            return Err(ValueError::Infinite("an infinite set"));
         }
         LazySet::Subset(s) => {
-            let base = elements(s)?;
-            let mut subsets = Vec::new();
+            let base = elements(&s, arena)?;
             for mask in 0..(1u64 << base.len()) {
-                let members = base
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| mask & (1 << i) != 0)
-                    .map(|(_, v)| v.clone())
-                    .collect::<Vec<_>>();
+                let mut members = Values::new_in(arena);
+                members.extend(
+                    base.iter()
+                        .enumerate()
+                        .filter(|(i, _)| mask & (1 << i) != 0)
+                        .map(|(_, v)| *v),
+                );
                 // Already in order and without duplicates.
-                subsets.push(Value::Set(Arc::from(members)));
+                out.push(Value::Set(members.into_bump_slice()));
             }
-            normalize(subsets)
         }
         LazySet::Functions { domain, range } => {
-            let domain = elements(domain)?;
-            let range = elements(range)?;
-            let mut functions = Vec::new();
+            let domain = elements(&domain, arena)?;
+            let range = elements(&range, arena)?;
             for choice in product_indices(&vec![range.len(); domain.len()]) {
-                let pairs = domain
-                    .iter()
-                    .cloned()
-                    .zip(choice.iter().map(|&i| range[i].clone()))
-                    .collect();
-                functions.push(Value::function(pairs)?);
+                let mut pairs = crate::value::Pairs::with_capacity_in(domain.len(), arena);
+                pairs.extend(domain.iter().copied().zip(choice.iter().map(|&i| range[i])));
+                out.push(Value::function(pairs)?);
             }
-            normalize(functions)
         }
         LazySet::Records(fields) => {
             let sets = fields
                 .iter()
-                .map(|(_, s)| elements(s).map(Cow::into_owned))
+                .map(|(_, s)| elements(s, arena))
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut records = Vec::new();
-            for choice in product_indices(&sets.iter().map(Vec::len).collect::<Vec<_>>()) {
-                let fields = fields
-                    .iter()
-                    .zip(&choice)
-                    .zip(&sets)
-                    .map(|(((name, _), &i), set)| (*name, set[i].clone()))
-                    .collect();
-                records.push(Value::record(fields)?);
+            for choice in product_indices(&sets.iter().map(|s| s.len()).collect::<Vec<_>>()) {
+                let mut record = crate::value::Fields::with_capacity_in(fields.len(), arena);
+                record.extend(
+                    fields
+                        .iter()
+                        .zip(&choice)
+                        .zip(&sets)
+                        .map(|(((name, _), &i), set)| (*name, set[i])),
+                );
+                out.push(Value::record(record)?);
             }
-            normalize(records)
         }
         LazySet::Product(sets) => {
             let sets = sets
                 .iter()
-                .map(|s| elements(s).map(Cow::into_owned))
+                .map(|s| elements(s, arena))
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut tuples = Vec::new();
-            for choice in product_indices(&sets.iter().map(Vec::len).collect::<Vec<_>>()) {
-                tuples.push(Value::tuple(
-                    choice
-                        .iter()
-                        .zip(&sets)
-                        .map(|(&i, s)| s[i].clone())
-                        .collect(),
-                ));
+            for choice in product_indices(&sets.iter().map(|s| s.len()).collect::<Vec<_>>()) {
+                let mut tuple = Values::with_capacity_in(sets.len(), arena);
+                tuple.extend(choice.iter().zip(&sets).map(|(&i, s)| s[i]));
+                out.push(Value::tuple(tuple));
             }
-            normalize(tuples)
         }
     }
+    let n = normalize(&mut out, arena)?;
+    out.truncate(n);
+    Ok(out.into_bump_slice())
 }
 
 /// Every choice of one index below each of `sizes`, in odometer order.
@@ -198,7 +192,11 @@ fn product_indices(sizes: &[usize]) -> Vec<Vec<usize>> {
 /// cannot be compared with its elements (an untyped model value is simply
 /// not a member), and the errors of enumerating a set that must be
 /// enumerated.
-pub fn contains(set: &Value, element: &Value) -> Result<bool, ValueError> {
+pub fn contains<'v>(
+    set: &Value<'v>,
+    element: &Value<'v>,
+    arena: &'v Bump,
+) -> Result<bool, ValueError> {
     if let Value::Model { typ: None, .. } = element
         && !matches!(set, Value::Set(_))
     {
@@ -207,7 +205,7 @@ pub fn contains(set: &Value, element: &Value) -> Result<bool, ValueError> {
     match set {
         Value::Set(elements) => {
             for e in elements.iter() {
-                if tlc_eq(e, element)? {
+                if tlc_eq(e, element, arena)? {
                     return Ok(true);
                 }
             }
@@ -220,7 +218,7 @@ pub fn contains(set: &Value, element: &Value) -> Result<bool, ValueError> {
                 right: other.kind(),
             }),
         },
-        Value::Lazy(lazy) => lazy_contains(lazy, element),
+        Value::Lazy(lazy) => lazy_contains(lazy, element, arena),
         other => Err(ValueError::Incomparable {
             left: "set",
             right: other.kind(),
@@ -228,7 +226,11 @@ pub fn contains(set: &Value, element: &Value) -> Result<bool, ValueError> {
     }
 }
 
-fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
+fn lazy_contains<'v>(
+    lazy: &LazySet<'v>,
+    element: &Value<'v>,
+    arena: &'v Bump,
+) -> Result<bool, ValueError> {
     match lazy {
         LazySet::Nat => Ok(matches!(element, Value::Int(n) if *n >= 0)),
         LazySet::Int => Ok(matches!(element, Value::Int(_))),
@@ -238,7 +240,7 @@ fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
                 return Ok(false);
             };
             for item in items.iter() {
-                if !contains(s, item)? {
+                if !contains(s, item, arena)? {
                     return Ok(false);
                 }
             }
@@ -248,8 +250,8 @@ fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
             if !element.is_set() {
                 return Ok(false);
             }
-            for e in elements(element)?.iter() {
-                if !contains(s, e)? {
+            for e in elements(element, arena)? {
+                if !contains(s, e, arena)? {
                     return Ok(false);
                 }
             }
@@ -259,12 +261,12 @@ fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
             let (Some(pairs), Some(n)) = (element.pairs(), element.function_len()) else {
                 return Ok(false);
             };
-            let domain = elements(domain)?;
+            let domain = elements(domain, arena)?;
             if n != domain.len() {
                 return Ok(false);
             }
             for ((k, v), d) in pairs.zip(domain.iter()) {
-                if !tlc_eq(&k, d)? || !contains(range, v)? {
+                if !tlc_eq(&k, d, arena)? || !contains(range, &v, arena)? {
                     return Ok(false);
                 }
             }
@@ -278,7 +280,7 @@ fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
                 return Ok(false);
             }
             for ((name, set), (actual_name, value)) in fields.iter().zip(actual.iter()) {
-                if name != actual_name || !contains(set, value)? {
+                if name != actual_name || !contains(set, value, arena)? {
                     return Ok(false);
                 }
             }
@@ -292,7 +294,7 @@ fn lazy_contains(lazy: &LazySet, element: &Value) -> Result<bool, ValueError> {
                 return Ok(false);
             }
             for (set, value) in sets.iter().zip(components.iter()) {
-                if !contains(set, value)? {
+                if !contains(set, value, arena)? {
                     return Ok(false);
                 }
             }

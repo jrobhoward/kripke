@@ -15,6 +15,7 @@
 
 #![forbid(unsafe_code)]
 
+mod arena;
 mod display;
 mod encode;
 mod error;
@@ -23,8 +24,13 @@ mod permute;
 mod set;
 pub mod snapshot;
 mod symbol;
+#[cfg(test)]
+mod test_support;
 mod value;
 
+pub use arena::Arena;
+pub use bumpalo::Bump;
+pub use bumpalo_herd::{Herd, Member};
 pub use display::Shown;
 pub use encode::encode;
 pub use error::ValueError;
@@ -32,4 +38,4 @@ pub use order::{tlc_cmp, tlc_eq, try_sort};
 pub use permute::permute;
 pub use set::{MAX_ELEMENTS, cardinality, contains, elements};
 pub use symbol::{Symbol, Symbols, model_type};
-pub use value::{Fcn, LazySet, Pairs, Value};
+pub use value::{BOOLEAN, Fcn, Fields, LazySet, Pairs, PairsIter, Value, Values};

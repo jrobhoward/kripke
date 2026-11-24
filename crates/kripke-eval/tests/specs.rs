@@ -9,7 +9,7 @@ mod common;
 
 use common::{Explored, explore, fixture};
 use kripke_eval::EvalError;
-use kripke_value::Value;
+use kripke_value::{Bump, Value};
 
 #[test]
 fn explore____counter____gives_tlc_counts() {
@@ -66,8 +66,8 @@ fn init_states____counter____is_x_equals_zero() {
 
     let mut states = Vec::new();
     model
-        .init_states(&behavior.init, &mut |s| {
-            states.push(model.show_state(&s));
+        .init_states(&behavior.init, &Bump::new(), &mut |s| {
+            states.push(model.show_state(s));
             Ok(())
         })
         .unwrap();
@@ -79,12 +79,12 @@ fn init_states____counter____is_x_equals_zero() {
 fn next_states____counter_at_n____wraps_to_zero() {
     let (model, config) = fixture("Counter");
     let behavior = model.behavior(&config).unwrap();
-    let at_n: Vec<Value> = vec![Value::Int(3)];
+    let at_n = [Value::Int(3)];
 
     let mut states = Vec::new();
     model
-        .next_states(behavior.next.unwrap(), &at_n, &mut |s| {
-            states.push(model.show_state(&s));
+        .next_states(behavior.next.unwrap(), &at_n, &Bump::new(), &mut |s| {
+            states.push(model.show_state(s));
             Ok(())
         })
         .unwrap();

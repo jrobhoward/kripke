@@ -1,32 +1,34 @@
 //! A specification bound to a configuration: constants, overrides,
 //! variables, interned strings, and the standard operators recognized.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
 use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, OpRef, Spec};
-use kripke_value::{Symbol, Symbols, Value};
+use kripke_value::{Bump, Herd, Symbol, Symbols, Value, Values};
 
 use crate::error::EvalError;
 use crate::stdlib::StdOp;
 
-/// A state: one value per variable, in [`Model::variables`]' order.
-pub type State = Arc<[Value]>;
+/// A state kept past the evaluation that made it, in the model's arena
+/// ([`Model::keep`]): one value per variable, in [`Model::variables`]'
+/// order.
+pub type State = &'static [Value<'static>];
 
 /// What a constant is bound to.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum ConstBinding {
     /// `c = v`.
-    Value(Value),
+    Value(Value<'static>),
     /// `c <- d`: the definition `d`.
     Def(DefId),
 }
 
 /// What replaces a definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum Override {
     /// `Op = v` in the configuration.
-    Value(Value),
+    Value(Value<'static>),
     /// `Op <- Other`.
     Def(DefId),
 }
@@ -58,7 +60,7 @@ pub struct Model {
     pub(crate) std_ops: Vec<Option<StdOp>>,
     pub(crate) variables: Vec<DeclId>,
     pub(crate) slots: Vec<Option<usize>>,
-    pub(crate) cache: Vec<OnceLock<Value>>,
+    pub(crate) cache: Vec<OnceLock<Value<'static>>>,
     /// The definitions TLC computes once, as constants: those of a
     /// module (not of a `LET`, whose body may use the parameters around
     /// it), with no parameters, at constant level.
@@ -66,13 +68,13 @@ pub struct Model {
     /// The definitions of a `LET` (not of a module), which may be bound
     /// in an environment where the `LET` is entered.
     pub(crate) let_defs: Vec<bool>,
-    /// This model among all made in the process, for each thread's copies
-    /// of its constants.
-    pub(crate) id: u64,
+    /// The arena of the values that outlive an evaluation: the
+    /// configuration's, definitions computed once, the bound values of
+    /// split actions, and the states [`Model::keep`] keeps. Made for the
+    /// model and never freed, so that these values are shared by every
+    /// thread without counts (DESIGN.md, "Values in arenas").
+    pub(crate) herd: &'static Herd,
 }
-
-/// The next [`Model::id`].
-static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Model {
     /// Binds `spec`'s constants and overrides from `config`, and interns
@@ -155,7 +157,7 @@ impl Model {
             cache,
             precomputed,
             let_defs,
-            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            herd: Box::leak(Box::new(Herd::new())),
             symbols,
             spec,
         };
@@ -240,22 +242,49 @@ impl Model {
         Ok(())
     }
 
-    fn cfg_value(&mut self, value: &CfgValue, at: &Name) -> Result<Value, EvalError> {
+    /// A configuration's value, in the model's arena.
+    fn cfg_value(&mut self, value: &CfgValue, at: &Name) -> Result<Value<'static>, EvalError> {
+        let arena = Bump::new();
+        let made = self.cfg_value_in(value, at, &arena)?;
+        Ok(made.copied(&self.herd.get(), None))
+    }
+
+    fn cfg_value_in<'v>(
+        &mut self,
+        value: &CfgValue,
+        at: &Name,
+        arena: &'v Bump,
+    ) -> Result<Value<'v>, EvalError> {
         Ok(match value {
             CfgValue::Int(n) => Value::Int(*n),
             CfgValue::Str(s) => Value::string(&mut self.symbols, s),
             CfgValue::Bool(b) => Value::Bool(*b),
             CfgValue::ModelValue(m) => Value::model(&mut self.symbols, m),
             CfgValue::Set(items) => {
-                let items = items
-                    .iter()
-                    .map(|v| self.cfg_value(v, at))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Value::set(items).map_err(|e| {
+                let mut values = Values::with_capacity_in(items.len(), arena);
+                for v in items {
+                    values.push(self.cfg_value_in(v, at, arena)?);
+                }
+                Value::set(values).map_err(|e| {
                     EvalError::Config(format!("line {}: {}: {e}", at.pos.line, at.text))
                 })?
             }
         })
+    }
+
+    /// `state` copied into the model's arena, to outlive the arena it was
+    /// made in: the states of a counterexample.
+    #[must_use]
+    pub fn keep(&self, state: &[Value<'_>]) -> State {
+        let member = self.herd.get();
+        let values: Vec<Value<'static>> = state.iter().map(|v| v.copied(&member, None)).collect();
+        member.alloc_slice_copy(&values)
+    }
+
+    /// `value` copied into the model's arena.
+    #[must_use]
+    pub fn keep_value(&self, value: &Value<'_>) -> Value<'static> {
+        value.copied(&self.herd.get(), None)
     }
 
     /// The specification.
@@ -285,7 +314,7 @@ impl Model {
 
     /// A state as TLC prints it: `/\ x = 1` per variable.
     #[must_use]
-    pub fn show_state(&self, state: &[Value]) -> String {
+    pub fn show_state(&self, state: &[Value<'_>]) -> String {
         self.variables
             .iter()
             .zip(state)
