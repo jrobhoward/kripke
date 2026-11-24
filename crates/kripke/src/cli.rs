@@ -27,6 +27,8 @@ Options (TLC's spelling and meaning):
   -simulate [num=N]   random simulation instead of exhaustive search
   -depth N            longest trace in simulation
   -fp N               fingerprint seed
+  -fpmem F            share of physical memory, in (0, 1), for the set of
+                      seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
 
@@ -84,6 +86,8 @@ pub struct CheckArgs {
     pub depth: Option<NonZeroU32>,
     /// `-fp`.
     pub fp: Option<u32>,
+    /// `-fpmem`, in millionths of physical memory.
+    pub fpmem: Option<u32>,
     /// `-seed`.
     pub seed: Option<i64>,
     /// `-result`: where to write the JSON result.
@@ -115,6 +119,7 @@ struct Options {
     mode: Mode,
     depth: Option<NonZeroU32>,
     fp: Option<u32>,
+    fpmem: Option<u32>,
     seed: Option<i64>,
     result: Option<PathBuf>,
     xml: Option<PathBuf>,
@@ -132,6 +137,7 @@ impl Default for Options {
             mode: Mode::Exhaustive,
             depth: None,
             fp: None,
+            fpmem: None,
             seed: None,
             result: None,
             xml: None,
@@ -195,6 +201,7 @@ where
         mode: options.mode,
         depth: options.depth,
         fp: options.fp,
+        fpmem: options.fpmem,
         seed: options.seed,
         result: options.result,
         xml: options.xml,
@@ -232,6 +239,7 @@ fn apply(
             )?)
         }
         "-fp" => options.fp = Some(number("-fp", &value(rest, "-fp")?, "a number, 0 or more")?),
+        "-fpmem" => options.fpmem = Some(fraction("-fpmem", &value(rest, "-fpmem")?)?),
         "-seed" => {
             options.seed = Some(number("-seed", &value(rest, "-seed")?, "a 64-bit integer")?)
         }
@@ -258,6 +266,20 @@ fn number<T: FromStr>(
         value: value.to_owned(),
         expected,
     })
+}
+
+/// A share in (0, 1), in millionths.
+fn fraction(option: &'static str, value: &str) -> Result<u32, CliError> {
+    let invalid = || CliError::InvalidValue {
+        option,
+        value: value.to_owned(),
+        expected: "a number between 0 and 1",
+    };
+    let x: f64 = value.parse().map_err(|_| invalid())?;
+    if !(x > 0.0 && x < 1.0) {
+        return Err(invalid());
+    }
+    Ok(((x * 1e6).round() as u32).clamp(1, 999_999))
 }
 
 fn workers(value: &str) -> Result<Workers, CliError> {

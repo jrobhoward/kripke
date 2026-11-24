@@ -125,9 +125,21 @@ All notable changes are recorded here. The format follows
   whose specification, configuration, options, format or kripke version
   differ. `DrF_Vac_Leased` killed after a checkpoint at 60 s and
   recovered at 12 workers gave the uninterrupted run's output.
+- `-fpmem F` (TLC's option): the share of physical memory, in (0, 1),
+  for the set of seen states (0.25 by default).
 
 ### Changed
 
+- The set of seen states goes to disk once it outgrows memory (ROADMAP
+  K3c): whole fingerprints in a `HashSet` while few, then a table sized
+  by `-fpmem`, written when three quarters full to the run's directory
+  as a sorted run (`fp-N.bin`) with a block index and a Bloom filter in
+  memory. Successors are looked up there by the workers.
+  `L2_Crashes_Fixed1` (288,754,513 states, TLC's count) takes 14 min
+  36 s on 16 workers with `-fpmem 0.017`, 4.5 GB at peak, against 20.5
+  GB with the whole set in memory (TLC: 31 min 29 s). The collision
+  estimate counts the bits the set keeps: 128 until the table is used,
+  59 to 95 after (85 at TLC's default share of 64 GB).
 - The trace log goes to disk once it outgrows memory (ROADMAP K3d): up
   to 4 million entries are kept in memory, the rest appended to
   `log.bin` in the run's directory (`-metadir`, or TLC's

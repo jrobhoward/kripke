@@ -52,7 +52,7 @@ fn of____other_seed____gives_other_fingerprints() {
 fn collision_estimate____billions____is_negligible_at_128_bits() {
     let n = 8_400_000_000;
 
-    let got = Fingerprinter::collision_estimate(n);
+    let got = Fingerprinter::collision_estimate(n, 128);
 
     assert!(got < 1e-18, "{got}");
 }

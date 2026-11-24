@@ -39,6 +39,7 @@ fn parse____spec_alone____gives_tlc_defaults() {
             mode: Mode::Exhaustive,
             depth: None,
             fp: None,
+            fpmem: None,
             seed: None,
             result: None,
             xml: None,
@@ -60,6 +61,33 @@ fn parse____dr_run_exhaustive_line____reads_every_option() {
     assert_eq!(got.config, Some(PathBuf::from("DrF_Off1.cfg")));
     assert_eq!(got.spec, PathBuf::from("DrFailover.tla"));
     assert_eq!(got.mode, Mode::Exhaustive);
+}
+
+#[test]
+fn parse____fpmem____reads_a_share_in_millionths() {
+    let got = check("-fpmem 0.4 Spec");
+
+    assert_eq!(got.fpmem, Some(400_000));
+}
+
+#[test]
+fn parse____fpmem_outside_zero_to_one____is_refused() {
+    for value in ["0", "1", "1.5", "-0.1", "half"] {
+        let line = format!("-fpmem {value} Spec");
+
+        let got = parse(line.split_whitespace().map(OsString::from));
+
+        assert!(
+            matches!(
+                got,
+                Err(CliError::InvalidValue {
+                    option: "-fpmem",
+                    ..
+                })
+            ),
+            "{value}: {got:?}"
+        );
+    }
 }
 
 #[test]

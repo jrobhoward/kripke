@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use kripke_check::{
-    CheckError, Checkpointing, Event, Options, Outcome, Progress, Verdict, check, checkpoint,
-    report,
+    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, Verdict, check,
+    checkpoint, report, table_bits,
 };
 use kripke_eval::{EvalError, Model};
 use kripke_sany::Sany;
@@ -275,6 +275,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         recover: args.recover.is_some(),
         checkpoint: checkpointing.clone(),
         metadir: Some(dir),
+        fp_bits: table_bits(args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6)),
         ..Options::default()
     };
     let outcome = match check(&model, &config, &options, &mut events) {

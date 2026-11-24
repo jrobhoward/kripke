@@ -10,7 +10,6 @@
 //! rebuilt by running the actions again from an initial state, as TLC
 //! rebuilds its traces.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,6 +24,8 @@ use thiserror::Error;
 
 use crate::checkpoint::{self, At, Checkpointing, Writer};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
+use crate::fpstore::{FPMEM, table_bits};
+use crate::fpstore::{FpStore, Seen};
 use crate::queue::{Block, Level, Tables};
 use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
@@ -57,6 +58,10 @@ pub struct Options {
     /// Trace log entries kept in memory before they are written to the
     /// run's directory ([`LOG_MEM`]).
     pub log_mem: usize,
+    /// The set of seen states' table has 2^`fp_bits` slots of 8 bytes
+    /// ([`table_bits`] of `-fpmem`); written to the run's directory as a
+    /// sorted run when three quarters full.
+    pub fp_bits: u32,
 }
 
 impl Default for Options {
@@ -72,6 +77,7 @@ impl Default for Options {
             stop: None,
             metadir: None,
             log_mem: LOG_MEM,
+            fp_bits: table_bits(FPMEM),
         }
     }
 }
@@ -349,6 +355,11 @@ struct Succ {
     invariant: Option<Result<String, EvalError>>,
     /// Its row for the queue, when it was not seen before this batch.
     row: Option<Vec<u8>>,
+    /// In the set of seen states' runs on disk, which do not change
+    /// during a batch, so phase 2 need not read them again.
+    on_disk: bool,
+    /// An error reading those runs.
+    store_error: Option<String>,
 }
 
 /// Phase 1's result for one frontier state.
@@ -401,7 +412,7 @@ fn expand<'a>(
     model: &'a Model,
     plan: &'a Plan<'a>,
     scratch: &Scratch<'a>,
-    seen: &HashSet<Fingerprint>,
+    seen: &FpStore,
     tables: &Tables,
     row: &[u8],
 ) -> Expanded {
@@ -435,6 +446,8 @@ fn expand<'a>(
                 property: None,
                 invariant: None,
                 row: None,
+                on_disk: false,
+                store_error: None,
             };
             let mut hashes = Vec::new();
             let admitted = (|| -> Result<(), EvalError> {
@@ -473,7 +486,19 @@ fn expand<'a>(
                     }
                 }
             }
-            let known = succ.in_model && seen.contains(&succ.fp);
+            let known = succ.in_model
+                && match seen.seen(succ.fp) {
+                    Ok(Seen::No) => false,
+                    Ok(Seen::Memory) => true,
+                    Ok(Seen::Disk) => {
+                        succ.on_disk = true;
+                        true
+                    }
+                    Err(e) => {
+                        succ.store_error = Some(e);
+                        return succ;
+                    }
+                };
             if !known {
                 succ.invariant = invariants(model, plan, scratch, &t);
                 if succ.in_model {
@@ -513,7 +538,7 @@ struct Search<'m, 'a> {
     model: &'m Model,
     plan: &'m Plan<'a>,
     pool: &'m rayon::ThreadPool,
-    seen: HashSet<Fingerprint>,
+    seen: FpStore,
     log: TraceLog,
     /// Each variable's values, for the queue's rows.
     tables: Tables,
@@ -620,6 +645,7 @@ impl Search<'_, '_> {
             for b in 0..frontier.len() {
                 after -= frontier[b].len();
                 self.batch(&frontier[b], level, after)?;
+                self.seen.between_batches().map_err(Self::failed)?;
                 if last_report.elapsed() >= progress_every {
                     last_report = Instant::now();
                     events(Event::Progress(Progress {
@@ -668,6 +694,7 @@ impl Search<'_, '_> {
             }
         }
         self.out.initial = self.out.distinct;
+        self.seen.between_batches().map_err(Self::failed)?;
         events(Event::InitialStates(self.out.initial));
         Ok(())
     }
@@ -739,7 +766,10 @@ impl Search<'_, '_> {
                     early = Some(Early::Admit(i, e.clone()));
                     break 'states;
                 }
-                let unseen = !s.in_model || self.seen.insert(s.fp);
+                if let Some(e) = &s.store_error {
+                    return Err(Self::failed(e.clone()));
+                }
+                let unseen = !s.in_model || (!s.on_disk && self.seen.insert(s.fp));
                 let recorded = if s.in_model && unseen {
                     Some(self.log.push(s.fp, batch.parent(i)).map_err(Self::failed)?)
                 } else {
@@ -1003,7 +1033,7 @@ pub fn check(
         model,
         plan: &plan,
         pool: &pool,
-        seen: HashSet::new(),
+        seen: FpStore::new(options.fp_bits, dir.clone()),
         log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len()),
         next: Level::new(options.batch),
@@ -1012,11 +1042,23 @@ pub fn check(
     };
     let recovered = match (&options.checkpoint, options.recover) {
         (Some(cfg), true) => {
-            let seen = &mut search.seen;
+            // The set of seen states, rebuilt from the log, its runs
+            // written as it fills, as between batches.
+            let (seen, mut store_error, mut n) = (&mut search.seen, None, 0usize);
             let r = checkpoint::recover(model, cfg.clone(), options.log_mem, &mut |fp| {
                 seen.insert(fp);
+                n += 1;
+                if n.is_multiple_of(options.batch.max(1))
+                    && store_error.is_none()
+                    && let Err(e) = seen.between_batches()
+                {
+                    store_error = Some(e);
+                }
             })
             .map_err(CheckError::Checkpoint)?;
+            if let Some(e) = store_error.or_else(|| search.seen.between_batches().err()) {
+                return Err(CheckError::Checkpoint(e));
+            }
             search.log = r.log;
             let fingerprints = &plan.fingerprints;
             let hash = |v: &Value| -> Result<u128, CheckError> {
@@ -1056,7 +1098,8 @@ pub fn check(
         search.out.trace = search.trace(stop.at, stop.then);
         search.out.verdict = stop.verdict;
     }
-    search.out.collision = Fingerprinter::collision_estimate(search.out.distinct);
+    search.out.collision =
+        Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());
     Ok(search.out)
 }
 

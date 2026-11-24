@@ -126,11 +126,12 @@ impl Fingerprinter {
     }
 
     /// TLC's optimistic estimate that two of `n` distinct states had the
-    /// same fingerprint: about n² / 2¹²⁹ for 128 bits.
+    /// same fingerprint, when the set of seen states keeps `bits` bits of
+    /// each: about n² / 2^(bits + 1), n² / 2¹²⁹ for whole fingerprints.
     #[must_use]
-    pub fn collision_estimate(n: u64) -> f64 {
+    pub fn collision_estimate(n: u64, bits: u32) -> f64 {
         let n = n as f64;
-        n * n / 2f64.powi(129)
+        n * n / 2f64.powi(i32::try_from(bits).unwrap_or(128) + 1)
     }
 }
 

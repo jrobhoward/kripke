@@ -226,3 +226,35 @@ With frames copied from each action for each state, `DrR_Vac_Failback` took 4.93
 
 Killed and recovered with the cap of 4,096: on one worker pinned to one core beside a busy loop, so that `-checkpoint 1` fell inside the run, killed with SIGKILL after its first checkpoint (1,026,640 distinct states, 135,506 to expand; `log.bin` 21.6 MB, `states-1.bin` 6.9 MB); `-recover` at 12 workers read the log through and finished in 3.25 s, 356 MB peak. Its verdict, counts and counterexample were the uninterrupted run's.
 
+### Fingerprint store (K3c, 2026-11-23)
+
+**Duplicates of states on disk.** `L2_Crashes_Fixed1` (FailoverL2 as of bulkhead's last commit, Oct 31), 16 workers, with each fingerprint's place in the log recorded in a measurement build. Of 445,710,149 states generated, 156,946,368 were duplicates. A duplicate's original is on disk if a table of M entries, written out whole when full, was written after the original was found:
+
+| M | Tables a run | Duplicates of states on disk | Of states generated |
+| --- | --- | --- | --- |
+| 2²² | 69 | 75,078,467 (47.8%) | 16.8% |
+| 2²⁴ | 17 | 38,658,057 (24.6%) | 8.7% |
+| 2²⁵ | 8.6 | 25,229,603 (16.1%) | 5.7% |
+| 2²⁶ | 4.3 | 13,186,660 (8.4%) | 3.0% |
+| 2²⁷ | 2.2 | 5,999,844 (3.8%) | 1.3% |
+
+By age (states found since the original): 30.3 million under 8, 25.4 and 20.2 million in [2²⁰, 2²¹) and [2²¹, 2²²), 7.5 million at 2²⁵ or more, 170,556 at 2²⁶ or more.
+
+**Whole runs.** The same configuration, the same machine, load 3 to 12 from the runs before, `-checkpoint 0`. TLC (2026.02.28, `-Xmx24g`, its default `-fpmem`) and kripke give the same counts: 288,754,513 distinct states, 445,710,149 generated, depth 340, no error (bulkhead's VERIFICATION.md, from before the model's last changes, gives 147,491,679 to 154,973,387 at depth 310).
+
+| Checker | Time | Peak memory | Seen states on disk | Collision estimate |
+| --- | --- | --- | --- | --- |
+| TLC, 16 workers | 31 min 29 s | | | 0.0025 |
+| kripke, 16 workers, `-fpmem` 0.25 (table 2³⁰ slots, used from 268 million states) | 14 min 55 s | 20.5 GB | none | 1.1 × 10⁻⁹ |
+| kripke, 16 workers, `-fpmem 0.017` (table 2²⁷ slots) | 14 min 36 s | 4.5 GB | 2 runs, 2.2 GB (11 bytes a key) | 8.6 × 10⁻⁹ |
+
+The default run's peak is the move into the table at 268 million states, when both the `HashSet` and the table are full size.
+
+**`DrF_Vac_Leased`**, `-xml`, one run each, output identical to the build before's at 1 and 12 workers, including with a table small enough to write 4 runs:
+
+| Build | 1 worker | 12 workers |
+| --- | --- | --- |
+| before | 55.45 s, 294 MB | 6.71 s, 400 MB |
+| now | 55.51 s, 288 MB | 6.69 s, 401 MB |
+| now, `-fpmem 0.00007` (2¹⁹ slots, 4 runs) | 56.46 s, 190 MB | 6.73 s, 292 MB |
+

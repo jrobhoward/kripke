@@ -73,10 +73,23 @@ fn run(
     recover: bool,
     stop_after: Option<u32>,
 ) -> Result<Outcome, CheckError> {
-    run_with(model, config, deadlock, dir, recover, stop_after, LOG_MEM)
+    run_with(
+        model,
+        config,
+        deadlock,
+        dir,
+        recover,
+        stop_after,
+        (LOG_MEM, FP_BITS),
+    )
 }
 
-/// As [`run`], keeping `log_mem` trace log entries in memory.
+/// The set of seen states' table in the default options' tests: far more
+/// slots than the specifications have states.
+const FP_BITS: u32 = 20;
+
+/// As [`run`], keeping `memory.0` trace log entries in memory, with a
+/// table of 2^`memory.1` slots for the set of seen states.
 fn run_with(
     model: &Model,
     config: &Config,
@@ -84,8 +97,9 @@ fn run_with(
     dir: &Path,
     recover: bool,
     stop_after: Option<u32>,
-    log_mem: usize,
+    memory: (usize, u32),
 ) -> Result<Outcome, CheckError> {
+    let (log_mem, fp_bits) = memory;
     let stop = Arc::new(AtomicBool::new(false));
     let options = Options {
         check_deadlock: deadlock,
@@ -101,6 +115,7 @@ fn run_with(
         recover,
         stop: Some(stop.clone()),
         log_mem,
+        fp_bits,
         ..Options::default()
     };
     let mut written = 0;
@@ -171,12 +186,21 @@ fn check____log_on_disk_stopped_and_recovered____gives_the_uninterrupted_result(
 
         for k in 1..=4 {
             let (_tmp, dir) = dir();
-            let first = run_with(&model, &config, deadlock, &dir, false, Some(k), 3).unwrap();
+            let first = run_with(
+                &model,
+                &config,
+                deadlock,
+                &dir,
+                false,
+                Some(k),
+                (3, FP_BITS),
+            )
+            .unwrap();
             if first.verdict != Verdict::Stopped {
                 assert_eq!(summary(&model, &first), expected, "{spec}/{cfg}, no stop");
                 break;
             }
-            let got = run_with(&model, &config, deadlock, &dir, true, None, 3).unwrap();
+            let got = run_with(&model, &config, deadlock, &dir, true, None, (3, FP_BITS)).unwrap();
 
             assert_eq!(
                 summary(&model, &got),
@@ -214,6 +238,70 @@ fn check____log_on_disk_without_checkpoints____gives_the_in_memory_result() {
         assert_eq!(got, expected, "{spec}/{cfg}");
         assert!(dir.join("log.bin").is_file(), "{spec}/{cfg}");
     }
+}
+
+#[test]
+fn check____seen_states_on_disk_stopped_and_recovered____gives_the_uninterrupted_result() {
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+
+        for k in 1..=4 {
+            let (_tmp, dir) = dir();
+            let first = run_with(&model, &config, deadlock, &dir, false, Some(k), (3, 4)).unwrap();
+            if first.verdict != Verdict::Stopped {
+                assert_eq!(summary(&model, &first), expected, "{spec}/{cfg}, no stop");
+                break;
+            }
+            let got = run_with(&model, &config, deadlock, &dir, true, None, (3, 4)).unwrap();
+
+            assert_eq!(
+                summary(&model, &got),
+                expected,
+                "{spec}/{cfg}, stopped after {k}"
+            );
+        }
+    }
+}
+
+#[test]
+fn check____seen_states_on_disk_without_checkpoints____gives_the_in_memory_result() {
+    let mut spilled = 0;
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let (_tmp, dir) = dir();
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let on_disk = Options {
+            metadir: Some(dir.clone()),
+            fp_bits: 4,
+            batch: 3,
+            ..plain.clone()
+        };
+
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+        let got = summary(
+            &model,
+            &check(&model, &config, &on_disk, &mut |_| {}).unwrap(),
+        );
+
+        assert_eq!(got, expected, "{spec}/{cfg}");
+        spilled += usize::from(dir.join("fp-0.bin").is_file());
+    }
+    // The others have too few states to fill a table of 16 slots.
+    assert!(spilled >= 3, "{spilled} configurations wrote runs");
 }
 
 #[test]
