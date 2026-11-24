@@ -11,6 +11,7 @@
 //! rebuilds its traces.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -25,6 +26,7 @@ use thiserror::Error;
 use crate::checkpoint::{self, At, Checkpointing, Writer};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::queue::{Block, Level, Tables};
+use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
 /// How to check.
 #[derive(Debug, Clone)]
@@ -48,6 +50,13 @@ pub struct Options {
     /// Stop at the next batch boundary once this is set, after any
     /// checkpoint due there.
     pub stop: Option<Arc<AtomicBool>>,
+    /// The run's directory (`-metadir`), where the trace log goes once it
+    /// outgrows memory; the checkpoints' directory when there is one.
+    /// `None` keeps the log in memory.
+    pub metadir: Option<PathBuf>,
+    /// Trace log entries kept in memory before they are written to the
+    /// run's directory ([`LOG_MEM`]).
+    pub log_mem: usize,
 }
 
 impl Default for Options {
@@ -61,6 +70,8 @@ impl Default for Options {
             checkpoint: None,
             recover: false,
             stop: None,
+            metadir: None,
+            log_mem: LOG_MEM,
         }
     }
 }
@@ -85,6 +96,9 @@ pub enum Verdict {
     Error(EvalError),
     /// Stopped before the end ([`Options::stop`]).
     Stopped,
+    /// The search could not go on: a file it needed could not be
+    /// written, or it has more states than it can place.
+    Failed(String),
 }
 
 /// One state of a counterexample and how it was reached.
@@ -294,14 +308,11 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
     })
 }
 
-/// No parent: an initial state.
-const ROOT: u32 = u32::MAX;
-
 /// Where the search stopped, for the counterexample: the recorded state
 /// to trace back from, and a last state not in the log.
 struct Stop {
     verdict: Verdict,
-    at: Option<u32>,
+    at: Option<Place>,
     then: Option<State>,
 }
 
@@ -355,7 +366,7 @@ struct Kept {
     /// Not seen before (or outside the model): its invariants are checked.
     unseen: bool,
     /// Its place in the trace log, when new and in the model.
-    recorded: Option<u32>,
+    recorded: Option<Place>,
 }
 
 /// What stops a batch before phase 4 looks at invariants.
@@ -503,7 +514,7 @@ struct Search<'m, 'a> {
     plan: &'m Plan<'a>,
     pool: &'m rayon::ThreadPool,
     seen: HashSet<Fingerprint>,
-    log: Vec<(Fingerprint, u32)>,
+    log: TraceLog,
     /// Each variable's values, for the queue's rows.
     tables: Tables,
     /// The next level's states, in TLC's order.
@@ -513,7 +524,16 @@ struct Search<'m, 'a> {
 }
 
 impl Search<'_, '_> {
-    fn eval_error(e: EvalError, at: Option<u32>) -> Stop {
+    /// The search cannot go on: the trace log could not be written.
+    fn failed(message: String) -> Stop {
+        Stop {
+            verdict: Verdict::Failed(message),
+            at: None,
+            then: None,
+        }
+    }
+
+    fn eval_error(e: EvalError, at: Option<Place>) -> Stop {
         Stop {
             verdict: Verdict::Error(e),
             at,
@@ -543,8 +563,7 @@ impl Search<'_, '_> {
                 .map_err(|e| Self::eval_error(eval_value_error(&e), None))?;
             let new = self.seen.insert(fp);
             if new {
-                self.log.push((fp, ROOT));
-                recorded = Some(u32::try_from(self.log.len() - 1).unwrap_or(u32::MAX));
+                recorded = Some(self.log.push(fp, ROOT).map_err(Self::failed)?);
                 self.out.distinct += 1;
                 self.out.depth = 1;
             }
@@ -673,7 +692,7 @@ impl Search<'_, '_> {
         match writer.write(
             self.model,
             at,
-            &self.log,
+            &mut self.log,
             &self.tables,
             rest,
             self.next.blocks(),
@@ -721,10 +740,11 @@ impl Search<'_, '_> {
                     break 'states;
                 }
                 let unseen = !s.in_model || self.seen.insert(s.fp);
-                let recorded = (s.in_model && unseen).then(|| {
-                    self.log.push((s.fp, batch.parent(i)));
-                    u32::try_from(self.log.len() - 1).unwrap_or(u32::MAX)
-                });
+                let recorded = if s.in_model && unseen {
+                    Some(self.log.push(s.fp, batch.parent(i)).map_err(Self::failed)?)
+                } else {
+                    None
+                };
                 kept.push(Kept {
                     i,
                     j,
@@ -852,11 +872,11 @@ impl Search<'_, '_> {
     /// The states from an initial state to the recorded state `at`, then
     /// `then`, rebuilt by running the actions again and matching
     /// fingerprints, as TLC rebuilds a trace.
-    fn trace(&self, at: Option<u32>, then: Option<State>) -> Vec<Step> {
+    fn trace(&self, at: Option<Place>, then: Option<State>) -> Vec<Step> {
         let mut chain = Vec::new();
         let mut cursor = at;
         while let Some(i) = cursor {
-            let Some(&(fp, parent)) = self.log.get(i as usize) else {
+            let Some((fp, parent)) = self.log.get(i) else {
                 break;
             };
             chain.push(fp);
@@ -973,12 +993,18 @@ pub fn check(
         .num_threads(options.workers.max(1))
         .build()
         .map_err(|e| CheckError::Unsupported(format!("{} workers: {e}", options.workers)))?;
+    // The run's directory: the checkpoints', or `-metadir`'s.
+    let dir = options
+        .checkpoint
+        .as_ref()
+        .map(|c| c.dir.clone())
+        .or_else(|| options.metadir.clone());
     let mut search = Search {
         model,
         plan: &plan,
         pool: &pool,
         seen: HashSet::new(),
-        log: Vec::new(),
+        log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len()),
         next: Level::new(options.batch),
         out: empty,
@@ -986,8 +1012,11 @@ pub fn check(
     };
     let recovered = match (&options.checkpoint, options.recover) {
         (Some(cfg), true) => {
-            let r = checkpoint::recover(model, cfg.clone()).map_err(CheckError::Checkpoint)?;
-            search.seen = r.log.iter().map(|(fp, _)| *fp).collect();
+            let seen = &mut search.seen;
+            let r = checkpoint::recover(model, cfg.clone(), options.log_mem, &mut |fp| {
+                seen.insert(fp);
+            })
+            .map_err(CheckError::Checkpoint)?;
             search.log = r.log;
             let fingerprints = &plan.fingerprints;
             let hash = |v: &Value| -> Result<u128, CheckError> {

@@ -20,7 +20,7 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
         | Verdict::ActionPropertyViolated(_) => 12,
         Verdict::Error(_) => 75,
         // TLC's status for a run that did not finish.
-        Verdict::Stopped => 255,
+        Verdict::Stopped | Verdict::Failed(_) => 255,
     }
 }
 
@@ -184,6 +184,10 @@ pub fn result_lines(
             }
         }
         Verdict::Stopped => out.push("The search was stopped before it finished.".to_owned()),
+        Verdict::Failed(message) => {
+            out.push(format!("Error: {message}"));
+            out.push("The search could not go on.".to_owned());
+        }
     }
     if !matches!(outcome.verdict, Verdict::AssumptionFalse(_)) {
         out.push(format!(

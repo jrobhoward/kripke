@@ -14,6 +14,7 @@ use kripke_eval::Model;
 
 use super::Checkpointing;
 use crate::search::{CheckError, Event, Options, Outcome, Verdict, check};
+use crate::tracelog::LOG_MEM;
 
 fn repo() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -72,6 +73,19 @@ fn run(
     recover: bool,
     stop_after: Option<u32>,
 ) -> Result<Outcome, CheckError> {
+    run_with(model, config, deadlock, dir, recover, stop_after, LOG_MEM)
+}
+
+/// As [`run`], keeping `log_mem` trace log entries in memory.
+fn run_with(
+    model: &Model,
+    config: &Config,
+    deadlock: bool,
+    dir: &Path,
+    recover: bool,
+    stop_after: Option<u32>,
+    log_mem: usize,
+) -> Result<Outcome, CheckError> {
     let stop = Arc::new(AtomicBool::new(false));
     let options = Options {
         check_deadlock: deadlock,
@@ -86,6 +100,7 @@ fn run(
         }),
         recover,
         stop: Some(stop.clone()),
+        log_mem,
         ..Options::default()
     };
     let mut written = 0;
@@ -138,6 +153,66 @@ fn check____stopped_and_recovered_twice____gives_the_uninterrupted_result() {
                 "{spec}/{cfg}, stopped after {k}"
             );
         }
+    }
+}
+
+#[test]
+fn check____log_on_disk_stopped_and_recovered____gives_the_uninterrupted_result() {
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+
+        for k in 1..=4 {
+            let (_tmp, dir) = dir();
+            let first = run_with(&model, &config, deadlock, &dir, false, Some(k), 3).unwrap();
+            if first.verdict != Verdict::Stopped {
+                assert_eq!(summary(&model, &first), expected, "{spec}/{cfg}, no stop");
+                break;
+            }
+            let got = run_with(&model, &config, deadlock, &dir, true, None, 3).unwrap();
+
+            assert_eq!(
+                summary(&model, &got),
+                expected,
+                "{spec}/{cfg}, stopped after {k}"
+            );
+        }
+    }
+}
+
+#[test]
+fn check____log_on_disk_without_checkpoints____gives_the_in_memory_result() {
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let (_tmp, dir) = dir();
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let on_disk = Options {
+            metadir: Some(dir.clone()),
+            log_mem: 1,
+            ..plain.clone()
+        };
+
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+        let got = summary(
+            &model,
+            &check(&model, &config, &on_disk, &mut |_| {}).unwrap(),
+        );
+
+        assert_eq!(got, expected, "{spec}/{cfg}");
+        assert!(dir.join("log.bin").is_file(), "{spec}/{cfg}");
     }
 }
 

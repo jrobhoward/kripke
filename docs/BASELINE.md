@@ -211,3 +211,18 @@ Each step against the one before it, `DrF_Vac_Leased` on one worker:
 
 With frames copied from each action for each state, `DrR_Vac_Failback` took 4.93 s on one worker against 4.30 before; read in place, 4.13. Counted on `DrF_Vac_Leased`, one worker: 127 million frames pushed, 173 million lookups, 240 million frames walked by them (1.4 a lookup).
 
+### Trace log on disk (K3d, 2026-11-23)
+
+`DrF_Vac_Leased`, the same machine, load about 1, `-xml` from a saved SANY export, `-checkpoint 0`, one run each. Output identical to the build before's at 1 and 12 workers. The build with a cap of 4,096 entries (the default is 4 million, past this run's 1.85 million) writes all but the last 2,272 entries to `log.bin`.
+
+| Build | Workers | Time | Peak memory | `log.bin` |
+| --- | --- | --- | --- | --- |
+| before (32 bytes an entry in memory) | 1 | 55.7 s | 294 MB | |
+| now, log in memory (24 bytes an entry) | 1 | 55.5 s | 284 MB | |
+| now, cap 4,096 | 1 | 55.4 s | 239 MB | 38.8 MB (21 bytes an entry) |
+| before | 12 | 6.73 s | 401 MB | |
+| now, log in memory | 12 | 6.63 s | 388 MB | |
+| now, cap 4,096 | 12 | 6.67 s | 347 MB | 38.8 MB |
+
+Killed and recovered with the cap of 4,096: on one worker pinned to one core beside a busy loop, so that `-checkpoint 1` fell inside the run, killed with SIGKILL after its first checkpoint (1,026,640 distinct states, 135,506 to expand; `log.bin` 21.6 MB, `states-1.bin` 6.9 MB); `-recover` at 12 workers read the log through and finished in 3.25 s, 356 MB peak. Its verdict, counts and counterexample were the uninterrupted run's.
+

@@ -128,6 +128,16 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The trace log goes to disk once it outgrows memory (ROADMAP K3d): up
+  to 4 million entries are kept in memory, the rest appended to
+  `log.bin` in the run's directory (`-metadir`, or TLC's
+  `states/<timestamp>`, made then), 21 bytes an entry, and read back to
+  build a counterexample. Recovery reads the log through once rather
+  than holding it. Checkpoints are of format 3 (a format 2 checkpoint is
+  refused). `DrF_Vac_Leased` peaks at 284 MB on one worker instead of
+  294, with the same time. A run that cannot write the log stops with
+  `Error:` and TLC's exit status 255; the JSON result names it `failed`,
+  and a stopped run `stopped` rather than `evaluation_error`.
 - Evaluation is faster (ROADMAP E3b), with the same results: on one
   worker `DrF_Vac_Leased` takes 56.1 s instead of 57.9 and
   `DrR_Vac_Failback` 4.13 s instead of 4.31; on 12 workers 6.7 s instead
@@ -167,6 +177,10 @@ All notable changes are recorded here. The format follows
   value is `FALSE` rather than an error.
 
 ### Fixed
+
+- A state's place in the trace log was 32 bits, so past 4.3 billion
+  distinct states parents were recorded wrongly and counterexamples
+  would have been wrong; places are 40 bits (1.1 trillion states).
 
 - An action split from the next-state relation with an argument that is
   not constant, as `Step(s, x)` in `\E s \in S : Step(s, x)`, kept the

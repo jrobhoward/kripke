@@ -107,7 +107,7 @@ fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states
     let mut level = Level::new(2);
     let states: Vec<Vec<Value>> = (0..5).map(|i| state(&[i, i * 2])).collect();
     for (i, st) in states.iter().enumerate() {
-        level.push_with(u32::try_from(i).unwrap(), |out| {
+        level.push_with(u64::try_from(i).unwrap(), |out| {
             tables.encode(st, None, &[], out)
         });
     }
@@ -127,7 +127,7 @@ fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states
     let mut i = 0;
     for b in &blocks {
         for j in 0..b.len() {
-            assert_eq!(b.parent(j), u32::try_from(i).unwrap());
+            assert_eq!(b.parent(j), u64::try_from(i).unwrap());
             assert!(same_values(
                 &restored
                     .decode(b.row(j), &mut Vec::new(), &mut Vec::new())

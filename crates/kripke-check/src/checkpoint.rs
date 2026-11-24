@@ -8,10 +8,11 @@
 //! not yet expanded, and the next level's states found so far. A directory
 //! holds one checkpoint:
 //!
-//! - `log.bin`: the trace log, 20 bytes an entry (fingerprint and parent,
-//!   little-endian). It only grows, so each checkpoint appends the entries
-//!   since the last; a later run's entries past the checkpoint's count are
-//!   dropped on recovery.
+//! - `log.bin`: the trace log (`tracelog.rs`), 21 bytes an entry
+//!   (fingerprint and parent's place, little-endian). It only grows, and
+//!   the run writes it as it goes once it outgrows memory, so a
+//!   checkpoint writes what is still in memory and syncs it; entries past
+//!   the checkpoint's count are dropped on recovery.
 //! - `states-N.bin`: each variable's table of values
 //!   ([`kripke_value::snapshot`]) and the states to expand as the queue
 //!   holds them, rows of indices into those tables with their parents'
@@ -23,25 +24,26 @@
 //!   disk. A checkpoint exists when this file names it; a run killed while
 //!   writing one leaves the one before.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kripke_eval::Model;
 use kripke_value::{Value, snapshot};
 use serde::{Deserialize, Serialize};
-use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
+use xxhash_rust::xxh3::xxh3_128;
 
 use crate::fingerprint::Fingerprint;
 use crate::queue::{Block, Tables};
+use crate::tracelog::TraceLog;
 
 /// The version of the files' layout; a checkpoint of another is refused.
-/// 2: the states file holds the queue's tables and rows (K3a).
-const FORMAT: u32 = 2;
+/// 2: the states file holds the queue's tables and rows (K3a). 3: a
+/// state's place in the log is 40 bits in the log and 64 in the states
+/// file, where both were 32 (K3d).
+const FORMAT: u32 = 3;
 const MANIFEST: &str = "checkpoint.json";
-const LOG: &str = "log.bin";
-const ENTRY: usize = 20;
 const STATES_MAGIC: &[u8; 8] = b"KRIPKEST";
 
 /// Where and how often to write checkpoints.
@@ -67,7 +69,7 @@ pub(crate) struct Recovered {
     pub(crate) generated: u64,
     pub(crate) distinct: u64,
     pub(crate) depth: u64,
-    pub(crate) log: Vec<(Fingerprint, u32)>,
+    pub(crate) log: TraceLog,
     /// Each variable's values, as the queue's rows index them.
     pub(crate) values: Vec<Vec<Value>>,
     /// The states of the level being expanded not yet expanded.
@@ -119,11 +121,6 @@ fn io_error(path: &Path, e: &io::Error) -> String {
 /// Writes a run's checkpoints into one directory.
 pub(crate) struct Writer {
     cfg: Checkpointing,
-    /// `log.bin`, open for appending once the first checkpoint made it.
-    log: Option<File>,
-    /// Log entries on disk, and the digest of their bytes.
-    logged: usize,
-    log_digest: Xxh3Default,
     sequence: u64,
     last: Instant,
 }
@@ -132,7 +129,6 @@ impl std::fmt::Debug for Writer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Writer")
             .field("dir", &self.cfg.dir)
-            .field("logged", &self.logged)
             .field("sequence", &self.sequence)
             .finish_non_exhaustive()
     }
@@ -144,9 +140,6 @@ impl Writer {
     pub(crate) fn new(cfg: Checkpointing) -> Self {
         Self {
             cfg,
-            log: None,
-            logged: 0,
-            log_digest: Xxh3Default::new(),
             sequence: 0,
             last: Instant::now(),
         }
@@ -167,7 +160,7 @@ impl Writer {
         &mut self,
         model: &Model,
         at: At,
-        log: &[(Fingerprint, u32)],
+        log: &mut TraceLog,
         tables: &Tables,
         rest: &[Block],
         next: &[Block],
@@ -175,26 +168,8 @@ impl Writer {
         let dir = self.cfg.dir.clone();
         fs::create_dir_all(&dir).map_err(|e| io_error(&dir, &e))?;
 
-        // The log's new entries.
-        let log_path = dir.join(LOG);
-        if self.log.is_none() {
-            let file = File::create(&log_path).map_err(|e| io_error(&log_path, &e))?;
-            self.log = Some(file);
-            self.logged = 0;
-            self.log_digest = Xxh3Default::new();
-        }
-        let mut bytes = Vec::with_capacity((log.len() - self.logged) * ENTRY);
-        for (fp, parent) in &log[self.logged..] {
-            bytes.extend_from_slice(&fp.to_le_bytes());
-            bytes.extend_from_slice(&parent.to_le_bytes());
-        }
-        if let Some(file) = &mut self.log {
-            file.write_all(&bytes)
-                .and_then(|()| file.sync_data())
-                .map_err(|e| io_error(&log_path, &e))?;
-        }
-        self.log_digest.update(&bytes);
-        self.logged = log.len();
+        // The log, all on disk.
+        let (log_entries, log_digest) = log.persist()?;
 
         // The tables and the states to expand.
         let sequence = self.sequence + 1;
@@ -247,8 +222,8 @@ impl Writer {
             generated: at.generated,
             distinct: at.distinct,
             depth: at.depth,
-            log_entries: log.len() as u64,
-            log_digest: hex(self.log_digest.digest128()),
+            log_entries,
+            log_digest: hex(log_digest),
             states: states_name.clone(),
             states_digest: hex(digest),
             rest: rest_n,
@@ -297,7 +272,15 @@ pub fn exists(dir: &Path) -> bool {
 /// A message saying why the checkpoint cannot be used: none in the
 /// directory, another format or kripke version, an input that changed, a
 /// file whose digest does not match.
-pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, String> {
+/// The log's entries are read from `log.bin` as it stands, without
+/// holding them in memory: `each` is given each one's fingerprint, and the
+/// recovered log keeps `cap` entries in memory before writing them.
+pub(crate) fn recover(
+    model: &Model,
+    cfg: Checkpointing,
+    cap: usize,
+    each: &mut dyn FnMut(Fingerprint),
+) -> Result<Recovered, String> {
     let dir = cfg.dir.clone();
     let manifest_path = dir.join(MANIFEST);
     let text = fs::read_to_string(&manifest_path).map_err(|e| {
@@ -344,44 +327,9 @@ pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, St
     }
 
     // The log, as far as the checkpoint counts it.
-    let log_path = dir.join(LOG);
-    let entries = usize::try_from(m.log_entries).map_err(|_| "a log past memory".to_owned())?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&log_path)
-        .map_err(|e| io_error(&log_path, &e))?;
-    let mut bytes = vec![0u8; entries * ENTRY];
-    file.read_exact(&mut bytes).map_err(|e| {
-        format!(
-            "{}: shorter than the checkpoint says: {e}",
-            log_path.display()
-        )
-    })?;
-    let mut log_digest = Xxh3Default::new();
-    log_digest.update(&bytes);
-    if hex(log_digest.digest128()) != m.log_digest {
-        return Err(format!(
-            "{}: its digest does not match the checkpoint",
-            log_path.display()
-        ));
-    }
-    let log = bytes
-        .as_chunks::<ENTRY>()
-        .0
-        .iter()
-        .map(|e| {
-            let (fp, parent) = e.split_at(16);
-            (
-                u128::from_le_bytes(fp.try_into().unwrap_or_default()),
-                u32_of(parent),
-            )
-        })
-        .collect();
-    // Entries a later, unfinished checkpoint appended.
-    file.set_len((entries * ENTRY) as u64)
-        .and_then(|()| file.seek(SeekFrom::End(0)).map(|_| ()))
-        .map_err(|e| io_error(&log_path, &e))?;
+    let digest = u128::from_str_radix(&m.log_digest, 16)
+        .map_err(|_| format!("{}: a log digest that is not one", manifest_path.display()))?;
+    let log = TraceLog::recover(&dir, m.log_entries, digest, cap, each)?;
 
     // The tables and the states.
     let states_path = dir.join(&m.states);
@@ -436,9 +384,6 @@ pub(crate) fn recover(model: &Model, cfg: Checkpointing) -> Result<Recovered, St
 
     let writer = Writer {
         cfg,
-        log: Some(file),
-        logged: entries,
-        log_digest,
         sequence: m.sequence,
         last: Instant::now(),
     };

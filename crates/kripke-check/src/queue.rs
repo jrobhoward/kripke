@@ -31,6 +31,8 @@ use kripke_eval::State;
 use kripke_value::{Value, snapshot};
 use xxhash_rust::xxh3::xxh3_128;
 
+use crate::tracelog::Place;
+
 /// The largest value a thread copies for itself, in sets, tuples, records
 /// and functions; larger ones are shared.
 const COPY_BUDGET: usize = 4096;
@@ -286,7 +288,7 @@ impl Tables {
 pub(crate) struct Block {
     bytes: Vec<u8>,
     ends: Vec<u32>,
-    parents: Vec<u32>,
+    parents: Vec<Place>,
 }
 
 impl Block {
@@ -299,12 +301,12 @@ impl Block {
         &self.bytes[start..self.ends[i] as usize]
     }
 
-    pub(crate) fn parent(&self, i: usize) -> u32 {
+    pub(crate) fn parent(&self, i: usize) -> Place {
         self.parents[i]
     }
 
     /// Appends a state whose row `encode` writes.
-    pub(crate) fn push_with(&mut self, parent: u32, encode: impl FnOnce(&mut Vec<u8>)) {
+    pub(crate) fn push_with(&mut self, parent: Place, encode: impl FnOnce(&mut Vec<u8>)) {
         encode(&mut self.bytes);
         self.ends
             .push(u32::try_from(self.bytes.len()).unwrap_or(u32::MAX));
@@ -312,7 +314,7 @@ impl Block {
     }
 
     /// Appends a state's row.
-    pub(crate) fn push(&mut self, parent: u32, row: &[u8]) {
+    pub(crate) fn push(&mut self, parent: Place, row: &[u8]) {
         self.push_with(parent, |out| out.extend_from_slice(row));
     }
 
@@ -333,12 +335,12 @@ impl Block {
         let n = snapshot::read_len(input).ok()?;
         let mut block = Self::default();
         for _ in 0..n {
-            let (parent, rest) = input.split_first_chunk::<4>()?;
+            let (parent, rest) = input.split_first_chunk::<8>()?;
             *input = rest;
             let len = snapshot::read_len(input).ok()?;
             let (row, rest) = input.split_at_checked(len)?;
             *input = rest;
-            block.push(u32::from_le_bytes(*parent), row);
+            block.push(u64::from_le_bytes(*parent), row);
         }
         Some(block)
     }
@@ -378,12 +380,12 @@ impl Level {
         &mut self.blocks[n - 1]
     }
 
-    pub(crate) fn push(&mut self, parent: u32, row: &[u8]) {
+    pub(crate) fn push(&mut self, parent: Place, row: &[u8]) {
         self.last().push(parent, row);
         self.len += 1;
     }
 
-    pub(crate) fn push_with(&mut self, parent: u32, encode: impl FnOnce(&mut Vec<u8>)) {
+    pub(crate) fn push_with(&mut self, parent: Place, encode: impl FnOnce(&mut Vec<u8>)) {
         self.last().push_with(parent, encode);
         self.len += 1;
     }

@@ -59,38 +59,17 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
         Verdict::InvariantViolated(n) => ("invariant_violated", Some(n.clone())),
         Verdict::ActionPropertyViolated(n) => ("action_property_violated", Some(n.clone())),
         Verdict::Deadlock => ("deadlock", None),
+        Verdict::Stopped => ("stopped", None),
+        Verdict::Failed(m) => ("failed", Some(m.clone())),
         _ => ("evaluation_error", None),
     }
 }
 
-/// Where and how often to checkpoint: `-recover DIR` resumes and goes on
-/// in DIR; otherwise `-metadir`, or TLC's `states/<yy-MM-dd-HH-mm-ss>`
-/// beside the specification. Every `-checkpoint` minutes (TLC's 30 by
-/// default; 0 for none, though `-recover` still reads its checkpoint).
-/// The inputs a checkpoint records: SANY's export of the specification
-/// with TLC's string order, the configuration file, and the options that
-/// change results.
-fn checkpointing(
-    args: &CheckArgs,
-    spec: &Path,
-    cfg: &Path,
-    xml: &str,
-    order: &[String],
-    seed: u64,
-) -> Result<Option<Checkpointing>, String> {
-    let minutes = args.checkpoint_minutes.unwrap_or(CHECKPOINT_MINUTES);
-    if minutes == 0 && args.recover.is_none() {
-        return Ok(None);
-    }
-    let dir = match (&args.recover, &args.metadir) {
-        (Some(dir), _) | (None, Some(dir)) => dir.clone(),
-        (None, None) => spec
-            .parent()
-            .map(Path::to_owned)
-            .unwrap_or_default()
-            .join("states")
-            .join(report::run_dir_name(SystemTime::now())),
-    };
+/// The run's directory, made only when something is written there (a
+/// checkpoint, or the trace log once it outgrows memory): `-recover DIR`
+/// goes on in DIR; otherwise `-metadir`, or TLC's
+/// `states/<yy-MM-dd-HH-mm-ss>` beside the specification.
+fn run_dir(args: &CheckArgs, spec: &Path) -> PathBuf {
     if let (Some(recover), Some(metadir)) = (&args.recover, &args.metadir)
         && recover != metadir
     {
@@ -100,6 +79,35 @@ fn checkpointing(
             metadir.display()
         );
     }
+    match (&args.recover, &args.metadir) {
+        (Some(dir), _) | (None, Some(dir)) => dir.clone(),
+        (None, None) => spec
+            .parent()
+            .map(Path::to_owned)
+            .unwrap_or_default()
+            .join("states")
+            .join(report::run_dir_name(SystemTime::now())),
+    }
+}
+
+/// How often to checkpoint into `dir`: every `-checkpoint` minutes (TLC's
+/// 30 by default; 0 for none, though `-recover` still reads its
+/// checkpoint). The inputs a checkpoint records: SANY's export of the
+/// specification with TLC's string order, the configuration file, and the
+/// options that change results.
+fn checkpointing(
+    args: &CheckArgs,
+    dir: &Path,
+    cfg: &Path,
+    xml: &str,
+    order: &[String],
+    seed: u64,
+) -> Result<Option<Checkpointing>, String> {
+    let minutes = args.checkpoint_minutes.unwrap_or(CHECKPOINT_MINUTES);
+    if minutes == 0 && args.recover.is_none() {
+        return Ok(None);
+    }
+    let dir = dir.to_owned();
     let config_text = std::fs::read(cfg).map_err(|e| format!("{}: {e}", cfg.display()))?;
     let mut specification = Xxh3Default::new();
     specification.update(xml.as_bytes());
@@ -188,7 +196,8 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         }
     };
     let order = string_order(&spec, &config);
-    let checkpointing = match checkpointing(args, &spec, &cfg, &xml, &order, seed) {
+    let dir = run_dir(args, &spec);
+    let checkpointing = match checkpointing(args, &dir, &cfg, &xml, &order, seed) {
         Ok(c) => c,
         Err(e) => {
             println!("Error: {e}");
@@ -265,6 +274,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         workers,
         recover: args.recover.is_some(),
         checkpoint: checkpointing.clone(),
+        metadir: Some(dir),
         ..Options::default()
     };
     let outcome = match check(&model, &config, &options, &mut events) {

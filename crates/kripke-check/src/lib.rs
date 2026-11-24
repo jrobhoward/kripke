@@ -14,7 +14,9 @@ mod fingerprint;
 mod queue;
 pub mod report;
 mod search;
+mod tracelog;
 
 pub use checkpoint::Checkpointing;
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use search::{BATCH, CheckError, Event, Options, Outcome, Progress, Step, Verdict, check};
+pub use tracelog::LOG_MEM;
