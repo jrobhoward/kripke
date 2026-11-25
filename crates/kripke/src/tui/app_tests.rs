@@ -177,3 +177,20 @@ fn on_signal____while_searching____stops_and_says_why() {
         Some("Stopping: a signal asked the search to stop.")
     );
 }
+
+#[test]
+fn on_event____checking_liveness____shows_its_phase() {
+    let mut a = app();
+    a.on_event(&Event::InitialStates(1), secs(0));
+
+    a.on_event(
+        &Event::CheckingLiveness {
+            depth: 3,
+            generated: 15,
+            distinct: 6,
+        },
+        secs(1),
+    );
+
+    assert_eq!(a.phase, Phase::CheckingLiveness);
+}

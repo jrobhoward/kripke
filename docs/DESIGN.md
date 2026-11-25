@@ -203,6 +203,7 @@ Each difference kripke keeps on purpose: what TLC does, what kripke does, and wh
 - **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` that needs a tableau (`~>`; ROADMAP L2), liveness with `-recover`, `VIEW` with `SYMMETRY`, `POSTCONDITION`, `-simulate`.
 - **Checkpoints are kripke's own.** A kripke checkpoint is not TLC's and TLC's is not kripke's; each `-recover`s only its own. A kripke checkpoint is taken at a batch boundary rather than mid-level, and records digests of the inputs, so it is refused, not resumed wrongly, after the specification or configuration changed.
 - **Workers do not change results.** With several workers TLC's counts, depth and counterexample after a violation depend on timing; kripke's are one worker's for any number of workers ("Breadth first, level by level").
+- **The number of liveness branches.** TLC prints `Implied-temporal checking--satisfiability problem has N branches.` before the search; kripke divides the formulas into cases of its own, whose number need not be TLC's, and leaves the line out. The other lines around the liveness check are TLC's.
 - **The first message.** kripke prints `kripke 0.1.0` where TLC prints `TLC2 Version ...`, and no `Parsing file` or `Semantic processing` lines (SANY runs quietly).
 
 ## Risks

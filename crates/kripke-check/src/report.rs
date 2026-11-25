@@ -151,12 +151,22 @@ pub fn result_lines(
     at: SystemTime,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    // TLC's line after the liveness check: before the verdict of a pass,
+    // after a violation's counterexample.
+    let liveness = outcome.liveness.map(|d| {
+        format!(
+            "Finished checking temporal properties in {} at {}",
+            elapsed(d),
+            timestamp(at)
+        )
+    });
     let behavior = |out: &mut Vec<String>| {
         out.push("Error: The behavior up to this point is:".to_owned());
         trace_lines(model, outcome, out);
     };
     match &outcome.verdict {
         Verdict::Pass => {
+            out.extend(liveness);
             out.push("Model checking completed. No error has been found.".to_owned());
             out.extend(estimate_lines(outcome.collision));
         }
@@ -203,6 +213,7 @@ pub fn result_lines(
                 None => {}
             }
             out.push(String::new());
+            out.extend(liveness);
         }
         Verdict::Deadlock => {
             out.push("Error: Deadlock reached.".to_owned());

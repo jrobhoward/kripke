@@ -31,6 +31,8 @@ pub enum Phase {
     Searching,
     /// Writing a checkpoint.
     Checkpointing,
+    /// Checking the liveness properties, after the search.
+    CheckingLiveness,
     /// The search has ended; the view shows its result.
     Finished,
 }
@@ -142,6 +144,7 @@ impl App {
                 });
             }
             Event::CheckpointStarted => self.phase = Phase::Checkpointing,
+            Event::CheckingLiveness { .. } => self.phase = Phase::CheckingLiveness,
             Event::CheckpointWritten | Event::CheckpointFailed(_) => {
                 self.phase = Phase::Searching;
             }

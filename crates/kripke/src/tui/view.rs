@@ -111,6 +111,7 @@ fn header_widget(app: &App, now: Duration) -> Paragraph<'static> {
         (true, _) => ("stopping at the next batch".to_owned(), p.warn()),
         (false, Phase::Starting) => ("starting".to_owned(), Style::default()),
         (false, Phase::Checkpointing) => ("writing a checkpoint".to_owned(), p.warn()),
+        (false, Phase::CheckingLiveness) => ("checking liveness".to_owned(), p.active()),
         (false, Phase::Finished) => (
             "finished".to_owned(),
             app.ending

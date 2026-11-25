@@ -42,6 +42,11 @@ All notable changes are recorded here. The format follows
   taken and `-recover` is refused; with `SYMMETRY`, TLC's warning is
   printed. From bulkhead: `L1_Crashes`, `L1_Links` and spike S16's
   `Crashes` and `Links` give TLC's results.
+- TLC's lines around the liveness check: its last progress line and
+  `Checking temporal properties for the complete state space ...`
+  when the search ends, `Finished checking temporal properties in ...`
+  after the verdict or the counterexample. `-tui` shows the check as a
+  phase of its own, `checking liveness`.
 - A property's parts divided as TLC divides them: its state predicates
   are checked of the initial states (`Property P is violated by the
   initial state`, exit 13), its conjuncts `[]P` as invariants and its

@@ -273,6 +273,12 @@ fn kripke____liveness_violated_by_a_cycle____prints_a_lasso() {
         text.contains("Error: Temporal properties were violated."),
         "{text}"
     );
+    // As TLC: the check's last line after the counterexample.
+    let back = text.find("Back to state 1:").unwrap_or(usize::MAX);
+    let done = text
+        .find("Finished checking temporal properties in ")
+        .unwrap_or(0);
+    assert!(back < done, "{text}");
     assert!(
         text.contains("State 3: <Inc line 10, col 9 to line 10, col 42 of module Live>"),
         "{text}"

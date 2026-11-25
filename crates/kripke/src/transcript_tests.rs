@@ -102,3 +102,33 @@ fn line____warning____prints_it_as_a_warning() {
 
     assert_eq!(got.as_deref(), Some("Warning: fairness ignored"));
 }
+
+#[test]
+fn line____checking_liveness____prints_tlc_last_progress_and_check_lines() {
+    let t0 = Instant::now();
+    let mut t = Transcript::new("states/x".to_owned(), Duration::from_secs(60), t0);
+
+    let got = t
+        .line(
+            &Event::CheckingLiveness {
+                depth: 3,
+                generated: 15,
+                distinct: 6,
+            },
+            t0,
+            SystemTime::now(),
+        )
+        .unwrap();
+
+    // TLC 2026.02.28, line for line but the times.
+    let lines: Vec<&str> = got.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("Progress(3) at "));
+    assert!(
+        lines[0]
+            .ends_with(": 15 states generated, 6 distinct states found, 0 states left on queue.")
+    );
+    assert!(lines[1].starts_with(
+        "Checking temporal properties for the complete state space with 6 total distinct states at ("
+    ));
+}

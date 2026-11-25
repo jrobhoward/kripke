@@ -67,6 +67,18 @@ impl Transcript {
                 ))
             }
             Event::Warning(w) => Some(format!("Warning: {w}")),
+            // TLC's last progress line, in a form of its own, then the
+            // check's first line.
+            Event::CheckingLiveness {
+                depth,
+                generated,
+                distinct,
+            } => Some(format!(
+                "Progress({depth}) at {at}: {generated} states generated, {distinct} distinct \
+                 states found, 0 states left on queue.\nChecking temporal properties for the \
+                 complete state space with {distinct} total distinct states at ({at})",
+                at = report::timestamp(at)
+            )),
             _ => None,
         }
     }

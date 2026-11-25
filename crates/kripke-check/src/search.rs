@@ -146,6 +146,9 @@ pub struct Outcome {
     pub trace: Vec<Step>,
     /// For a liveness violation, how the trace's cycle closes.
     pub lasso: Option<LassoEnd>,
+    /// How long checking the liveness properties took, when they were
+    /// checked.
+    pub liveness: Option<Duration>,
     /// The optimistic estimate of a fingerprint collision.
     pub collision: f64,
 }
@@ -214,6 +217,16 @@ pub enum Event {
     },
     /// A warning, as TLC words it.
     Warning(String),
+    /// The search is done, and the liveness properties are being checked
+    /// on its behaviour graph.
+    CheckingLiveness {
+        /// The depth of the search.
+        depth: u64,
+        /// States generated.
+        generated: u64,
+        /// Distinct states found.
+        distinct: u64,
+    },
 }
 
 /// A model kripke cannot check as configured.
@@ -1457,7 +1470,23 @@ impl Search<'_, '_, '_> {
     /// After a search that found nothing else: the liveness properties
     /// checked on the behaviour graph; a violation's verdict, its lasso as
     /// the trace and how the cycle closes.
-    fn check_liveness(&mut self) {
+    fn check_liveness(&mut self, events: &mut dyn FnMut(Event)) {
+        if self.plan.live.is_none() {
+            return;
+        }
+        events(Event::CheckingLiveness {
+            depth: self.out.depth,
+            generated: self.out.generated,
+            distinct: self.out.distinct,
+        });
+        let started = Instant::now();
+        self.find_lasso();
+        self.out.liveness = Some(started.elapsed());
+    }
+
+    /// The liveness check itself: a violation's verdict, lasso and trace
+    /// into the outcome.
+    fn find_lasso(&mut self) {
         let Some(live) = &self.plan.live else {
             return;
         };
@@ -1545,6 +1574,7 @@ pub fn check(
         depth: 0,
         trace: Vec::new(),
         lasso: None,
+        liveness: None,
         collision: 0.0,
     };
     for module in extended(model.spec()) {
@@ -1664,7 +1694,7 @@ pub fn check(
             search.out.trace = search.trace(stop.at, stop.then);
             search.out.verdict = stop.verdict;
         }
-        Ok(()) => search.check_liveness(),
+        Ok(()) => search.check_liveness(events),
     }
     if let Some(alias) = plan.alias {
         show_alias(model, alias, &mut search.out.trace);
