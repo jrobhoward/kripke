@@ -31,6 +31,10 @@ use crate::liveness::{Graph, Liveness, Steps};
 use crate::queue::{Block, Level, Tables};
 use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
+#[path = "simulate.rs"]
+mod simulate;
+pub use simulate::{SimProgress, Simulate, Simulation};
+
 /// How to check.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -69,6 +73,8 @@ pub struct Options {
     /// shortest trace or as not reached ([`Outcome::goals`]), the search
     /// stopping once all are reached. At most 64.
     pub goals: Vec<String>,
+    /// Simulate (`-simulate`) rather than search exhaustively.
+    pub simulate: Option<Simulate>,
 }
 
 impl Default for Options {
@@ -86,6 +92,7 @@ impl Default for Options {
             log_mem: LOG_MEM,
             fp_bits: table_bits(0, FPMEM),
             goals: Vec::new(),
+            simulate: None,
         }
     }
 }
@@ -173,6 +180,8 @@ pub struct Outcome {
     /// the shortest trace to a state where it holds, or `None` when the
     /// search ended without one.
     pub goals: Vec<(String, Option<Vec<Step>>)>,
+    /// What a simulation found besides TLC's counts.
+    pub simulation: Option<Simulation>,
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -238,6 +247,10 @@ pub enum Event {
     LivenessBranches(usize),
     /// The assumptions hold, and the initial states are being computed.
     ComputingInitialStates,
+    /// A simulation's initial states are computed: how many.
+    ComputedInitialStates(u64),
+    /// A simulation's periodic progress report.
+    SimulationProgress(SimProgress),
     /// The search is done, and the liveness properties are being checked
     /// on its behaviour graph.
     CheckingLiveness {
@@ -1931,6 +1944,7 @@ pub fn check(
         collision: 0.0,
         reached: 0,
         goals: Vec::new(),
+        simulation: None,
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -1948,6 +1962,13 @@ pub fn check(
             };
             return Ok(Outcome { verdict, ..empty });
         }
+    }
+    if let Some(sim) = &options.simulate {
+        let mut out = simulate::simulate(model, &plan, options, sim, empty, events)?;
+        if let Some(alias) = plan.alias {
+            show_alias(model, alias, &mut out.trace);
+        }
+        return Ok(out);
     }
     if !options.recover {
         events(Event::ComputingInitialStates);

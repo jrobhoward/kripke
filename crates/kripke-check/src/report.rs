@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kripke_eval::Model;
 
-use crate::search::{LassoEnd, Outcome, Progress, Verdict};
+use crate::search::{LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
 /// TLC's exit status for a verdict.
 #[must_use]
@@ -173,6 +173,16 @@ fn goal_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
     }
 }
 
+/// TLC's progress line of a simulation.
+#[must_use]
+pub fn simulation_progress_line(p: &SimProgress) -> String {
+    let (mean, var, sd) = p.lengths;
+    format!(
+        "Progress: {} states checked, {} traces generated (trace length: mean={mean}, var(x)={var}, sd={sd})",
+        p.checked, p.traces
+    )
+}
+
 /// Everything TLC prints from the verdict to the end of the run.
 #[must_use]
 pub fn result_lines(
@@ -182,6 +192,9 @@ pub fn result_lines(
     at: SystemTime,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(sim) = &outcome.simulation {
+        return simulation_lines(model, outcome, sim, took, at);
+    }
     // TLC's line after the liveness check: before the verdict of a pass,
     // after a violation's counterexample.
     let liveness = outcome.liveness.map(|d| {
@@ -282,6 +295,95 @@ pub fn result_lines(
             "The depth of the complete state graph search is {}.",
             outcome.depth
         ));
+    }
+    out.push(format!(
+        "Finished in {} at ({})",
+        elapsed(took),
+        timestamp(at)
+    ));
+    out
+}
+
+/// The end of a simulation, TLC's way: the violation and its trace if
+/// any, the states generated, the seed and the progress (before them when
+/// nothing was violated, after otherwise).
+fn simulation_lines(
+    model: &Model,
+    outcome: &Outcome,
+    sim: &Simulation,
+    took: Duration,
+    at: SystemTime,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let progress = simulation_progress_line(&SimProgress {
+        checked: outcome.generated,
+        traces: sim.traces,
+        lengths: sim.lengths,
+    });
+    let behavior = |out: &mut Vec<String>| {
+        out.push("Error: The behavior up to this point is:".to_owned());
+        trace_lines(model, outcome, out);
+    };
+    let violated = match &outcome.verdict {
+        Verdict::Pass | Verdict::GoalsReached => false,
+        Verdict::InvariantViolated(name) => {
+            out.push(format!("Error: Invariant {name} is violated."));
+            behavior(&mut out);
+            true
+        }
+        Verdict::ActionPropertyViolated(name) => {
+            out.push(format!("Error: Action property {name} is violated."));
+            behavior(&mut out);
+            true
+        }
+        Verdict::InvariantViolatedInitial(name) | Verdict::PropertyViolatedInitial(name) => {
+            out.push(format!(
+                "Error: Invariant {name} is violated by the initial state:"
+            ));
+            if let Some(step) = outcome.trace.last() {
+                out.push(
+                    step.alias
+                        .clone()
+                        .unwrap_or_else(|| model.show_state(step.state)),
+                );
+                out.push(String::new());
+            }
+            true
+        }
+        Verdict::Deadlock => {
+            out.push("Error: Deadlock reached.".to_owned());
+            behavior(&mut out);
+            true
+        }
+        Verdict::Error(e) => {
+            out.push(format!("Error: {e}"));
+            if !outcome.trace.is_empty() {
+                behavior(&mut out);
+            }
+            true
+        }
+        Verdict::Stopped => {
+            out.push("The simulation was stopped.".to_owned());
+            false
+        }
+        other => {
+            out.push(format!("Error: {other:?}"));
+            true
+        }
+    };
+    if !violated {
+        out.push(progress.clone());
+    }
+    out.push(format!(
+        "The number of states generated: {}",
+        outcome.generated
+    ));
+    out.push(format!(
+        "Simulation using seed {} and aril 0",
+        sim.seed as i64
+    ));
+    if violated {
+        out.push(progress);
     }
     out.push(format!(
         "Finished in {} at ({})",

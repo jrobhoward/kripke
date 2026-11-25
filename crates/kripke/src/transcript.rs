@@ -74,6 +74,8 @@ impl Transcript {
                 "Implied-temporal checking--satisfiability problem has {n} branches."
             )),
             Event::ComputingInitialStates => Some("Computing initial states...".to_owned()),
+            Event::ComputedInitialStates(n) => Some(format!("Computed {n} initial states...")),
+            Event::SimulationProgress(p) => Some(report::simulation_progress_line(p)),
             // TLC's last progress line, in a form of its own, then the
             // check's first line.
             Event::CheckingLiveness {

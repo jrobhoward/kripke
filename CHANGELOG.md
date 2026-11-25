@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `-simulate` (ROADMAP K5): random traces to `-depth` steps (100 by
+  default), from `-seed` or the clock's, on many workers, with TLC's
+  messages; `num=N` is N traces in all, each reproducible from the seed
+  and its number, so the result is the same at any worker count; the
+  distinct states and the steps by each action in the JSON result;
+  SIGINT or SIGTERM ends a run with its summary. Temporal properties with
+  `-simulate` are refused.
 - `-reach P,~Q,...` (not TLC's): reachability goals, state predicates
   the specification defines (`~` negating one); each reported with its
   shortest behavior, the first state in TLC's order where it holds, or as

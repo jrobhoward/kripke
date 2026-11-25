@@ -23,6 +23,7 @@ pub use checkpoint::Checkpointing;
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use fpstore::{FPMEM, table_bits};
 pub use search::{
-    BATCH, CheckError, Event, LassoEnd, Options, Outcome, Progress, Step, Verdict, check,
+    BATCH, CheckError, Event, LassoEnd, Options, Outcome, Progress, SimProgress, Simulate,
+    Simulation, Step, Verdict, check,
 };
 pub use tracelog::LOG_MEM;

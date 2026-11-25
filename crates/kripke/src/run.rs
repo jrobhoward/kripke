@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kripke_cfg::Config;
 use kripke_check::{
-    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, Verdict, check,
+    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, Simulate, Verdict, check,
     checkpoint, report, table_bits,
 };
 use kripke_eval::{EvalError, Model};
@@ -164,6 +164,18 @@ struct RunResult<'a> {
     /// The reachability goals (`-reach`): each name and the length of
     /// its trace, `None` when not reached.
     goals: Vec<(String, Option<usize>)>,
+    /// A simulation's seed, traces, distinct states and steps by each
+    /// action (`-simulate`).
+    simulation: Option<SimulationResult>,
+}
+
+/// What a simulation adds to the JSON result.
+#[derive(Debug, Serialize)]
+struct SimulationResult {
+    seed: i64,
+    traces: u64,
+    distinct: u64,
+    actions: Vec<(String, u64)>,
 }
 
 fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
@@ -270,10 +282,6 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         out.line("Warning: -tui needs a terminal; printing TLC's messages instead.");
         out.log = None;
     }
-    if matches!(args.mode, Mode::Simulate { .. }) {
-        eprintln!("kripke: -simulate is not supported yet (ROADMAP K5)");
-        return EXIT_SYSTEM;
-    }
     let spec = spec_file(&args.spec);
     let cfg = args
         .config
@@ -285,11 +293,27 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         Workers::Count(n) => n.get(),
         Workers::Auto => cpus,
     };
-    out.line(format!(
-        "Running breadth-first search Model-Checking with fp {seed} and seed {} with {workers} worker{} on {cpus} cores (128-bit fingerprints).",
-        args.seed.unwrap_or(0),
-        if workers == 1 { "" } else { "s" }
-    ));
+    // `-simulate`: TLC's default depth 100; a seed of the clock's when
+    // none is given, printed as TLC prints it so the run can be repeated.
+    let simulate = match args.mode {
+        Mode::Exhaustive => None,
+        Mode::Simulate { traces } => Some(Simulate {
+            traces: traces.map(std::num::NonZeroU64::get),
+            depth: args.depth.map_or(100, |d| u64::from(d.get())),
+            seed: args.seed.map_or_else(clock_seed, |s| s as u64),
+        }),
+    };
+    let plural = if workers == 1 { "" } else { "s" };
+    out.line(match &simulate {
+        None => format!(
+            "Running breadth-first search Model-Checking with fp {seed} and seed {} with {workers} worker{plural} on {cpus} cores (128-bit fingerprints).",
+            args.seed.unwrap_or(0),
+        ),
+        Some(sim) => format!(
+            "Running Random Simulation with seed {} with {workers} worker{plural} on {cpus} cores (128-bit fingerprints).",
+            sim.seed as i64
+        ),
+    });
 
     let config = match kripke_cfg::read(&cfg) {
         Ok(c) => c,
@@ -384,6 +408,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6),
         ),
         goals: args.reach.clone(),
+        simulate: simulate.clone(),
         ..Options::default()
     };
     let mut view = open_view(&mut out, title(&spec, &cfg, workers), &dir);
@@ -403,11 +428,23 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
                 log.write(line);
             })
         }
-        _ => (
-            search(&model, &config, &options, run_dir),
-            Vec::new(),
-            Instant::now(),
-        ),
+        _ => {
+            // A simulation runs until stopped: SIGINT or SIGTERM ends it
+            // with TLC's summary, as `timeout --signal=INT` expects.
+            let options = Options {
+                stop: if simulate.is_some() {
+                    interrupt_flag()
+                } else {
+                    options.stop.clone()
+                },
+                ..options.clone()
+            };
+            (
+                search(&model, &config, &options, run_dir),
+                Vec::new(),
+                Instant::now(),
+            )
+        }
     };
     // To the search's end: the view's own latency is not the run's.
     let took = ended.saturating_duration_since(start);
@@ -679,6 +716,12 @@ fn write_result(
             .iter()
             .map(|(n, t)| (n.clone(), t.as_ref().map(Vec::len)))
             .collect(),
+        simulation: o.simulation.as_ref().map(|s| SimulationResult {
+            seed: s.seed as i64,
+            traces: s.traces,
+            distinct: s.distinct,
+            actions: s.actions.clone(),
+        }),
     };
     let written = serde_json::to_string_pretty(&result)
         .map_err(|e| e.to_string())
@@ -765,4 +808,32 @@ fn physical_memory() -> u64 {
         system.refresh_memory();
         system.total_memory()
     })
+}
+
+/// A seed for a simulation given none: the clock's nanoseconds.
+fn clock_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
+}
+
+/// A flag the first SIGINT or SIGTERM sets; a second ends the process at
+/// once. `None` where signals are not handled (without the `tui` feature,
+/// or off Unix).
+fn interrupt_flag() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+    #[cfg(all(unix, feature = "tui"))]
+    {
+        use signal_hook::consts::{SIGINT, SIGTERM};
+        use signal_hook::flag;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for sig in [SIGINT, SIGTERM] {
+            let _ = flag::register_conditional_shutdown(sig, 1, std::sync::Arc::clone(&stop));
+            let _ = flag::register(sig, std::sync::Arc::clone(&stop));
+        }
+        Some(stop)
+    }
+    #[cfg(not(all(unix, feature = "tui")))]
+    {
+        None
+    }
 }

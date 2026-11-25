@@ -862,3 +862,107 @@ fn kripke____goal_without_a_definition____is_a_configuration_error() {
         stdout(&got)
     );
 }
+
+#[test]
+fn kripke____simulation_of_n_traces____is_the_same_at_any_worker_count() {
+    let args = |w: &'static str| {
+        [
+            "-simulate",
+            "num=40",
+            "-depth",
+            "12",
+            "-seed",
+            "3",
+            "-workers",
+            w,
+        ]
+    };
+    let one = kripke("Shapes", "Shapes", &args("1"));
+    let four = kripke("Shapes", "Shapes", &args("4"));
+
+    let text = stdout(&one);
+    assert!(
+        text.contains("Running Random Simulation with seed 3 with 1 worker"),
+        "{text}"
+    );
+    assert!(text.contains("traces generated"), "{text}");
+    assert!(
+        text.contains("Simulation using seed 3 and aril 0"),
+        "{text}"
+    );
+    assert_eq!(one.status.code(), four.status.code());
+    let body = |o: &Output| {
+        masked(o)
+            .lines()
+            .filter(|l| !l.starts_with("Running"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(body(&one), body(&four));
+}
+
+#[test]
+fn kripke____simulation_violating_an_invariant____prints_tlcs_trace_from_the_initial_predicate() {
+    let one = kripke(
+        "Counter",
+        "CounterSmall",
+        &["-simulate", "num=10", "-depth", "10", "-seed", "1"],
+    );
+    let four = kripke(
+        "Counter",
+        "CounterSmall",
+        &[
+            "-simulate",
+            "num=10",
+            "-depth",
+            "10",
+            "-seed",
+            "1",
+            "-workers",
+            "4",
+        ],
+    );
+
+    let text = stdout(&one);
+    assert_eq!(one.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("Error: Invariant Small is violated."),
+        "{text}"
+    );
+    assert!(text.contains("State 1: <Init line"), "{text}");
+    assert!(text.contains("State 4: <Next line"), "{text}");
+    let body = |o: &Output| {
+        masked(o)
+            .lines()
+            .filter(|l| !l.starts_with("Running"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(body(&one), body(&four));
+}
+
+#[test]
+fn kripke____simulation_result____has_its_seed_traces_and_actions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("result.json");
+
+    kripke(
+        "Shapes",
+        "Shapes",
+        &[
+            "-simulate",
+            "num=5",
+            "-depth",
+            "4",
+            "-seed",
+            "9",
+            "-result",
+            path.to_str().unwrap(),
+        ],
+    );
+
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(json.contains("\"seed\": 9"), "{json}");
+    assert!(json.contains("\"traces\": 5"), "{json}");
+    assert!(json.contains("\"actions\""), "{json}");
+}
