@@ -49,6 +49,10 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # shared by threads for values that outlive a state.
 bumpalo = { version = "3", features = ["collections"] }
 bumpalo-herd = "0.1"
+# MIT. The terminal interface (U1), behind the kripke binary's `tui`
+# feature. Its crossterm backend is used through `ratatui::crossterm`, so the
+# backend's version is always the one ratatui was built against.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 
 kripke-cfg = { path = "crates/kripke-cfg" }
 kripke-check = { path = "crates/kripke-check" }

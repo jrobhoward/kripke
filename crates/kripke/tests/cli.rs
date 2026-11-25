@@ -224,3 +224,14 @@ fn kripke____string_order____chooses_as_tlc() {
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(!text.contains("Warning: TLC's string order"));
 }
+
+#[cfg(feature = "tui")]
+#[test]
+fn kripke____tui_without_a_terminal____prints_tlc_messages_saying_why() {
+    let got = kripke("Counter", "Counter", &["-tui"]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("Warning: -tui needs a terminal; printing TLC's messages instead."));
+    assert!(text.contains("5 states generated, 4 distinct states found, 0 states left on queue."));
+}

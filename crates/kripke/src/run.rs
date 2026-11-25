@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use kripke_cfg::Config;
 use kripke_check::{
-    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, Verdict, check,
-    checkpoint, report, table_bits,
+    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Verdict, check, checkpoint, report,
+    table_bits,
 };
 use kripke_eval::{EvalError, Model};
 use kripke_sany::Sany;
@@ -16,6 +17,7 @@ use serde::Serialize;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
 use crate::cli::{CheckArgs, Mode, Workers};
+use crate::transcript::Transcript;
 
 /// TLC's exit status for a specification that does not parse.
 const EXIT_SPEC_PARSE: u8 = 150;
@@ -233,41 +235,6 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         }
         println!("Computing initial states...");
     }
-    let mut previous = Progress {
-        level: 0,
-        generated: 0,
-        distinct: 0,
-        left: 0,
-    };
-    let mut last = Instant::now();
-    let mut events = |event: Event| match event {
-        Event::InitialStates(n) => {
-            println!("{}", report::initial_line(n, SystemTime::now()));
-            last = Instant::now();
-        }
-        Event::Progress(p) => {
-            let minutes = last.elapsed().as_secs_f64() / 60.0;
-            println!(
-                "{}",
-                report::progress_line(&p, &previous, minutes, SystemTime::now())
-            );
-            previous = p;
-            last = Instant::now();
-        }
-        Event::CheckpointStarted => println!("Checkpointing of run {run_dir}"),
-        Event::CheckpointWritten => println!(
-            "Checkpointing completed at ({})",
-            report::timestamp(SystemTime::now())
-        ),
-        Event::CheckpointFailed(e) => {
-            println!("Warning: the checkpoint could not be written, and the search goes on: {e}");
-        }
-        Event::Recovered { distinct, left } => {
-            println!("Recovery completed. {distinct} states examined. {left} states on queue.");
-            last = Instant::now();
-        }
-        _ => {}
-    };
     let options = Options {
         check_deadlock: args.check_deadlock,
         fp_seed: seed,
@@ -278,7 +245,15 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         fp_bits: table_bits(args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6)),
         ..Options::default()
     };
-    let outcome = match check(&model, &config, &options, &mut events) {
+    let searched = search(
+        args,
+        &model,
+        &config,
+        options,
+        run_dir,
+        title(&spec, &cfg, workers),
+    );
+    let outcome = match searched {
         Ok(o) => o,
         Err(e) => {
             println!("Error: {e}");
@@ -304,6 +279,50 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         );
     }
     report::exit_status(&outcome.verdict)
+}
+
+/// Runs the search, printing TLC's messages as it goes, or with `-tui` in
+/// the terminal view and printing them when it ends.
+fn search(
+    args: &CheckArgs,
+    model: &Model,
+    config: &Config,
+    options: Options,
+    run_dir: String,
+    title: String,
+) -> Result<Outcome, CheckError> {
+    if args.tui {
+        #[cfg(feature = "tui")]
+        {
+            use std::io::{IsTerminal, stdout};
+            if stdout().is_terminal() {
+                return crate::tui::search(model, config, options, run_dir, title);
+            }
+            println!("Warning: -tui needs a terminal; printing TLC's messages instead.");
+        }
+    }
+    // Only the terminal view shows the title.
+    let _ = title;
+    let mut transcript = Transcript::new(run_dir, Duration::ZERO, Instant::now());
+    let mut events = |event: Event| {
+        if let Some(line) = transcript.line(&event, Instant::now(), SystemTime::now()) {
+            println!("{line}");
+        }
+    };
+    check(model, config, &options, &mut events)
+}
+
+/// The terminal view's title: the specification, the configuration and the
+/// workers.
+fn title(spec: &Path, cfg: &Path, workers: usize) -> String {
+    let name = |p: &Path| {
+        p.file_name().map_or_else(
+            || p.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    };
+    let s = if workers == 1 { "" } else { "s" };
+    format!("{}, {}, {workers} worker{s}", name(spec), name(cfg))
 }
 
 fn write_result(

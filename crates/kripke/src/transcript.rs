@@ -1,0 +1,73 @@
+//! TLC's messages during the search, made from the search's events.
+
+use std::time::{Duration, Instant, SystemTime};
+
+use kripke_check::{Event, Progress, report};
+
+/// The lines TLC prints while it searches, one event at a time.
+#[derive(Debug)]
+pub(crate) struct Transcript {
+    run_dir: String,
+    every: Duration,
+    previous: Progress,
+    last: Instant,
+}
+
+impl Transcript {
+    /// A transcript of the run in `run_dir`, starting at `now`, with a
+    /// progress line for a report at least `every` after the line before
+    /// (zero: every report has its line).
+    pub(crate) fn new(run_dir: String, every: Duration, now: Instant) -> Self {
+        Self {
+            run_dir,
+            every,
+            previous: Progress {
+                level: 0,
+                generated: 0,
+                distinct: 0,
+                left: 0,
+            },
+            last: now,
+        }
+    }
+
+    /// The line `event` prints when it happens at `now`, wall-clock time
+    /// `at`, if any.
+    pub(crate) fn line(&mut self, event: &Event, now: Instant, at: SystemTime) -> Option<String> {
+        match event {
+            Event::InitialStates(n) => {
+                self.last = now;
+                Some(report::initial_line(*n, at))
+            }
+            Event::Progress(p) => {
+                let since = now.saturating_duration_since(self.last);
+                if since < self.every {
+                    return None;
+                }
+                let line = report::progress_line(p, &self.previous, since.as_secs_f64() / 60.0, at);
+                self.previous = *p;
+                self.last = now;
+                Some(line)
+            }
+            Event::CheckpointStarted => Some(format!("Checkpointing of run {}", self.run_dir)),
+            Event::CheckpointWritten => Some(format!(
+                "Checkpointing completed at ({})",
+                report::timestamp(at)
+            )),
+            Event::CheckpointFailed(e) => Some(format!(
+                "Warning: the checkpoint could not be written, and the search goes on: {e}"
+            )),
+            Event::Recovered { distinct, left } => {
+                self.last = now;
+                Some(format!(
+                    "Recovery completed. {distinct} states examined. {left} states on queue."
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod transcript_tests;

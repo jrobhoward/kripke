@@ -1,0 +1,152 @@
+//! What the terminal view shows, updated from the search's events, TLC's
+//! messages, the keys pressed and readings of memory and disk. Times are
+//! durations since the view started.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use kripke_check::Event;
+
+use super::estimate::{Estimate, estimate};
+use super::history::{History, Sample};
+use super::procfs::{Machine, Process};
+
+/// How long the pace is measured over.
+pub const PACE_WINDOW: Duration = Duration::from_secs(60);
+
+/// How long after a first stop key a second one stops the search.
+pub const STOP_CONFIRM: Duration = Duration::from_secs(3);
+
+/// TLC's messages kept for the view.
+const MESSAGES: usize = 100;
+
+/// What the search is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Computing the initial states, or reading a checkpoint back.
+    Starting,
+    /// Expanding states.
+    Searching,
+    /// Writing a checkpoint.
+    Checkpointing,
+}
+
+/// The view's state.
+#[derive(Debug)]
+pub struct App {
+    /// The specification, configuration and workers.
+    pub title: String,
+    /// What the search is doing.
+    pub phase: Phase,
+    /// The reports so far.
+    pub history: History,
+    /// The latest of TLC's messages, oldest first.
+    pub messages: VecDeque<String>,
+    /// This process's memory, when it can be read.
+    pub process: Option<Process>,
+    /// The machine's memory, when it can be read.
+    pub machine: Option<Machine>,
+    /// The bytes in the run's directory.
+    pub disk: Option<u64>,
+    /// The run's directory.
+    pub run_dir: String,
+    /// When a stop key was pressed and not yet confirmed.
+    pub stop_pending: Option<Duration>,
+    /// Whether the search has been asked to stop.
+    pub stopping: bool,
+}
+
+impl App {
+    /// The view of a run in `run_dir`, before any event.
+    pub fn new(title: String, run_dir: String) -> Self {
+        Self {
+            title,
+            phase: Phase::Starting,
+            history: History::new(PACE_WINDOW),
+            messages: VecDeque::new(),
+            process: None,
+            machine: None,
+            disk: None,
+            run_dir,
+            stop_pending: None,
+            stopping: false,
+        }
+    }
+
+    /// Takes in an event of the search, at `at`.
+    pub fn on_event(&mut self, event: &Event, at: Duration) {
+        match event {
+            Event::InitialStates(_) | Event::Recovered { .. } => self.phase = Phase::Searching,
+            Event::Progress(progress) => {
+                self.history.push(Sample {
+                    at,
+                    progress: *progress,
+                });
+            }
+            Event::CheckpointStarted => self.phase = Phase::Checkpointing,
+            Event::CheckpointWritten | Event::CheckpointFailed(_) => {
+                self.phase = Phase::Searching;
+            }
+            _ => {}
+        }
+    }
+
+    /// Keeps one of TLC's messages.
+    pub fn on_message(&mut self, line: String) {
+        if self.messages.len() == MESSAGES {
+            self.messages.pop_front();
+        }
+        self.messages.push_back(line);
+    }
+
+    /// A stop key at `at`: the first asks for a second within
+    /// [`STOP_CONFIRM`]; the second returns true, to stop the search.
+    pub fn on_stop_key(&mut self, at: Duration) -> bool {
+        if self.stopping {
+            return false;
+        }
+        match self.stop_pending {
+            Some(first) if at.saturating_sub(first) <= STOP_CONFIRM => {
+                self.stop_pending = None;
+                self.stopping = true;
+                true
+            }
+            _ => {
+                self.stop_pending = Some(at);
+                false
+            }
+        }
+    }
+
+    /// Forgets a stop key not confirmed in time.
+    pub fn tick(&mut self, at: Duration) {
+        if self
+            .stop_pending
+            .is_some_and(|first| at.saturating_sub(first) > STOP_CONFIRM)
+        {
+            self.stop_pending = None;
+        }
+    }
+
+    /// The estimate of the time left from the reports so far.
+    pub fn estimate(&self) -> Estimate {
+        let (Some((level, found, _)), Some(latest), Some(pace)) = (
+            self.history.current(),
+            self.history.latest(),
+            self.history.pace(),
+        ) else {
+            return Estimate::Unknown;
+        };
+        estimate(
+            &self.history.spans(),
+            level,
+            found,
+            latest.progress.left,
+            pace.expanded,
+        )
+    }
+}
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod app_tests;

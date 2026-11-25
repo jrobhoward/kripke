@@ -43,6 +43,7 @@ fn parse____spec_alone____gives_tlc_defaults() {
             seed: None,
             result: None,
             xml: None,
+            tui: false,
         }
     );
 }
@@ -233,4 +234,24 @@ fn parse____kripke_options____read_result_and_xml() {
 
     assert_eq!(got.result, Some(PathBuf::from("out.json")));
     assert_eq!(got.xml, Some(PathBuf::from("Spec.xml")));
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn parse____tui____asks_for_the_terminal_view() {
+    let line = "-tui Failover.tla";
+
+    let got = check(line);
+
+    assert!(got.tui);
+}
+
+#[cfg(not(feature = "tui"))]
+#[test]
+fn parse____tui_in_a_build_without_it____is_refused_naming_the_feature() {
+    let line = "-tui Failover.tla";
+
+    let got = parse(args(line));
+
+    assert_eq!(got, Err(CliError::NotBuilt("-tui", "tui")));
 }

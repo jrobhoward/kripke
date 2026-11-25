@@ -5,6 +5,9 @@
 mod cli;
 mod error;
 mod run;
+mod transcript;
+#[cfg(feature = "tui")]
+mod tui;
 
 use std::env;
 use std::process::ExitCode;

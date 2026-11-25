@@ -35,6 +35,9 @@ pub enum CliError {
     /// A second positional argument after the specification.
     #[error("unexpected argument {0} (one specification only)")]
     ExtraArgument(String),
+    /// An option of a cargo feature this build of kripke left out.
+    #[error("{0} needs kripke built with the {1} feature (cargo build --features {1})")]
+    NotBuilt(&'static str, &'static str),
     /// Options that cannot be used together.
     #[error("{0} and {1} cannot be used together")]
     Conflict(&'static str, &'static str),

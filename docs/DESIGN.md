@@ -46,7 +46,7 @@ kripke-oracle: runs TLC and the other oracles on the same inputs, compares resul
 | `kripke-eval` | Initial states, successors, state and action predicates | `kripke-ir`, `kripke-value` |
 | `kripke-check` | Search, fingerprint store, queue, traces, checkpoints, simulation, liveness | `kripke-eval`, `kripke-cfg`, `kripke-value` |
 | `kripke-oracle` | Oracle runs, a result cache, comparison | none of the above; reads kripke's output as it reads TLC's |
-| `kripke` | The command line | `kripke-check`, `kripke-sany`, `kripke-cfg` |
+| `kripke` | The command line, and the terminal view (`-tui`) | `kripke-check`, `kripke-sany`, `kripke-cfg`; ratatui with the `tui` feature |
 
 A crate gains a dependency on another when it first uses it (cargo warns on unused ones), so the table is the plan, not the manifests.
 

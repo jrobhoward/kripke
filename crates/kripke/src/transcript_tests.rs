@@ -1,0 +1,91 @@
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use std::time::{Duration, Instant, SystemTime};
+
+use kripke_check::{Event, Progress};
+
+use super::Transcript;
+
+fn progress(level: u64, distinct: u64) -> Event {
+    Event::Progress(Progress {
+        level,
+        generated: distinct * 2,
+        distinct,
+        left: 10,
+    })
+}
+
+#[test]
+fn line____every_report_wanted____prints_each_progress_line() {
+    let t0 = Instant::now();
+    let mut t = Transcript::new("states/x".to_owned(), Duration::ZERO, t0);
+
+    let first = t.line(
+        &progress(2, 100),
+        t0 + Duration::from_secs(1),
+        SystemTime::now(),
+    );
+    let second = t.line(
+        &progress(3, 200),
+        t0 + Duration::from_secs(2),
+        SystemTime::now(),
+    );
+
+    assert!(first.unwrap().starts_with("Progress(2) at "));
+    assert!(second.unwrap().starts_with("Progress(3) at "));
+}
+
+#[test]
+fn line____reports_closer_than_a_minute____prints_one_a_minute_with_its_rate() {
+    let t0 = Instant::now();
+    let mut t = Transcript::new(String::new(), Duration::from_secs(60), t0);
+    let mut lines = Vec::new();
+
+    for s in 1..=120 {
+        let at = t0 + Duration::from_secs(s);
+        lines.extend(t.line(&progress(s, s * 1000), at, SystemTime::now()));
+    }
+
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("Progress(60) at "));
+    // 60,000 distinct states found in the minute since the line before.
+    assert!(lines[1].contains("120,000 distinct states found (60,000 ds/min)"));
+}
+
+#[test]
+fn line____checkpoint_started____names_the_run() {
+    let mut t = Transcript::new("states/24-11-24".to_owned(), Duration::ZERO, Instant::now());
+
+    let got = t.line(&Event::CheckpointStarted, Instant::now(), SystemTime::now());
+
+    assert_eq!(got.as_deref(), Some("Checkpointing of run states/24-11-24"));
+}
+
+#[test]
+fn line____recovered____counts_and_restarts_the_rate() {
+    let t0 = Instant::now();
+    let mut t = Transcript::new(String::new(), Duration::from_secs(60), t0);
+    let recovered_at = t0 + Duration::from_secs(50);
+
+    let got = t.line(
+        &Event::Recovered {
+            distinct: 7,
+            left: 3,
+        },
+        recovered_at,
+        SystemTime::now(),
+    );
+    let early = t.line(
+        &progress(4, 9),
+        recovered_at + Duration::from_secs(30),
+        SystemTime::now(),
+    );
+
+    assert_eq!(
+        got.as_deref(),
+        Some("Recovery completed. 7 states examined. 3 states on queue.")
+    );
+    assert_eq!(early, None);
+}

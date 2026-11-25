@@ -1,0 +1,114 @@
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use std::time::Duration;
+
+use kripke_check::{Event, Progress};
+
+use super::{App, Phase, STOP_CONFIRM};
+use crate::tui::estimate::Estimate;
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
+fn progress(level: u64, distinct: u64, left: u64) -> Event {
+    Event::Progress(Progress {
+        level,
+        generated: distinct,
+        distinct,
+        left,
+    })
+}
+
+fn app() -> App {
+    App::new(
+        "Spec.tla, Spec.cfg, 1 worker".to_owned(),
+        "states/x".to_owned(),
+    )
+}
+
+#[test]
+fn on_event____checkpoint_started_then_written____returns_to_searching() {
+    let mut a = app();
+    a.on_event(&Event::InitialStates(1), secs(0));
+
+    a.on_event(&Event::CheckpointStarted, secs(1));
+    let during = a.phase;
+    a.on_event(&Event::CheckpointWritten, secs(2));
+
+    assert_eq!(during, Phase::Checkpointing);
+    assert_eq!(a.phase, Phase::Searching);
+}
+
+#[test]
+fn on_message____more_than_kept____drops_the_oldest() {
+    let mut a = app();
+
+    for i in 0..150 {
+        a.on_message(format!("line {i}"));
+    }
+
+    assert_eq!(a.messages.len(), 100);
+    assert_eq!(a.messages.front().map(String::as_str), Some("line 50"));
+}
+
+#[test]
+fn on_stop_key____twice_in_time____stops() {
+    let mut a = app();
+
+    let first = a.on_stop_key(secs(10));
+    let second = a.on_stop_key(secs(11));
+
+    assert!(!first);
+    assert!(second);
+    assert!(a.stopping);
+}
+
+#[test]
+fn on_stop_key____second_too_late____asks_again() {
+    let mut a = app();
+
+    a.on_stop_key(secs(10));
+    let late = a.on_stop_key(secs(10) + STOP_CONFIRM + secs(1));
+
+    assert!(!late);
+    assert!(a.stop_pending.is_some());
+}
+
+#[test]
+fn tick____after_the_confirmation_time____forgets_the_stop_key() {
+    let mut a = app();
+    a.on_stop_key(secs(10));
+
+    a.tick(secs(10) + STOP_CONFIRM + secs(1));
+
+    assert_eq!(a.stop_pending, None);
+}
+
+#[test]
+fn estimate____halving_levels____is_shrinking() {
+    let mut a = app();
+    let mut distinct = 0;
+    for level in 1..=12u64 {
+        distinct += 1u64 << (24 - level);
+        a.on_event(
+            &progress(level, distinct, 1u64 << (24 - level)),
+            secs(level * 10),
+        );
+    }
+
+    let got = a.estimate();
+
+    assert!(matches!(got, Estimate::Shrinking { ratio, .. } if (ratio - 0.5).abs() < 0.01));
+}
+
+#[test]
+fn estimate____no_reports____is_unknown() {
+    let a = app();
+
+    let got = a.estimate();
+
+    assert_eq!(got, Estimate::Unknown);
+}

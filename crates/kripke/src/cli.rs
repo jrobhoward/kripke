@@ -35,6 +35,8 @@ Options (TLC's spelling and meaning):
 Options of kripke's own:
   -result FILE        write the run's result as JSON to FILE
   -xml FILE           read SANY's XML export from FILE instead of running SANY
+  -tui                a terminal view of the search in place of its progress
+                      lines, which are printed when it ends; needs a terminal
 
 Environment: KRIPKE_TLC_JAR names tla2tools.jar (for SANY); KRIPKE_JAVA
 the java to run it with (default: java).
@@ -94,6 +96,8 @@ pub struct CheckArgs {
     pub result: Option<PathBuf>,
     /// `-xml`: SANY's export to read instead of running SANY.
     pub xml: Option<PathBuf>,
+    /// `-tui`: show the search in the terminal view.
+    pub tui: bool,
 }
 
 /// What a command line asks for.
@@ -123,6 +127,7 @@ struct Options {
     seed: Option<i64>,
     result: Option<PathBuf>,
     xml: Option<PathBuf>,
+    tui: bool,
 }
 
 impl Default for Options {
@@ -141,6 +146,7 @@ impl Default for Options {
             seed: None,
             result: None,
             xml: None,
+            tui: false,
         }
     }
 }
@@ -205,6 +211,7 @@ where
         seed: options.seed,
         result: options.result,
         xml: options.xml,
+        tui: options.tui,
     })))
 }
 
@@ -218,6 +225,8 @@ fn apply(
     match option {
         "-deadlock" => options.check_deadlock = false,
         "-noGenerateSpecTE" => {}
+        "-tui" if cfg!(feature = "tui") => options.tui = true,
+        "-tui" => return Err(CliError::NotBuilt("-tui", "tui")),
         "-config" => options.config = Some(PathBuf::from(value(rest, "-config")?)),
         "-metadir" => options.metadir = Some(PathBuf::from(value(rest, "-metadir")?)),
         "-recover" => options.recover = Some(PathBuf::from(value(rest, "-recover")?)),
