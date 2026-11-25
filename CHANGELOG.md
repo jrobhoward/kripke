@@ -383,6 +383,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `UNCHANGED` of an expression that is not a variable (`UNCHANGED dna`
+  under `dna <- sumList(doubles)`) is decided as TLC's `verifyUnchanged`
+  decides it, its values in the two states compared, when the next
+  state gives what it reads; it was refused. From tlaplus/Examples:
+  `glowingRaccoon.product` gives the manifest's 305 distinct states.
 - A variable passed to an operator by name and assigned through its
   parameter under a prime (`q' = Tail(q)` in `Lose(msgQ)`) is an
   assignment, as TLC's `getVar` follows the parameter; it was evaluated

@@ -838,6 +838,34 @@ impl Model {
         let start = list.borrow().len();
         let mut ghosts = Vec::new();
         let found = self.unchanged_slots(vars, env, cur, &mut list.borrow_mut(), &mut ghosts);
+        // Not variables (`UNCHANGED dna` under `dna <- sumList(doubles)`):
+        // its values in the two states compared, as TLC's
+        // `verifyUnchanged`, when the next state gives what it reads.
+        if let Err(refused) = &found
+            && matches!(**refused, EvalError::Unsupported { .. })
+        {
+            list.borrow_mut().truncate(start);
+            let now = Ctx {
+                cur: Vars::Full(cur),
+                next: Vars::Absent,
+                primed: false,
+            };
+            let then = Ctx {
+                cur: Vars::Full(cur),
+                next: Vars::Partial(part),
+                primed: true,
+            };
+            let same = self.eval(vars, env, now).and_then(|a| {
+                let b = self.eval(vars, env, then)?;
+                tlc_eq(&a, &b, env.arena()).map_err(|e| EvalError::value(&e, vars.loc.as_ref()))
+            });
+            return match same {
+                Ok(true) => k(part),
+                Ok(false) => Ok(()),
+                Err(e) if matches!(*e, EvalError::Unassigned { .. }) => found,
+                Err(e) => Err(e),
+            };
+        }
         let end = list.borrow().len();
         let mut result = found.map(|()| true);
         for i in start..end {
