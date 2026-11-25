@@ -168,6 +168,33 @@ fn kripke____alias____shows_the_trace_through_it() {
 }
 
 #[test]
+fn kripke____view____tells_states_apart_by_the_view_alone() {
+    let got = kripke("Viewed", "Viewed", &[]);
+
+    // TLC 2026.02.28: 4 generated, 3 distinct (x's three values), depth 3.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("4 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____replaced_operators_through_an_instance____are_walked_and_valued() {
+    let got = kripke("Replaced", "Replaced", &[]);
+
+    // TLC 2026.02.28: Bump <- BumpImpl assigns x' through its parameter,
+    // and L!None is the model value NoneVal; 4 generated, 4 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("4 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

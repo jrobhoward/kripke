@@ -23,8 +23,8 @@ use kripke_ir::{
     Arg, Bound, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, Loc, OpRef, ParamId, Subst,
 };
 use kripke_value::{
-    BOOLEAN, Bump, Fields, LazySet, Pairs, Symbol, Value, ValueError, Values, cardinality,
-    contains, elements, tlc_eq, try_sort,
+    BOOLEAN, Bump, Fields, LazySet, Pairs, Symbol, Value, Values, contains, elements, tlc_eq,
+    try_sort,
 };
 
 use crate::error::{EvalError, Fail};
@@ -558,6 +558,23 @@ impl Model {
         }
     }
 
+    /// The definition a declared constant operator stands for: through
+    /// the substitutions in scope (`CalculateHash <- CalculateHash` of an
+    /// `INSTANCE`), then the configuration's replacement (`<-`).
+    pub(crate) fn declared_op(&self, d: DeclId, env: Env<'_, '_, '_>) -> Option<DefId> {
+        match self.substitution(d, env) {
+            Some((_, Binding::Op(OpRef::Def(def)))) => Some(def),
+            Some((_, Binding::Op(OpRef::Decl(other)))) if other != d => {
+                self.declared_op(other, env)
+            }
+            Some(_) => None,
+            None => match self.constants.get(d.index())? {
+                Some(ConstBinding::Def(def)) => Some(*def),
+                _ => None,
+            },
+        }
+    }
+
     /// The body of a definition to evaluate in place of an application,
     /// unless it is a standard operator or overridden.
     pub(crate) fn plain_def(&self, d: DefId) -> bool {
@@ -641,6 +658,13 @@ impl Model {
             OpRef::Param(p) => match env.lookup_binding(p) {
                 Some(Binding::Op(inner)) => self.apply_op(inner, args, env, ctx, loc),
                 _ => Err(EvalError::unsupported("this operator argument", loc)),
+            },
+            OpRef::Decl(d) => match self.declared_op(d, env) {
+                Some(def) => self.apply_def(def, args, env, ctx, loc),
+                None => Err(EvalError::unsupported(
+                    "a declared operator without a replacement as an argument",
+                    loc,
+                )),
             },
             _ => Err(EvalError::unsupported(
                 "a built-in or declared operator as an argument",
@@ -1395,12 +1419,11 @@ impl Model {
             }
             BuiltIn::Cup | BuiltIn::Cap | BuiltIn::SetMinus => {
                 let (a, s) = (value(0)?, value(1)?);
-                // With an infinite operand (`Nat \ {0}`), a description,
-                // whose membership is decided without listing it, as TLC's
-                // `SetCupValue`, `SetCapValue` and `SetDiffValue`.
-                let infinite =
-                    |v: &Value<'v>| matches!(cardinality(v), Err(ValueError::Infinite(_)));
-                if infinite(&a) || infinite(&s) {
+                // With an operand that is a description itself (`Nat \ {0}`,
+                // `S \cup [D -> R]`), a description, whose membership is
+                // decided without listing it, as TLC's `SetCupValue`,
+                // `SetCapValue` and `SetDiffValue`.
+                if matches!(a, Value::Lazy(_)) || matches!(s, Value::Lazy(_)) {
                     let set = match b {
                         BuiltIn::Cup => LazySet::Cup(a, s),
                         BuiltIn::Cap => LazySet::Cap(a, s),
@@ -1428,12 +1451,13 @@ impl Model {
             }
             BuiltIn::Union => {
                 let s = value(0)?;
-                // A set of it infinite: a description, as TLC's
-                // `UnionValue`, whose membership is decided set by set.
+                // A set of it a description (`UNION {[D -> R]}`): a
+                // description, as TLC's `UnionValue`, whose membership is
+                // decided set by set rather than by listing every element.
                 if self
                     .elements_of(&s, loc, arena)?
                     .iter()
-                    .any(|x| matches!(cardinality(x), Err(ValueError::Infinite(_))))
+                    .any(|x| matches!(x, Value::Lazy(_)))
                 {
                     return Ok(Value::lazy(LazySet::Union(s), arena));
                 }

@@ -228,6 +228,8 @@ struct Plan<'a> {
     action_constraints: Vec<&'a Expr>,
     /// `ALIAS`: how a counterexample's states are shown.
     alias: Option<&'a Expr>,
+    /// `VIEW`: what of a state its fingerprint is taken of.
+    view: Option<&'a Expr>,
     fingerprints: Fingerprinter,
     check_deadlock: bool,
 }
@@ -246,7 +248,10 @@ fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a Expr, Check
 
 fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan<'a>, CheckError> {
     for (present, what) in [
-        (config.view.is_some(), "VIEW"),
+        (
+            config.view.is_some() && config.symmetry.is_some(),
+            "VIEW with SYMMETRY",
+        ),
         (!config.postconditions.is_empty(), "POSTCONDITION"),
         (config.periodic.is_some(), "_PERIODIC"),
         (config.rl_reward.is_some(), "_RL_REWARD"),
@@ -324,6 +329,7 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             .map(|n| body(model, n))
             .collect::<Result<_, _>>()?,
         alias: config.alias.as_ref().map(|n| body(model, n)).transpose()?,
+        view: config.view.as_ref().map(|n| body(model, n)).transpose()?,
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
     })
@@ -412,6 +418,20 @@ fn extended(spec: &kripke_ir::Spec) -> Vec<&kripke_ir::Module> {
         .iter()
         .filter(|m| out.iter().any(|seen| std::ptr::eq(*seen, *m)))
         .collect()
+}
+
+/// The fingerprint of `state` under `VIEW`: of the value `view` gives it.
+fn view_fingerprint<'v>(
+    model: &Model,
+    plan: &Plan<'_>,
+    view: &Expr,
+    state: &[Value<'v>],
+    arena: &'v Bump,
+) -> Result<Fingerprint, EvalError> {
+    let value = model.value_of(view, state, None, arena)?;
+    plan.fingerprints
+        .of_view(model, &value, arena)
+        .map_err(|e| eval_value_error(&e))
 }
 
 /// Each step's state as `alias` shows it, as TLC prints a counterexample
@@ -641,10 +661,13 @@ where
                         return Ok(());
                     }
                 }
-                succ.fp = plan
-                    .fingerprints
-                    .of_successor(model, state, &parent_hashes, t, &mut hashes, arena)
-                    .map_err(|e| eval_value_error(&e))?;
+                succ.fp = match plan.view {
+                    Some(view) => view_fingerprint(model, plan, view, t, arena)?,
+                    None => plan
+                        .fingerprints
+                        .of_successor(model, state, &parent_hashes, t, &mut hashes, arena)
+                        .map_err(|e| eval_value_error(&e))?,
+                };
                 Ok(())
             })();
             if let Err(e) = admitted {
@@ -991,11 +1014,15 @@ impl Search<'_, '_, '_> {
         }
         let mut recorded = None;
         let unseen = if in_model {
-            let fp = self
-                .plan
-                .fingerprints
-                .of(self.model, state, arena)
-                .map_err(|e| Self::eval_error(eval_value_error(&e), None))?;
+            let fp = match self.plan.view {
+                Some(view) => view_fingerprint(self.model, self.plan, view, state, arena)
+                    .map_err(|e| Self::eval_error(e, None))?,
+                None => self
+                    .plan
+                    .fingerprints
+                    .of(self.model, state, arena)
+                    .map_err(|e| Self::eval_error(eval_value_error(&e), None))?,
+            };
             let new = self.seen.insert(fp);
             if new {
                 recorded = Some(self.log.push(fp, ROOT).map_err(Self::failed)?);
@@ -1016,7 +1043,7 @@ impl Search<'_, '_, '_> {
                 then: recorded.is_none().then(|| self.model.keep(state)),
             });
         }
-        let hashes = if self.plan.fingerprints.symmetric() {
+        let hashes = if self.plan.fingerprints.symmetric() || self.plan.view.is_some() {
             Vec::new()
         } else {
             self.plan
@@ -1194,7 +1221,10 @@ impl Search<'_, '_, '_> {
         let arena = Bump::new();
         let fp_of = |s: &[Value<'_>]| {
             let scratch = Bump::new();
-            self.plan.fingerprints.of(self.model, s, &scratch).ok()
+            match self.plan.view {
+                Some(view) => view_fingerprint(self.model, self.plan, view, s, &scratch).ok(),
+                None => self.plan.fingerprints.of(self.model, s, &scratch).ok(),
+            }
         };
         let mut steps: Vec<Step> = Vec::new();
         for (i, target) in chain.iter().enumerate() {

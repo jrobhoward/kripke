@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `VIEW` (ROADMAP E2): a state's fingerprint is that of the view's
+  value, as TLC's, so states with one view are one state (refused with
+  `SYMMETRY` for now). From tlaplus/Examples: `MCNanoSmall` and
+  `MCNanoMedium` give the manifests' 3,003 and 530,587 distinct states.
 - `ALIAS` (ROADMAP E2): a counterexample's states are shown as the alias
   record shows them, a field a line, primed variables reading the next
   state of the trace (the last state's own), as TLC prints them.
@@ -162,6 +166,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `\cup`, `\cap`, `\` and `UNION` keep a description whenever an operand
+  is one (`UNION {[D -> SUBSET R]}`, `S \cup [D -> R]`), as TLC's do, not
+  only when it is infinite: a type invariant's membership test no longer
+  lists and sorts the function sets each state. `MCDisruptor_MPMC` from
+  tlaplus/Examples takes 1.3 s on 8 workers, with the manifest's 112,929
+  distinct states, where it ran past 5 minutes.
 - Phases 2 and 3 of a batch, which run in TLC's order on one thread, run
   beside phase 1 of the next batch on the workers (ROADMAP K2c): the set
   of seen states is read while written, its table's slots atomics.
@@ -246,6 +256,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A declared constant operator replaced by a definition (`Bump <- BumpImpl`),
+  directly or through an instance's substitution, is evaluated and walked
+  for successors as that definition, an action included; an assignment
+  through a parameter passed `x'` by name (`new = old + 1`) assigns `x`,
+  as TLC's `getPrimedVar` finds it; and an override of a definition
+  holds for the copies instances make of it (`N!NoBlock` under
+  `NoBlock = [Nano] NoBlockVal`).
 - A configuration value for a name the specification does not have
   (`L = L` beside `Leader = L`) is ignored, as TLC ignores it; replacing
   such a name is TLC's error. `SimplifiedFastPaxos`'s `Paxos` model from
