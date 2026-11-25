@@ -68,6 +68,9 @@ cargo run -p kripke-oracle -- compare --corpus corpus/bulkhead.toml --reference 
 # tlaplus/Examples: kripke against the results its manifests record.
 export KRIPKE_CORPUS_EXAMPLES=~/git/tla/examples
 cargo run -p kripke-oracle -- compare --corpus corpus/examples.toml --reference manifest --run-missing
+# TLC on them as their CI runs it: CommunityModules on the class path, the
+# TLAPS modules on SANY's library path (KRIPKE_TLC_CLASS_PATH, KRIPKE_TLC_LIBRARY).
+cargo run -p kripke-oracle -- run --corpus corpus/examples.toml --oracle tlc --tlc-class-path ~/tla/lib/dl/CommunityModules-deps.jar --tlc-library ~/tla/lib/tlaps
 
 # SANY's XML export of a module, the input of kripke-sany (Java needed);
 # the fixtures of kripke-sany's tests, after changing tests/specs/.

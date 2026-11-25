@@ -23,6 +23,8 @@ fn invocation____tlc____runs_jar_in_spec_directory() {
         java: PathBuf::from("java"),
         jar: PathBuf::from("/opt/tla2tools.jar"),
         heap: Some("12g".to_owned()),
+        class_path: Vec::new(),
+        library: None,
     };
 
     let got = oracle.invocation(&model(), 1, Path::new("/scratch/m1"));
@@ -32,6 +34,30 @@ fn invocation____tlc____runs_jar_in_spec_directory() {
         got.display(),
         "java -XX:+UseParallelGC -Xmx12g -jar /opt/tla2tools.jar -workers 1 -noGenerateSpecTE \
          -metadir /scratch/m1 -deadlock -config /corpus/docs/tla/L1_Crashes.cfg FailoverL1.tla"
+    );
+}
+
+#[test]
+fn invocation____tlc_with_a_class_path____runs_tlc2_tlc_with_the_library() {
+    let oracle = Oracle::Tlc {
+        java: PathBuf::from("java"),
+        jar: PathBuf::from("/opt/tla2tools.jar"),
+        heap: None,
+        class_path: vec![PathBuf::from("/opt/cm.jar")],
+        library: Some("/opt/tlaps".into()),
+    };
+    let cp = std::env::join_paths(["/opt/tla2tools.jar", "/opt/cm.jar"]).unwrap();
+
+    let got = oracle.invocation(&model(), 1, Path::new("/scratch/m1"));
+
+    assert_eq!(
+        got.display(),
+        format!(
+            "java -XX:+UseParallelGC -DTLA-Library=/opt/tlaps -cp {} tlc2.TLC -workers 1 \
+             -noGenerateSpecTE -metadir /scratch/m1 -deadlock \
+             -config /corpus/docs/tla/L1_Crashes.cfg FailoverL1.tla",
+            cp.to_string_lossy()
+        )
     );
 }
 

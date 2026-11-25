@@ -63,6 +63,11 @@ pub enum Oracle {
         jar: PathBuf,
         /// `-Xmx`, such as `12g`; Java's default when `None`.
         heap: Option<String>,
+        /// Jars on the class path beside `jar` (CommunityModules), as the
+        /// tlaplus/Examples CI gives TLC.
+        class_path: Vec<PathBuf>,
+        /// SANY's library path (`-DTLA-Library`, the TLAPS modules).
+        library: Option<OsString>,
     },
     /// A kripke binary.
     Kripke {
@@ -97,7 +102,31 @@ impl Oracle {
     /// [`OracleError::Io`] when the file cannot be read.
     pub fn identity(&self) -> Result<String, OracleError> {
         match self {
-            Self::Tlc { jar, .. } => hash::file(jar),
+            // The jar alone, as before, when nothing is beside it.
+            Self::Tlc {
+                jar,
+                class_path,
+                library,
+                ..
+            } if class_path.is_empty() && library.is_none() => hash::file(jar),
+            Self::Tlc {
+                jar,
+                class_path,
+                library,
+                ..
+            } => {
+                let mut digests = vec![hash::file(jar)?];
+                for extra in class_path {
+                    digests.push(hash::file(extra)?);
+                }
+                let library = library.as_ref().map(|l| l.to_string_lossy().into_owned());
+                Ok(hash::parts(
+                    digests
+                        .iter()
+                        .map(String::as_bytes)
+                        .chain(library.as_ref().map(String::as_bytes)),
+                ))
+            }
             Self::Kripke { binary } | Self::Manyan { binary } => hash::file(binary),
         }
     }
@@ -131,13 +160,30 @@ impl Oracle {
             };
         }
         let (program, mut args): (OsString, Vec<OsString>) = match self {
-            Self::Tlc { java, jar, heap } => {
+            Self::Tlc {
+                java,
+                jar,
+                heap,
+                class_path,
+                library,
+            } => {
                 let mut args = vec![OsString::from("-XX:+UseParallelGC")];
                 if let Some(heap) = heap {
                     args.push(OsString::from(format!("-Xmx{heap}")));
                 }
-                args.push(OsString::from("-jar"));
-                args.push(jar.clone().into_os_string());
+                if let Some(library) = library {
+                    let mut d = OsString::from("-DTLA-Library=");
+                    d.push(library);
+                    args.push(d);
+                }
+                if class_path.is_empty() {
+                    args.push(OsString::from("-jar"));
+                    args.push(jar.clone().into_os_string());
+                } else {
+                    let all = std::iter::once(jar).chain(class_path);
+                    let joined = std::env::join_paths(all).unwrap_or_default();
+                    args.extend([OsString::from("-cp"), joined, OsString::from("tlc2.TLC")]);
+                }
                 (java.clone().into_os_string(), args)
             }
             Self::Kripke { binary } | Self::Manyan { binary } => {

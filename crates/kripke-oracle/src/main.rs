@@ -93,6 +93,15 @@ struct CheckerArgs {
     /// TLC's heap (-Xmx), such as 12g.
     #[arg(long)]
     heap: Option<String>,
+    /// Jars beside tla2tools.jar on TLC's class path (CommunityModules),
+    /// separated as PATH is.
+    #[arg(long, env = "KRIPKE_TLC_CLASS_PATH")]
+    tlc_class_path: Option<std::ffi::OsString>,
+    /// SANY's library path for TLC (-DTLA-Library), separated as PATH is.
+    /// A variable of its own, so that kripke's `KRIPKE_TLA_LIBRARY` does
+    /// not change which TLC records are reused.
+    #[arg(long, env = "KRIPKE_TLC_LIBRARY")]
+    tlc_library: Option<std::ffi::OsString>,
     /// The kripke binary.
     #[arg(long, env = "KRIPKE_BIN", default_value = "target/release/kripke")]
     kripke: PathBuf,
@@ -138,6 +147,13 @@ impl CheckerArgs {
                     java: self.java.clone(),
                     jar: absolute(jar)?,
                     heap: self.heap.clone(),
+                    class_path: self
+                        .tlc_class_path
+                        .as_deref()
+                        .map(|p| std::env::split_paths(p).map(|j| absolute(&j)).collect())
+                        .transpose()?
+                        .unwrap_or_default(),
+                    library: self.tlc_library.clone(),
                 }
             }
             Name::Kripke => Oracle::Kripke {

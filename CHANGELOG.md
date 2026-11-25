@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-oracle` runs TLC with jars beside `tla2tools.jar` and SANY's
+  library path (`--tlc-class-path`, `--tlc-library`, or
+  `KRIPKE_TLC_CLASS_PATH` and `KRIPKE_TLC_LIBRARY`), as tlaplus/Examples'
+  CI runs it with the CommunityModules and the TLAPS modules; records of
+  TLC without them are reused as before.
 - `TLCSet("exit", TRUE)`: an exhaustive search ends after the state whose
   expansion set it (the first in TLC's order, at any number of workers),
   with no error and states left on the queue; a simulation ends after
