@@ -61,7 +61,9 @@ All notable changes are recorded here. The format follows
   (`<<s, t>> \in TC1(R)`). From tlaplus/Examples: `MCDieHarder` gives
   the manifest's result, TLC's counterexample and counts.
 - A recursive function of several variables (`CR[n \in Nat, v \in S]`)
-  is applied without being made, as one of one variable was. From
+  is applied without being made, as one of one variable was, and so is a
+  definition `Double == [n \in Nat |-> 2 * n]` whose domain cannot be
+  listed (TLC's `FcnLambdaValue`). From
   tlaplus/Examples: `TransitiveClosure`'s assumptions hold (6.5 s, TLC
   5 s).
 - Bags: its operators are evaluated by their definitions in `Bags.tla`,

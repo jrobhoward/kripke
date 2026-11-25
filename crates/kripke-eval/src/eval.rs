@@ -1466,7 +1466,11 @@ impl Model {
     ) -> Result<Option<Value<'v>>, Fail> {
         let body = &self.spec.def(d).body;
         let Some((
-            OpRef::BuiltIn(b @ (BuiltIn::RecursiveFcnSpec | BuiltIn::NonRecursiveFcnSpec)),
+            OpRef::BuiltIn(
+                b @ (BuiltIn::RecursiveFcnSpec
+                | BuiltIn::NonRecursiveFcnSpec
+                | BuiltIn::FcnConstructor),
+            ),
             [body_arg],
             bounds,
         )) = body.as_apply()
@@ -1477,9 +1481,26 @@ impl Model {
             (BuiltIn::RecursiveFcnSpec, Some((name, rest))) if name.params.len() == 1 => {
                 (Some(name.params[0]), rest)
             }
-            (BuiltIn::NonRecursiveFcnSpec, _) => (None, bounds),
+            (BuiltIn::NonRecursiveFcnSpec | BuiltIn::FcnConstructor, _) => (None, bounds),
             _ => return Ok(None),
         };
+        // `Double == [n \in Nat |-> 2 * n]`: applied without being made,
+        // as TLC's `FcnLambdaValue`, when a domain cannot be listed; over
+        // ones that can, made (and kept) as before.
+        if b == BuiltIn::FcnConstructor {
+            let mut listable = true;
+            for bound in bounds {
+                let Some(domain) = &bound.domain else {
+                    return Ok(None);
+                };
+                if cardinality(&self.eval(domain, env, ctx)?).is_err() {
+                    listable = false;
+                }
+            }
+            if listable {
+                return Ok(None);
+            }
+        }
         // Each variable with its domain: `f[n \in Nat, v \in S]` is applied
         // to a pair, each part in its own domain.
         let mut vars: Vec<(ParamId, &Expr)> = Vec::new();
