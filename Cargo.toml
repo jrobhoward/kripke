@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/kripke",
     "crates/kripke-cfg",
+    "crates/kripke-syntax",
     "crates/kripke-check",
     "crates/kripke-eval",
     "crates/kripke-ir",

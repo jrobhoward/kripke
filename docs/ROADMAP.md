@@ -64,7 +64,7 @@ Kripke without Java: SANY stays an oracle in tests, compared through the semanti
 
 Exit: kripke's front end and SANY's XML give the same semantic tree for every module in `bulkhead` and `examples`, and kripke checks both corpora without `KRIPKE_TLC_JAR`.
 
-- **P1 Parser and semantic analysis** (L). `kripke-syntax`: lexer, parser for TLA+ 2 (REFERENCES.md: tree-sitter-tlaplus's grammar and test corpus), name resolution, `INSTANCE`, level checking, SANY's errors where practical. Compared through `Spec::show` with the SANY import. Declarations keep SANY's order, which is the order TLC prints a state's variables in (DESIGN.md), so the parser must reproduce it.
+- **P1 Parser and semantic analysis** (L). `kripke-syntax`: lexer, parser for TLA+ 2 (REFERENCES.md: tree-sitter-tlaplus's grammar and test corpus), name resolution, `INSTANCE`, level checking, SANY's errors where practical. Compared through `Spec::show` with the SANY import. Declarations keep SANY's order, which is the order TLC prints a state's variables in (DESIGN.md), so the parser must reproduce it. Begun (2026-11-25): the lexer, which reads every module of both corpora; next the parser to a syntax tree, then names, instances and levels.
 - **P2 Fuzzing** (S). `fuzz/` as its own workspace (cargo-fuzz, nightly), as in bulkhead: targets for the parser, the configuration reader (`kripke_cfg::parse` never panics; what parses prints back to text that parses the same) and the XML reader; a nightly CI job.
 
 ## Phase 6: build and interface

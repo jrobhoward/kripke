@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-syntax` (ROADMAP P1, begun): a TLA+ lexer, SANY's tokens with
+  their lines and columns (for `/\` and `\/` lists), nested comments,
+  numbers in TLC's notations, strings with their escapes, proof steps,
+  and `WF_`, `]_` and `>>_` split as SANY splits them. Every module of
+  tlaplus/Examples and bulkhead (479) lexes. Not yet used by the command.
 - `-tui` (ROADMAP U1): a terminal view of the search in place of its
   progress lines: the time running, the counts and their pace a minute,
   states found and the queue level by level, memory and swap, the disk

@@ -686,6 +686,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kripke-syntax"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "kripke-value"
 version = "0.1.0"
 dependencies = [
