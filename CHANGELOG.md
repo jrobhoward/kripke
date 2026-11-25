@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `POSTCONDITION`, evaluated after a search (and liveness check) that
+  found nothing, as TLC 2026.02.28: a false one is reported as
+  `Error: Assumption <place> is false.` with the counts, exit 10; and
+  `TLCGet("stats")` (`queue`, `distinct`, `initial`, `generated`,
+  `diameter`, `duration`, `worker`) and its keys `diameter`, `generated`,
+  `distinct`, `queue`, `duration`, the counts as of the last batch.
 - `TLCGet("config")`, TLC's record of how the run checks (`mode`,
   `deadlock`, `worker`, `seed`; a simulation's `depth`, `traces`, `aril`,
   `sched`), the fields the specification names; `TLCGet("-D...")`, the

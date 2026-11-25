@@ -6,6 +6,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use kripke_value::Value;
 
@@ -72,11 +74,15 @@ static RUN: RwLock<Run> = RwLock::new(Run {
     seed: 0,
 });
 
-/// Sets how the run checks, before it starts.
+/// Sets how the run checks, before it starts, and starts its clock.
 pub fn set_run(run: Run) {
     if let Ok(mut r) = RUN.write() {
         *r = run;
     }
+    if let Ok(mut s) = STARTED.write() {
+        *s = Some(Instant::now());
+    }
+    set_stats(Stats::default());
 }
 
 /// How the run checks.
@@ -90,4 +96,54 @@ pub(crate) fn run() -> Run {
         },
         |r| *r,
     )
+}
+
+/// The search's counts, as `TLCGet("stats")` and its keys report them:
+/// set by the search between batches and when it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stats {
+    /// Initial states.
+    pub initial: u64,
+    /// States generated.
+    pub generated: u64,
+    /// Distinct states.
+    pub distinct: u64,
+    /// States on the queue.
+    pub queue: u64,
+    /// The depth reached (TLC's diameter).
+    pub diameter: u64,
+}
+
+static STATS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static STARTED: RwLock<Option<Instant>> = RwLock::new(None);
+
+/// Sets the search's counts.
+pub fn set_stats(s: Stats) {
+    for (slot, v) in STATS
+        .iter()
+        .zip([s.initial, s.generated, s.distinct, s.queue, s.diameter])
+    {
+        slot.store(v, Ordering::Relaxed);
+    }
+}
+
+/// The search's counts.
+pub(crate) fn stats() -> Stats {
+    let v = |i: usize| STATS[i].load(Ordering::Relaxed);
+    Stats {
+        initial: v(0),
+        generated: v(1),
+        distinct: v(2),
+        queue: v(3),
+        diameter: v(4),
+    }
+}
+
+/// Seconds since the run started (`TLCGet("duration")`).
+pub(crate) fn duration() -> u64 {
+    STARTED
+        .read()
+        .ok()
+        .and_then(|s| *s)
+        .map_or(0, |t| t.elapsed().as_secs())
 }

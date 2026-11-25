@@ -63,6 +63,8 @@ impl Ended {
             | Verdict::InvariantViolated(_)
             | Verdict::ActionPropertyViolated(_)
             | Verdict::TemporalViolated(_)
+            | Verdict::PostconditionFalse(_)
+            | Verdict::PostconditionFailed(..)
             | Verdict::Deadlock => Self::Violated,
             Verdict::Stopped => Self::Stopped,
             _ => Self::Failed,
@@ -192,6 +194,8 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
         Verdict::Stopped => ("stopped", None),
         Verdict::Failed(m) => ("failed", Some(m.clone())),
         Verdict::GoalsReached => ("goals_reached", None),
+        Verdict::PostconditionFalse(at) => ("postcondition_false", Some(at.clone())),
+        Verdict::PostconditionFailed(at, m) => ("postcondition_failed", Some(format!("{at}: {m}"))),
         _ => ("evaluation_error", None),
     }
 }

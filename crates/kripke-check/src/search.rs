@@ -134,6 +134,11 @@ pub enum Verdict {
     /// Every reachability goal ([`Options::goals`]) reached: the search
     /// stops there.
     GoalsReached,
+    /// A `POSTCONDITION`, at the place it names, is false after the
+    /// search (TLC reports it as an assumption).
+    PostconditionFalse(String),
+    /// Evaluating a `POSTCONDITION` failed: where, and why.
+    PostconditionFailed(String, String),
     /// The search could not go on: a file it needed could not be
     /// written, or it has more states than it can place.
     Failed(String),
@@ -460,6 +465,9 @@ struct Plan<'a> {
     check_deadlock: bool,
     /// The reachability goals: name as given, predicate, negated.
     goals: Vec<(String, &'a Expr, bool)>,
+    /// `POSTCONDITION`: each name and the body of the definition it names,
+    /// evaluated after a search that found nothing.
+    postconditions: Vec<(String, &'a Expr)>,
     /// The goals not yet reached, a bit each: phase 1 evaluates only
     /// those. Read while phase 2 of the batch before may still clear
     /// bits, which only spares evaluating a goal reached earlier in
@@ -485,7 +493,10 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             config.view.is_some() && config.symmetry.is_some(),
             "VIEW with SYMMETRY",
         ),
-        (!config.postconditions.is_empty(), "POSTCONDITION"),
+        (
+            !config.postconditions.is_empty() && options.simulate.is_some(),
+            "POSTCONDITION with -simulate",
+        ),
         (config.periodic.is_some(), "_PERIODIC"),
         (config.rl_reward.is_some(), "_RL_REWARD"),
         (!config.possible.is_empty(), "_POSSIBLE"),
@@ -632,6 +643,11 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
         goals: goals(model, options)?,
+        postconditions: config
+            .postconditions
+            .iter()
+            .map(|n| Ok((n.text.clone(), body(model, n)?)))
+            .collect::<Result<_, CheckError>>()?,
         goals_left: AtomicU64::new(match options.goals.len() {
             64 => u64::MAX,
             n => (1u64 << n) - 1,
@@ -1641,6 +1657,13 @@ impl Search<'_, '_, '_> {
                 };
                 finished?;
                 self.seen.between_batches().map_err(Self::failed)?;
+                kripke_eval::set_stats(kripke_eval::Stats {
+                    initial: self.out.initial,
+                    generated: self.out.generated,
+                    distinct: self.out.distinct,
+                    queue: (after + self.next.len()) as u64,
+                    diameter: level,
+                });
                 if last_report.elapsed() >= progress_every {
                     last_report = Instant::now();
                     events(Event::Progress(Progress {
@@ -2118,6 +2141,34 @@ pub fn check(
             search.out.verdict = stop.verdict;
         }
         Ok(()) => search.check_liveness(events),
+    }
+    // `POSTCONDITION`, after a search (and liveness check) that found
+    // nothing, with its final counts, as TLC.
+    kripke_eval::set_stats(kripke_eval::Stats {
+        initial: search.out.initial,
+        generated: search.out.generated,
+        distinct: search.out.distinct,
+        queue: search.out.left,
+        diameter: search.out.depth,
+    });
+    if search.out.verdict == Verdict::Pass {
+        for (_, body) in &plan.postconditions {
+            let at = body
+                .loc
+                .as_ref()
+                .map_or_else(|| "?".to_owned(), ToString::to_string);
+            match model.constant(body, &Bump::new()) {
+                Ok(Value::Bool(true)) => {}
+                Ok(_) => {
+                    search.out.verdict = Verdict::PostconditionFalse(at);
+                    break;
+                }
+                Err(e) => {
+                    search.out.verdict = Verdict::PostconditionFailed(at, e.to_string());
+                    break;
+                }
+            }
+        }
     }
     // Each goal's trace, to the first state in TLC's order where it holds.
     search.out.goals = plan

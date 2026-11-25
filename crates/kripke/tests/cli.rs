@@ -975,3 +975,25 @@ fn kripke____tlcget_config_random_element_and_cdot____as_tlc() {
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(text.contains("4 distinct states found"), "{text}");
 }
+
+#[test]
+fn kripke____postcondition____is_checked_after_the_search_as_tlc() {
+    let holds = kripke("Postcondition", "Postcondition", &[]);
+    let fails = kripke("Postcondition", "PostconditionFalse", &[]);
+
+    assert_eq!(holds.status.code(), Some(0), "{}", stdout(&holds));
+    assert!(stdout(&holds).contains("Model checking completed. No error has been found."));
+    let text = stdout(&fails);
+    assert_eq!(fails.status.code(), Some(10), "{text}");
+    assert!(
+        text.contains(
+            "Error: Assumption line 13, col 15 to line 13, col 36 of module Postcondition is false."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("4 states generated, 4 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+    assert!(!text.contains("No error has been found"), "{text}");
+}

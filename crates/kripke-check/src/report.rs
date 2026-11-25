@@ -13,7 +13,9 @@ use crate::search::{LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdic
 pub fn exit_status(verdict: &Verdict) -> u8 {
     match verdict {
         Verdict::Pass | Verdict::GoalsReached => 0,
-        Verdict::AssumptionFalse(_) => 10,
+        Verdict::AssumptionFalse(_)
+        | Verdict::PostconditionFalse(_)
+        | Verdict::PostconditionFailed(..) => 10,
         Verdict::Deadlock => 11,
         Verdict::InvariantViolated(_) | Verdict::InvariantViolatedInitial(_) => 12,
         // TLC 2026.02.28 exits with 13 for an action property too.
@@ -279,6 +281,11 @@ pub fn result_lines(
         Verdict::Stopped => out.push("The search was stopped before it finished.".to_owned()),
         Verdict::GoalsReached => {
             out.push("Every reachability goal is reached; the search stops there.".to_owned());
+        }
+        Verdict::PostconditionFalse(at) => out.push(format!("Error: Assumption {at} is false.")),
+        Verdict::PostconditionFailed(at, message) => {
+            out.push(format!("Error: Evaluating assumption {at} failed."));
+            out.push(message.clone());
         }
         Verdict::Failed(message) => {
             out.push(format!("Error: {message}"));

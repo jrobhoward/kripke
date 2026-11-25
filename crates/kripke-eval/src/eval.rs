@@ -1042,6 +1042,25 @@ impl Model {
                     Value::Str(s) if self.symbols.text(s) == "config" => {
                         self.tlc_config(env.arena(), loc)
                     }
+                    Value::Str(s) if self.symbols.text(s) == "stats" => {
+                        self.tlc_stats(env.arena(), loc)
+                    }
+                    Value::Str(s)
+                        if matches!(
+                            self.symbols.text(s),
+                            "diameter" | "generated" | "distinct" | "queue" | "duration"
+                        ) =>
+                    {
+                        let st = crate::tlc::stats();
+                        let n = match self.symbols.text(s) {
+                            "diameter" => st.diameter,
+                            "generated" => st.generated,
+                            "distinct" => st.distinct,
+                            "queue" => st.queue,
+                            _ => crate::tlc::duration(),
+                        };
+                        Ok(Value::Int(i32::try_from(n).unwrap_or(i32::MAX)))
+                    }
                     // A Java system property: TLC's value, or the key itself
                     // when unset. `\cdot` is always there, as TLC with
                     // `-Dtlc2.tool.impl.Tool.cdot=true`.
@@ -1657,6 +1676,30 @@ impl Model {
         for (name, value) in wanted {
             if let (Some(name), Some(value)) = (self.symbols.get(name), value) {
                 fields.push((name, value));
+            }
+        }
+        Value::record(fields).map_err(|e| EvalError::value(&e, loc))
+    }
+
+    /// `TLCGet("stats")`: TLC's record of the search's counts (`queue`,
+    /// `distinct`, `initial`, `generated`, `diameter`, `duration`,
+    /// `worker`), the fields the specification names.
+    fn tlc_stats<'v>(&self, arena: &'v Bump, loc: Option<&Loc>) -> Result<Value<'v>, Fail> {
+        let st = crate::tlc::stats();
+        let int = |n: u64| Value::Int(i32::try_from(n).unwrap_or(i32::MAX));
+        let wanted = [
+            ("queue", st.queue),
+            ("distinct", st.distinct),
+            ("initial", st.initial),
+            ("generated", st.generated),
+            ("diameter", st.diameter),
+            ("duration", crate::tlc::duration()),
+            ("worker", crate::tlc::run().workers),
+        ];
+        let mut fields = Fields::with_capacity_in(wanted.len(), arena);
+        for (name, n) in wanted {
+            if let Some(name) = self.symbols.get(name) {
+                fields.push((name, int(n)));
             }
         }
         Value::record(fields).map_err(|e| EvalError::value(&e, loc))
