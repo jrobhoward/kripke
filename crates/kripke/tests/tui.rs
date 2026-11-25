@@ -267,6 +267,39 @@ fn tui____violation_on_a_terminal____logs_the_plain_output_and_prints_a_summary(
 }
 
 #[test]
+fn tui____liveness_violation____logs_the_plain_output_and_prints_a_summary() {
+    if !have_script() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let meta = dir.path().join("meta");
+    let mut args = vec!["-metadir".to_owned(), meta.display().to_string()];
+    args.extend(model_args("Live", "LiveCycle"));
+    let expected = plain_run(&args);
+    let mut tui_args = vec!["-tui".to_owned()];
+    tui_args.extend(args.iter().cloned());
+
+    let mut pty = Pty::spawn(&tui_args);
+    assert!(pty.wait_for(" Result "), "no result:\n{}", pty.text());
+    pty.send("q");
+    let (status, text) = pty.wait();
+
+    assert_eq!(status.code(), Some(13), "{text}");
+    let log = fs::read_to_string(meta.join("kripke.out")).unwrap();
+    assert_eq!(
+        masked(&log),
+        masked(&String::from_utf8_lossy(&expected.stdout)),
+        "the log differs from the plain run's output"
+    );
+    let after = after_view(&text);
+    assert!(
+        after.contains("Error: Temporal properties were violated."),
+        "{after}"
+    );
+    assert!(after.contains("Full output: "), "{after}");
+}
+
+#[test]
 fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the_terminal_back() {
     if !have_script() {
         return;
