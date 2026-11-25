@@ -843,9 +843,20 @@ impl Lowering {
                     let kind = self.subexpression(segs, first + 1, &name)?;
                     return Ok(self.node(kind, span));
                 }
-                let (op, _) = self
-                    .lookup(&name)
-                    .ok_or_else(|| LowerError::Undefined(name.clone()))?;
+                let Some((op, _)) = self.lookup(&name) else {
+                    // `Inv!P0`: a definition, then labels in its body.
+                    let def = (1..segs.len()).rev().find(|&k| {
+                        let prefix: Vec<&str> = path[..k].to_vec();
+                        matches!(self.lookup(&prefix.join("!")), Some((OpRef::Def(_), 0)))
+                    });
+                    return match def {
+                        Some(k) => {
+                            let kind = self.subexpression(segs, k, &name)?;
+                            Ok(self.node(kind, span))
+                        }
+                        None => Err(LowerError::Undefined(name)),
+                    };
+                };
                 let args = segs
                     .iter()
                     .flat_map(|(_, a)| a.iter())
@@ -1116,6 +1127,14 @@ impl Lowering {
             if s == ":" {
                 continue;
             }
+            // `Inv!P0`: the expression labelled `P0`, the label kept.
+            if s.chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+            {
+                e = labelled(&e, s).ok_or_else(refuse)?;
+                continue;
+            }
             let k: usize = s.parse().map_err(|_| refuse())?;
             e = match e.kind {
                 IrKind::Apply { args, .. } => match args.into_iter().nth(k.wrapping_sub(1)) {
@@ -1173,6 +1192,30 @@ impl Lowering {
             defs,
             body: Box::new(self.expr(body)?),
         })
+    }
+}
+
+/// The expression labelled `name` in `e`, its label kept: the first
+/// found, outermost first.
+fn labelled(e: &IrExpr, name: &str) -> Option<IrExpr> {
+    if let IrKind::Label { name: n, .. } = &e.kind
+        && n == name
+    {
+        return Some(e.clone());
+    }
+    match &e.kind {
+        IrKind::Apply { args, bounds, .. } => args
+            .iter()
+            .filter_map(|a| match a {
+                Arg::Expr(x) => Some(x),
+                Arg::Op { .. } => None,
+            })
+            .chain(bounds.iter().filter_map(|b| b.domain.as_ref()))
+            .find_map(|x| labelled(x, name)),
+        IrKind::Let { body, .. } | IrKind::Label { body, .. } | IrKind::SubstIn { body, .. } => {
+            labelled(body, name)
+        }
+        _ => None,
     }
 }
 
