@@ -1063,3 +1063,45 @@ fn kripke____values_longer_than_a_line____are_broken_as_tlc_breaks_them() {
         "{text}"
     );
 }
+
+#[test]
+fn kripke____temporal_property_in_a_simulation____checked_on_each_trace_as_tlc() {
+    let sim = ["-simulate", "num=5", "-depth", "10", "-seed", "1"];
+    let four = [&sim[..], &["-workers", "4"]].concat();
+
+    let fails = kripke("SimLive", "SimLive", &sim);
+    let fails4 = kripke("SimLive", "SimLive", &four);
+    let holds = kripke("SimLive", "SimLiveHolds", &sim);
+    let stutters = kripke("FairNext", "FairNextFails", &sim);
+
+    let text = stdout(&fails);
+    assert_eq!(fails.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains(
+            "Back to state 1: <Next line 7, col 9 to line 7, col 24 of module SimLive>\n\n\
+             The number of states generated: 11"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("Progress: 11 states checked, 1 traces generated (trace length: mean=0,"),
+        "{text}"
+    );
+    let text4 = stdout(&fails4);
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.starts_with("State ") || l.starts_with("Back"))
+            .collect::<Vec<_>>(),
+        text4
+            .lines()
+            .filter(|l| l.starts_with("State ") || l.starts_with("Back"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(holds.status.code(), Some(0), "{}", stdout(&holds));
+    let text = stdout(&stutters);
+    assert_eq!(stutters.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains("State 5: Stuttering\nThe number of states generated"),
+        "{text}"
+    );
+}

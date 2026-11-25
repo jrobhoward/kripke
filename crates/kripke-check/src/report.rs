@@ -382,6 +382,25 @@ fn simulation_lines(
             behavior(&mut out);
             true
         }
+        Verdict::TemporalViolated(_) => {
+            out.push("Error: Temporal properties were violated.".to_owned());
+            out.push(String::new());
+            out.push("Error: The following behavior constitutes a counter-example:".to_owned());
+            out.push(String::new());
+            trace_lines(model, outcome, &mut out);
+            match &outcome.lasso {
+                // TLC's blank line after the one, not after the other.
+                Some(LassoEnd::Back { to, label }) => {
+                    out.push(format!("Back to state {to}: {label}"));
+                    out.push(String::new());
+                }
+                Some(LassoEnd::Stuttering) => {
+                    out.push(format!("State {}: Stuttering", outcome.trace.len() + 1));
+                }
+                None => {}
+            }
+            true
+        }
         Verdict::Error(e) => {
             out.push(format!("Error: {e}"));
             if !outcome.trace.is_empty() {

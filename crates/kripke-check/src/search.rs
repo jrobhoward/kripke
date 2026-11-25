@@ -1123,7 +1123,7 @@ where
                 .filter(|(s, _)| s.in_model && s.rare.is_none())
                 .map(|(s, &t)| (s.fp, t))
                 .collect();
-            match live.steps(model, state, &to, &successors, arena) {
+            match live.steps(model, state, &to, Some(&successors), arena) {
                 Ok(steps) => Some(Box::new(steps)),
                 Err(e) => return Expanded::Failed(e),
             }

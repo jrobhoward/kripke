@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Temporal properties with `-simulate`, checked on each trace as TLC
+  checks them (the trace's states, its steps and stuttering at each); a
+  violation prints TLC's counterexample and exits 13. They were refused.
+  A trace ending in a violation no longer counts in the mean length, as
+  in TLC.
 - `POSTCONDITION` with `-simulate`: evaluated after the traces, as TLC,
   with `TLCGet("stats")` a simulation's record (`traces`, `levelmean`,
   `levelvariance`, `generated`; `distinct` -1); a false one prints TLC's

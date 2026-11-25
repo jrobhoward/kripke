@@ -531,7 +531,8 @@ impl<'a> Liveness<'a> {
 
     /// The steps of `s` to `successors` (fingerprint and state), and the
     /// stuttering one, with the conditions' values on each; `all` is
-    /// every successor by the next-state action, before constraints.
+    /// every successor by the next-state action, before constraints, when
+    /// known.
     ///
     /// # Errors
     ///
@@ -541,13 +542,13 @@ impl<'a> Liveness<'a> {
         model: &'a Model,
         s: &[Value<'v>],
         successors: &[(Fingerprint, &[Value<'v>])],
-        all: &[&[Value<'v>]],
+        all: Option<&[&[Value<'v>]]>,
         arena: &'v Bump,
     ) -> Result<Steps, EvalError>
     where
         'a: 'v,
     {
-        let state = self.state_values(model, s, Some(all), arena)?;
+        let state = self.state_values(model, s, all, arena)?;
         let mut steps = Vec::with_capacity(successors.len() + 1);
         for &(fp, t) in successors {
             let values = self.values(model, s, (t, true), &state, arena)?;

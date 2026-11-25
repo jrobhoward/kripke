@@ -11,7 +11,7 @@
 //! are the same at any worker count. TLC's random choices are its own, so
 //! the traces are not TLC's.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -21,10 +21,12 @@ use kripke_ir::{ExprKind, OpRef};
 use kripke_value::{Bump, Value};
 
 use super::{
-    CheckError, Event, Options, Outcome, Plan, Step, Verdict, eval_value_error, invariants,
-    view_fingerprint,
+    CheckError, Event, LassoEnd, Options, Outcome, Plan, Step, Verdict, eval_value_error,
+    invariants, view_fingerprint,
 };
 use crate::fingerprint::Fingerprint;
+use crate::liveness::{Graph, Liveness};
+use crate::tracelog::Place;
 
 /// How to simulate (`-simulate`, `-depth`, `-seed`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +99,8 @@ struct Trace {
     actions: Vec<usize>,
     /// How it ended, when not at the depth or a deadlock unchecked.
     violation: Option<(Verdict, Vec<Step>)>,
+    /// A temporal property's violation: how its cycle closes.
+    lasso: Option<LassoEnd>,
 }
 
 /// The results counted so far, in the order of the traces' numbers.
@@ -110,10 +114,14 @@ struct Counted {
     traces: u64,
     seen: HashSet<Fingerprint>,
     actions: Vec<u64>,
+    /// The traces whose lengths are counted, their sum and the sum of
+    /// their squares.
+    lengths_counted: u64,
     sum: u128,
     squares: u128,
     /// The violation counted, which ends the counting.
     violation: Option<(Verdict, Vec<Step>)>,
+    lasso: Option<LassoEnd>,
 }
 
 impl Counted {
@@ -127,8 +135,13 @@ impl Counted {
             self.traces += 1;
             let steps = t.actions.len() as u64;
             self.checked += steps;
-            self.sum += u128::from(steps);
-            self.squares += u128::from(steps) * u128::from(steps);
+            // TLC counts a trace's length once it is checked: not that of
+            // a trace that ends in a violation.
+            if t.violation.is_none() {
+                self.lengths_counted += 1;
+                self.sum += u128::from(steps);
+                self.squares += u128::from(steps) * u128::from(steps);
+            }
             self.seen.extend(t.fps);
             for a in t.actions {
                 if let Some(c) = self.actions.get_mut(a) {
@@ -136,14 +149,15 @@ impl Counted {
                 }
             }
             self.violation = t.violation;
+            self.lasso = t.lasso;
         }
     }
 
     fn lengths(&self) -> (u64, u64, u64) {
-        if self.traces == 0 {
+        if self.lengths_counted == 0 {
             return (0, 0, 0);
         }
-        let n = u128::from(self.traces);
+        let n = u128::from(self.lengths_counted);
         let mean = self.sum / n;
         let var = (self.squares / n).saturating_sub(mean * mean);
         let sd = (var as f64).sqrt() as u64;
@@ -199,11 +213,6 @@ pub(super) fn simulate(
     empty: Outcome,
     events: &mut dyn FnMut(Event),
 ) -> Result<Outcome, CheckError> {
-    if plan.live.is_some() {
-        return Err(CheckError::Unsupported(
-            "temporal properties with -simulate".to_owned(),
-        ));
-    }
     if !plan.goals.is_empty() {
         return Err(CheckError::Unsupported("-reach with -simulate".to_owned()));
     }
@@ -367,6 +376,7 @@ pub(super) fn simulate(
         Some((verdict, trace)) => {
             out.verdict = verdict;
             out.trace = trace;
+            out.lasso = c.lasso;
         }
         None if stopped.load(Ordering::Relaxed) => out.verdict = Verdict::Stopped,
         None => {}
@@ -392,7 +402,11 @@ fn run_trace(
         fps: Vec::new(),
         actions: Vec::new(),
         violation: None,
+        lasso: None,
     };
+    // Each expanded state's successors by the next-state action, before
+    // constraints, for `ENABLED` in the liveness check.
+    let mut alls: Vec<Vec<&[Value<'_>]>> = Vec::new();
     // The trace's states, for a counterexample: the action of each step.
     let mut path: Vec<(Option<usize>, &[Value<'_>])> = vec![(None, first)];
     let report =
@@ -420,8 +434,12 @@ fn run_trace(
     for depth in 1..=sim.depth {
         set_level(depth - 1);
         let mut candidates: Vec<(usize, &[Value<'_>])> = Vec::new();
+        let mut all: Vec<&[Value<'_>]> = Vec::new();
         for (a, action) in plan.actions.iter().enumerate() {
             let found = model.action_states(action, state, &arena, &mut |t| {
+                if plan.live.is_some() {
+                    all.push(t);
+                }
                 set_level(depth);
                 for c in &plan.constraints {
                     if !model.holds(c, t, &arena)? {
@@ -443,11 +461,13 @@ fn run_trace(
                 return trace;
             }
         }
+        alls.push(all);
         if candidates.is_empty() {
             if plan.check_deadlock {
                 trace.violation = Some(report(&path, Verdict::Deadlock));
+                return trace;
             }
-            return trace;
+            break;
         }
         let (a, t) = candidates[rng.below(candidates.len())];
         path.push((Some(a), t));
@@ -485,5 +505,142 @@ fn run_trace(
         }
         state = t;
     }
+    // The temporal properties, on the trace alone, as TLC's `LiveCheck1`.
+    if let Some(live) = &plan.live {
+        let states: Vec<&[Value<'_>]> = path.iter().map(|&(_, s)| s).collect();
+        let actions: Vec<Option<usize>> = path.iter().map(|&(a, _)| a).collect();
+        match trace_lasso(model, live, &states, &actions, &trace.fps, &alls, &arena) {
+            Ok(None) => {}
+            Ok(Some(lasso)) => {
+                let label_of = |a: Option<usize>| {
+                    a.and_then(|a| plan.actions.get(a))
+                        .map_or_else(|| "<?>".to_owned(), |act| act.trace_label())
+                };
+                let steps = lasso
+                    .path
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &(i, a))| Step {
+                        label: if j == 0 {
+                            label.to_owned()
+                        } else {
+                            label_of(a)
+                        },
+                        state: model.keep(states[i]),
+                        alias: None,
+                    })
+                    .collect();
+                trace.lasso = Some(match lasso.back {
+                    None => LassoEnd::Stuttering,
+                    Some((k, a)) => LassoEnd::Back {
+                        to: k + 1,
+                        label: label_of(a),
+                    },
+                });
+                trace.violation = Some((Verdict::TemporalViolated(lasso.property), steps));
+            }
+            Err(e) => {
+                trace.violation = Some(report(&path, Verdict::Error(e)));
+            }
+        }
+    }
     trace
+}
+
+/// A lasso through a trace's states: the property violated, each state's
+/// index in the trace with the action that steps to it, and the step that
+/// closes the cycle (to the lasso's `k`th state, by an action), or none
+/// when the last state stutters.
+struct TraceLasso {
+    property: String,
+    path: Vec<(usize, Option<usize>)>,
+    back: Option<(usize, Option<usize>)>,
+}
+
+/// The temporal properties checked on one trace, as TLC's `LiveCheck1`
+/// checks a simulation's: its distinct states, each with the steps the
+/// trace takes from it and stuttering, and no other successor. `alls[i]`
+/// is every successor of the `i`th state, for `ENABLED`; the last state's
+/// is evaluated.
+fn trace_lasso<'v>(
+    model: &Model,
+    live: &Liveness<'_>,
+    states: &[&[Value<'v>]],
+    actions: &[Option<usize>],
+    fps: &[Fingerprint],
+    alls: &[Vec<&[Value<'v>]>],
+    arena: &'v Bump,
+) -> Result<Option<TraceLasso>, EvalError> {
+    if states.len() != fps.len() || states.is_empty() {
+        return Ok(None);
+    }
+    // Each distinct state's first index in the trace, as its place.
+    let mut place_of: HashMap<Fingerprint, usize> = HashMap::new();
+    let mut firsts: Vec<usize> = Vec::new();
+    for (i, fp) in fps.iter().enumerate() {
+        place_of.entry(*fp).or_insert_with(|| {
+            firsts.push(i);
+            firsts.len() - 1
+        });
+    }
+    // Each place's steps in the trace: the target's fingerprint and the
+    // index of its first step there.
+    let mut edges: Vec<Vec<(Fingerprint, usize)>> = vec![Vec::new(); firsts.len()];
+    for i in 1..fps.len() {
+        let Some(&p) = place_of.get(&fps[i - 1]) else {
+            continue;
+        };
+        if !edges[p].iter().any(|&(fp, _)| fp == fps[i]) {
+            edges[p].push((fps[i], i));
+        }
+    }
+    let fp_of = |p: Place| {
+        usize::try_from(p)
+            .ok()
+            .and_then(|p| firsts.get(p))
+            .map(|&i| fps[i])
+    };
+    let places = firsts.len() as Place;
+    let mut graph = Graph::new(live);
+    let init = live.initial(model, states[0], arena)?;
+    graph.add_initial(fps[0], init, live, places, &fp_of);
+    for (p, &first) in firsts.iter().enumerate() {
+        let succ: Vec<(Fingerprint, &[Value<'v>])> =
+            edges[p].iter().map(|&(fp, i)| (fp, states[i])).collect();
+        // Its successors, from any time the trace expanded it.
+        let all = (0..fps.len())
+            .filter(|&i| fps[i] == fps[first])
+            .find_map(|i| alls.get(i))
+            .map(Vec::as_slice);
+        let steps = live.steps(model, states[first], &succ, all, arena)?;
+        // TLC's check of a trace has no early check: the lasso alone.
+        let _ = graph.add_steps(p as Place, steps, live, places, &fp_of);
+    }
+    let Some(lasso) = graph.check(live, firsts.len(), &fp_of) else {
+        return Ok(None);
+    };
+    // The action of a step between two places: of the trace's first such.
+    let step = |from: Place, to: Place| -> Option<usize> {
+        let (from, to) = (fp_of(from)?, fp_of(to)?);
+        (1..fps.len())
+            .find(|&j| fps[j - 1] == from && fps[j] == to)
+            .and_then(|j| actions.get(j).copied().flatten())
+    };
+    let mut path = Vec::with_capacity(lasso.path.len());
+    for (j, &p) in lasso.path.iter().enumerate() {
+        let Some(&i) = usize::try_from(p).ok().and_then(|p| firsts.get(p)) else {
+            return Ok(None);
+        };
+        let by = j.checked_sub(1).and_then(|k| step(lasso.path[k], p));
+        path.push((i, by));
+    }
+    let back = match (lasso.back, lasso.path.last()) {
+        (Some(k), Some(&last)) => Some((k, lasso.path.get(k).and_then(|&to| step(last, to)))),
+        _ => None,
+    };
+    Ok(Some(TraceLasso {
+        property: lasso.property,
+        path,
+        back,
+    }))
 }
