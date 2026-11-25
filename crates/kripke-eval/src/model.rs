@@ -270,13 +270,16 @@ impl Model {
                     };
                     self.overrides[d.index()] = Some(o);
                 }
+                // As TLC: a value for a name the specification does not
+                // have is ignored (`L = L` beside `Leader = L`), a
+                // replacement of one is an error.
                 (None, None) => {
-                    return Err(EvalError::Config(format!(
-                        "line {}: {} is neither a constant nor a definition of {}",
-                        name.pos.line,
-                        name.text,
-                        self.spec.root_module().name
-                    )));
+                    if let ConstantEntry::Replace { .. } = entry {
+                        return Err(EvalError::Config(format!(
+                            "line {}: In the configuration file, the identifier {} does not appear in the specification.",
+                            name.pos.line, name.text
+                        )));
+                    }
                 }
             }
         }

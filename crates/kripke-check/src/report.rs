@@ -132,7 +132,11 @@ fn estimate_lines(collision: f64) -> Vec<String> {
 fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
     for (i, step) in outcome.trace.iter().enumerate() {
         out.push(format!("State {}: {}", i + 1, step.label));
-        out.push(model.show_state(step.state));
+        out.push(
+            step.alias
+                .clone()
+                .unwrap_or_else(|| model.show_state(step.state)),
+        );
         out.push(String::new());
     }
 }
@@ -161,7 +165,11 @@ pub fn result_lines(
                 "Error: Invariant {name} is violated by the initial state:"
             ));
             if let Some(step) = outcome.trace.last() {
-                out.push(model.show_state(step.state));
+                out.push(
+                    step.alias
+                        .clone()
+                        .unwrap_or_else(|| model.show_state(step.state)),
+                );
                 out.push(String::new());
             }
         }

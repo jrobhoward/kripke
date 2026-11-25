@@ -221,6 +221,32 @@ impl Model {
             .map_err(|e| *e)
     }
 
+    /// The value of `e` in `state`, primed variables reading `next` when
+    /// given (a counterexample's `ALIAS`), made in `arena`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of evaluation, including a primed variable without
+    /// `next`.
+    pub fn value_of<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        state: &[Value<'v>],
+        next: Option<&[Value<'v>]>,
+        arena: &'v Bump,
+    ) -> Result<Value<'v>, EvalError>
+    where
+        'a: 'v,
+    {
+        let ctx = Ctx {
+            cur: Vars::Full(state),
+            next: next.map_or(Vars::Absent, Vars::Full),
+            primed: false,
+        };
+        let frames = Frames::new(arena);
+        self.eval(e, Env::new(&frames, 0), ctx).map_err(|e| *e)
+    }
+
     /// The value of a constant expression, made in `arena`.
     ///
     /// # Errors

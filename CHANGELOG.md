@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `ALIAS` (ROADMAP E2): a counterexample's states are shown as the alias
+  record shows them, a field a line, primed variables reading the next
+  state of the trace (the last state's own), as TLC prints them.
 - Configuration entries scoped to a module, `c = [M] v` and
   `c <- [M] d` (ROADMAP E2): `c` as module `M` sees it, its own copy of a
   module it instantiates locally say, is given the value or replaced by
@@ -243,6 +246,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A configuration value for a name the specification does not have
+  (`L = L` beside `Leader = L`) is ignored, as TLC ignores it; replacing
+  such a name is TLC's error. `SimplifiedFastPaxos`'s `Paxos` model from
+  tlaplus/Examples gives the manifest's 1,207 distinct states.
 - Standard operators copied into a user module by `LOCAL INSTANCE`
   (`LOCAL INSTANCE Naturals` in a module of the specification) are
   evaluated natively, as the standard modules' own copies were, rather

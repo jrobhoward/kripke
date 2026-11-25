@@ -115,6 +115,9 @@ pub struct Step {
     pub label: String,
     /// The state.
     pub state: State,
+    /// The state as the configuration's `ALIAS` shows it, `/\ f = v` a
+    /// field, when there is one and it gives a record.
+    pub alias: Option<String>,
 }
 
 /// What a run found.
@@ -223,6 +226,8 @@ struct Plan<'a> {
     properties: Vec<(String, &'a Expr)>,
     constraints: Vec<&'a Expr>,
     action_constraints: Vec<&'a Expr>,
+    /// `ALIAS`: how a counterexample's states are shown.
+    alias: Option<&'a Expr>,
     fingerprints: Fingerprinter,
     check_deadlock: bool,
 }
@@ -242,7 +247,6 @@ fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a Expr, Check
 fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan<'a>, CheckError> {
     for (present, what) in [
         (config.view.is_some(), "VIEW"),
-        (config.alias.is_some(), "ALIAS"),
         (!config.postconditions.is_empty(), "POSTCONDITION"),
         (config.periodic.is_some(), "_PERIODIC"),
         (config.rl_reward.is_some(), "_RL_REWARD"),
@@ -319,6 +323,7 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             .iter()
             .map(|n| body(model, n))
             .collect::<Result<_, _>>()?,
+        alias: config.alias.as_ref().map(|n| body(model, n)).transpose()?,
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
     })
@@ -407,6 +412,33 @@ fn extended(spec: &kripke_ir::Spec) -> Vec<&kripke_ir::Module> {
         .iter()
         .filter(|m| out.iter().any(|seen| std::ptr::eq(*seen, *m)))
         .collect()
+}
+
+/// Each step's state as `alias` shows it, as TLC prints a counterexample
+/// under `ALIAS`: the record it gives, a field a line, primed variables
+/// reading the next step's state (the last step's own). A step whose alias is not a record or
+/// fails keeps its state shown as it is.
+fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
+    for i in 0..steps.len() {
+        let arena = Bump::new();
+        // The last state is its own next, as in TLC.
+        let next = steps.get(i + 1).map_or(steps[i].state, |s| s.state);
+        let shown = match model.value_of(alias, steps[i].state, Some(next), &arena) {
+            Ok(Value::Record(fields)) => fields
+                .iter()
+                .map(|(name, v)| {
+                    format!(
+                        "/\\ {} = {}",
+                        model.symbols().text(*name),
+                        v.show(model.symbols())
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => continue,
+        };
+        steps[i].alias = Some(shown);
+    }
 }
 
 /// Where the search stopped, for the counterexample: the recorded state
@@ -1173,6 +1205,7 @@ impl Search<'_, '_, '_> {
                         hit = Some(Step {
                             label: "<Initial predicate>".to_owned(),
                             state: self.model.keep(s),
+                            alias: None,
                         });
                     }
                     Ok(())
@@ -1203,7 +1236,11 @@ impl Search<'_, '_, '_> {
                         "<?>".to_owned()
                     }
                 });
-            steps.push(Step { label, state: last });
+            steps.push(Step {
+                label,
+                state: last,
+                alias: None,
+            });
         }
         steps
     }
@@ -1223,6 +1260,7 @@ impl Search<'_, '_, '_> {
                 return Some(Step {
                     label: action.trace_label(),
                     state,
+                    alias: None,
                 });
             }
         }
@@ -1353,6 +1391,9 @@ pub fn check(
     };
     if let Err(stop) = search.run(options, recovered, events) {
         search.out.trace = search.trace(stop.at, stop.then);
+        if let Some(alias) = plan.alias {
+            show_alias(model, alias, &mut search.out.trace);
+        }
         search.out.verdict = stop.verdict;
     }
     search.out.collision =

@@ -118,18 +118,29 @@ fn new____constant_without_value____is_refused() {
     assert!(matches!(got, Err(EvalError::Config(m)) if m.contains("constant parameter N")));
 }
 
-#[test]
-fn new____unknown_name____is_refused() {
+fn counter_with(config: &str) -> Result<kripke_eval::Model, EvalError> {
     let xml = std::fs::read_to_string(
         common::repo().join("crates/kripke-sany/tests/fixtures/Counter.xml"),
     )
     .unwrap();
     let spec = kripke_sany::from_xml(&xml).unwrap();
-    let config = kripke_cfg::parse("SPECIFICATION Spec\nCONSTANT N = 3 M = 4\n").unwrap();
+    kripke_eval::Model::new(spec, &kripke_cfg::parse(config).unwrap())
+}
 
-    let got = kripke_eval::Model::new(spec, &config);
+#[test]
+fn new____value_for_an_unknown_name____is_ignored_as_in_tlc() {
+    let got = counter_with("SPECIFICATION Spec\nCONSTANT N = 3 M = 4\n");
 
-    assert!(matches!(got, Err(EvalError::Config(m)) if m.contains("M is neither")));
+    assert!(got.is_ok());
+}
+
+#[test]
+fn new____unknown_name_replaced____is_refused_as_in_tlc() {
+    let got = counter_with("SPECIFICATION Spec\nCONSTANT N = 3 M <- Spec\n");
+
+    assert!(
+        matches!(got, Err(EvalError::Config(m)) if m.contains("the identifier M does not appear"))
+    );
 }
 
 #[test]

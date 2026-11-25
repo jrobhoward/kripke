@@ -152,6 +152,22 @@ fn kripke____module_scoped_entries____override_that_modules_definitions() {
 }
 
 #[test]
+fn kripke____alias____shows_the_trace_through_it() {
+    let got = kripke("Aliased", "Aliased", &[]);
+
+    // As TLC 2026.02.28 prints it: the record's fields, x' the next
+    // state's x, the last state's own.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("/\\ count = 1\n/\\ double = 2\n/\\ coming = 2\n"),
+        "{text}"
+    );
+    assert!(text.contains("/\\ count = 2\n/\\ double = 4\n/\\ coming = 2\n"));
+    assert!(!text.contains("/\\ x = "));
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
