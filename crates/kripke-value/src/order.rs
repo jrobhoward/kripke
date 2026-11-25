@@ -136,6 +136,34 @@ fn interval_len(lo: i32, hi: i32) -> i64 {
 
 /// Functions by domain size, then domain elements in order, then values.
 fn function_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ordering, ValueError> {
+    // Two tuples of one length, or two records of the same fields, have
+    // the same domain: their values decide, compared in its order, as
+    // below but without walking the keys.
+    let values = match (a, b) {
+        (Value::Tuple(x), Value::Tuple(y)) if x.len() == y.len() => Some((x.iter(), y.iter())),
+        _ => None,
+    };
+    if let Some((xs, ys)) = values {
+        for (x, y) in xs.zip(ys) {
+            let c = tlc_cmp(x, y, arena)?;
+            if c != Ordering::Equal {
+                return Ok(c);
+            }
+        }
+        return Ok(Ordering::Equal);
+    }
+    if let (Value::Record(x), Value::Record(y)) = (a, b)
+        && x.len() == y.len()
+        && x.iter().zip(y.iter()).all(|(p, q)| p.0 == q.0)
+    {
+        for ((_, vx), (_, vy)) in x.iter().zip(y.iter()) {
+            let c = tlc_cmp(vx, vy, arena)?;
+            if c != Ordering::Equal {
+                return Ok(c);
+            }
+        }
+        return Ok(Ordering::Equal);
+    }
     let (Some(na), Some(nb)) = (a.function_len(), b.function_len()) else {
         return Err(incomparable(a, b));
     };

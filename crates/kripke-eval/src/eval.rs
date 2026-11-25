@@ -2102,7 +2102,9 @@ impl Model {
                         out.push(item);
                     }
                 }
-                self.set_of(out, loc)?
+                // Some of a normalized set's elements, in its order: a
+                // set as they are.
+                Value::Set(out.into_bump_slice())
             }
             BuiltIn::SetEnumerate => {
                 let mut items = Values::with_capacity_in(args.len(), arena);

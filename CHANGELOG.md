@@ -410,6 +410,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Faster comparison of two tuples of one length, or of two records of
+  the same fields, and set filters built without sorting their result:
+  tlaplus/Examples' `MCInnerSerial` takes 173 s on 8 workers, from 255 s
+  (2026-11-25, on a machine shared with other runs).
 - The fingerprint store's move from whole fingerprints into its table
   empties the shards into a vector before making the table, so the two
   are not held at full size together (about 12 bytes a slot at the move
