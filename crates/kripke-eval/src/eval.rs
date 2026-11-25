@@ -26,7 +26,7 @@ use std::fmt;
 
 use kripke_value::{
     BOOLEAN, Bump, Fields, FilterTest, LazySet, Pairs, Symbol, Value, ValueError, Values,
-    cardinality, contains, elements, tlc_eq, try_sort,
+    cardinality, contains, elements, tlc_cmp, tlc_eq, try_sort,
 };
 
 use crate::error::{EvalError, Fail};
@@ -306,6 +306,25 @@ fn scalar_kind(v: &Value<'_>) -> Option<u8> {
         Value::Model { typ, .. } => Some(3 + typ.unwrap_or(0)),
         _ => None,
     }
+}
+
+/// `key`'s place among `sorted` by `tlc_cmp`: `Ok(Ok(i))` found at `i`,
+/// `Ok(Err(_))` absent, `Err` a comparison that errs.
+fn binary_search<'v>(
+    sorted: &[Value<'v>],
+    key: &Value<'v>,
+    arena: &'v Bump,
+) -> Result<Result<usize, usize>, kripke_value::ValueError> {
+    let (mut lo, mut hi) = (0, sorted.len());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match tlc_cmp(&sorted[mid], key, arena)? {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(Ok(mid)),
+        }
+    }
+    Ok(Err(lo))
 }
 
 /// Two scalars of one kind equal.
@@ -1520,6 +1539,15 @@ impl Model {
             // integer against a string is TLC's error).
             (Value::Fcn(fcn), _) => {
                 let kind = scalar_kind(arg);
+                // A larger domain of compound keys, kept sorted in TLC's
+                // order: searched by halves, or scanned when a comparison
+                // errs (keys of several kinds).
+                if kind.is_none()
+                    && fcn.domain.len() > 8
+                    && let Ok(Ok(i)) = binary_search(fcn.domain, arg, arena)
+                {
+                    return fcn.values.get(i).copied().ok_or_else(missing);
+                }
                 for (k, v) in fcn.domain.iter().zip(fcn.values.iter()) {
                     let equal = if kind.is_some() && scalar_kind(k) == kind {
                         scalar_eq(k, arg)
@@ -1696,8 +1724,12 @@ impl Model {
         };
         // `Double == [n \in Nat |-> 2 * n]`: applied without being made,
         // as TLC's `FcnLambdaValue`, when a domain cannot be listed; over
-        // ones that can, made (and kept) as before.
-        if b == BuiltIn::FcnConstructor {
+        // ones that can, made (and kept) as before. So is `f[x \in S] == e`
+        // of constants (`GetDirection[c, d \in Floor]`), computed once as
+        // TLC computes it rather than its body evaluated at each use.
+        if b == BuiltIn::FcnConstructor
+            || (b == BuiltIn::NonRecursiveFcnSpec && self.precomputed[d.index()])
+        {
             // Made and kept already: applied as kept.
             if self.cache[d.index()].get().is_some() {
                 return Ok(None);

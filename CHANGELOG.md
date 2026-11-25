@@ -431,6 +431,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A function definition `f[x \in S] == e` of constants over a set that
+  can be listed is computed once, as TLC computes it, rather than its
+  body evaluated at each application; a function of more than eight
+  compound keys is searched by halves in its sorted domain.
 - A function applied to an integer, string, boolean or model value
   compares it with the keys without the general comparison, and one over
   consecutive integers is indexed: about 3.5% faster on tlaplus/Examples'
