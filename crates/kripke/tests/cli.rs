@@ -762,8 +762,10 @@ fn masked(o: &Output) -> String {
                 || l.starts_with("Progress")
                 || l.starts_with("kripke "))
         })
-        // The time a line names: " at 2026-11-25 10:27:35."
+        // The time a line names: " at 2026-11-25 10:27:35." or
+        // " at (2026-11-25 10:27:35)".
         .map(|l| l.split(" at 20").next().unwrap_or(l))
+        .map(|l| l.split(" at (20").next().unwrap_or(l))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -806,4 +808,57 @@ fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
 
     assert!(names.len() > 20, "{names:?}");
     assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+#[test]
+fn kripke____reachability_goals____report_each_shortest_trace_or_not_reached() {
+    let one = kripke(
+        "Counter",
+        "Counter",
+        &["-reach", "~Small,~TypeOK", "-workers", "1"],
+    );
+    let four = kripke(
+        "Counter",
+        "Counter",
+        &["-reach", "~Small,~TypeOK", "-workers", "4"],
+    );
+
+    let text = stdout(&one);
+    assert_eq!(one.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains(
+            "Goal ~Small is reached by this behavior:\nState 1: <Initial predicate>\nx = 0"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("State 4: <Next line"), "{text}");
+    assert!(text.contains("Goal ~TypeOK is not reached."), "{text}");
+    assert!(
+        text.contains("Model checking completed. No error has been found."),
+        "{text}"
+    );
+    assert_eq!(masked(&one), masked(&four));
+}
+
+#[test]
+fn kripke____every_goal_reached____stops_the_search() {
+    let got = kripke("Counter", "Counter", &["-reach", "~Small"]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("Every reachability goal is reached; the search stops there."),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____goal_without_a_definition____is_a_configuration_error() {
+    let got = kripke("Counter", "Counter", &["-reach", "Nowhere"]);
+
+    assert!(
+        stdout(&got).contains("-reach: no definition Nowhere"),
+        "{}",
+        stdout(&got)
+    );
 }

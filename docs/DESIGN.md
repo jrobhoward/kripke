@@ -193,8 +193,8 @@ Planned in the roadmap, each to be measured against TLC on the same machine:
 - **Wider fingerprints** at TLC's bytes per state (above): no reruns with another `-fp`.
 - **A compact queue** (above): less disk on long runs.
 - **Checkpoints without the pause** (above).
-- **Several reachability goals in one search.** Bulkhead has dozens of vacuity configurations (`Vac_*`), each a separate run that shows one predicate is reachable. One search can check all of them and give the shortest trace to each.
-- **A digest of the reachable set.** Bulkhead checks that a model with its new switches off has its parent's states by comparing counts. An order-independent digest of every fingerprint reached compares the sets themselves.
+- **Several reachability goals in one search.** Bulkhead has dozens of vacuity configurations (`Vac_*`), each a separate run that shows one predicate is reachable. One search checks all of them and gives the shortest trace to each: `-reach P,~Q` (built 2026-11-25), each goal's first state in TLC's order taken in phase 2 from bits phase 1 computed on the workers, the search stopping when all are reached. On bulkhead's `DrR_Vac_DrWrite`, `_Failback`, `_Loss` and `_Ship` (four goals of one model) and `DrF_Vac_Leased` and `_Run` (two), each goal's trace is the counterexample of its configuration run alone.
+- **A digest of the reachable set.** Bulkhead checks that a model with its new switches off has its parent's states by comparing counts. An order-independent digest of every fingerprint reached, `reached_digest` in the JSON result (built 2026-11-25: the wrapping sum of the fingerprints), compares the sets themselves.
 - **The JSON result** (above).
 - **Simulation that knows what it has seen.** Random simulation that reports how many distinct states and which actions its traces covered, and can bias choices towards actions rarely taken; reproducible per trace from its seed.
 

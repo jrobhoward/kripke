@@ -44,8 +44,16 @@ fn parse____spec_alone____gives_tlc_defaults() {
             result: None,
             xml: None,
             tui: false,
+            reach: Vec::new(),
         }
     );
+}
+
+#[test]
+fn parse____reach____splits_its_goals_at_commas() {
+    let got = check("-reach NoA,~NoB -reach C Spec");
+
+    assert_eq!(got.reach, ["NoA", "~NoB", "C"]);
 }
 
 #[test]

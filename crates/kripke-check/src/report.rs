@@ -12,7 +12,7 @@ use crate::search::{LassoEnd, Outcome, Progress, Verdict};
 #[must_use]
 pub fn exit_status(verdict: &Verdict) -> u8 {
     match verdict {
-        Verdict::Pass => 0,
+        Verdict::Pass | Verdict::GoalsReached => 0,
         Verdict::AssumptionFalse(_) => 10,
         Verdict::Deadlock => 11,
         Verdict::InvariantViolated(_) | Verdict::InvariantViolatedInitial(_) => 12,
@@ -151,6 +151,28 @@ fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
     }
 }
 
+/// The reachability goals (`-reach`, not TLC's): each reached one with
+/// its trace, TLC's way, and each one not reached.
+fn goal_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
+    for (name, trace) in &outcome.goals {
+        match trace {
+            Some(steps) => {
+                out.push(format!("Goal {name} is reached by this behavior:"));
+                for (i, step) in steps.iter().enumerate() {
+                    out.push(format!("State {}: {}", i + 1, step.label));
+                    out.push(
+                        step.alias
+                            .clone()
+                            .unwrap_or_else(|| model.show_state(step.state)),
+                    );
+                    out.push(String::new());
+                }
+            }
+            None => out.push(format!("Goal {name} is not reached.")),
+        }
+    }
+}
+
 /// Everything TLC prints from the verdict to the end of the run.
 #[must_use]
 pub fn result_lines(
@@ -242,11 +264,15 @@ pub fn result_lines(
             }
         }
         Verdict::Stopped => out.push("The search was stopped before it finished.".to_owned()),
+        Verdict::GoalsReached => {
+            out.push("Every reachability goal is reached; the search stops there.".to_owned());
+        }
         Verdict::Failed(message) => {
             out.push(format!("Error: {message}"));
             out.push("The search could not go on.".to_owned());
         }
     }
+    goal_lines(model, outcome, &mut out);
     if !matches!(outcome.verdict, Verdict::AssumptionFalse(_)) {
         out.push(format!(
             "{} states generated, {} distinct states found, {} states left on queue.",

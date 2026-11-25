@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `-reach P,~Q,...` (not TLC's): reachability goals, state predicates
+  the specification defines (`~` negating one); each reported with its
+  shortest behavior, the first state in TLC's order where it holds, or as
+  not reached, and in the JSON result; the search stops once every goal
+  is reached (ROADMAP K6). On bulkhead's vacuity configurations each
+  goal's behavior is the counterexample of its configuration run alone.
 - `reached_digest` in the `-result` JSON: the wrapping sum of the
   fingerprints of the states found (of the view under `VIEW`), so that
   two runs reached the same set when their digests are equal; the same at

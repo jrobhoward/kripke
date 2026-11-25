@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
@@ -64,6 +64,11 @@ pub struct Options {
     /// ([`table_bits`] of `-fpmem`); written to the run's directory as a
     /// sorted run when three quarters full.
     pub fp_bits: u32,
+    /// Reachability goals (`-reach`): state predicates defined in the
+    /// specification, `~P` for P's negation; each reported with its
+    /// shortest trace or as not reached ([`Outcome::goals`]), the search
+    /// stopping once all are reached. At most 64.
+    pub goals: Vec<String>,
 }
 
 impl Default for Options {
@@ -80,6 +85,7 @@ impl Default for Options {
             metadir: None,
             log_mem: LOG_MEM,
             fp_bits: table_bits(0, FPMEM),
+            goals: Vec::new(),
         }
     }
 }
@@ -114,6 +120,9 @@ pub enum Verdict {
     Error(EvalError),
     /// Stopped before the end ([`Options::stop`]).
     Stopped,
+    /// Every reachability goal ([`Options::goals`]) reached: the search
+    /// stops there.
+    GoalsReached,
     /// The search could not go on: a file it needed could not be
     /// written, or it has more states than it can place.
     Failed(String),
@@ -160,6 +169,10 @@ pub struct Outcome {
     /// under `SYMMETRY`), the same whatever the order they are found in
     /// and the number of workers (ROADMAP K7).
     pub reached: u128,
+    /// The reachability goals ([`Options::goals`]), in order: each with
+    /// the shortest trace to a state where it holds, or `None` when the
+    /// search ended without one.
+    pub goals: Vec<(String, Option<Vec<Step>>)>,
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -428,6 +441,13 @@ struct Plan<'a> {
     unfair: Option<String>,
     fingerprints: Fingerprinter,
     check_deadlock: bool,
+    /// The reachability goals: name as given, predicate, negated.
+    goals: Vec<(String, &'a Expr, bool)>,
+    /// The goals not yet reached, a bit each: phase 1 evaluates only
+    /// those. Read while phase 2 of the batch before may still clear
+    /// bits, which only spares evaluating a goal reached earlier in
+    /// TLC's order.
+    goals_left: AtomicU64,
 }
 
 fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a Expr, CheckError> {
@@ -594,7 +614,60 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         }),
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
+        goals: goals(model, options)?,
+        goals_left: AtomicU64::new(match options.goals.len() {
+            64 => u64::MAX,
+            n => (1u64 << n) - 1,
+        }),
     })
+}
+
+/// The reachability goals, resolved: each name, the predicate it names,
+/// and whether it is negated (`~P`).
+fn goals<'a>(
+    model: &'a Model,
+    options: &Options,
+) -> Result<Vec<(String, &'a Expr, bool)>, CheckError> {
+    if options.goals.len() > 64 {
+        return Err(CheckError::Config("-reach: more than 64 goals".to_owned()));
+    }
+    if !options.goals.is_empty() && options.recover {
+        return Err(CheckError::Unsupported("-reach with -recover".to_owned()));
+    }
+    options
+        .goals
+        .iter()
+        .map(|g| {
+            let (negated, name) = match g.strip_prefix('~') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, g.trim()),
+            };
+            let def = model
+                .def(name)
+                .ok_or_else(|| CheckError::Config(format!("-reach: no definition {name}")))?;
+            Ok((g.clone(), &model.spec().def(def).body, negated))
+        })
+        .collect()
+}
+
+/// The goals not yet reached that hold in `state`, a bit each.
+fn goal_bits<'a, 'v>(
+    model: &'a Model,
+    plan: &Plan<'a>,
+    arena: &'v Bump,
+    state: &[Value<'v>],
+) -> Result<u64, EvalError>
+where
+    'a: 'v,
+{
+    let left = plan.goals_left.load(Ordering::Relaxed);
+    let mut bits = 0;
+    for (i, (_, p, negated)) in plan.goals.iter().enumerate() {
+        if left & (1 << i) != 0 && model.holds(p, state, arena)? != *negated {
+            bits |= 1 << i;
+        }
+    }
+    Ok(bits)
 }
 
 /// The group the permutations `generators` generate, as TLC's
@@ -768,6 +841,9 @@ struct Succ {
     on_disk: bool,
     /// Errors and violations, when there are any.
     rare: Option<Box<Rare>>,
+    /// The reachability goals not yet reached that hold in it, a bit
+    /// each, when it was not seen before the batch.
+    goals: u64,
 }
 
 /// What phase 1 seldom finds for a successor.
@@ -918,6 +994,7 @@ where
                 in_model: true,
                 on_disk: false,
                 rare: None,
+                goals: 0,
             };
             let mut hashes = Vec::new();
             let admitted = (|| -> Result<(), EvalError> {
@@ -979,6 +1056,12 @@ where
                 set_level(level + 1);
                 if let Some(found) = invariants(model, plan, arena, t) {
                     succ.rare().invariant = Some(found);
+                }
+                if succ.in_model && !plan.goals.is_empty() {
+                    match goal_bits(model, plan, arena, t) {
+                        Ok(bits) => succ.goals = bits,
+                        Err(e) => succ.rare().invariant = Some(Err(e)),
+                    }
                 }
                 if succ.in_model {
                     let start = u32::try_from(rows.len()).unwrap_or(u32::MAX);
@@ -1078,9 +1161,21 @@ struct InOrder<'s, 'p> {
     log: &'s mut TraceLog,
     next: &'s mut Level,
     out: &'s mut Outcome,
+    goal_at: &'s mut Vec<Option<Place>>,
 }
 
 impl InOrder<'_, '_> {
+    /// A new state into the trace log, its digest and the goals it
+    /// reaches: its place in the log.
+    fn record(&mut self, s: &Succ, parent: Place) -> Result<Place, Stop> {
+        self.out.reached = self.out.reached.wrapping_add(s.fp);
+        let place = self.log.push(s.fp, parent).map_err(Search::failed)?;
+        if s.goals != 0 {
+            reach(self.goal_at, self.plan, s.goals, place);
+        }
+        Ok(place)
+    }
+
     /// Phases 2 and 3 of a batch whose phase 1 is `done`, `after` more
     /// frontier states behind it: in TLC's order, which successors are
     /// new; in TLC's order, the first violation, with the counts as of
@@ -1126,12 +1221,7 @@ impl InOrder<'_, '_> {
                     && seen.on_disk_since(s.fp, runs).map_err(Search::failed)?;
                 let unseen = !s.in_model || (!s.on_disk && !later_on_disk && seen.insert(s.fp));
                 let recorded = if s.in_model && unseen {
-                    self.out.reached = self.out.reached.wrapping_add(s.fp);
-                    Some(
-                        self.log
-                            .push(s.fp, batch.parent(i))
-                            .map_err(Search::failed)?,
-                    )
+                    Some(self.record(s, batch.parent(i))?)
                 } else {
                     None
                 };
@@ -1337,9 +1427,26 @@ struct Search<'m, 'a, 'h> {
     next: Level,
     out: Outcome,
     writer: Option<Writer>,
+    /// Where each reachability goal was first reached, in TLC's order.
+    goal_at: Vec<Option<Place>>,
+}
+
+/// Notes the goals in `bits` not reached before as reached at `at`.
+fn reach(goal_at: &mut [Option<Place>], plan: &Plan<'_>, bits: u64, at: Place) {
+    for (i, slot) in goal_at.iter_mut().enumerate() {
+        if bits & (1 << i) != 0 && slot.is_none() {
+            *slot = Some(at);
+            plan.goals_left.fetch_and(!(1 << i), Ordering::Relaxed);
+        }
+    }
 }
 
 impl Search<'_, '_, '_> {
+    /// Every goal reached, when there are any: the search stops.
+    fn goals_done(&self) -> bool {
+        !self.goal_at.is_empty() && self.goal_at.iter().all(Option::is_some)
+    }
+
     /// The search cannot go on: the trace log could not be written.
     fn failed(message: String) -> Stop {
         Stop {
@@ -1387,6 +1494,13 @@ impl Search<'_, '_, '_> {
                 self.out.reached = self.out.reached.wrapping_add(fp);
                 self.out.distinct += 1;
                 self.out.depth = 1;
+            }
+            if let Some(place) = recorded
+                && !self.plan.goals.is_empty()
+            {
+                let bits = goal_bits(self.model, self.plan, arena, state)
+                    .map_err(|e| Self::eval_error(e, recorded))?;
+                reach(&mut self.goal_at, self.plan, bits, place);
             }
             // Each new initial state into the behaviour graph, as TLC adds
             // them (not a duplicate under `SYMMETRY` or `VIEW`).
@@ -1449,6 +1563,14 @@ impl Search<'_, '_, '_> {
             Some(at) => at,
             None => {
                 self.initial(events)?;
+                if self.goals_done() {
+                    self.out.left = self.next.len() as u64;
+                    return Err(Stop {
+                        verdict: Verdict::GoalsReached,
+                        at: None,
+                        then: None,
+                    });
+                }
                 (1, self.next.take())
             }
         };
@@ -1472,6 +1594,7 @@ impl Search<'_, '_, '_> {
                     graph,
                     next,
                     out,
+                    goal_at,
                     ..
                 } = self;
                 let (model, plan, pool): (&Model, &Plan<'_>, &rayon::ThreadPool) =
@@ -1488,6 +1611,7 @@ impl Search<'_, '_, '_> {
                     log,
                     next,
                     out,
+                    goal_at,
                 };
                 let finished = match frontier.get(b + 1) {
                     Some(following) => pool.in_place_scope(|scope| {
@@ -1510,6 +1634,14 @@ impl Search<'_, '_, '_> {
                     }));
                 }
                 self.checkpoint_if_due(level, &frontier[b + 1..], events);
+                if self.goals_done() {
+                    self.out.left = (after + self.next.len()) as u64;
+                    return Err(Stop {
+                        verdict: Verdict::GoalsReached,
+                        at: None,
+                        then: None,
+                    });
+                }
                 if options
                     .stop
                     .as_ref()
@@ -1798,6 +1930,7 @@ pub fn check(
         liveness: None,
         collision: 0.0,
         reached: 0,
+        goals: Vec::new(),
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -1854,6 +1987,7 @@ pub fn check(
         next: Level::new(options.batch),
         out: empty,
         writer: None,
+        goal_at: vec![None; options.goals.len()],
     };
     let recovered = match (&options.checkpoint, options.recover) {
         (Some(cfg), true) => {
@@ -1938,8 +2072,20 @@ pub fn check(
         }
         Ok(()) => search.check_liveness(events),
     }
+    // Each goal's trace, to the first state in TLC's order where it holds.
+    search.out.goals = plan
+        .goals
+        .iter()
+        .zip(&search.goal_at)
+        .map(|((name, _, _), at)| (name.clone(), at.map(|p| search.trace(Some(p), None))))
+        .collect();
     if let Some(alias) = plan.alias {
         show_alias(model, alias, &mut search.out.trace);
+        for (_, trace) in &mut search.out.goals {
+            if let Some(t) = trace {
+                show_alias(model, alias, t);
+            }
+        }
     }
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());

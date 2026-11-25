@@ -34,6 +34,10 @@ Options (TLC's spelling and meaning):
 
 Options of kripke's own:
   -result FILE        write the run's result as JSON to FILE
+  -reach P,~Q,...     reachability goals (not TLC's): state predicates the
+                      specification defines, ~ negating one; each reported
+                      with its shortest behavior or as not reached, the
+                      search stopping once all are reached
   -xml FILE           read SANY's XML export from FILE instead of running SANY
   -tui                a terminal view of the search and its result, with the
                       full output in kripke.out in the run's directory (see
@@ -102,6 +106,8 @@ pub struct CheckArgs {
     pub xml: Option<PathBuf>,
     /// `-tui`: show the search in the terminal view.
     pub tui: bool,
+    /// `-reach P,~Q`: reachability goals (not TLC's).
+    pub reach: Vec<String>,
 }
 
 /// What a command line asks for.
@@ -132,6 +138,7 @@ struct Options {
     result: Option<PathBuf>,
     xml: Option<PathBuf>,
     tui: bool,
+    reach: Vec<String>,
 }
 
 impl Default for Options {
@@ -151,6 +158,7 @@ impl Default for Options {
             result: None,
             xml: None,
             tui: false,
+            reach: Vec::new(),
         }
     }
 }
@@ -216,6 +224,7 @@ where
         result: options.result,
         xml: options.xml,
         tui: options.tui,
+        reach: options.reach,
     })))
 }
 
@@ -235,6 +244,13 @@ fn apply(
         "-metadir" => options.metadir = Some(PathBuf::from(value(rest, "-metadir")?)),
         "-recover" => options.recover = Some(PathBuf::from(value(rest, "-recover")?)),
         "-result" => options.result = Some(PathBuf::from(value(rest, "-result")?)),
+        "-reach" => options.reach.extend(
+            value(rest, "-reach")?
+                .split(',')
+                .map(str::trim)
+                .filter(|g| !g.is_empty())
+                .map(str::to_owned),
+        ),
         "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
         "-workers" => options.workers = workers(&value(rest, "-workers")?)?,
         "-checkpoint" => {

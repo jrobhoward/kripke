@@ -56,7 +56,7 @@ impl Ended {
     /// How a run with `verdict` ended.
     pub(crate) fn of(verdict: &Verdict) -> Self {
         match verdict {
-            Verdict::Pass => Self::Passed,
+            Verdict::Pass | Verdict::GoalsReached => Self::Passed,
             Verdict::AssumptionFalse(_)
             | Verdict::InvariantViolatedInitial(_)
             | Verdict::PropertyViolatedInitial(_)
@@ -161,6 +161,9 @@ struct RunResult<'a> {
     /// The digest of the states found (ROADMAP K7), 32 hexadecimal
     /// digits: equal digests, equal sets of fingerprints.
     reached_digest: String,
+    /// The reachability goals (`-reach`): each name and the length of
+    /// its trace, `None` when not reached.
+    goals: Vec<(String, Option<usize>)>,
 }
 
 fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
@@ -176,6 +179,7 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
         Verdict::Deadlock => ("deadlock", None),
         Verdict::Stopped => ("stopped", None),
         Verdict::Failed(m) => ("failed", Some(m.clone())),
+        Verdict::GoalsReached => ("goals_reached", None),
         _ => ("evaluation_error", None),
     }
 }
@@ -379,6 +383,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             physical_memory(),
             args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6),
         ),
+        goals: args.reach.clone(),
         ..Options::default()
     };
     let mut view = open_view(&mut out, title(&spec, &cfg, workers), &dir);
@@ -669,6 +674,11 @@ fn write_result(
         fingerprint_seed: seed,
         collision_optimistic: o.collision,
         reached_digest: format!("{:032x}", o.reached),
+        goals: o
+            .goals
+            .iter()
+            .map(|(n, t)| (n.clone(), t.as_ref().map(Vec::len)))
+            .collect(),
     };
     let written = serde_json::to_string_pretty(&result)
         .map_err(|e| e.to_string())
