@@ -608,6 +608,32 @@ fn kripke____result_option____writes_json() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The `reached_digest` of a run's `-result` JSON.
+fn digest(spec: &str, cfg: &str, extra: &[&str]) -> String {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("result.json");
+    let mut args = vec!["-result", path.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    kripke(spec, cfg, &args);
+    let json = std::fs::read_to_string(&path).unwrap();
+    let line = json
+        .lines()
+        .find(|l| l.contains("\"reached_digest\""))
+        .unwrap();
+    line.split('"').nth(3).unwrap().to_owned()
+}
+
+#[test]
+fn kripke____reached_digest____is_the_sets_whatever_the_workers() {
+    let one = digest("Shapes", "Shapes", &["-workers", "1"]);
+    let four = digest("Shapes", "Shapes", &["-workers", "4"]);
+    let other = digest("Walk", "Walk", &["-workers", "1"]);
+
+    assert_eq!(one.len(), 32);
+    assert_eq!(one, four);
+    assert_ne!(one, other);
+}
+
 #[test]
 fn kripke____recover_without_a_checkpoint____is_refused_saying_why() {
     let tmp = tempfile::tempdir().unwrap();

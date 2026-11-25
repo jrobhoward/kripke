@@ -155,6 +155,11 @@ pub struct Outcome {
     pub liveness: Option<Duration>,
     /// The optimistic estimate of a fingerprint collision.
     pub collision: f64,
+    /// A digest of the set of states found: the wrapping sum of their
+    /// fingerprints (of the view under `VIEW`, of the least permutation
+    /// under `SYMMETRY`), the same whatever the order they are found in
+    /// and the number of workers (ROADMAP K7).
+    pub reached: u128,
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -1121,6 +1126,7 @@ impl InOrder<'_, '_> {
                     && seen.on_disk_since(s.fp, runs).map_err(Search::failed)?;
                 let unseen = !s.in_model || (!s.on_disk && !later_on_disk && seen.insert(s.fp));
                 let recorded = if s.in_model && unseen {
+                    self.out.reached = self.out.reached.wrapping_add(s.fp);
                     Some(
                         self.log
                             .push(s.fp, batch.parent(i))
@@ -1378,6 +1384,7 @@ impl Search<'_, '_, '_> {
             let new = self.seen.insert(fp);
             if new {
                 recorded = Some(self.log.push(fp, ROOT).map_err(Self::failed)?);
+                self.out.reached = self.out.reached.wrapping_add(fp);
                 self.out.distinct += 1;
                 self.out.depth = 1;
             }
@@ -1790,6 +1797,7 @@ pub fn check(
         lasso: None,
         liveness: None,
         collision: 0.0,
+        reached: 0,
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -1852,8 +1860,10 @@ pub fn check(
             // The set of seen states, rebuilt from the log, its runs
             // written as it fills, as between batches.
             let (seen, mut store_error, mut n) = (&mut search.seen, None, 0usize);
+            let mut reached = 0u128;
             let r = checkpoint::recover(model, cfg.clone(), options.log_mem, &herd, &mut |fp| {
                 seen.insert(fp);
+                reached = reached.wrapping_add(fp);
                 n += 1;
                 if n.is_multiple_of(options.batch.max(1))
                     && store_error.is_none()
@@ -1883,6 +1893,7 @@ pub fn check(
             search.out.generated = r.generated;
             search.out.distinct = r.distinct;
             search.out.depth = r.depth;
+            search.out.reached = reached;
             // The behaviour graph so far, which a run with liveness
             // properties goes on with.
             if plan.live.is_some() {

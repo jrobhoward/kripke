@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `reached_digest` in the `-result` JSON: the wrapping sum of the
+  fingerprints of the states found (of the view under `VIEW`), so that
+  two runs reached the same set when their digests are equal; the same at
+  any worker count and across `-recover` (ROADMAP K7).
 - Without `KRIPKE_TLC_JAR` or `-xml`, `kripke` reads the specification
   with its own front end (`kripke-syntax`), standard modules included, so
   no Java is needed; what it does not read yet it refuses by name. On

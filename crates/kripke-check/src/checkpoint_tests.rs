@@ -55,8 +55,8 @@ fn summary(model: &Model, o: &Outcome) -> String {
         .map(|s| format!("{} {}", s.label, model.show_state(s.state)))
         .collect();
     format!(
-        "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?} {:?}",
-        o.verdict, o.initial, o.distinct, o.generated, o.depth, o.left, trace, o.lasso
+        "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?} {:?} reached {:x}",
+        o.verdict, o.initial, o.distinct, o.generated, o.depth, o.left, trace, o.lasso, o.reached
     )
 }
 

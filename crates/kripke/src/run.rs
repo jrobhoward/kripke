@@ -158,6 +158,9 @@ struct RunResult<'a> {
     fingerprint_bits: u32,
     fingerprint_seed: u64,
     collision_optimistic: f64,
+    /// The digest of the states found (ROADMAP K7), 32 hexadecimal
+    /// digits: equal digests, equal sets of fingerprints.
+    reached_digest: String,
 }
 
 fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
@@ -665,6 +668,7 @@ fn write_result(
         fingerprint_bits: 128,
         fingerprint_seed: seed,
         collision_optimistic: o.collision,
+        reached_digest: format!("{:032x}", o.reached),
     };
     let written = serde_json::to_string_pretty(&result)
         .map_err(|e| e.to_string())
