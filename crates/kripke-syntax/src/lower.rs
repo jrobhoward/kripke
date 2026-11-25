@@ -604,9 +604,10 @@ impl Lowering {
             let with = match i.substs.iter().find(|(n, _)| canonical(n) == name) {
                 Some((_, e)) => self.argument(e)?,
                 None => {
-                    let (op, _) = self
-                        .lookup(&name)
-                        .ok_or_else(|| LowerError::Undefined(name.clone()))?;
+                    let (op, _) = self.lookup(&name).ok_or_else(|| LowerError::Undefined {
+                        name: name.clone(),
+                        at: None,
+                    })?;
                     if arity > 0 {
                         Arg::Op { op, loc: None }
                     } else {
@@ -714,7 +715,10 @@ impl Lowering {
     fn operator(&self, op: &str) -> R<OpRef> {
         self.lookup(canonical(op))
             .map(|(r, _)| r)
-            .ok_or_else(|| LowerError::Undefined(op.to_owned()))
+            .ok_or_else(|| LowerError::Undefined {
+                name: op.to_owned(),
+                at: None,
+            })
     }
 
     /// An operator's argument: an operator itself when it names one that
@@ -824,7 +828,19 @@ impl Lowering {
     }
 
     #[allow(clippy::too_many_lines)]
+    /// `e` lowered; an unknown name in it placed at the innermost
+    /// expression that uses it.
     fn expr(&mut self, e: &Expr) -> R<IrExpr> {
+        self.expr_unplaced(e).map_err(|err| match err {
+            LowerError::Undefined { name, at: None } => LowerError::Undefined {
+                name,
+                at: self.loc(e.span),
+            },
+            other => other,
+        })
+    }
+
+    fn expr_unplaced(&mut self, e: &Expr) -> R<IrExpr> {
         let span = e.span;
         let kind = match &e.kind {
             ExprKind::Num(n) => IrKind::Num(number(n)?),
@@ -854,7 +870,7 @@ impl Lowering {
                             let kind = self.subexpression(segs, k, &name)?;
                             Ok(self.node(kind, span))
                         }
-                        None => Err(LowerError::Undefined(name)),
+                        None => Err(LowerError::Undefined { name, at: None }),
                     };
                 };
                 let args = segs
@@ -872,9 +888,10 @@ impl Lowering {
                 {
                     built(b, Vec::new())
                 } else {
-                    let (op, _) = self
-                        .lookup(name)
-                        .ok_or_else(|| LowerError::Undefined(name.clone()))?;
+                    let (op, _) = self.lookup(name).ok_or_else(|| LowerError::Undefined {
+                        name: name.clone(),
+                        at: None,
+                    })?;
                     let args = args
                         .iter()
                         .map(|a| self.argument(a))

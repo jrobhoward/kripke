@@ -63,9 +63,15 @@ pub enum LowerError {
     /// A module named by `EXTENDS` that the loader does not have.
     #[error("cannot find module {0}")]
     Module(String),
-    /// A name that nothing defines or declares where it is used.
-    #[error("unknown name {0}")]
-    Undefined(String),
+    /// A name that nothing defines or declares where it is used, and
+    /// where, as SANY places it.
+    #[error("unknown name {name}{}", at.as_ref().map(|l| format!(" ({l})")).unwrap_or_default())]
+    Undefined {
+        /// The name.
+        name: String,
+        /// The innermost expression that uses it.
+        at: Option<kripke_ir::Loc>,
+    },
     /// What the lowering does not do yet.
     #[error("not lowered yet: {0}")]
     Unsupported(String),
