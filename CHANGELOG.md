@@ -37,29 +37,23 @@ All notable changes are recorded here. The format follows
   components after it. A violation exits with 13 and prints TLC's
   counterexample, a lasso ending in `Back to state n: <action>` or
   `Stuttering`; kripke's is the one nearest an initial state, so it may
-  be shorter than TLC's. `~>` and other formulas needing a tableau are
-  refused until ROADMAP L2. With `SYMMETRY`, TLC's warning is
-  printed. From bulkhead: `L1_Crashes`, `L1_Links` and spike S16's
+  be shorter than TLC's. With `SYMMETRY`, TLC's warning is printed. From bulkhead: `L1_Crashes`, `L1_Links` and spike S16's
   `Crashes` and `Links` give TLC's results.
-- Membership in a set filter, `e \in {x \in S : P}`, tested as TLC's
-  `SetPredValue` tests it, without making the set: `e \in S`, then `P`
-  of `e`, the filter seen through definitions without parameters. A
-  filter over an infinite set (`{n \in Nat : n % 2 = 0}`) can be tested;
-  from tlaplus/Examples, `MCQuicksort`'s `Inv` no longer makes
-  `SUBSET SUBSET (1..4)` in every state.
 - Built-in operators passed as operator arguments
   (`ReduceSet(\intersect, S, base)`): the set operators, equality,
   membership and the boolean operators. From tlaplus/Examples:
   `MCKVsnap` passes, as in the manifest.
-- Set filters over a set that cannot be listed (`{n \in Nat : n > 0}`)
-  are values, as TLC's `SetPredValue`: their membership is tested
-  without listing them, inside a function set too
-  (`[Jug -> {n \in Nat : n > 0}]`). Membership in any filter is tested
-  for the one element, the filter seen through definitions, their
-  arguments and `LET`s, a tuple pattern's included
-  (`<<s, t>> \in TC1(R)`), except a definition computed once
-  (`SortedSeqs`), whose kept value is tested. From tlaplus/Examples: `MCDieHarder` gives
-  the manifest's result, TLC's counterexample and counts.
+- Set filters as TLC's `SetPredValue`: membership in a filter,
+  `e \in {x \in S : P}`, is tested for the one element (`e \in S`, then
+  `P` of `e`), the filter seen through definitions, their arguments and
+  `LET`s, a tuple pattern's included (`<<s, t>> \in TC1(R)`), except a
+  definition computed once (`SortedSeqs`), whose kept value is tested;
+  and a filter over a set that cannot be listed (`{n \in Nat : n > 0}`)
+  is a value, tested without being listed, inside a function set too
+  (`[Jug -> {n \in Nat : n > 0}]`). From tlaplus/Examples: `MCQuicksort`'s
+  `Inv` no longer makes `SUBSET SUBSET (1..4)` in every state, and
+  `MCDieHarder` gives the manifest's result, TLC's counterexample and
+  counts.
 - A recursive function of several variables (`CR[n \in Nat, v \in S]`)
   is applied without being made, as one of one variable was, and so is a
   definition `Double == [n \in Nat |-> 2 * n]` whose domain cannot be
