@@ -55,6 +55,9 @@ pub struct Definition {
     pub local: bool,
     /// Where its name is.
     pub line: u32,
+    /// Where it is written: from its name to the end of its body, as
+    /// SANY's location of a definition.
+    pub span: Span,
 }
 
 /// `INSTANCE M WITH a <- e, ...`, named (`I(p) == INSTANCE ...`) or not.

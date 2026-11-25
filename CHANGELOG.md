@@ -40,8 +40,9 @@ All notable changes are recorded here. The format follows
   are written, seeing what the outer one declared before them; a named
   `INSTANCE` in a `LET` gives the `LET` its `I!Op` definitions in SANY's
   order; a subexpression name (`Inv!2`, `Thm!:`) is SANY's `$Nop` of the
-  node it selects. Not yet: definitions' locations, subexpression names
-  with arguments or other selectors (`A(x)!1`, `Op!<<`), an unnamed
+  node it selects. Definitions have SANY's locations (TLC's warning about
+  a specification without fairness prints one). Not yet: subexpression
+  names with arguments or other selectors (`A(x)!1`, `Op!<<`), an unnamed
   `INSTANCE` in a `LET`; it refuses them by name.
 - Fuzz targets (`fuzz/`, cargo-fuzz, its own workspace) for
   `kripke-syntax`'s lexer, parser and order of declarations, for the

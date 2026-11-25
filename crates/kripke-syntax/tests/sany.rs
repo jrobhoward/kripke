@@ -277,6 +277,13 @@ fn shown(spec: &kripke_ir::Spec) -> Vec<(String, String)> {
                 with.sort();
                 text.push_str(&format!(" WITH {}", with.join(", ")));
             }
+            // And where it is written.
+            let at = spec
+                .def(id)
+                .loc
+                .as_ref()
+                .map_or_else(|| "?".to_owned(), ToString::to_string);
+            text.push_str(&format!(" @ {at}"));
             (spec.def(id).name.clone(), text)
         })
         .collect()

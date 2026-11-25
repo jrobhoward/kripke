@@ -400,6 +400,7 @@ impl Lowering {
                             body: e.clone(),
                             local: false,
                             line: e.span.line,
+                            span: e.span,
                         },
                     ));
                 }
@@ -571,7 +572,9 @@ impl Lowering {
                 level: None,
                 recursive: def.recursive,
                 local: i.local,
-                loc: None,
+                // SANY's location of a definition an instance makes: the
+                // instance's.
+                loc: self.loc(i.span),
             }));
             if self.theorem_ids.contains(&id) {
                 self.theorem_ids.insert(copy);
@@ -656,7 +659,7 @@ impl Lowering {
             level: None,
             recursive: false,
             local: d.local,
-            loc: None,
+            loc: self.loc(d.span),
         })
     }
 

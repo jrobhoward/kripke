@@ -476,6 +476,7 @@ impl Parser {
             body,
             local,
             line,
+            span: self.span_from(start),
         }))
     }
 
