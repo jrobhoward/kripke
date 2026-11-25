@@ -9,8 +9,9 @@ All notable changes are recorded here. The format follows
 ### Added
 
 - A function over a set that cannot be listed, applied where it is
-  written (`[n \in Nat |-> 2 * n][7]`), as TLC applies it; only one
-  named by a definition was before.
+  written (`[n \in Nat |-> 2 * n][7]`) or as an operator's argument,
+  passed on or not, as TLC applies it; only one named by a definition
+  was before.
 - `TLCGet("revision")`: the record of TLC 2026.02.28, the release whose
   answers kripke gives, so that a specification's check of TLC's version
   (`TLCGet("revision").timestamp >= ...`) holds; it was refused.

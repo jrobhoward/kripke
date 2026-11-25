@@ -524,7 +524,22 @@ impl Model {
         for (&p, a) in params.iter().zip(args) {
             let binding = match a {
                 Arg::Op { op, .. } => Binding::Op(*op),
-                Arg::Expr(e) if e.level == Some(Level::Constant) => {
+                // A parameter passed on that is still a thunk stays one.
+                Arg::Expr(e)
+                    if let Some((OpRef::Param(q), [], [])) = e.as_apply()
+                        && let Some(b @ Binding::Thunk(..)) = env.lookup_binding(q) =>
+                {
+                    b
+                }
+                // A function constructor stays a thunk: over a set that
+                // cannot be listed it is applied without being made.
+                Arg::Expr(e)
+                    if e.level == Some(Level::Constant)
+                        && !matches!(
+                            e.as_apply(),
+                            Some((OpRef::BuiltIn(BuiltIn::FcnConstructor), _, _))
+                        ) =>
+                {
                     Binding::Value(self.eval(e, env, ctx)?)
                 }
                 Arg::Expr(e) => thunk(e, env),
@@ -2049,6 +2064,14 @@ impl Model {
                 }
                 if let Some(v) =
                     self.apply_fcn_constructor(arg_expr(f)?, argument, env, ctx, loc)?
+                {
+                    return Ok(v);
+                }
+                // An operator's argument that is such a function.
+                if let Some((OpRef::Param(p), [], _)) = arg_expr(f)?.as_apply()
+                    && let Some(Binding::Thunk(body, captured)) = env.lookup_binding(p)
+                    && let Some(v) =
+                        self.apply_fcn_constructor(body, argument, env.at(captured), ctx, loc)?
                 {
                     return Ok(v);
                 }
