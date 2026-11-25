@@ -293,7 +293,10 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     };
     let exported = match &args.xml {
         Some(xml) => std::fs::read_to_string(xml).map_err(|e| format!("{}: {e}", xml.display())),
-        None => match env::var_os("KRIPKE_TLC_JAR") {
+        // SANY only when asked (ROADMAP P3): `KRIPKE_SANY_JAR` names the
+        // jar; `KRIPKE_TLC_JAR`, which the oracle and scripts read, is not
+        // asking.
+        None => match env::var_os("KRIPKE_SANY_JAR") {
             Some(jar) => Sany {
                 java: env::var_os("KRIPKE_JAVA")
                     .map_or_else(|| PathBuf::from("java"), PathBuf::from),
@@ -304,8 +307,8 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             None => Ok(String::new()),
         },
     };
-    // Without SANY (no `-xml`, no `KRIPKE_TLC_JAR`), kripke's own front
-    // end (ROADMAP P1); the inputs' digest is then of the modules' text.
+    // Without SANY (no `-xml`, no `KRIPKE_SANY_JAR`), kripke's own front
+    // end; the inputs' digest is then of the modules' text.
     let loaded = exported.and_then(|xml| {
         if xml.is_empty() && args.xml.is_none() {
             own_front_end(&spec)

@@ -641,14 +641,30 @@ fn kripke____checkpoint_zero____writes_no_directory() {
 fn kripke____no_jar_and_no_xml____reads_with_its_own_front_end() {
     let root = repo();
 
+    // `KRIPKE_TLC_JAR` (the oracle's) does not ask for SANY: a jar that
+    // is not there changes nothing.
     let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
         .arg(root.join("tests/specs/Counter"))
-        .env_remove("KRIPKE_TLC_JAR")
+        .env("KRIPKE_TLC_JAR", "/nonexistent/tla2tools.jar")
+        .env_remove("KRIPKE_SANY_JAR")
         .output()
         .unwrap();
 
     assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
     assert!(stdout(&got).contains("Model checking completed. No error has been found."));
+}
+
+#[test]
+fn kripke____sany_jar_named____reads_through_sany() {
+    let root = repo();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg(root.join("tests/specs/Counter"))
+        .env("KRIPKE_SANY_JAR", "/nonexistent/tla2tools.jar")
+        .output()
+        .unwrap();
+
+    assert_eq!(got.status.code(), Some(150), "{}", stdout(&got));
 }
 
 #[test]

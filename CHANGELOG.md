@@ -368,6 +368,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `kripke` reads specifications with its own front end whatever the
+  environment; `KRIPKE_SANY_JAR` naming `tla2tools.jar` asks for SANY
+  (`KRIPKE_TLC_JAR`, which `kripke-oracle` and the scripts read, no
+  longer does).
 - `\cup`, `\cap`, `\` and `UNION` keep a description whenever an operand
   is one (`UNION {[D -> SUBSET R]}`, `S \cup [D -> R]`), as TLC's do, not
   only when it is infinite: a type invariant's membership test no longer

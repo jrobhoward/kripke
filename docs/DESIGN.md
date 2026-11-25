@@ -10,7 +10,7 @@ Kripke is a TLA+ model checker in Rust for model checking on one machine. It rea
 2. **Faster.** Native code, compact values, fingerprints computed per variable, and parallel search that keeps scaling past the point where TLC stops (tla-mc measured TLC no faster at 192 workers than at 48).
 3. **Less memory and disk.** No garbage collector, compact state encodings in the queue, and a fingerprint store that holds more bits per byte than TLC's.
 4. **Long runs survive.** Checkpoints and `-recover`, without pausing the search for a minute each time (BASELINE.md).
-5. **Its own parser.** Kripke parses TLA+ itself (`kripke-syntax`), so Java is not needed; SANY's XML export, phase 1's input, stays as its oracle in tests (ROADMAP P3 makes the own front end the default).
+5. **Its own parser.** Kripke parses TLA+ itself (`kripke-syntax`), so Java is not needed; SANY's XML export, phase 1's input, stays as its oracle in tests and when asked for (`KRIPKE_SANY_JAR`, `-xml`).
 
 Non-goals:
 
@@ -54,7 +54,7 @@ A crate gains a dependency on another when it first uses it (cargo warns on unus
 
 ### The semantic tree is the front end's boundary
 
-Everything after the front end reads `kripke-ir` only. SANY's XML export carries what is needed: full definition bodies (`OpApplNode`, `body`), resolved references (`OpDeclNodeRef`, `FormalParamNodeRef`, `UserDefinedOpKindRef`), levels and locations. Measured 2026-11-22 on the 16-core machine: `DrFailover.tla` (986 lines) exports in 0.9 s to 4.7 MB of XML. Kripke's own front end (`kripke-syntax`, P1) produces the same tree: it is used when neither `KRIPKE_TLC_JAR` nor `-xml` is given, and the XML import is its oracle in `kripke-syntax`'s tests (each definition's printed form, substitutions, location and levels, on every module of both corpora, 2026-11-25).
+Everything after the front end reads `kripke-ir` only. SANY's XML export carries what is needed: full definition bodies (`OpApplNode`, `body`), resolved references (`OpDeclNodeRef`, `FormalParamNodeRef`, `UserDefinedOpKindRef`), levels and locations. Measured 2026-11-22 on the 16-core machine: `DrFailover.tla` (986 lines) exports in 0.9 s to 4.7 MB of XML. Kripke's own front end (`kripke-syntax`, P1) produces the same tree: it is the command's unless `KRIPKE_SANY_JAR` or `-xml` asks for SANY, and the XML import is its oracle in `kripke-syntax`'s tests (each definition's printed form, substitutions, location and levels, on every module of both corpora, 2026-11-25).
 
 What the import found (2026-11-22, TLC 2026.02.28's jar, bulkhead's seven specs and `tests/specs`):
 
