@@ -42,6 +42,16 @@ All notable changes are recorded here. The format follows
   taken and `-recover` is refused; with `SYMMETRY`, TLC's warning is
   printed. From bulkhead: `L1_Crashes`, `L1_Links` and spike S16's
   `Crashes` and `Links` give TLC's results.
+- Membership in a set filter, `e \in {x \in S : P}`, tested as TLC's
+  `SetPredValue` tests it, without making the set: `e \in S`, then `P`
+  of `e`, the filter seen through definitions without parameters. A
+  filter over an infinite set (`{n \in Nat : n % 2 = 0}`) can be tested;
+  from tlaplus/Examples, `MCQuicksort`'s `Inv` no longer makes
+  `SUBSET SUBSET (1..4)` in every state.
+- Built-in operators passed as operator arguments
+  (`ReduceSet(\intersect, S, base)`): the set operators, equality,
+  membership and the boolean operators. From tlaplus/Examples:
+  `MCKVsnap` passes, as in the manifest.
 - Liveness with a tableau (ROADMAP L2): `~>`, and `[]` and `<>` over
   temporal formulas (`[](P => []Q)`), checked as TLC checks them, with
   the product of the behaviour graph and the tableau of what is left of

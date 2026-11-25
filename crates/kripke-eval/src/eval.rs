@@ -577,6 +577,62 @@ impl Model {
 
     /// The body of a definition to evaluate in place of an application,
     /// unless it is a standard operator or overridden.
+    /// `elem \in {x \in S : P}` as TLC's `SetPredValue` tests it, without
+    /// making the set: `elem \in S`, then `P` of `elem`. `set` is looked
+    /// through labels and definitions without parameters; `None` when it
+    /// is not such a filter.
+    fn filter_member<'a, 'v>(
+        &'a self,
+        set: &'a Expr,
+        elem: &Value<'v>,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<bool>, Fail> {
+        let mut e = set;
+        for _ in 0..64 {
+            match &e.kind {
+                ExprKind::Label { body, .. } => e = body,
+                ExprKind::Apply {
+                    op: OpRef::Def(d),
+                    args,
+                    ..
+                } if args.is_empty() && self.plain_def(*d) => {
+                    let def = self.spec.def(*d);
+                    if !def.params.is_empty() || def.recursive {
+                        return Ok(None);
+                    }
+                    e = &def.body;
+                }
+                _ => break,
+            }
+        }
+        let ExprKind::Apply {
+            op: OpRef::BuiltIn(BuiltIn::SubsetOf),
+            args,
+            bounds,
+        } = &e.kind
+        else {
+            return Ok(None);
+        };
+        let ([bound], Some(body)) = (bounds.as_slice(), args.first()) else {
+            return Ok(None);
+        };
+        let ([param], false, Some(domain)) = (bound.params.as_slice(), bound.tuple, &bound.domain)
+        else {
+            return Ok(None);
+        };
+        let arena = env.arena();
+        let within = contains(&self.eval(domain, env, ctx)?, elem, arena)
+            .map_err(|err| EvalError::value(&err, domain.loc.as_ref()))?;
+        if !within {
+            return Ok(Some(false));
+        }
+        let mark = env.mark();
+        let held = self.arg_bool(body, env.bind(*param, Binding::Value(*elem)), ctx);
+        env.end(mark);
+        held.map(Some)
+    }
+
     pub(crate) fn plain_def(&self, d: DefId) -> bool {
         self.std_ops[d.index()].is_none() && self.overrides[d.index()].is_none()
     }
@@ -600,7 +656,7 @@ impl Model {
                         return self.force(body, env.at(captured), frame, ctx);
                     }
                     Some((_, Binding::Value(v))) if args.is_empty() => return Ok(v),
-                    Some((_, Binding::Op(op))) => return self.apply_op(op, args, env, ctx, loc),
+                    Some((_, Binding::Op(op))) => return self.apply_op(op, args, e, env, ctx),
                     Some(_) => {
                         return Err(EvalError::eval(
                             format!("the substitution for {} applied to arguments", decl.name),
@@ -630,7 +686,7 @@ impl Model {
                 Some((frame, Binding::Thunk(body, captured))) if args.is_empty() => {
                     self.force(body, env.at(captured), frame, ctx)
                 }
-                Some((_, Binding::Op(op))) => self.apply_op(op, args, env, ctx, loc),
+                Some((_, Binding::Op(op))) => self.apply_op(op, args, e, env, ctx),
                 Some((_, Binding::FcnDef(d))) if args.is_empty() => {
                     self.apply_def(d, &[], env, ctx, loc)
                 }
@@ -644,21 +700,24 @@ impl Model {
         }
     }
 
-    /// Applies an operator passed as an argument.
+    /// Applies an operator passed as an argument, in expression `e`.
     fn apply_op<'a, 'v>(
         &'a self,
         op: OpRef,
         args: &'a [Arg],
+        e: &'a Expr,
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
-        loc: Option<&Loc>,
     ) -> Result<Value<'v>, Fail> {
+        let loc = e.loc.as_ref();
         match op {
             OpRef::Def(d) => self.apply_def(d, args, env, ctx, loc),
             OpRef::Param(p) => match env.lookup_binding(p) {
-                Some(Binding::Op(inner)) => self.apply_op(inner, args, env, ctx, loc),
+                Some(Binding::Op(inner)) => self.apply_op(inner, args, e, env, ctx),
                 _ => Err(EvalError::unsupported("this operator argument", loc)),
             },
+            // `ReduceSet(\intersect, S, base)`: as if written in its place.
+            OpRef::BuiltIn(b) => self.builtin(b, args, &[], e, env, ctx),
             OpRef::Decl(d) => match self.declared_op(d, env) {
                 Some(def) => self.apply_def(def, args, env, ctx, loc),
                 None => Err(EvalError::unsupported(
@@ -666,10 +725,6 @@ impl Model {
                     loc,
                 )),
             },
-            _ => Err(EvalError::unsupported(
-                "a built-in or declared operator as an argument",
-                loc,
-            )),
         }
     }
 
@@ -688,8 +743,16 @@ impl Model {
                     Some(Binding::Op(inner)) => self.apply_op_values(inner, values, env, ctx, loc),
                     _ => Err(EvalError::unsupported("this operator argument", loc)),
                 },
+                OpRef::BuiltIn(b) => self
+                    .builtin_values(b, values, loc, env.arena())
+                    .unwrap_or_else(|| {
+                        Err(EvalError::unsupported(
+                            format!("{} as an argument", b.sany_name()),
+                            loc,
+                        ))
+                    }),
                 _ => Err(EvalError::unsupported(
-                    "a built-in or declared operator as an argument",
+                    "a declared operator as an argument",
                     loc,
                 )),
             };
@@ -1296,6 +1359,79 @@ impl Model {
 
     /// A built-in operator's value: the common ones here, each a few
     /// calls, the rest in [`Model::builtin_rest`].
+    /// `a \cup s`, `a \cap s` or `a \ s`. With an operand that is a
+    /// description itself (`Nat \ {0}`, `S \cup [D -> R]`), a description,
+    /// whose membership is decided without listing it, as TLC's
+    /// `SetCupValue`, `SetCapValue` and `SetDiffValue`.
+    fn set_op<'v>(
+        &self,
+        b: BuiltIn,
+        a: Value<'v>,
+        s: Value<'v>,
+        loc: Option<&Loc>,
+        arena: &'v Bump,
+    ) -> Result<Value<'v>, Fail> {
+        if matches!(a, Value::Lazy(_)) || matches!(s, Value::Lazy(_)) {
+            let set = match b {
+                BuiltIn::Cup => LazySet::Cup(a, s),
+                BuiltIn::Cap => LazySet::Cap(a, s),
+                _ => LazySet::Diff(a, s),
+            };
+            return Ok(Value::lazy(set, arena));
+        }
+        let left = self.elements_of(&a, loc, arena)?;
+        let mut out = Values::new_in(arena);
+        if b == BuiltIn::Cup {
+            let right = self.elements_of(&s, loc, arena)?;
+            out.reserve(left.len() + right.len());
+            out.extend_from_slice(left);
+            out.extend_from_slice(right);
+        } else {
+            for &x in left {
+                let inside = contains(&s, &x, arena).map_err(|e| EvalError::value(&e, loc))?;
+                if inside == (b == BuiltIn::Cap) {
+                    out.push(x);
+                }
+            }
+        }
+        self.set_of(out, loc)
+    }
+
+    /// A built-in operator passed as an argument, applied to values: the
+    /// set operators, equality and the boolean ones; `None` for another.
+    fn builtin_values<'v>(
+        &self,
+        b: BuiltIn,
+        values: &[Value<'v>],
+        loc: Option<&Loc>,
+        arena: &'v Bump,
+    ) -> Option<Result<Value<'v>, Fail>> {
+        let truth = |v: &Value<'v>| match v {
+            Value::Bool(x) => Ok(*x),
+            _ => Err(EvalError::eval("expected a boolean", loc)),
+        };
+        let value_err = |e: kripke_value::ValueError| EvalError::value(&e, loc);
+        Some(match (b, values) {
+            (BuiltIn::Cup | BuiltIn::Cap | BuiltIn::SetMinus, [a, s]) => {
+                self.set_op(b, *a, *s, loc, arena)
+            }
+            (BuiltIn::Eq, [a, s]) => tlc_eq(a, s, arena).map(Value::Bool).map_err(value_err),
+            (BuiltIn::Neq, [a, s]) => tlc_eq(a, s, arena)
+                .map(|x| Value::Bool(!x))
+                .map_err(value_err),
+            (BuiltIn::In, [a, s]) => contains(s, a, arena).map(Value::Bool).map_err(value_err),
+            (BuiltIn::NotIn, [a, s]) => contains(s, a, arena)
+                .map(|x| Value::Bool(!x))
+                .map_err(value_err),
+            (BuiltIn::And, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(x && truth(s)?))),
+            (BuiltIn::Or, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(x || truth(s)?))),
+            (BuiltIn::Implies, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(!x || truth(s)?))),
+            (BuiltIn::Equiv, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(x == truth(s)?))),
+            (BuiltIn::Not, [a]) => truth(a).map(|x| Value::Bool(!x)),
+            _ => return None,
+        })
+    }
+
     fn builtin<'a, 'v>(
         &'a self,
         b: BuiltIn,
@@ -1339,8 +1475,19 @@ impl Model {
             BuiltIn::Implies => Ok(Value::Bool(!boolean(0)? || boolean(1)?)),
             BuiltIn::Eq => vexp(tlc_eq(&value(0)?, &value(1)?, arena)),
             BuiltIn::Neq => vexp(tlc_eq(&value(0)?, &value(1)?, arena).map(|x| !x)),
-            BuiltIn::In => vexp(contains(&value(1)?, &value(0)?, arena)),
-            BuiltIn::NotIn => vexp(contains(&value(1)?, &value(0)?, arena).map(|x| !x)),
+            BuiltIn::In | BuiltIn::NotIn => {
+                let elem = value(0)?;
+                let set = args
+                    .get(1)
+                    .ok_or_else(|| EvalError::eval("internal: missing operand", loc))?;
+                let found = match self.filter_member(arg_expr(set)?, &elem, env, ctx)? {
+                    Some(found) => found,
+                    None => {
+                        contains(&value(1)?, &elem, arena).map_err(|e| EvalError::value(&e, loc))?
+                    }
+                };
+                Ok(Value::Bool(found == (b == BuiltIn::In)))
+            }
             BuiltIn::IfThenElse => {
                 if boolean(0)? {
                     value(1)
@@ -1418,36 +1565,7 @@ impl Model {
                 Value::TRUE
             }
             BuiltIn::Cup | BuiltIn::Cap | BuiltIn::SetMinus => {
-                let (a, s) = (value(0)?, value(1)?);
-                // With an operand that is a description itself (`Nat \ {0}`,
-                // `S \cup [D -> R]`), a description, whose membership is
-                // decided without listing it, as TLC's `SetCupValue`,
-                // `SetCapValue` and `SetDiffValue`.
-                if matches!(a, Value::Lazy(_)) || matches!(s, Value::Lazy(_)) {
-                    let set = match b {
-                        BuiltIn::Cup => LazySet::Cup(a, s),
-                        BuiltIn::Cap => LazySet::Cap(a, s),
-                        _ => LazySet::Diff(a, s),
-                    };
-                    return Ok(Value::lazy(set, arena));
-                }
-                let left = self.elements_of(&a, loc, arena)?;
-                let mut out = Values::new_in(arena);
-                if b == BuiltIn::Cup {
-                    let right = self.elements_of(&s, loc, arena)?;
-                    out.reserve(left.len() + right.len());
-                    out.extend_from_slice(left);
-                    out.extend_from_slice(right);
-                } else {
-                    for &x in left {
-                        let inside =
-                            contains(&s, &x, arena).map_err(|e| EvalError::value(&e, loc))?;
-                        if inside == (b == BuiltIn::Cap) {
-                            out.push(x);
-                        }
-                    }
-                }
-                self.set_of(out, loc)?
+                self.set_op(b, value(0)?, value(1)?, loc, arena)?
             }
             BuiltIn::Union => {
                 let s = value(0)?;

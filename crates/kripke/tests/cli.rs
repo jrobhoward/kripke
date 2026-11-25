@@ -408,6 +408,33 @@ fn kripke____action_inside_a_tableau____is_refused_as_tlc_does() {
 }
 
 #[test]
+fn kripke____membership_in_a_set_filter____does_not_make_the_set() {
+    let got = kripke("Filters", "Filters", &[]);
+
+    // TLC 2026.02.28: no error, 5 generated, 4 distinct; `Evens` ranges
+    // over `Nat`, which cannot be made.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("5 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____built_in_operator_as_an_argument____is_applied() {
+    let got = kripke("OpArgs", "OpArgs", &[]);
+
+    // TLC 2026.02.28: no error, 4 generated, 3 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("4 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
