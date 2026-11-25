@@ -11,7 +11,8 @@ All notable changes are recorded here. The format follows
 - `TLCGet("revision")`: the record of TLC 2026.02.28, the release whose
   answers kripke gives, so that a specification's check of TLC's version
   (`TLCGet("revision").timestamp >= ...`) holds; it was refused.
-- `ToString(v)` and `s \o t` of two strings, strings made during the
+- `ToString(v)`, `s \o t` of two strings, and `Len`, `Tail` and
+  `SubSeq` of a string, as TLC takes them; strings made during the
   search: values like the specification's strings, after them in TLC's
   order and by text among themselves (DESIGN.md, "Strings made during
   the search"). They were refused.

@@ -1038,6 +1038,51 @@ impl Model {
                 let shown = self.arg_value(a, env, ctx)?.show(&self.symbols).to_string();
                 Ok(Value::text(&shown, &self.symbols, env.arena()))
             }
+            // `Len`, `Tail` and `SubSeq` of a string, which TLC takes as
+            // the sequence of its characters.
+            StdOp::Len | StdOp::Tail | StdOp::SubSeq => {
+                let values = args
+                    .iter()
+                    .map(|a| self.arg_value(a, env, ctx))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let Some(text) = values.first().and_then(|v| v.as_text(&self.symbols)) else {
+                    return stdlib::apply(op, &values, env.arena(), &mut |_| {}).map_err(fail);
+                };
+                let chars: Vec<char> = text.chars().collect();
+                let int = |i: usize| match values.get(i) {
+                    Some(Value::Int(n)) => Ok(*n),
+                    _ => Err(fail("SubSeq takes integer bounds".to_owned())),
+                };
+                let made = |cs: &[char]| {
+                    Value::text(&cs.iter().collect::<String>(), &self.symbols, env.arena())
+                };
+                match op {
+                    StdOp::Len => i32::try_from(chars.len())
+                        .map(Value::Int)
+                        .map_err(|_| fail("Len of a string past TLC's integers".to_owned())),
+                    StdOp::Tail if chars.is_empty() => {
+                        Err(fail("Tail of the empty string".to_owned()))
+                    }
+                    StdOp::Tail => Ok(made(&chars[1..])),
+                    _ => {
+                        let (m, n) = (int(1)?, int(2)?);
+                        if m > n {
+                            return Ok(made(&[]));
+                        }
+                        let len = i64::try_from(chars.len()).unwrap_or(i64::MAX);
+                        if m < 1 || i64::from(n) > len {
+                            return Err(fail(format!(
+                                "SubSeq({m}, {n}) of a string of length {len}"
+                            )));
+                        }
+                        let (lo, hi) = (
+                            usize::try_from(m - 1).unwrap_or(0),
+                            usize::try_from(n).unwrap_or(0),
+                        );
+                        Ok(made(&chars[lo..hi]))
+                    }
+                }
+            }
             StdOp::Concat => {
                 let [x, y] = args else {
                     return Err(fail("\\o takes two arguments".to_owned()));
