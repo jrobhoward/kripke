@@ -134,6 +134,8 @@ The search waits while a checkpoint is written: 0.17 s on `DrF_Vac_Leased` at 1.
 
 Scripts written for TLC (`dr-run.sh` greps `is violated|No error has been found` and `distinct states found`) run unchanged: the same options, messages and exit codes. Each run also writes a JSON result (verdict, violated name, counts, depth, time, collision estimate, workers, machine, kripke's version, hashes of the inputs), so tables such as bulkhead's `VERIFICATION.md` come from data rather than log scraping, with the machine and date the docs require.
 
+`-tui`, an option of kripke's own and never a default, is the one exception, and only for a person at a terminal: a view of the search in place of the progress lines, then the result. Its stdout once the view closes is a summary (the verdict, the counterexample's length, the counts, and where the full output is), not TLC's messages; the full output, the plain run's line for line, goes to `kripke.out` in the run's directory, appended to on `-recover`. Exit codes and the JSON result do not change, and without a terminal `-tui` prints TLC's messages as a plain run does. The view lives in the `kripke` crate behind the `tui` cargo feature, fed by the search's progress events through the callback every run has, so `kripke-check` knows nothing of it; the search reports every second for it instead of every minute, which changes no result: a report is taken at a batch boundary and does not move one ("Breadth first, level by level").
+
 ### Successors as TLC enumerates them
 
 `kripke-eval` walks the initial predicate and the next-state action as TLC's `Tool.getNextStates` and `getInitStates` do (read 2026-11-22), and gives TLC's generated counts, not only its distinct states:
