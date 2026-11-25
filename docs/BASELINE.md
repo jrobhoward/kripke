@@ -345,3 +345,18 @@ The same machine, load 1.0 to 5.5, `-xml` from a saved SANY export, `-deadlock -
 | `DrR_Vac_Failback` | 12 | 0.40 s | 0.40 s |
 
 No difference beyond the runs' spread. A first measurement gave `-tui` 0.15 to 0.19 s more on every row: the run's time was taken when the view noticed the search's end, up to a frame (250 ms) after it; it is now taken on the search's thread.
+
+### Profile-guided optimization (E4, 2026-11-25)
+
+The same machine, load under 2, nothing else running; `-xml` from a saved SANY export, `-deadlock`, whole runs; each row the median of runs alternating between the plain release build and the build `scripts/pgo.sh` makes (five, three on one worker), wall time from `/usr/bin/time`. The profile comes from 14 other models of `examples` and `bulkhead`, 60 s each on 4 workers; neither configuration below is among them. Output identical between the builds.
+
+| Config | Workers | plain | PGO |
+| --- | --- | --- | --- |
+| `DrF_Vac_Leased` | 1 | 41.4 s, 0.21 GB | 36.4 s, 0.21 GB |
+| `DrF_Vac_Leased` | 12 | 4.14 s | 3.72 s |
+| `DrF_Vac_Leased` | 16 | 3.31 s | 2.99 s |
+| `DrR_Vac_Failback` | 1 | 3.30 s | 2.90 s |
+| `DrR_Vac_Failback` | 12 | 0.41 s | 0.36 s |
+
+The build the script made on its own (a second training run, the code of the same day) gave 3.73 s against 4.14 s on `DrF_Vac_Leased` at 12 workers. On `MCBinarySearch` of tlaplus/Examples, not trained on either, 8 workers, through SANY: 10.47 s against 10.57 s, most of the run in SANY and the liveness check.
+

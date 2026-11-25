@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `scripts/pgo.sh`: the `kripke` binary built with profile-guided
+  optimization, trained on 14 models of tlaplus/Examples and bulkhead
+  (`target/pgo/use/release/kripke`); 10 to 12% faster on bulkhead's
+  `DrF_Vac_Leased` and `DrR_Vac_Failback`, which it does not train on
+  (BASELINE.md).
 - `kripke-syntax` (ROADMAP P1, begun): a TLA+ lexer, SANY's tokens with
   their lines and columns (for `/\` and `\/` lists), nested comments,
   numbers in TLC's notations, strings with their escapes, proof steps,
