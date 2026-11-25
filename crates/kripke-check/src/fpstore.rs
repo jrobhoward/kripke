@@ -256,6 +256,8 @@ impl Run {
 struct RunWriter {
     out: BufWriter<File>,
     path: PathBuf,
+    /// The table's bits, which the keys' width follows.
+    bits: u32,
     width: usize,
     len: usize,
     index: Vec<u128>,
@@ -265,11 +267,12 @@ struct RunWriter {
 impl RunWriter {
     /// A writer for a run of `expected` keys, whose Bloom filter is sized
     /// for them.
-    fn create(path: PathBuf, width: usize, expected: usize) -> Result<Self, String> {
+    fn create(path: PathBuf, bits: u32, width: usize, expected: usize) -> Result<Self, String> {
         let file = File::create(&path).map_err(|e| io_error(&path, &e))?;
         Ok(Self {
             out: BufWriter::with_capacity(1 << 20, file),
             path,
+            bits,
             width,
             len: 0,
             index: Vec::new(),
@@ -294,6 +297,14 @@ impl RunWriter {
 
     fn finish(mut self) -> Result<Run, String> {
         self.out.flush().map_err(|e| io_error(&self.path, &e))?;
+        write_sidecar(
+            &self.path,
+            self.bits,
+            self.width,
+            self.len,
+            &self.index,
+            &self.bloom,
+        )?;
         let file = File::open(&self.path).map_err(|e| io_error(&self.path, &e))?;
         Ok(Run {
             file,
@@ -517,6 +528,45 @@ impl FpStore {
         Ok(())
     }
 
+    /// The runs written so far, by file name, with their keys: what a
+    /// checkpoint records, so that a recovery reopens them rather than
+    /// writing them again.
+    pub(crate) fn runs_record(&self) -> Vec<(String, u64)> {
+        self.runs
+            .iter()
+            .map(|r| {
+                let name = r
+                    .path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                (name, r.len as u64)
+            })
+            .collect()
+    }
+
+    /// Reopens the runs a checkpoint recorded, into an empty set, and
+    /// removes the run files written after them: how many fingerprints
+    /// they hold, or `None` (the set left empty) when one cannot be
+    /// reopened as it was (a sidecar missing or damaged, a file of
+    /// another length, a table of other bits), so that the caller
+    /// rebuilds the set from the log instead.
+    pub(crate) fn restore_runs(&mut self, record: &[(String, u64)]) -> Option<u64> {
+        let dir = self.dir.clone()?;
+        if record.is_empty() || !self.runs.is_empty() {
+            return None;
+        }
+        let mut runs = Vec::new();
+        for (name, len) in record {
+            let run = read_sidecar(&dir.join(name), self.bits, usize::try_from(*len).ok()?)?;
+            runs.push(run);
+        }
+        let held: u64 = record.iter().map(|(_, n)| n).sum();
+        remove_runs_from(&dir, runs.len());
+        self.runs = runs;
+        self.len.store(held, Ordering::Relaxed);
+        Some(held)
+    }
+
     /// Writes the table and the fingerprints beside it as a run, and
     /// empties them.
     fn spill(&mut self) -> Result<(), String> {
@@ -536,7 +586,7 @@ impl FpStore {
         }
         let path = dir.join(format!("fp-{}.bin", self.runs.len()));
         let width = (self.bits + REM_BITS).div_ceil(8) as usize;
-        let mut writer = RunWriter::create(path, width, table.len() + overflow.len())?;
+        let mut writer = RunWriter::create(path, self.bits, width, table.len() + overflow.len())?;
         let shift = 128 - (self.bits + REM_BITS);
         let mut extra: Vec<u128> = overflow.iter().map(|fp| fp >> shift).collect();
         extra.sort_unstable();
@@ -583,8 +633,9 @@ impl FpStore {
     }
 }
 
-/// Removes the run files `fp-N.bin` an earlier run left in `dir`.
-fn remove_runs(dir: &Path) {
+/// Removes the run files `fp-N.bin` and their sidecars `fp-N.idx` an
+/// earlier run left in `dir`, those numbered `from` or more.
+fn remove_runs_from(dir: &Path, from: usize) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -593,12 +644,104 @@ fn remove_runs(dir: &Path) {
         let name = name.to_string_lossy();
         if let Some(n) = name
             .strip_prefix("fp-")
-            .and_then(|r| r.strip_suffix(".bin"))
+            .and_then(|r| r.strip_suffix(".bin").or_else(|| r.strip_suffix(".idx")))
             && n.chars().all(|c| c.is_ascii_digit())
+            && n.parse::<usize>().is_ok_and(|n| n >= from)
         {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Removes every run file an earlier run left in `dir`.
+fn remove_runs(dir: &Path) {
+    remove_runs_from(dir, 0);
+}
+
+/// A run's sidecar's first bytes.
+const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEFI";
+
+/// The sidecar of run `path`: `fp-N.idx` beside `fp-N.bin`.
+fn sidecar_path(path: &Path) -> PathBuf {
+    path.with_extension("idx")
+}
+
+/// Writes a run's block index and Bloom filter beside it, so that a
+/// recovery reopens the run without reading it: the magic, the table's
+/// bits, the keys' width and count, the index, the filter, and the
+/// XXH3-128 of all that.
+fn write_sidecar(
+    path: &Path,
+    bits: u32,
+    width: usize,
+    len: usize,
+    index: &[u128],
+    bloom: &[u64],
+) -> Result<(), String> {
+    let side = sidecar_path(path);
+    let mut body = Vec::with_capacity(32 + index.len() * 16 + bloom.len() * 8);
+    body.extend_from_slice(SIDECAR_MAGIC);
+    body.extend_from_slice(&bits.to_le_bytes());
+    body.extend_from_slice(&(width as u32).to_le_bytes());
+    body.extend_from_slice(&(len as u64).to_le_bytes());
+    body.extend_from_slice(&(index.len() as u64).to_le_bytes());
+    for k in index {
+        body.extend_from_slice(&k.to_le_bytes());
+    }
+    body.extend_from_slice(&(bloom.len() as u64).to_le_bytes());
+    for w in bloom {
+        body.extend_from_slice(&w.to_le_bytes());
+    }
+    let digest = xxhash_rust::xxh3::xxh3_128(&body);
+    body.extend_from_slice(&digest.to_le_bytes());
+    fs::write(&side, &body).map_err(|e| io_error(&side, &e))
+}
+
+/// A run reopened from its sidecar, when the sidecar is whole, of a table
+/// of `bits` bits, and for a run of `len` keys whose file has their bytes.
+fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
+    let data = fs::read(sidecar_path(path)).ok()?;
+    let (body, trailer) = data.split_last_chunk::<16>()?;
+    if xxhash_rust::xxh3::xxh3_128(body) != u128::from_le_bytes(*trailer) {
+        return None;
+    }
+    let mut at = body.strip_prefix(SIDECAR_MAGIC.as_slice())?;
+    let mut take = |n: usize| -> Option<&[u8]> {
+        let (head, rest) = at.split_at_checked(n)?;
+        at = rest;
+        Some(head)
+    };
+    let u32_of = |b: &[u8]| b.try_into().ok().map(u32::from_le_bytes);
+    let u64_of = |b: &[u8]| b.try_into().ok().map(u64::from_le_bytes);
+    if u32_of(take(4)?)? != bits {
+        return None;
+    }
+    let width = u32_of(take(4)?)? as usize;
+    if u64_of(take(8)?)? != len as u64 {
+        return None;
+    }
+    let n = usize::try_from(u64_of(take(8)?)?).ok()?;
+    let mut index = Vec::with_capacity(n.min(1 << 24));
+    for _ in 0..n {
+        index.push(u128::from_le_bytes(take(16)?.try_into().ok()?));
+    }
+    let n = usize::try_from(u64_of(take(8)?)?).ok()?;
+    let mut bloom = Vec::with_capacity(n.min(1 << 28));
+    for _ in 0..n {
+        bloom.push(u64_of(take(8)?)?);
+    }
+    let file = File::open(path).ok()?;
+    if file.metadata().ok()?.len() != (len * width) as u64 {
+        return None;
+    }
+    Some(Run {
+        file,
+        path: path.to_owned(),
+        len,
+        width,
+        index,
+        bloom,
+    })
 }
 
 #[cfg(test)]

@@ -85,14 +85,16 @@ pub(crate) struct Recovered<'h> {
     pub(crate) writer: Writer,
 }
 
-/// The counts and position a checkpoint records.
-#[derive(Debug, Clone, Copy)]
+/// The counts and position a checkpoint records, and the fingerprint
+/// store's runs (each file's name and keys).
+#[derive(Debug, Clone)]
 pub(crate) struct At {
     pub(crate) level: u64,
     pub(crate) initial: u64,
     pub(crate) generated: u64,
     pub(crate) distinct: u64,
     pub(crate) depth: u64,
+    pub(crate) seen_runs: Vec<(String, u64)>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -119,6 +121,13 @@ struct Manifest {
     graph: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graph_digest: Option<String>,
+    /// The set of seen fingerprints' runs in the run's directory, each
+    /// file's name and keys: they hold the log's first fingerprints, in
+    /// order, so a recovery reopens them and inserts only the rest.
+    /// Absent from an older checkpoint, which then rebuilds the set from
+    /// the whole log.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    seen_runs: Vec<(String, u64)>,
 }
 
 fn hex(d: u128) -> String {
@@ -264,6 +273,7 @@ impl Writer {
             rest: rest_n,
             next: next_n,
             graph_digest: graph_file.as_ref().map(|(_, d)| d.clone()),
+            seen_runs: at.seen_runs.clone(),
             graph: graph_file.map(|(n, _)| n),
         };
         let manifest_path = dir.join(MANIFEST);
@@ -494,3 +504,14 @@ fn u64_of(b: &[u8]) -> u64 {
 #[cfg(test)]
 #[path = "checkpoint_tests.rs"]
 mod checkpoint_tests;
+
+/// The set of seen fingerprints' runs the checkpoint in `dir` records,
+/// each file's name and keys; none when it records none or cannot be read
+/// (the recovery then reports why).
+pub(crate) fn seen_runs(dir: &Path) -> Vec<(String, u64)> {
+    fs::read_to_string(dir.join(MANIFEST))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Manifest>(&text).ok())
+        .map(|m| m.seen_runs)
+        .unwrap_or_default()
+}

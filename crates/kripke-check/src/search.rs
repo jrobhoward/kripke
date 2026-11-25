@@ -1724,6 +1724,7 @@ impl Search<'_, '_, '_> {
             generated: self.out.generated,
             distinct: self.out.distinct,
             depth: self.out.depth,
+            seen_runs: self.seen.runs_record(),
         };
         match writer.write(
             self.model,
@@ -2028,11 +2029,22 @@ pub fn check(
         (Some(cfg), true) => {
             // The set of seen states, rebuilt from the log, its runs
             // written as it fills, as between batches.
+            // The runs the checkpoint records, reopened, hold the log's
+            // first fingerprints; only the rest go into the set again.
+            let covered = search
+                .seen
+                .restore_runs(&checkpoint::seen_runs(&cfg.dir))
+                .unwrap_or(0);
             let (seen, mut store_error, mut n) = (&mut search.seen, None, 0usize);
             let mut reached = 0u128;
+            let mut read = 0u64;
             let r = checkpoint::recover(model, cfg.clone(), options.log_mem, &herd, &mut |fp| {
-                seen.insert(fp);
                 reached = reached.wrapping_add(fp);
+                read += 1;
+                if read <= covered {
+                    return;
+                }
+                seen.insert(fp);
                 n += 1;
                 if n.is_multiple_of(options.batch.max(1))
                     && store_error.is_none()

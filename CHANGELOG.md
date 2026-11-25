@@ -394,6 +394,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A checkpoint names the fingerprint store's runs on disk, and `-recover`
+  reopens them (each written now with a sidecar, `fp-N.idx`, of its index
+  and Bloom filter) and inserts only the log's later fingerprints, rather
+  than rebuilding the whole set from the log (16 minutes at 2.69 billion
+  states on the exit run); an older checkpoint, or runs that cannot be
+  reopened as they were, are rebuilt from the log as before.
 - `kripke` reads specifications with its own front end whatever the
   environment; `KRIPKE_SANY_JAR` naming `tla2tools.jar` asks for SANY
   (`KRIPKE_TLC_JAR`, which `kripke-oracle` and the scripts read, no

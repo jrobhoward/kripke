@@ -415,3 +415,50 @@ fn write____second_checkpoint____removes_the_first_states_file() {
     assert!(dir.join("states-2.bin").exists());
     assert!(super::exists(&dir));
 }
+
+#[test]
+fn recover____runs_the_checkpoint_records____are_reopened_not_written_again() {
+    let mut reopened = 0;
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+        for k in 2..=6 {
+            let (_tmp, dir) = dir();
+            let first = run_with(&model, &config, deadlock, &dir, false, Some(k), (3, 4)).unwrap();
+            if first.verdict != Verdict::Stopped {
+                break;
+            }
+            let manifest = std::fs::read_to_string(dir.join("checkpoint.json")).unwrap_or_default();
+            let run = dir.join("fp-0.bin");
+            if !manifest.contains("seen_runs") || !run.is_file() {
+                continue;
+            }
+            let before = (
+                std::fs::read(&run).unwrap(),
+                std::fs::metadata(&run).unwrap().modified().unwrap(),
+            );
+
+            let got = run_with(&model, &config, deadlock, &dir, true, None, (3, 4)).unwrap();
+
+            assert_eq!(
+                summary(&model, &got),
+                expected,
+                "{spec}/{cfg}, stopped after {k}"
+            );
+            let after = (
+                std::fs::read(&run).unwrap(),
+                std::fs::metadata(&run).unwrap().modified().unwrap(),
+            );
+            assert_eq!(before, after, "{spec}/{cfg}: fp-0.bin written again");
+            reopened += 1;
+        }
+    }
+    assert!(reopened > 0, "no recovery had runs to reopen");
+}
