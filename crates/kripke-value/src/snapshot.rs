@@ -38,6 +38,7 @@ const CAP: u8 = 19;
 const DIFF: u8 = 20;
 const UNION: u8 = 21;
 const UNKEPT: u8 = 22;
+const TEXT: u8 = 23;
 
 /// Appends `n` as LEB128.
 pub fn write_len(n: usize, out: &mut Vec<u8>) {
@@ -99,6 +100,11 @@ pub fn write(value: &Value<'_>, out: &mut Vec<u8>) {
         Value::Str(s) => {
             out.push(STR);
             write_len(s.index(), out);
+        }
+        Value::Text(t) => {
+            out.push(TEXT);
+            write_len(t.len(), out);
+            out.extend_from_slice(t.as_bytes());
         }
         Value::Model { name, typ } => {
             out.push(MODEL);
@@ -209,6 +215,19 @@ pub fn read<'t, A: Arena<'t>>(
         TRUE => Value::TRUE,
         INT => Value::Int(int(input)?),
         STR => Value::Str(symbol(input, symbols)?),
+        TEXT => {
+            let n = read_len(input)?;
+            if input.len() < n {
+                return Err(ValueError::Snapshot("cut short"));
+            }
+            let (bytes, rest) = input.split_at(n);
+            *input = rest;
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| ValueError::Snapshot("a string not UTF-8"))?;
+            symbols
+                .get(text)
+                .map_or_else(|| Value::Text(to.text(text)), Value::Str)
+        }
         MODEL => {
             let name = symbol(input, symbols)?;
             let typ = match byte(input)? {

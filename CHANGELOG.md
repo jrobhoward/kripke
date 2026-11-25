@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `ToString(v)` and `s \o t` of two strings, strings made during the
+  search: values like the specification's strings, after them in TLC's
+  order and by text among themselves (DESIGN.md, "Strings made during
+  the search"). They were refused.
 - Temporal properties with `-simulate`, checked on each trace as TLC
   checks them (the trace's states, its steps and stuttering at each); a
   violation prints TLC's counterexample and exits 13. They were refused.

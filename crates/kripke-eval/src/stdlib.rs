@@ -41,6 +41,7 @@ pub(crate) enum StdOp {
     SortSeq,
     TlcEval,
     TlcGet,
+    ToString,
     /// `RandomElement(S)`.
     RandomElement,
     TlcSet,
@@ -86,6 +87,7 @@ impl StdOp {
             ("@@", 2) => Self::Merge,
             ("Print", 2) => Self::Print,
             ("PrintT", 1) => Self::PrintT,
+            ("ToString", 1) => Self::ToString,
             ("Assert", 2) => Self::Assert,
             ("Permutations", 1) => Self::Permutations,
             ("SortSeq", 2) => Self::SortSeq,
@@ -271,6 +273,7 @@ pub(crate) fn apply<'v>(
         | StdOp::SelectSeq
         | StdOp::SortSeq
         | StdOp::TlcGet
+        | StdOp::ToString
         | StdOp::TlcSet
         | StdOp::RandomElement
         | StdOp::AreConnectedIn(_)

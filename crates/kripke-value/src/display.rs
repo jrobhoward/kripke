@@ -44,6 +44,23 @@ fn list<'a>(
     Ok(())
 }
 
+/// A string as TLC prints it: quoted, with TLA+'s escapes.
+fn string(f: &mut Formatter<'_>, text: &str) -> fmt::Result {
+    f.write_str("\"")?;
+    for c in text.chars() {
+        match c {
+            '"' => f.write_str("\\\"")?,
+            '\\' => f.write_str("\\\\")?,
+            '\n' => f.write_str("\\n")?,
+            '\t' => f.write_str("\\t")?,
+            '\r' => f.write_str("\\r")?,
+            '\u{c}' => f.write_str("\\f")?,
+            c => write!(f, "{c}")?,
+        }
+    }
+    f.write_str("\"")
+}
+
 /// Whether `text` is a TLA+ name, which TLC prints a record field as:
 /// letters, digits and `_`, with a letter among them.
 fn is_name(text: &str) -> bool {
@@ -58,22 +75,8 @@ impl Display for Shown<'_> {
             Value::Bool(true) => f.write_str("TRUE"),
             Value::Bool(false) => f.write_str("FALSE"),
             Value::Int(n) => write!(f, "{n}"),
-            Value::Str(sym) => {
-                // TLA+'s escapes, as TLC prints a string.
-                f.write_str("\"")?;
-                for c in s.text(*sym).chars() {
-                    match c {
-                        '"' => f.write_str("\\\"")?,
-                        '\\' => f.write_str("\\\\")?,
-                        '\n' => f.write_str("\\n")?,
-                        '\t' => f.write_str("\\t")?,
-                        '\r' => f.write_str("\\r")?,
-                        '\u{c}' => f.write_str("\\f")?,
-                        c => write!(f, "{c}")?,
-                    }
-                }
-                f.write_str("\"")
-            }
+            Value::Str(sym) => string(f, s.text(*sym)),
+            Value::Text(t) => string(f, t),
             Value::Model { name, .. } => f.write_str(s.text(*name)),
             Value::Set(elements) => {
                 f.write_str("{")?;

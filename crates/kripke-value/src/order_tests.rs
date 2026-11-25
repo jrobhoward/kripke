@@ -309,3 +309,26 @@ fn tlc_eq____tuples_of_different_lengths____are_unequal() {
 
     assert!(!got.unwrap());
 }
+
+#[test]
+fn tlc_cmp____strings_made_during_the_search____after_the_specifications_by_text() {
+    let mut symbols = Symbols::new();
+    let (z, a) = (
+        Value::string(&mut symbols, "z"),
+        Value::string(&mut symbols, "a"),
+    );
+    let bump = arena();
+    let (bz, ab) = (
+        Value::text("bz", &symbols, bump),
+        Value::text("ab", &symbols, bump),
+    );
+    let known = Value::text("z", &symbols, bump);
+
+    let mut items = vec![bz, z, ab, a];
+    try_sort(&mut items, |x, y| tlc_cmp(x, y, bump)).unwrap();
+
+    let shown: Vec<String> = items.iter().map(|v| v.show(&symbols).to_string()).collect();
+    assert_eq!(shown, ["\"z\"", "\"a\"", "\"ab\"", "\"bz\""]);
+    assert!(matches!(known, Value::Str(_)) && tlc_eq(&known, &z, bump).unwrap());
+    assert!(matches!(bz, Value::Text("bz")));
+}

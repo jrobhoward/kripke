@@ -1105,3 +1105,19 @@ fn kripke____temporal_property_in_a_simulation____checked_on_each_trace_as_tlc()
         "{text}"
     );
 }
+
+#[test]
+fn kripke____strings_made_during_the_search____are_values_as_tlc() {
+    let out = kripke("MadeStrings", "MadeStrings", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("/\\ seen = {\"n0\", \"n3\", \"n1\", \"n2\"}\n/\\ x = 3\n/\\ label = \"n3\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("4 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}

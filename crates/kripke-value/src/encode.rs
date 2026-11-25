@@ -54,6 +54,7 @@ pub fn encode<'v>(
             out.extend_from_slice(&n.to_le_bytes());
         }
         Value::Str(s) => text(out, STR, symbols.text(*s)),
+        Value::Text(t) => text(out, STR, t),
         Value::Model { name, .. } => text(out, MODEL, symbols.text(*name)),
         Value::Lazy(lazy) if matches!(**lazy, LazySet::Seq(_)) => {
             out.extend_from_slice(&[INFINITE, 3]);

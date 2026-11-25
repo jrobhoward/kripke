@@ -38,7 +38,9 @@ pub fn permute<'v>(
             .iter()
             .find(|(from, _)| *from == name)
             .map_or(*value, |(_, to)| *to),
-        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Interval(..) => *value,
+        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Text(_) | Value::Interval(..) => {
+            *value
+        }
         Value::Set(items) => Value::set(each(items)?)?,
         Value::Tuple(items) => Value::tuple(each(items)?),
         Value::Record(items) => Value::Record(fields(items)?.into_bump_slice()),

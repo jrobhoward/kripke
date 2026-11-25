@@ -1029,6 +1029,27 @@ impl Model {
                 let items = found.map_err(|e| EvalError::value(&e, loc))?;
                 self.set_of(Values::from_iter_in(items, arena), loc)
             }
+            // A string made during the search ([`Value::text`]): of a value
+            // as TLC prints it, or of two strings joined.
+            StdOp::ToString => {
+                let [a] = args else {
+                    return Err(fail("ToString takes one argument".to_owned()));
+                };
+                let shown = self.arg_value(a, env, ctx)?.show(&self.symbols).to_string();
+                Ok(Value::text(&shown, &self.symbols, env.arena()))
+            }
+            StdOp::Concat => {
+                let [x, y] = args else {
+                    return Err(fail("\\o takes two arguments".to_owned()));
+                };
+                let (x, y) = (self.arg_value(x, env, ctx)?, self.arg_value(y, env, ctx)?);
+                match (x.as_text(&self.symbols), y.as_text(&self.symbols)) {
+                    (Some(a), Some(b)) => {
+                        Ok(Value::text(&format!("{a}{b}"), &self.symbols, env.arena()))
+                    }
+                    _ => stdlib::apply(op, &[x, y], env.arena(), &mut |_| {}).map_err(fail),
+                }
+            }
             StdOp::TlcGet => {
                 let [k] = args else {
                     return Err(fail("TLCGet takes one argument".to_owned()));

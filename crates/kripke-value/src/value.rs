@@ -112,6 +112,11 @@ pub enum Value<'v> {
     Int(i32),
     /// A string.
     Str(Symbol),
+    /// A string made during the search (`ToString`, `\\o`) whose text the
+    /// specification never writes: after every [`Value::Str`] in TLC's
+    /// order, by its text among its kind. One whose text is a symbol's is
+    /// that [`Value::Str`] ([`Value::text`]).
+    Text(&'v str),
     /// A model value, with its type if it is typed ([`model_type`]).
     Model {
         /// Its name.
@@ -151,6 +156,29 @@ impl<'v> Value<'v> {
     /// The string `text`, interned in `symbols`.
     pub fn string(symbols: &mut Symbols, text: &str) -> Self {
         Self::Str(symbols.intern(text))
+    }
+
+    /// The string `text` made during the search: its symbol's
+    /// [`Value::Str`] when `symbols` has it, else a [`Value::Text`] in
+    /// `arena`, so that one string is one value.
+    #[must_use]
+    pub fn text(text: &str, symbols: &Symbols, arena: &'v Bump) -> Self {
+        symbols
+            .get(text)
+            .map_or_else(|| Self::Text(arena.alloc_str(text)), Self::Str)
+    }
+
+    /// A string's text, of either kind.
+    #[must_use]
+    pub fn as_text<'s>(&self, symbols: &'s Symbols) -> Option<&'s str>
+    where
+        'v: 's,
+    {
+        match self {
+            Self::Str(s) => Some(symbols.text(*s)),
+            Self::Text(t) => Some(t),
+            _ => None,
+        }
     }
 
     /// The model value `name`, interned in `symbols`.
@@ -255,7 +283,7 @@ impl<'v> Value<'v> {
         match self {
             Self::Bool(_) => "boolean",
             Self::Int(_) => "integer",
-            Self::Str(_) => "string",
+            Self::Str(_) | Self::Text(_) => "string",
             Self::Model { .. } => "model value",
             Self::Set(_) | Self::Interval(..) | Self::Lazy(_) => "set",
             Self::Tuple(_) => "tuple",
@@ -307,6 +335,7 @@ impl<'v> Value<'v> {
             (Value::Bool(x), Value::Bool(y)) => x == y,
             (Value::Int(x), Value::Int(y)) => x == y,
             (Value::Str(x), Value::Str(y)) => x == y,
+            (Value::Text(x), Value::Text(y)) => x == y,
             (Value::Model { name: x, .. }, Value::Model { name: y, .. }) => x == y,
             (Value::Interval(a1, b1), Value::Interval(a2, b2)) => a1 == a2 && b1 == b2,
             (Value::Set(x), Value::Set(y)) | (Value::Tuple(x), Value::Tuple(y)) => at(x, y),
@@ -374,6 +403,7 @@ impl<'v> Value<'v> {
             Self::Bool(b) => Value::Bool(b),
             Self::Int(n) => Value::Int(n),
             Self::Str(s) => Value::Str(s),
+            Self::Text(t) => Value::Text(to.text(t)),
             Self::Model { name, typ } => Value::Model { name, typ },
             Self::Interval(lo, hi) => Value::Interval(lo, hi),
             Self::Set(items) => {

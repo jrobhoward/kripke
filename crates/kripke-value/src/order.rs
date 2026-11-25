@@ -41,6 +41,11 @@ pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Orde
         (Bool(x), Bool(y)) => Ok(x.cmp(y)),
         (Int(x), Int(y)) => Ok(x.cmp(y)),
         (Str(x), Str(y)) => Ok(x.cmp(y)),
+        // Strings made during the search after the specification's, as
+        // TLC interns them after; among themselves by text.
+        (Str(_), Value::Text(_)) => Ok(Ordering::Less),
+        (Value::Text(_), Str(_)) => Ok(Ordering::Greater),
+        (Value::Text(x), Value::Text(y)) => Ok(x.cmp(y)),
         (Interval(alo, ahi), Interval(blo, bhi)) => {
             let (na, nb) = (interval_len(*alo, *ahi), interval_len(*blo, *bhi));
             Ok(na.cmp(&nb).then(if na == 0 {

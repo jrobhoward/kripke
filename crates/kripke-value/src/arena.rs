@@ -19,6 +19,8 @@ pub trait Arena<'t> {
     fn fcn(&self, f: Fcn<'t>) -> &'t Fcn<'t>;
     /// `set` in the arena.
     fn lazy(&self, set: LazySet<'t>) -> &'t LazySet<'t>;
+    /// A copy of `text` in the arena.
+    fn text(&self, text: &str) -> &'t str;
 }
 
 impl<'t> Arena<'t> for &'t Bump {
@@ -37,6 +39,10 @@ impl<'t> Arena<'t> for &'t Bump {
     fn lazy(&self, set: LazySet<'t>) -> &'t LazySet<'t> {
         self.alloc(set)
     }
+
+    fn text(&self, text: &str) -> &'t str {
+        self.alloc_str(text)
+    }
 }
 
 impl<'t> Arena<'t> for Member<'t> {
@@ -54,5 +60,9 @@ impl<'t> Arena<'t> for Member<'t> {
 
     fn lazy(&self, set: LazySet<'t>) -> &'t LazySet<'t> {
         self.alloc(set)
+    }
+
+    fn text(&self, text: &str) -> &'t str {
+        self.alloc_str(text)
     }
 }

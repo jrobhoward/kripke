@@ -39,6 +39,7 @@ fn value() -> impl Strategy<Value = Value<'static>> {
         (-300..300i32).prop_map(Value::Int),
         any::<bool>().prop_map(Value::Bool),
         (0..2usize).prop_map(|i| Value::Str(table().at(i).unwrap())),
+        prop::sample::select(vec!["x", "yz", "q\"r"]).prop_map(Value::Text),
         (2..4usize).prop_map(|i| {
             let symbols = table();
             let name = symbols.at(i).unwrap();
