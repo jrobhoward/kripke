@@ -67,6 +67,7 @@ pub fn canonical(name: &str) -> &str {
         "(\\X)" => "\\otimes",
         "<=" | "=<" => "\\leq",
         ">=" => "\\geq",
+        "\\circ" => "\\o",
         _ => name,
     }
 }

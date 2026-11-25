@@ -18,10 +18,12 @@ pub mod ast;
 mod context;
 mod error;
 mod lexer;
+mod lower;
 mod parser;
 
 pub use ast::{Bound, Definition, Expr, ExprKind, Instance, Module, PathStep, Span, Unit};
 pub use context::{Declarations, declarations};
-pub use error::{LexError, ParseError};
+pub use error::{LexError, LowerError, ParseError};
 pub use lexer::{Tok, Token, lex};
+pub use lower::lower;
 pub use parser::{canonical, parse, parse_all};

@@ -1,0 +1,949 @@
+//! The syntax tree into `kripke-ir`'s semantic tree, in the form
+//! kripke-sany's import of SANY's export gives (ROADMAP P1): names
+//! resolved to definitions, declarations, parameters and built-ins, and
+//! the syntax's forms as SANY's built-in operators (`$ConjList`,
+//! `$FcnApply`, `$Except`, ...).
+//!
+//! Not yet: levels (each expression's is `None`), definitions' own
+//! locations, `INSTANCE`, `LAMBDA`, decimal numbers, proofs. What is not
+//! done is refused by name, never lowered differently.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use kripke_ir::{
+    Arg, Assume, Bound as IrBound, BuiltIn, Decl, DeclId, DeclKind, DefId, Expr as IrExpr,
+    ExprKind as IrKind, Loc, Module as IrModule, ModuleId, OpDef, OpRef, Param, ParamId, Spec,
+    StrId,
+};
+
+use crate::ast::{Bound, Definition, Expr, ExprKind, Module, PathStep, Span, Unit};
+use crate::context::declarations;
+use crate::error::LowerError;
+use crate::parser::canonical;
+
+type R<T> = Result<T, LowerError>;
+
+/// The specification whose root module is `root`, with every module it
+/// extends; `load` gives a module by name (the standard modules among
+/// them).
+///
+/// # Errors
+///
+/// [`LowerError`] for a module `load` does not give, a name that is not
+/// defined, and what is not lowered yet.
+pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<Spec> {
+    let mut modules = Vec::new();
+    let mut seen = HashMap::new();
+    order(root, load, &mut seen, &mut modules)?;
+    let mut l = Lowering::default();
+    for m in &modules {
+        l.module(m, load)?;
+    }
+    let root_id = ModuleId::new(modules.len().saturating_sub(1));
+    Ok(Spec {
+        root: root_id,
+        modules: l.modules,
+        defs: l
+            .defs
+            .into_iter()
+            .map(|d| {
+                d.ok_or(LowerError::Unsupported(
+                    "a definition never completed".into(),
+                ))
+            })
+            .collect::<R<Vec<_>>>()?,
+        decls: l.decls,
+        params: l.params,
+        strings: l.strings,
+    })
+}
+
+/// The modules `m` depends on through `EXTENDS`, then `m`: each once, a
+/// module after those it extends.
+fn order(
+    m: &Module,
+    load: &mut dyn FnMut(&str) -> Option<Module>,
+    seen: &mut HashMap<String, ()>,
+    out: &mut Vec<Module>,
+) -> R<()> {
+    if seen.insert(m.name.clone(), ()).is_some() {
+        return Ok(());
+    }
+    for name in &m.extends {
+        if seen.contains_key(name) {
+            continue;
+        }
+        let other = load(name).ok_or_else(|| LowerError::Module(name.clone()))?;
+        order(&other, load, seen, out)?;
+    }
+    for unit in &m.units {
+        if let Unit::Instance(i) = unit
+            && !seen.contains_key(&i.module)
+        {
+            let other = load(&i.module).ok_or_else(|| LowerError::Module(i.module.clone()))?;
+            order(&other, load, seen, out)?;
+        }
+    }
+    out.push(m.clone());
+    Ok(())
+}
+
+/// What a module-level name is.
+#[derive(Debug, Clone, Copy)]
+enum Global {
+    Def(DefId, usize),
+    Decl(DeclId, usize),
+}
+
+/// What a name inside an expression is bound to.
+#[derive(Debug, Clone, Copy)]
+enum Local {
+    Param(ParamId, usize),
+    Def(DefId, usize),
+}
+
+#[derive(Default)]
+struct Lowering {
+    modules: Vec<IrModule>,
+    defs: Vec<Option<OpDef>>,
+    decls: Vec<Decl>,
+    params: Vec<Param>,
+    strings: Vec<String>,
+    string_ids: HashMap<String, StrId>,
+    /// Each module's names, local ones marked.
+    scopes: HashMap<String, HashMap<String, (Global, bool)>>,
+    /// The module being lowered.
+    module: String,
+    module_id: usize,
+    file: Option<Arc<str>>,
+    /// The names visible at module level.
+    globals: HashMap<String, Global>,
+    /// Bound names, innermost last.
+    locals: Vec<(String, Local)>,
+    /// The function and path `@` stands for, innermost last.
+    at: Vec<(IrExpr, IrExpr)>,
+}
+
+/// SANY's built-in for an infix operator.
+fn infix_builtin(op: &str) -> Option<BuiltIn> {
+    Some(match op {
+        "=>" => BuiltIn::Implies,
+        "<=>" | "\\equiv" => BuiltIn::Equiv,
+        "/\\" | "\\land" => BuiltIn::And,
+        "\\/" | "\\lor" => BuiltIn::Or,
+        "=" => BuiltIn::Eq,
+        "/=" | "#" => BuiltIn::Neq,
+        "\\in" => BuiltIn::In,
+        "\\notin" => BuiltIn::NotIn,
+        "\\" => BuiltIn::SetMinus,
+        "\\cup" | "\\union" => BuiltIn::Cup,
+        "\\cap" | "\\intersect" => BuiltIn::Cap,
+        "\\subseteq" => BuiltIn::SubsetEq,
+        "~>" => BuiltIn::LeadsTo,
+        "\\cdot" => BuiltIn::Cdot,
+        "-+->" => BuiltIn::PlusArrow,
+        _ => return None,
+    })
+}
+
+/// SANY's built-in for a prefix operator.
+fn prefix_builtin(op: &str) -> Option<BuiltIn> {
+    Some(match op {
+        "~" | "\\lnot" | "\\neg" => BuiltIn::Not,
+        "[]" => BuiltIn::Always,
+        "<>" => BuiltIn::Eventually,
+        "ENABLED" => BuiltIn::Enabled,
+        "UNCHANGED" => BuiltIn::Unchanged,
+        "SUBSET" => BuiltIn::Subset,
+        "UNION" => BuiltIn::Union,
+        "DOMAIN" => BuiltIn::Domain,
+        _ => return None,
+    })
+}
+
+/// SANY's built-in constants.
+fn constant_builtin(name: &str) -> Option<BuiltIn> {
+    Some(match name {
+        "TRUE" => BuiltIn::True,
+        "FALSE" => BuiltIn::False,
+        "BOOLEAN" => BuiltIn::Boolean,
+        "STRING" => BuiltIn::String,
+        _ => return None,
+    })
+}
+
+/// A number as written: decimal, or `\b`, `\o`, `\h` and its digits.
+fn number(text: &str) -> R<i64> {
+    let bad = || LowerError::Unsupported(format!("the number {text}"));
+    let (digits, radix) = match text.get(..2) {
+        Some("\\b" | "\\B") => (&text[2..], 2),
+        Some("\\o" | "\\O") => (&text[2..], 8),
+        Some("\\h" | "\\H") => (&text[2..], 16),
+        _ => (text, 10),
+    };
+    if digits.contains('.') {
+        return Err(bad());
+    }
+    i64::from_str_radix(digits, radix).map_err(|_| bad())
+}
+
+fn apply(op: OpRef, args: Vec<Arg>, bounds: Vec<IrBound>) -> IrKind {
+    IrKind::Apply { op, args, bounds }
+}
+
+fn built(b: BuiltIn, args: Vec<IrExpr>) -> IrKind {
+    apply(
+        OpRef::BuiltIn(b),
+        args.into_iter().map(Arg::Expr).collect(),
+        Vec::new(),
+    )
+}
+
+impl Lowering {
+    fn loc(&self, span: Span) -> Option<Loc> {
+        let module = self.file.clone()?;
+        Some(Loc {
+            module,
+            begin_line: span.line,
+            begin_column: span.col,
+            end_line: span.end_line,
+            end_column: span.end_col,
+        })
+    }
+
+    fn node(&self, kind: IrKind, span: Span) -> IrExpr {
+        IrExpr {
+            kind,
+            level: None,
+            loc: self.loc(span),
+        }
+    }
+
+    fn string(&mut self, text: &str) -> StrId {
+        if let Some(&id) = self.string_ids.get(text) {
+            return id;
+        }
+        let id = StrId::new(self.strings.len());
+        self.strings.push(text.to_owned());
+        self.string_ids.insert(text.to_owned(), id);
+        id
+    }
+
+    fn str_expr(&mut self, text: &str, span: Span) -> IrExpr {
+        let id = self.string(text);
+        self.node(IrKind::Str(id), span)
+    }
+
+    fn param(&mut self, name: &str, arity: usize, span: Option<Span>) -> ParamId {
+        let id = ParamId::new(self.params.len());
+        let loc = span.and_then(|s| self.loc(s));
+        self.params.push(Param {
+            name: name.to_owned(),
+            arity: u32::try_from(arity).unwrap_or(u32::MAX),
+            loc,
+        });
+        id
+    }
+
+    // ---- Modules ----
+
+    fn module(&mut self, m: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<()> {
+        self.module.clone_from(&m.name);
+        self.module_id = self.modules.len();
+        self.file = Some(Arc::from(m.name.as_str()));
+        self.globals.clear();
+        // What `EXTENDS` brings: the names of those modules not local.
+        for name in &m.extends {
+            if let Some(scope) = self.scopes.get(name) {
+                for (n, (g, local)) in scope {
+                    if !local {
+                        self.globals.entry(n.clone()).or_insert(*g);
+                    }
+                }
+            }
+        }
+        let mut own: HashMap<String, (Global, bool)> = HashMap::new();
+        for (n, g) in &self.globals {
+            own.insert(n.clone(), (*g, false));
+        }
+        let mut assumes = Vec::new();
+        let mut instances = Vec::new();
+        // Declarations and definitions' ids first, so that a definition
+        // may name one written after it (`RECURSIVE`).
+        let mut bodies = Vec::new();
+        for unit in &m.units {
+            match unit {
+                Unit::Constants(cs) => {
+                    for (name, arity) in cs {
+                        let id = self.decl(name, DeclKind::Constant, *arity);
+                        self.globals.insert(name.clone(), Global::Decl(id, *arity));
+                        own.insert(name.clone(), (Global::Decl(id, *arity), false));
+                    }
+                }
+                Unit::Variables(vs) => {
+                    for name in vs {
+                        let id = self.decl(name, DeclKind::Variable, 0);
+                        self.globals.insert(name.clone(), Global::Decl(id, 0));
+                        own.insert(name.clone(), (Global::Decl(id, 0), false));
+                    }
+                }
+                Unit::Definition(d) => {
+                    let id = DefId::new(self.defs.len());
+                    self.defs.push(None);
+                    let g = Global::Def(id, d.params.len());
+                    self.globals.insert(d.name.clone(), g);
+                    own.insert(d.name.clone(), (g, d.local));
+                    bodies.push((id, d.clone()));
+                }
+                Unit::Instance(i) => {
+                    for (name, g) in self.instance(i)? {
+                        self.globals.insert(name.clone(), g);
+                        own.insert(name, (g, i.local));
+                    }
+                    instances.push(kripke_ir::Instance {
+                        name: None,
+                        module: i.module.clone(),
+                        substs: Vec::new(),
+                        params: Vec::new(),
+                        local: i.local,
+                        loc: None,
+                    });
+                }
+                Unit::Assume(..)
+                | Unit::Recursive(_)
+                | Unit::Theorem(_)
+                | Unit::Proof
+                | Unit::Separator
+                | Unit::Module(_) => {}
+            }
+        }
+        for (id, d) in &bodies {
+            let def = self.definition(d)?;
+            self.defs[id.index()] = Some(def);
+        }
+        for unit in &m.units {
+            if let Unit::Assume(name, e) = unit {
+                let body = self.expr(e)?;
+                assumes.push(Assume {
+                    name: name.clone(),
+                    loc: body.loc.clone(),
+                    body,
+                });
+            }
+        }
+        let order = declarations(m, load);
+        let pick = |names: &[String]| -> Vec<DeclId> {
+            names
+                .iter()
+                .filter_map(|n| match self.globals.get(n) {
+                    Some(Global::Decl(id, _)) => Some(*id),
+                    _ => None,
+                })
+                .collect()
+        };
+        let constants = pick(&order.constants);
+        let variables = pick(&order.variables);
+        let defs = order
+            .visible
+            .iter()
+            .filter_map(|n| match own.get(n) {
+                Some((Global::Def(id, _), _)) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        self.modules.push(IrModule {
+            name: m.name.clone(),
+            extends: m.extends.clone(),
+            constants,
+            variables,
+            defs,
+            instances,
+            assumes,
+            loc: None,
+        });
+        self.scopes.insert(m.name.clone(), own);
+        Ok(())
+    }
+
+    /// What an unnamed `INSTANCE` of a module without constants or
+    /// variables brings in: the module's definitions that are not local,
+    /// the same definitions, or for a `LOCAL INSTANCE` copies that are
+    /// the instancing module's own, as SANY makes them.
+    fn instance(&mut self, i: &crate::ast::Instance) -> R<Vec<(String, Global)>> {
+        if i.name.is_some() || !i.substs.is_empty() {
+            return Err(LowerError::Unsupported(format!(
+                "a named or substituted INSTANCE {}",
+                i.module
+            )));
+        }
+        let Some(scope) = self.scopes.get(&i.module) else {
+            return Err(LowerError::Module(i.module.clone()));
+        };
+        let Some(m) = self.modules.iter().find(|m| m.name == i.module) else {
+            return Err(LowerError::Module(i.module.clone()));
+        };
+        if !m.constants.is_empty() || !m.variables.is_empty() {
+            return Err(LowerError::Unsupported(format!(
+                "INSTANCE {}, which has parameters",
+                i.module
+            )));
+        }
+        let mut imported: Vec<(String, DefId, usize)> = Vec::new();
+        for &id in &m.defs {
+            let Some(def) = self.defs[id.index()].as_ref() else {
+                continue;
+            };
+            if matches!(scope.get(&def.name), Some((_, false))) {
+                imported.push((def.name.clone(), id, def.params.len()));
+            }
+        }
+        let mut out = Vec::new();
+        for (name, id, arity) in imported {
+            let id = if i.local {
+                let Some(mut copy) = self.defs[id.index()].clone() else {
+                    continue;
+                };
+                copy.module = ModuleId::new(self.module_id);
+                copy.local = true;
+                let new = DefId::new(self.defs.len());
+                self.defs.push(Some(copy));
+                new
+            } else {
+                id
+            };
+            out.push((name, Global::Def(id, arity)));
+        }
+        Ok(out)
+    }
+
+    fn decl(&mut self, name: &str, kind: DeclKind, arity: usize) -> DeclId {
+        let id = DeclId::new(self.decls.len());
+        self.decls.push(Decl {
+            name: name.to_owned(),
+            kind,
+            arity: u32::try_from(arity).unwrap_or(u32::MAX),
+            loc: None,
+        });
+        id
+    }
+
+    /// A definition of the module or of a `LET`, its id already given.
+    fn definition(&mut self, d: &Definition) -> R<OpDef> {
+        let depth = self.locals.len();
+        let params: Vec<ParamId> = d
+            .params
+            .iter()
+            .map(|(n, arity)| {
+                let id = self.param(n, *arity, None);
+                self.locals.push((n.clone(), Local::Param(id, *arity)));
+                id
+            })
+            .collect();
+        let body = match &d.function {
+            None => self.expr(&d.body),
+            Some(bounds) => self.function_def(&d.name, bounds, &d.body),
+        };
+        self.locals.truncate(depth);
+        Ok(OpDef {
+            name: d.name.clone(),
+            module: ModuleId::new(self.module_id),
+            params,
+            body: body?,
+            level: None,
+            recursive: false,
+            local: d.local,
+            loc: None,
+        })
+    }
+
+    /// `f[x \in S] == e`: `$NonRecursiveFcnSpec`, or `$RecursiveFcnSpec`
+    /// with `f` itself bound first when `e` names it.
+    fn function_def(&mut self, name: &str, bounds: &[Bound], body: &Expr) -> R<IrExpr> {
+        let span = body.span;
+        let recursive = names(body, name);
+        let depth = self.locals.len();
+        let mut ir_bounds = Vec::new();
+        if recursive {
+            let f = self.param(name, 0, None);
+            self.locals.push((name.to_owned(), Local::Param(f, 0)));
+            ir_bounds.push(IrBound {
+                params: vec![f],
+                tuple: false,
+                domain: None,
+            });
+        }
+        let lowered = self.bounds(bounds).and_then(|b| {
+            ir_bounds.extend(b);
+            self.expr(body)
+        });
+        self.locals.truncate(depth);
+        let op = if recursive {
+            BuiltIn::RecursiveFcnSpec
+        } else {
+            BuiltIn::NonRecursiveFcnSpec
+        };
+        let kind = apply(OpRef::BuiltIn(op), vec![Arg::Expr(lowered?)], ir_bounds);
+        Ok(self.node(kind, span))
+    }
+
+    // ---- Names ----
+
+    fn lookup(&self, name: &str) -> Option<(OpRef, usize)> {
+        for (n, l) in self.locals.iter().rev() {
+            if n == name {
+                return Some(match *l {
+                    Local::Param(id, a) => (OpRef::Param(id), a),
+                    Local::Def(id, a) => (OpRef::Def(id), a),
+                });
+            }
+        }
+        match self.globals.get(name)? {
+            Global::Def(id, a) => Some((OpRef::Def(*id), *a)),
+            Global::Decl(id, a) => Some((OpRef::Decl(*id), *a)),
+        }
+    }
+
+    /// A user's operator written as a symbol (`+`, `\leq`, `-.`).
+    fn operator(&self, op: &str) -> R<OpRef> {
+        self.lookup(canonical(op))
+            .map(|(r, _)| r)
+            .ok_or_else(|| LowerError::Undefined(op.to_owned()))
+    }
+
+    /// An operator's argument: an operator itself when it names one that
+    /// takes arguments, or is a symbol; an expression otherwise.
+    fn argument(&mut self, e: &Expr) -> R<Arg> {
+        match &e.kind {
+            ExprKind::OpArg(sym) => {
+                let op = match infix_builtin(sym).or_else(|| prefix_builtin(sym)) {
+                    Some(b) => OpRef::BuiltIn(b),
+                    None => self.operator(sym)?,
+                };
+                Ok(Arg::Op {
+                    op,
+                    loc: self.loc(e.span),
+                })
+            }
+            ExprKind::Name(segs) if segs.len() == 1 && segs[0].1.is_empty() => {
+                match self.lookup(&segs[0].0) {
+                    Some((op, arity)) if arity > 0 => Ok(Arg::Op {
+                        op,
+                        loc: self.loc(e.span),
+                    }),
+                    _ => Ok(Arg::Expr(self.expr(e)?)),
+                }
+            }
+            _ => Ok(Arg::Expr(self.expr(e)?)),
+        }
+    }
+
+    // ---- Expressions ----
+
+    fn exprs(&mut self, es: &[Expr]) -> R<Vec<IrExpr>> {
+        es.iter().map(|e| self.expr(e)).collect()
+    }
+
+    /// Bounds, their names bound from here on (the caller unbinds them).
+    fn bounds(&mut self, bounds: &[Bound]) -> R<Vec<IrBound>> {
+        let mut out = Vec::new();
+        let mut names = Vec::new();
+        for b in bounds {
+            // A bound's set is outside the names bound so far in it.
+            let domain = match &b.set {
+                Some(s) => Some(self.expr(s)?),
+                None => None,
+            };
+            let params: Vec<ParamId> = b.names.iter().map(|n| self.param(n, 0, None)).collect();
+            names.extend(b.names.iter().cloned().zip(params.iter().copied()));
+            out.push(IrBound {
+                params,
+                tuple: b.tuple,
+                domain,
+            });
+        }
+        for (n, id) in names {
+            self.locals.push((n, Local::Param(id, 0)));
+        }
+        Ok(out)
+    }
+
+    /// `op` over `bounds` and the operands `f` lowers inside them.
+    fn binding(
+        &mut self,
+        op: BuiltIn,
+        bounds: &[Bound],
+        span: Span,
+        f: impl FnOnce(&mut Self) -> R<Vec<IrExpr>>,
+    ) -> R<IrExpr> {
+        let depth = self.locals.len();
+        let r = self.bounds(bounds).and_then(|b| Ok((b, f(self)?)));
+        self.locals.truncate(depth);
+        let (b, args) = r?;
+        let kind = apply(
+            OpRef::BuiltIn(op),
+            args.into_iter().map(Arg::Expr).collect(),
+            b,
+        );
+        Ok(self.node(kind, span))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn expr(&mut self, e: &Expr) -> R<IrExpr> {
+        let span = e.span;
+        let kind = match &e.kind {
+            ExprKind::Num(n) => IrKind::Num(number(n)?),
+            ExprKind::Str(s) => IrKind::Str(self.string(s)),
+            ExprKind::Name(segs) => {
+                if segs.len() != 1 {
+                    let path: Vec<&str> = segs.iter().map(|(n, _)| n.as_str()).collect();
+                    return Err(LowerError::Unsupported(format!(
+                        "the instance path {}",
+                        path.join("!")
+                    )));
+                }
+                let (name, args) = &segs[0];
+                if args.is_empty()
+                    && let Some(b) = constant_builtin(name)
+                    && self.lookup(name).is_none()
+                {
+                    built(b, Vec::new())
+                } else {
+                    let (op, _) = self
+                        .lookup(name)
+                        .ok_or_else(|| LowerError::Undefined(name.clone()))?;
+                    let args = args
+                        .iter()
+                        .map(|a| self.argument(a))
+                        .collect::<R<Vec<_>>>()?;
+                    apply(op, args, Vec::new())
+                }
+            }
+            ExprKind::OpArg(sym) => {
+                return Err(LowerError::Unsupported(format!(
+                    "{sym} outside an argument"
+                )));
+            }
+            ExprKind::At => {
+                let (base, path) = self
+                    .at
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| LowerError::Unsupported("@ outside an EXCEPT".to_owned()))?;
+                IrKind::At {
+                    base: Box::new(base),
+                    path: Box::new(path),
+                }
+            }
+            ExprKind::Prefix(op, a) => {
+                let a = self.expr(a)?;
+                match prefix_builtin(op) {
+                    Some(b) => built(b, vec![a]),
+                    None => {
+                        let name = if *op == "-" { "-." } else { op };
+                        apply(self.operator(name)?, vec![Arg::Expr(a)], Vec::new())
+                    }
+                }
+            }
+            ExprKind::Postfix(op, a) => {
+                let a = self.expr(a)?;
+                if *op == "'" {
+                    built(BuiltIn::Prime, vec![a])
+                } else {
+                    apply(self.operator(op)?, vec![Arg::Expr(a)], Vec::new())
+                }
+            }
+            ExprKind::Infix(op, a, b) => {
+                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                match infix_builtin(op) {
+                    Some(builtin) => built(builtin, vec![a, b]),
+                    None => apply(
+                        self.operator(op)?,
+                        vec![Arg::Expr(a), Arg::Expr(b)],
+                        Vec::new(),
+                    ),
+                }
+            }
+            ExprKind::Junction(and, items) => {
+                let items = self.exprs(items)?;
+                built(
+                    if *and {
+                        BuiltIn::ConjList
+                    } else {
+                        BuiltIn::DisjList
+                    },
+                    items,
+                )
+            }
+            ExprKind::Times(sets) => {
+                let sets = self.exprs(sets)?;
+                built(BuiltIn::CartesianProd, sets)
+            }
+            ExprKind::Quant(q, bounds, body) => {
+                let bounded = bounds.iter().all(|b| b.set.is_some());
+                let op = match (*q, bounded) {
+                    ("\\A", true) => BuiltIn::BoundedForall,
+                    ("\\A", false) => BuiltIn::UnboundedForall,
+                    ("\\E", true) => BuiltIn::BoundedExists,
+                    ("\\E", false) => BuiltIn::UnboundedExists,
+                    ("\\AA", _) => BuiltIn::TemporalForall,
+                    _ => BuiltIn::TemporalExists,
+                };
+                return self.binding(op, bounds, span, |l| Ok(vec![l.expr(body)?]));
+            }
+            ExprKind::Choose(bound, body) => {
+                let op = if bound.set.is_some() {
+                    BuiltIn::BoundedChoose
+                } else {
+                    BuiltIn::UnboundedChoose
+                };
+                return self.binding(op, std::slice::from_ref(bound), span, |l| {
+                    Ok(vec![l.expr(body)?])
+                });
+            }
+            ExprKind::SetEnum(items) => {
+                let items = self.exprs(items)?;
+                built(BuiltIn::SetEnumerate, items)
+            }
+            ExprKind::SetFilter(bound, test) => {
+                return self.binding(BuiltIn::SubsetOf, std::slice::from_ref(bound), span, |l| {
+                    Ok(vec![l.expr(test)?])
+                });
+            }
+            ExprKind::SetMap(value, bounds) => {
+                return self.binding(BuiltIn::SetOfAll, bounds, span, |l| {
+                    Ok(vec![l.expr(value)?])
+                });
+            }
+            ExprKind::Function(bounds, body) => {
+                return self.binding(BuiltIn::FcnConstructor, bounds, span, |l| {
+                    Ok(vec![l.expr(body)?])
+                });
+            }
+            ExprKind::FunctionSet(a, b) => {
+                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                built(BuiltIn::SetOfFcns, vec![a, b])
+            }
+            ExprKind::Record(fields) | ExprKind::RecordSet(fields) => {
+                let op = if matches!(e.kind, ExprKind::Record(_)) {
+                    BuiltIn::RcdConstructor
+                } else {
+                    BuiltIn::SetOfRcds
+                };
+                let mut pairs = Vec::new();
+                for (name, value) in fields {
+                    let n = self.str_expr(name, span);
+                    let v = self.expr(value)?;
+                    pairs.push(self.node(built(BuiltIn::Pair, vec![n, v]), span));
+                }
+                built(op, pairs)
+            }
+            ExprKind::Except(f, changes) => {
+                let base = self.expr(f)?;
+                let mut args = vec![base.clone()];
+                for (path, value) in changes {
+                    let mut steps = Vec::new();
+                    for step in path {
+                        steps.push(match step {
+                            PathStep::Index(es) if es.len() == 1 => self.expr(&es[0])?,
+                            PathStep::Index(es) => {
+                                let es = self.exprs(es)?;
+                                self.node(built(BuiltIn::Tuple, es), span)
+                            }
+                            PathStep::Field(n) => self.str_expr(n, span),
+                        });
+                    }
+                    let seq = self.node(built(BuiltIn::Seq, steps), span);
+                    self.at.push((base.clone(), seq.clone()));
+                    let v = self.expr(value);
+                    self.at.pop();
+                    args.push(self.node(built(BuiltIn::Pair, vec![seq, v?]), span));
+                }
+                built(BuiltIn::Except, args)
+            }
+            ExprKind::Apply(f, args) => {
+                let f = self.expr(f)?;
+                let arg = if args.len() == 1 {
+                    self.expr(&args[0])?
+                } else {
+                    let es = self.exprs(args)?;
+                    self.node(built(BuiltIn::Tuple, es), span)
+                };
+                built(BuiltIn::FcnApply, vec![f, arg])
+            }
+            ExprKind::Field(r, name) => {
+                let r = self.expr(r)?;
+                let n = self.str_expr(name, span);
+                built(BuiltIn::RcdSelect, vec![r, n])
+            }
+            ExprKind::Tuple(items) => {
+                let items = self.exprs(items)?;
+                built(BuiltIn::Tuple, items)
+            }
+            ExprKind::Subscript(angle, a, v) => {
+                let (a, v) = (self.expr(a)?, self.expr(v)?);
+                built(
+                    if *angle {
+                        BuiltIn::AngleAct
+                    } else {
+                        BuiltIn::SquareAct
+                    },
+                    vec![a, v],
+                )
+            }
+            ExprKind::Fairness(strong, v, a) => {
+                let (v, a) = (self.expr(v)?, self.expr(a)?);
+                built(
+                    if *strong {
+                        BuiltIn::StrongFair
+                    } else {
+                        BuiltIn::WeakFair
+                    },
+                    vec![v, a],
+                )
+            }
+            ExprKind::If(c, a, b) => {
+                let es = vec![self.expr(c)?, self.expr(a)?, self.expr(b)?];
+                built(BuiltIn::IfThenElse, es)
+            }
+            ExprKind::Case(arms, other) => {
+                let mut pairs = Vec::new();
+                for (guard, value) in arms {
+                    let es = vec![self.expr(guard)?, self.expr(value)?];
+                    pairs.push(self.node(built(BuiltIn::Pair, es), span));
+                }
+                if let Some(o) = other {
+                    let guard = self.str_expr("$Other", span);
+                    let v = self.expr(o)?;
+                    pairs.push(self.node(built(BuiltIn::Pair, vec![guard, v]), span));
+                }
+                built(BuiltIn::Case, pairs)
+            }
+            ExprKind::Let(units, body) => {
+                let depth = self.locals.len();
+                let r = self.let_in(units, body);
+                self.locals.truncate(depth);
+                r?
+            }
+            ExprKind::Lambda(..) => return Err(LowerError::Unsupported("LAMBDA".to_owned())),
+            ExprKind::Label(name, body) => IrKind::Label {
+                name: name.clone(),
+                params: Vec::new(),
+                body: Box::new(self.expr(body)?),
+            },
+        };
+        Ok(self.node(kind, span))
+    }
+
+    fn let_in(&mut self, units: &[Unit], body: &Expr) -> R<IrKind> {
+        let mut defs = Vec::new();
+        for unit in units {
+            let Unit::Definition(d) = unit else {
+                return Err(LowerError::Unsupported("an INSTANCE in a LET".to_owned()));
+            };
+            let id = DefId::new(self.defs.len());
+            self.defs.push(None);
+            // Bound before its body, for a recursive one.
+            self.locals
+                .push((d.name.clone(), Local::Def(id, d.params.len())));
+            let def = self.definition(d)?;
+            self.defs[id.index()] = Some(def);
+            defs.push(id);
+        }
+        Ok(IrKind::Let {
+            defs,
+            body: Box::new(self.expr(body)?),
+        })
+    }
+}
+
+/// Whether `e` names `name` (a recursive function definition).
+fn names(e: &Expr, name: &str) -> bool {
+    let mut found = false;
+    visit(e, &mut |x| {
+        if let ExprKind::Name(segs) = &x.kind
+            && segs.first().is_some_and(|(n, _)| n == name)
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+/// Calls `f` on `e` and every expression inside it.
+fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+    f(e);
+    let all = |es: &[Expr], f: &mut dyn FnMut(&Expr)| es.iter().for_each(|x| visit(x, f));
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Str(_) | ExprKind::At | ExprKind::OpArg(_) => {}
+        ExprKind::Name(segs) => segs.iter().for_each(|(_, a)| all(a, f)),
+        ExprKind::Prefix(_, a)
+        | ExprKind::Postfix(_, a)
+        | ExprKind::Lambda(_, a)
+        | ExprKind::Label(_, a) => visit(a, f),
+        ExprKind::Infix(_, a, b)
+        | ExprKind::FunctionSet(a, b)
+        | ExprKind::Subscript(_, a, b)
+        | ExprKind::Fairness(_, a, b) => {
+            visit(a, f);
+            visit(b, f);
+        }
+        ExprKind::Junction(_, es)
+        | ExprKind::Times(es)
+        | ExprKind::SetEnum(es)
+        | ExprKind::Tuple(es) => all(es, f),
+        ExprKind::Quant(_, bs, body)
+        | ExprKind::Function(bs, body)
+        | ExprKind::SetMap(body, bs) => {
+            bs.iter()
+                .filter_map(|b| b.set.as_ref())
+                .for_each(|s| visit(s, f));
+            visit(body, f);
+        }
+        ExprKind::Choose(b, body) | ExprKind::SetFilter(b, body) => {
+            if let Some(s) = &b.set {
+                visit(s, f);
+            }
+            visit(body, f);
+        }
+        ExprKind::Record(fs) | ExprKind::RecordSet(fs) => fs.iter().for_each(|(_, x)| visit(x, f)),
+        ExprKind::Except(g, changes) => {
+            visit(g, f);
+            for (path, v) in changes {
+                for step in path {
+                    if let PathStep::Index(es) = step {
+                        all(es, f);
+                    }
+                }
+                visit(v, f);
+            }
+        }
+        ExprKind::Apply(g, args) => {
+            visit(g, f);
+            all(args, f);
+        }
+        ExprKind::Field(r, _) => visit(r, f),
+        ExprKind::If(c, a, b) => {
+            visit(c, f);
+            visit(a, f);
+            visit(b, f);
+        }
+        ExprKind::Case(arms, other) => {
+            for (g, v) in arms {
+                visit(g, f);
+                visit(v, f);
+            }
+            if let Some(o) = other {
+                visit(o, f);
+            }
+        }
+        ExprKind::Let(units, body) => {
+            for u in units {
+                if let Unit::Definition(d) = u {
+                    visit(&d.body, f);
+                }
+            }
+            visit(body, f);
+        }
+    }
+}

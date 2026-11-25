@@ -10,10 +10,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+kripke-ir = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-kripke-ir = { workspace = true }
 kripke-sany = { workspace = true }
 
 [lints]

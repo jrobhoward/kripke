@@ -272,6 +272,10 @@ pub struct Declarations {
     /// The module's own definitions, and those its `INSTANCE`s bring in
     /// (`I!Op` for a named one), in the order SANY lists them.
     pub definitions: Vec<String>,
+    /// Every definition visible in the module, `EXTENDS`'s and `LOCAL`
+    /// ones included, in the order SANY lists a module's definitions
+    /// (`ModuleNode.getOpDefs`: the order they entered its context).
+    pub visible: Vec<String>,
 }
 
 /// The constants and variables visible in `module` (its own and those
@@ -297,6 +301,12 @@ pub fn declarations(module: &Module, load: &mut dyn FnMut(&str) -> Option<Module
             .syms
             .iter()
             .filter(|s| s.origin == module.name && s.kind == Kind::Def)
+            .map(|s| s.name.clone())
+            .collect(),
+        visible: ctx
+            .syms
+            .iter()
+            .filter(|s| s.kind == Kind::Def)
             .map(|s| s.name.clone())
             .collect(),
     }

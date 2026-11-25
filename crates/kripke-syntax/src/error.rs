@@ -55,3 +55,18 @@ pub enum ParseError {
         col: u32,
     },
 }
+
+/// A module the lowering to `kripke-ir` cannot take.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum LowerError {
+    /// A module named by `EXTENDS` that the loader does not have.
+    #[error("cannot find module {0}")]
+    Module(String),
+    /// A name that nothing defines or declares where it is used.
+    #[error("unknown name {0}")]
+    Undefined(String),
+    /// What the lowering does not do yet.
+    #[error("not lowered yet: {0}")]
+    Unsupported(String),
+}

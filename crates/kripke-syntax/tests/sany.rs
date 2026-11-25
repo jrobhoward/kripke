@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use kripke_ir::DeclKind;
-use kripke_syntax::{Module, declarations, parse, parse_all};
+use kripke_syntax::{Module, declarations, lower, parse, parse_all};
 
 /// The module `name` from the first of `dirs` that has it, then from
 /// the standard modules.
@@ -150,6 +150,9 @@ fn parse____modules_of_the_corpora____have_sanys_declarations_and_definitions() 
     let next = Mutex::new(files.iter());
     let differ = Mutex::new(Vec::new());
     let refused = Mutex::new(0usize);
+    // The lowering, reported rather than asserted while it is partial:
+    // modules lowered, definitions the same, differences, refusals.
+    let lowering = Mutex::new((0usize, 0usize, Vec::new(), Vec::new()));
 
     std::thread::scope(|s| {
         for _ in 0..8 {
@@ -158,15 +161,43 @@ fn parse____modules_of_the_corpora____have_sanys_declarations_and_definitions() 
                     let Some(file) = next.lock().unwrap().next() else {
                         return;
                     };
+                    // A module SANY refuses, or whose export kripke-sany
+                    // cannot read, is not compared.
                     let Ok(xml) = sany.export(file, &library) else {
                         *refused.lock().unwrap() += 1;
                         continue;
                     };
+                    if kripke_sany::from_xml(&xml).is_err() {
+                        *refused.lock().unwrap() += 1;
+                        continue;
+                    }
                     let src = fs::read_to_string(file).unwrap();
                     let mut dirs = vec![file.parent().unwrap().to_path_buf()];
                     dirs.extend(library.iter().cloned());
                     let ours = parsed(&src, &dirs);
                     let theirs = exported(&xml);
+                    let module = parse(&src).unwrap();
+                    match lower(&module, &mut |n| load_from(&dirs, n)) {
+                        Ok(spec) => {
+                            let ours = shown(&spec);
+                            let sany = shown(&kripke_sany::from_xml(&xml).unwrap());
+                            let mut l = lowering.lock().unwrap();
+                            l.0 += 1;
+                            for (name, text) in &sany {
+                                match ours.iter().find(|(n, _)| n == name) {
+                                    Some((_, t)) if t == text => l.1 += 1,
+                                    Some((_, t)) => l.2.push(format!(
+                                        "{}.{name}:\n  ours   {t}\n  SANY's {text}",
+                                        file.display()
+                                    )),
+                                    None => {
+                                        l.2.push(format!("{}.{name}: not lowered", file.display()))
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => lowering.lock().unwrap().3.push(e.to_string()),
+                    }
                     if ours != theirs {
                         differ.lock().unwrap().push(format!(
                             "{}:\n  ours   {ours:?}\n  SANY's {theirs:?}",
@@ -178,12 +209,91 @@ fn parse____modules_of_the_corpora____have_sanys_declarations_and_definitions() 
         }
     });
 
+    let (lowered, same, ldiffer, lrefused) = lowering.into_inner().unwrap();
+    eprintln!(
+        "lowering: {lowered} modules lowered, {same} definitions as SANY's, {} differ, {} modules refused",
+        ldiffer.len(),
+        lrefused.len()
+    );
+    for d in &ldiffer {
+        eprintln!("lowering differs: {d}");
+    }
+    for r in &lrefused {
+        eprintln!("lowering refused: {r}");
+    }
     let differ = differ.into_inner().unwrap();
     eprintln!(
-        "{} modules, {} refused by SANY, {} differ",
+        "{} modules, {} refused by SANY or kripke-sany, {} differ",
         files.len(),
         refused.into_inner().unwrap(),
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// Each of the root module's own definitions as `Spec::show_def` prints
+/// it, by name.
+fn shown(spec: &kripke_ir::Spec) -> Vec<(String, String)> {
+    let root = spec.module(spec.root);
+    root.defs
+        .iter()
+        .filter(|&&id| spec.def(id).module == spec.root)
+        .map(|&id| (spec.def(id).name.clone(), spec.show_def(id).to_string()))
+        .collect()
+}
+
+/// The lowering against SANY's import, definition by definition, on the
+/// modules of `tests/specs` that kripke-sany has SANY's export of; a
+/// module the lowering refuses (what it does not do yet) is counted, not
+/// compared.
+#[test]
+fn lower____modules_of_tests_specs____print_as_sanys_definitions() {
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let dirs = [root.join("tests/specs")];
+    let mut xmls: Vec<_> = fs::read_dir(root.join("crates/kripke-sany/tests/fixtures"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "xml"))
+        .collect();
+    xmls.sort();
+    let mut differ = Vec::new();
+    let mut refused = Vec::new();
+    let mut compared = 0;
+    let mut defs = 0;
+    for xml in &xmls {
+        let stem = xml.file_stem().unwrap().to_string_lossy().into_owned();
+        let Ok(src) = fs::read_to_string(dirs[0].join(format!("{stem}.tla"))) else {
+            continue;
+        };
+        let module = parse(&src).unwrap();
+        let ours = match lower(&module, &mut |n| load_from(&dirs, n)) {
+            Ok(spec) => shown(&spec),
+            Err(e) => {
+                refused.push(format!("{stem}: {e}"));
+                continue;
+            }
+        };
+        let theirs = shown(&kripke_sany::from_xml(&fs::read_to_string(xml).unwrap()).unwrap());
+        compared += 1;
+        for (name, text) in &theirs {
+            defs += 1;
+            match ours.iter().find(|(n, _)| n == name) {
+                Some((_, t)) if t == text => {}
+                Some((_, t)) => {
+                    differ.push(format!("{stem}.{name}:\n  ours   {t}\n  SANY's {text}"))
+                }
+                None => differ.push(format!("{stem}.{name}: not lowered")),
+            }
+        }
+    }
+
+    eprintln!("{compared} modules, {defs} definitions compared; refused: {refused:#?}");
+    assert!(defs > 0, "nothing compared");
+    assert!(
+        differ.is_empty(),
+        "{} differ:\n{}",
+        differ.len(),
+        differ.join("\n")
+    );
 }
