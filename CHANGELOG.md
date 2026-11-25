@@ -573,6 +573,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A false `Assert` prints TLC's message, its second argument on the next
+  line as TLC prints values, and exits with TLC's status 14, where kripke
+  gave an evaluation error (75).
 - A set filter of constants over an infinite set (`{n \in Nat : n > 0}`)
   inside another set (`[S -> ...]`, `Seq`, `SUBSET`, `\X`, `\cup`) is
   tested without being made in `Init` and in actions too, as in an

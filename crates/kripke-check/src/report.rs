@@ -4,7 +4,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kripke_eval::Model;
+use kripke_eval::{EvalError, Model};
 
 use crate::search::{LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
@@ -24,6 +24,8 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
         | Verdict::PropertyViolatedInitial(_) => 13,
         // TLC records it as a behavior violating an invariant.
         Verdict::TemporalPrefixViolated(_) => 12,
+        // TLC's status for a false `Assert`.
+        Verdict::Error(EvalError::AssertFailed { .. }) => 14,
         Verdict::Error(_) => 75,
         // TLC's status for a run that did not finish.
         Verdict::Stopped | Verdict::Failed(_) => 255,

@@ -1139,3 +1139,18 @@ fn kripke____recursive_operator_passing_its_operator_on____terminates_as_tlc() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("3 distinct states found"), "{text}");
 }
+
+#[test]
+fn kripke____false_assert____tlc_message_and_status() {
+    let out = kripke("Asserted", "Asserted", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(14), "{text}");
+    assert!(
+        text.contains(
+            "Error: The first argument of Assert evaluated to FALSE; the second argument was:\n\
+             <<\"x too big\", 2>>\nError: The behavior up to this point is:"
+        ),
+        "{text}"
+    );
+}

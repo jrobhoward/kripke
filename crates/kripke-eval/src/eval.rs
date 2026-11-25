@@ -1272,10 +1272,9 @@ impl Model {
                     Ok(Value::TRUE)
                 } else {
                     let message = self.arg_value(m, env, ctx)?;
-                    Err(fail(format!(
-                        "the first argument of Assert evaluated to FALSE; the second argument was: {}",
-                        message.show(&self.symbols)
-                    )))
+                    Err(Box::new(EvalError::AssertFailed {
+                        shown: self.show_value(&message),
+                    }))
                 }
             }
             StdOp::SelectSeq | StdOp::SortSeq => {

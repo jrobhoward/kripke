@@ -48,6 +48,12 @@ pub enum EvalError {
         /// Where.
         loc: Option<Loc>,
     },
+    /// A false `Assert`, with its second argument as TLC prints it.
+    #[error("The first argument of Assert evaluated to FALSE; the second argument was:\n{shown}")]
+    AssertFailed {
+        /// The second argument, printed.
+        shown: String,
+    },
     /// A state the initial predicate or the next-state action does not
     /// give every variable a value in.
     #[error("{which} state is not completely specified: {variable} has no value")]
