@@ -25,8 +25,8 @@ use kripke_ir::{
 use std::fmt;
 
 use kripke_value::{
-    BOOLEAN, Bump, Fields, FilterTest, LazySet, Pairs, Symbol, Value, ValueError, Values, contains,
-    elements, tlc_eq, try_sort,
+    BOOLEAN, Bump, Fields, FilterTest, LazySet, Pairs, Symbol, Value, ValueError, Values,
+    cardinality, contains, elements, tlc_eq, try_sort,
 };
 
 use crate::error::{EvalError, Fail};
@@ -656,8 +656,8 @@ impl Model {
 
     /// `elem \in {x \in S : P}` as TLC's `SetPredValue` tests it, without
     /// making the set: `elem \in S`, then `P` of `elem`. `set` is looked
-    /// through labels and definitions without parameters; `None` when it
-    /// is not such a filter.
+    /// through labels, `LET`s and definitions (`<<s, t>> \in TC1(R)`);
+    /// `None` when it is not such a filter.
     fn filter_member<'a, 'v>(
         &'a self,
         set: &'a Expr,
@@ -665,19 +665,37 @@ impl Model {
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
     ) -> Result<Option<bool>, Fail> {
-        let mut e = set;
+        let mark = env.mark();
+        let found = self.filter_member_in(set, elem, env, ctx);
+        env.end(mark);
+        found
+    }
+
+    fn filter_member_in<'a, 'v>(
+        &'a self,
+        set: &'a Expr,
+        elem: &Value<'v>,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<bool>, Fail> {
+        let (mut e, mut env) = (set, env);
         for _ in 0..64 {
             match &e.kind {
                 ExprKind::Label { body, .. } => e = body,
+                ExprKind::Let { defs, body } => {
+                    env = self.bind_lets(defs, env);
+                    e = body;
+                }
                 ExprKind::Apply {
                     op: OpRef::Def(d),
                     args,
                     ..
-                } if args.is_empty() && self.plain_def(*d) => {
+                } if self.plain_def(*d) => {
                     let def = self.spec.def(*d);
-                    if !def.params.is_empty() || def.recursive {
+                    if def.recursive || def.params.len() != args.len() {
                         return Ok(None);
                     }
+                    env = self.bind_args(&def.params, args, env, ctx, e.loc.as_ref())?;
                     e = &def.body;
                 }
                 _ => break,
@@ -694,20 +712,20 @@ impl Model {
         let ([bound], Some(body)) = (bounds.as_slice(), args.first()) else {
             return Ok(None);
         };
-        let ([param], false, Some(domain)) = (bound.params.as_slice(), bound.tuple, &bound.domain)
-        else {
+        let Some(domain) = &bound.domain else {
             return Ok(None);
         };
+        if bound.params.len() > 1 && !bound.tuple {
+            return Ok(None);
+        }
         let arena = env.arena();
         let within = contains(&self.eval(domain, env, ctx)?, elem, arena)
             .map_err(|err| EvalError::value(&err, domain.loc.as_ref()))?;
         if !within {
             return Ok(Some(false));
         }
-        let mark = env.mark();
-        let held = self.arg_bool(body, env.bind(*param, Binding::Value(*elem)), ctx);
-        env.end(mark);
-        held.map(Some)
+        let inner = self.bind_pattern(bound, *elem, env)?;
+        self.arg_bool(body, inner, ctx).map(Some)
     }
 
     pub(crate) fn plain_def(&self, d: DefId) -> bool {
@@ -1389,38 +1407,46 @@ impl Model {
             (BuiltIn::NonRecursiveFcnSpec, _) => (None, bounds),
             _ => return Ok(None),
         };
-        let [bound] = bounds else { return Ok(None) };
-        let [p] = bound.params.as_slice() else {
-            return Ok(None);
-        };
-        if bound.tuple {
-            return Ok(None);
+        // Each variable with its domain: `f[n \in Nat, v \in S]` is applied
+        // to a pair, each part in its own domain.
+        let mut vars: Vec<(ParamId, &Expr)> = Vec::new();
+        for bound in bounds {
+            let Some(domain) = &bound.domain else {
+                return Ok(None);
+            };
+            if bound.tuple {
+                return Ok(None);
+            }
+            vars.extend(bound.params.iter().map(|&p| (p, domain)));
         }
-        let Some(domain) = &bound.domain else {
-            return Ok(None);
+        let parts: Vec<Value<'v>> = match (vars.len(), arg) {
+            (0, _) => return Ok(None),
+            (1, _) => vec![arg],
+            (n, Value::Tuple(items)) if items.len() == n => items.to_vec(),
+            _ => return Ok(None),
         };
         let mark = env.mark();
-        let inner = match name {
+        let mut inner = match name {
             Some(name) => env.bind(name, Binding::FcnDef(d)),
             None => env,
         };
-        let value = self.eval(domain, inner, ctx).and_then(|set| {
-            if !contains(&set, &arg, env.arena()).map_err(|e| EvalError::value(&e, loc))? {
-                return Err(EvalError::eval(
-                    format!(
-                        "attempted to apply {} to {}, which is not in its domain",
-                        self.spec.def(d).name,
-                        arg.show(&self.symbols)
-                    ),
-                    loc,
-                ));
+        let value = (|| {
+            for (&(p, domain), &part) in vars.iter().zip(&parts) {
+                let set = self.eval(domain, inner, ctx)?;
+                if !contains(&set, &part, env.arena()).map_err(|e| EvalError::value(&e, loc))? {
+                    return Err(EvalError::eval(
+                        format!(
+                            "attempted to apply {} to {}, which is not in its domain",
+                            self.spec.def(d).name,
+                            arg.show(&self.symbols)
+                        ),
+                        loc,
+                    ));
+                }
+                inner = inner.bind(p, Binding::Value(part));
             }
-            self.eval(
-                arg_expr(body_arg)?,
-                inner.bind(*p, Binding::Value(arg)),
-                ctx,
-            )
-        });
+            self.eval(arg_expr(body_arg)?, inner, ctx)
+        })();
         env.end(mark);
         value.map(Some)
     }
@@ -1832,9 +1858,13 @@ impl Model {
                     return Err(EvalError::unsupported("an unbounded set filter", loc));
                 };
                 let set = self.eval(domain, env, ctx)?;
-                // Over a description (`Nat`, `SUBSET S`), a description
-                // too, as TLC's `SetPredValue`; listed only when asked.
+                // Over a set that cannot be listed (`Nat`, `Seq(S)`, one
+                // too large), a description, as TLC's `SetPredValue`,
+                // tested without listing it. Over one that can, listed now:
+                // a description would be listed again at each use, where
+                // TLC's keeps its elements once listed.
                 if let Value::Lazy(_) = set
+                    && cardinality(&set).is_err()
                     && let Some(test) = self.set_filter(bound, body, env, ctx)
                 {
                     return Ok(Value::lazy(LazySet::Filter { domain: set, test }, arena));

@@ -52,13 +52,18 @@ All notable changes are recorded here. The format follows
   (`ReduceSet(\intersect, S, base)`): the set operators, equality,
   membership and the boolean operators. From tlaplus/Examples:
   `MCKVsnap` passes, as in the manifest.
-- Set filters over a description (`{n \in Nat : n > 0}`,
-  `{s \in SUBSET S : P}`) are values, as TLC's `SetPredValue`: their
-  membership is tested without listing them, inside a function set too
-  (`[Jug -> {n \in Nat : n > 0}]`), and they are listed only when
-  something asks (counting, comparing, a state's variable). From
-  tlaplus/Examples: `MCDieHarder` gives the manifest's result, TLC's
-  counterexample and counts.
+- Set filters over a set that cannot be listed (`{n \in Nat : n > 0}`)
+  are values, as TLC's `SetPredValue`: their membership is tested
+  without listing them, inside a function set too
+  (`[Jug -> {n \in Nat : n > 0}]`). Membership in any filter is tested
+  for the one element, the filter seen through definitions, their
+  arguments and `LET`s, a tuple pattern's included
+  (`<<s, t>> \in TC1(R)`). From tlaplus/Examples: `MCDieHarder` gives
+  the manifest's result, TLC's counterexample and counts.
+- A recursive function of several variables (`CR[n \in Nat, v \in S]`)
+  is applied without being made, as one of one variable was. From
+  tlaplus/Examples: `TransitiveClosure`'s assumptions hold (6.5 s, TLC
+  5 s).
 - Bags: its operators are evaluated by their definitions in `Bags.tla`,
   which TLC's Java versions follow. From tlaplus/Examples: `EWD998PCal`
   gives the manifest's 321,370 distinct states.
