@@ -6,7 +6,7 @@ use std::fs;
 
 use kripke_check::Verdict;
 
-use super::{LOG_FILE, Log, summary};
+use super::{Ended, LOG_FILE, Log, summary};
 
 fn lines(text: &str) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
@@ -133,4 +133,26 @@ fn log____directory_that_cannot_be_made____keeps_the_error() {
     log.write("lost");
 
     assert!(log.written().is_err());
+}
+
+#[test]
+fn ended____each_verdict____passes_violates_stops_or_fails() {
+    let name = || "P".to_owned();
+    let verdicts = [
+        (Verdict::Pass, Ended::Passed),
+        (Verdict::AssumptionFalse(name()), Ended::Violated),
+        (Verdict::InvariantViolatedInitial(name()), Ended::Violated),
+        (Verdict::PropertyViolatedInitial(name()), Ended::Violated),
+        (Verdict::InvariantViolated(name()), Ended::Violated),
+        (Verdict::ActionPropertyViolated(name()), Ended::Violated),
+        (Verdict::TemporalViolated(name()), Ended::Violated),
+        (Verdict::Deadlock, Ended::Violated),
+        (Verdict::Stopped, Ended::Stopped),
+        (Verdict::Failed(name()), Ended::Failed),
+    ];
+
+    let got: Vec<Ended> = verdicts.iter().map(|(v, _)| Ended::of(v)).collect();
+
+    let expected: Vec<Ended> = verdicts.iter().map(|(_, e)| *e).collect();
+    assert_eq!(got, expected);
 }

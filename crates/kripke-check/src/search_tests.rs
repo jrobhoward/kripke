@@ -64,7 +64,7 @@ fn check____counter_small____gives_tlc_counterexample() {
             "<Next line 13, col 9 to line 13, col 39 of module Counter>",
         ]
     );
-    assert_eq!(model.show_state(got.trace[3].state), "/\\ x = 3");
+    assert_eq!(model.show_state(got.trace[3].state), "x = 3");
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn check____walk_without_deadlock____gives_tlc_counts() {
 }
 
 #[test]
-fn check____liveness_property____is_refused() {
+fn check____specification_as_property____holds() {
     let (model, mut config) = model("Counter", "Counter");
     config.properties.push(kripke_cfg::Name {
         text: "Spec".to_owned(),
@@ -111,7 +111,8 @@ fn check____liveness_property____is_refused() {
 
     let got = check(&model, &config, &Options::default(), &mut |_| {});
 
-    assert!(matches!(got, Err(super::CheckError::Unsupported(m)) if m.contains("PROPERTY Spec")));
+    // As TLC: `Init` of the initial states, `[][Next]_x` of each step.
+    assert_eq!(got.map(|o| o.verdict).ok(), Some(Verdict::Pass));
 }
 
 /// The `tests/specs` configurations, with deadlock checking as each needs.

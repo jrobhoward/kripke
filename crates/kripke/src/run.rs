@@ -43,8 +43,8 @@ const LOG_FILE: &str = "kripke.out";
 pub(crate) enum Ended {
     /// No error found.
     Passed,
-    /// A false assumption, a violated invariant or action property, or a
-    /// deadlock.
+    /// A false assumption, a violated invariant, action or temporal
+    /// property, or a deadlock.
     Violated,
     /// Stopped before it finished.
     Stopped,
@@ -59,8 +59,10 @@ impl Ended {
             Verdict::Pass => Self::Passed,
             Verdict::AssumptionFalse(_)
             | Verdict::InvariantViolatedInitial(_)
+            | Verdict::PropertyViolatedInitial(_)
             | Verdict::InvariantViolated(_)
             | Verdict::ActionPropertyViolated(_)
+            | Verdict::TemporalViolated(_)
             | Verdict::Deadlock => Self::Violated,
             Verdict::Stopped => Self::Stopped,
             _ => Self::Failed,
@@ -163,8 +165,10 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
         Verdict::Pass => ("pass", None),
         Verdict::AssumptionFalse(at) => ("assumption_false", Some(at.clone())),
         Verdict::InvariantViolatedInitial(n) => ("invariant_violated_initial", Some(n.clone())),
+        Verdict::PropertyViolatedInitial(n) => ("property_violated_initial", Some(n.clone())),
         Verdict::InvariantViolated(n) => ("invariant_violated", Some(n.clone())),
         Verdict::ActionPropertyViolated(n) => ("action_property_violated", Some(n.clone())),
+        Verdict::TemporalViolated(n) => ("temporal_violated", Some(n.clone())),
         Verdict::Deadlock => ("deadlock", None),
         Verdict::Stopped => ("stopped", None),
         Verdict::Failed(m) => ("failed", Some(m.clone())),

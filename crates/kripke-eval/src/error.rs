@@ -59,6 +59,9 @@ pub enum EvalError {
     },
 }
 
+/// The message of [`EvalError::found`].
+const FOUND: &str = "internal: ENABLED found a successor";
+
 /// An error inside evaluation, boxed, so that an evaluation's result is
 /// the size of a value (24 bytes), not of an error (64): each call keeps
 /// one on its stack.
@@ -83,6 +86,22 @@ impl EvalError {
             what: what.to_string(),
             loc: loc.cloned(),
         })
+    }
+
+    /// What stops a walk for `ENABLED` at its first successor; never
+    /// leaves [`crate::Model::enabled`].
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn found() -> Fail {
+        Box::new(Self::Eval {
+            message: FOUND.to_owned(),
+            loc: None,
+        })
+    }
+
+    /// Whether `e` is [`EvalError::found`]'s.
+    pub(crate) fn is_found(e: &Self) -> bool {
+        matches!(e, Self::Eval { message, loc: None } if message == FOUND)
     }
 
     /// A value error at `loc`.

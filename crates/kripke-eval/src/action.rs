@@ -221,6 +221,82 @@ impl Model {
             .map_err(|e| *e)
     }
 
+    /// `ENABLED e` in state `cur`: whether `e` has a successor from it,
+    /// walked as the next-state action is, with a next state of its own
+    /// (TLC's `enabled`); primed variables `e` leaves without a value do
+    /// not matter. The walk stops at the first successor.
+    pub(crate) fn enabled<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        cur: &[Value<'v>],
+    ) -> Result<bool, Fail> {
+        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), env.arena());
+        let mark = env.mark();
+        let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |_| {
+            Err(EvalError::found())
+        });
+        env.end(mark);
+        match walked {
+            Ok(()) => Ok(false),
+            Err(e) if EvalError::is_found(&e) => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `ENABLED <<e>>_vars` in state `cur`: whether `e` has a successor
+    /// from it in which `vars` changes. A variable of `vars` that `e`
+    /// leaves without a value may change, so its successor counts.
+    pub(crate) fn enabled_changing<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        vars: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        cur: &[Value<'v>],
+    ) -> Result<bool, Fail> {
+        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), env.arena());
+        let mark = env.mark();
+        let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |p| {
+            let ctx = Ctx {
+                cur: Vars::Full(cur),
+                next: Vars::Partial(p),
+                primed: false,
+            };
+            match self.changes(vars, env, ctx) {
+                Ok(false) => Ok(()),
+                Ok(true) => Err(EvalError::found()),
+                Err(e) if matches!(*e, EvalError::Unassigned { .. }) => Err(EvalError::found()),
+                Err(e) => Err(e),
+            }
+        });
+        env.end(mark);
+        match walked {
+            Ok(()) => Ok(false),
+            Err(e) if EvalError::is_found(&e) => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether `vars` differs between the context's state and the next.
+    pub(crate) fn changes<'a, 'v>(
+        &'a self,
+        vars: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<bool, Fail> {
+        let now = self.eval(vars, env, ctx)?;
+        let then = self.eval(
+            vars,
+            env,
+            Ctx {
+                primed: true,
+                ..ctx
+            },
+        )?;
+        Ok(!tlc_eq(&now, &then, env.arena())
+            .map_err(|e| EvalError::value(&e, vars.loc.as_ref()))?)
+    }
+
     /// The value of `e` in `state`, primed variables reading `next` when
     /// given (a counterexample's `ALIAS`), made in `arena`.
     ///

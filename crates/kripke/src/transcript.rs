@@ -66,6 +66,7 @@ impl Transcript {
                     "Recovery completed. {distinct} states examined. {left} states on queue."
                 ))
             }
+            Event::Warning(w) => Some(format!("Warning: {w}")),
             _ => None,
         }
     }

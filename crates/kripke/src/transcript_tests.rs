@@ -89,3 +89,16 @@ fn line____recovered____counts_and_restarts_the_rate() {
     );
     assert_eq!(early, None);
 }
+
+#[test]
+fn line____warning____prints_it_as_a_warning() {
+    let mut t = Transcript::new(String::new(), Duration::ZERO, Instant::now());
+
+    let got = t.line(
+        &Event::Warning("fairness ignored".to_owned()),
+        Instant::now(),
+        SystemTime::now(),
+    );
+
+    assert_eq!(got.as_deref(), Some("Warning: fairness ignored"));
+}

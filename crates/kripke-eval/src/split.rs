@@ -60,6 +60,26 @@ impl Model {
         Ok(out)
     }
 
+    /// The frames of `env`, their values copied into the model's arena,
+    /// to evaluate in that environment after it is gone: a split action,
+    /// a liveness predicate.
+    pub(crate) fn kept_links<'a>(&self, env: Env<'_, 'a, '_>) -> Vec<Link<'a, 'static>> {
+        env.frames
+            .links(env.top)
+            .into_iter()
+            .map(|link| Link {
+                binding: match link.binding {
+                    Binding::Value(v) => Binding::Value(self.keep_value(&v)),
+                    Binding::Thunk(e, top) => Binding::Thunk(e, top),
+                    Binding::Op(op) => Binding::Op(op),
+                    Binding::FcnDef(d) => Binding::FcnDef(d),
+                },
+                key: link.key,
+                next: link.next,
+            })
+            .collect()
+    }
+
     fn split_into<'a>(
         &'a self,
         e: &'a Expr,
@@ -133,21 +153,7 @@ impl Model {
             }
             _ => {}
         }
-        let links = env
-            .frames
-            .links(env.top)
-            .into_iter()
-            .map(|link| Link {
-                binding: match link.binding {
-                    Binding::Value(v) => Binding::Value(self.keep_value(&v)),
-                    Binding::Thunk(e, top) => Binding::Thunk(e, top),
-                    Binding::Op(op) => Binding::Op(op),
-                    Binding::FcnDef(d) => Binding::FcnDef(d),
-                },
-                key: link.key,
-                next: link.next,
-            })
-            .collect();
+        let links = self.kept_links(env);
         out.push(Action {
             expr: e,
             links,

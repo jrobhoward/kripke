@@ -50,9 +50,12 @@ fn kripke____invariant_violation____prints_trace_and_exits_twelve() {
     let text = stdout(&got);
     assert_eq!(got.status.code(), Some(12), "{text}");
     assert!(text.contains("Error: Invariant Small is violated."));
-    assert!(text.contains(
-        "State 4: <Next line 13, col 9 to line 13, col 39 of module Counter>\n/\\ x = 3"
-    ));
+    // TLC 2026.02.28 shows a state of one variable without `/\`.
+    assert!(
+        text.contains(
+            "State 4: <Next line 13, col 9 to line 13, col 39 of module Counter>\nx = 3\n"
+        )
+    );
 }
 
 #[test]
@@ -229,6 +232,119 @@ fn kripke____specification_of_an_unnamed_instance____is_split_under_it() {
         text.contains("5 states generated, 5 distinct states found"),
         "{text}"
     );
+}
+
+#[test]
+fn kripke____enabled____is_evaluated_in_actions_and_invariants() {
+    let got = kripke("Enabled", "Enabled", &[]);
+
+    // TLC 2026.02.28: 12 generated, 12 distinct, depth 12.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("12 states generated, 12 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____liveness_under_fairness____passes() {
+    for cfg in ["LiveFair", "LiveStrong"] {
+        let got = kripke("Live", cfg, &[]);
+
+        // TLC 2026.02.28: no error, 15 generated, 6 distinct.
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(0), "{cfg}: {text}");
+        assert!(
+            text.contains("15 states generated, 6 distinct states found"),
+            "{cfg}: {text}"
+        );
+    }
+}
+
+#[test]
+fn kripke____liveness_violated_by_a_cycle____prints_a_lasso() {
+    let got = kripke("Live", "LiveCycle", &[]);
+
+    // TLC 2026.02.28 gives the same counterexample.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains("Error: Temporal properties were violated."),
+        "{text}"
+    );
+    assert!(
+        text.contains("State 3: <Inc line 10, col 9 to line 10, col 42 of module Live>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Back to state 1: <Wrap line 11, col 9 to line 11, col 38 of module Live>"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____liveness_without_fairness____ends_stuttering() {
+    let got = kripke("Live", "LiveUnfair", &[]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(13), "{text}");
+    assert!(text.contains("State 2: Stuttering"), "{text}");
+}
+
+#[test]
+fn kripke____weak_fairness_of_an_intermittent_action____is_violated() {
+    let one = kripke("Live", "LiveWeak", &["-workers", "1"]);
+    let four = kripke("Live", "LiveWeak", &["-workers", "4"]);
+
+    let text = stdout(&one);
+    assert_eq!(one.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains("Back to state 1: <Flip line 12, col 9 to line 12, col 33 of module Live>"),
+        "{text}"
+    );
+    let trace = |t: &str| {
+        t.lines()
+            .skip_while(|l| !l.starts_with("State 1:"))
+            .filter(|l| l.starts_with("State ") || l.starts_with("Back to") || l.starts_with("/\\"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(trace(&text), trace(&stdout(&four)));
+}
+
+#[test]
+fn kripke____property_invariants_and_inits____are_checked_as_tlc_does() {
+    let below = kripke("Live", "LiveBelow", &[]);
+    let start = kripke("Live", "LiveStart", &[]);
+
+    // TLC 2026.02.28: a conjunct `[]P` is an invariant named by its
+    // location; a state predicate is of the initial states, exit 13.
+    let text = stdout(&below);
+    assert_eq!(below.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains(
+            "Error: Invariant line 27, col 28 to line 27, col 36 of module Live is violated."
+        ),
+        "{text}"
+    );
+    let text = stdout(&start);
+    assert_eq!(start.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains(
+            "Error: Property StartAt is violated by the initial state:\n/\\ x = 0\n/\\ y = 0"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____leads_to____is_refused_until_the_tableau() {
+    let got = kripke("Live", "LiveLeads", &[]);
+
+    let text = format!("{}{}", stdout(&got), String::from_utf8_lossy(&got.stderr));
+    assert_ne!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("ROADMAP L2"), "{text}");
 }
 
 #[test]
