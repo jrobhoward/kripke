@@ -58,10 +58,23 @@ fn grouped____large_count____has_separators() {
 fn initial_line____one_state____is_singular() {
     let at = UNIX_EPOCH;
 
-    let got = (initial_line(1, at), initial_line(4, at));
+    let got = (initial_line(1, 1, at), initial_line(4, 4, at));
 
     assert!(got.0.contains("1 distinct state generated"));
     assert!(got.1.contains("4 distinct states generated"));
+}
+
+#[test]
+fn initial_line____duplicates____gives_both_counts_as_tlc() {
+    let got = initial_line(2, 1, UNIX_EPOCH);
+
+    // TLC 2026.02.28, under SYMMETRY.
+    assert!(
+        got.starts_with(
+            "Finished computing initial states: 2 states generated, with 1 of them distinct at "
+        ),
+        "{got}"
+    );
 }
 
 #[test]
@@ -76,5 +89,5 @@ fn exit_status____verdicts____follow_tlc() {
 
     let got: Vec<u8> = verdicts.iter().map(exit_status).collect();
 
-    assert_eq!(got, [0, 10, 11, 12, 12]);
+    assert_eq!(got, [0, 10, 11, 12, 13]);
 }

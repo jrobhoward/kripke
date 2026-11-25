@@ -89,6 +89,13 @@ All notable changes are recorded here. The format follows
   when the search ends, `Finished checking temporal properties in ...`
   after the verdict or the counterexample. `-tui` shows the check as a
   phase of its own, `checking liveness`.
+- A property reached through an instance (`Refines == A!Spec`, a
+  refinement) is divided as TLC divides it, under the instance's
+  substitutions: its initial predicate, invariants and `[][Next]_v`
+  checked as implied inits, invariants and actions, a part named by its
+  location in the instantiated module; only the rest is liveness. From
+  tlaplus/Examples: 17 refinement models refused before give the
+  manifest's result.
 - A property's parts divided as TLC divides them: its state predicates
   are checked of the initial states (`Property P is violated by the
   initial state`, exit 13), its conjuncts `[]P` as invariants and its
@@ -360,6 +367,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A disjunct of an action written in place (`\/ /\ Trans(t) /\ ...`) is
+  labelled in a counterexample by its own location under the
+  definition's name, as TLC labels it, not by the definition's.
+- A successor violating an action property is not queued, as in TLC: the
+  states left on the queue at the stop are TLC's.
+- A violated action property (`[][A]_v` in a `PROPERTY`) exits with 13,
+  as in TLC, not 12.
 - An action replaced in the configuration (`Init <- MCInit`) is walked
   as the replacement, its assignments included; it was evaluated as a
   value (`x is used before it has a value`). From tlaplus/Examples:

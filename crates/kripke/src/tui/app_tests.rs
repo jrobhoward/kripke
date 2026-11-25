@@ -35,7 +35,13 @@ fn app() -> App {
 #[test]
 fn on_event____checkpoint_started_then_written____returns_to_searching() {
     let mut a = app();
-    a.on_event(&Event::InitialStates(1), secs(0));
+    a.on_event(
+        &Event::InitialStates {
+            generated: 1,
+            distinct: 1,
+        },
+        secs(0),
+    );
 
     a.on_event(&Event::CheckpointStarted, secs(1));
     let during = a.phase;
@@ -181,7 +187,13 @@ fn on_signal____while_searching____stops_and_says_why() {
 #[test]
 fn on_event____checking_liveness____shows_its_phase() {
     let mut a = app();
-    a.on_event(&Event::InitialStates(1), secs(0));
+    a.on_event(
+        &Event::InitialStates {
+            generated: 1,
+            distinct: 1,
+        },
+        secs(0),
+    );
 
     a.on_event(
         &Event::CheckingLiveness {

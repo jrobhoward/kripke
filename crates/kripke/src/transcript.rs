@@ -38,9 +38,12 @@ impl Transcript {
     /// `at`, if any.
     pub(crate) fn line(&mut self, event: &Event, now: Instant, at: SystemTime) -> Option<String> {
         match event {
-            Event::InitialStates(n) => {
+            Event::InitialStates {
+                generated,
+                distinct,
+            } => {
                 self.last = now;
-                Some(report::initial_line(*n, at))
+                Some(report::initial_line(*generated, *distinct, at))
             }
             Event::Progress(p) => {
                 let since = now.saturating_duration_since(self.last);
@@ -67,6 +70,10 @@ impl Transcript {
                 ))
             }
             Event::Warning(w) => Some(format!("Warning: {w}")),
+            Event::LivenessBranches(n) => Some(format!(
+                "Implied-temporal checking--satisfiability problem has {n} branches."
+            )),
+            Event::ComputingInitialStates => Some("Computing initial states...".to_owned()),
             // TLC's last progress line, in a form of its own, then the
             // check's first line.
             Event::CheckingLiveness {

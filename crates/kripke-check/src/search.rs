@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{Action, EvalError, Live, Model, State, set_level};
+use kripke_eval::{Action, EvalError, Live, Model, Pred, State, set_level};
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
@@ -189,8 +189,13 @@ pub struct Progress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
-    /// The initial states are computed: this many distinct.
-    InitialStates(u64),
+    /// The initial states are computed.
+    InitialStates {
+        /// Initial states generated.
+        generated: u64,
+        /// Distinct initial states.
+        distinct: u64,
+    },
     /// A periodic progress report.
     Progress(Progress),
     /// A checkpoint is being written.
@@ -210,6 +215,11 @@ pub enum Event {
     },
     /// A warning, as TLC words it.
     Warning(String),
+    /// The liveness properties are planned: TLC's number of branches,
+    /// the distinct tableau formulas of their cases.
+    LivenessBranches(usize),
+    /// The assumptions hold, and the initial states are being computed.
+    ComputingInitialStates,
     /// The search is done, and the liveness properties are being checked
     /// on its behaviour graph.
     CheckingLiveness {
@@ -266,6 +276,44 @@ enum Part<'a> {
     Temporal(&'a Expr),
 }
 
+/// Where [`split_live`] puts what it divides.
+struct LiveParts<'p, 'a> {
+    inits: &'p mut Vec<(String, Check<'a>)>,
+    invariants: &'p mut Vec<(String, Check<'a>)>,
+    steps: &'p mut Vec<(String, Check<'a>)>,
+    rest: &'p mut Vec<Live<'a>>,
+}
+
+/// A property's expanded formula divided as [`property_parts`] divides
+/// its expression: a state predicate of the initial states, `[]` of one an
+/// invariant, `[][A]_v` of each step, the rest left to liveness. A part is
+/// named by its location, or by the property's name when it is the whole.
+fn split_live<'a>(live: Live<'a>, name: &str, whole: bool, out: &mut LiveParts<'_, 'a>) {
+    let label = |p: &Pred<'_>| {
+        if whole {
+            name.to_owned()
+        } else {
+            p.location().unwrap_or_else(|| p.text.clone())
+        }
+    };
+    match live {
+        Live::And(parts) => {
+            for part in parts {
+                split_live(part, name, false, out);
+            }
+        }
+        Live::Pred(p) if !p.action => out.inits.push((label(&p), Check::Pred(Box::new(p)))),
+        Live::Always(inner) => match *inner {
+            Live::Pred(p) if !p.action => {
+                out.invariants.push((label(&p), Check::Pred(Box::new(p))));
+            }
+            Live::Pred(p) if p.is_square() => out.steps.push((label(&p), Check::Pred(Box::new(p)))),
+            other => out.rest.push(Live::Always(Box::new(other))),
+        },
+        other => out.rest.push(other),
+    }
+}
+
 /// The parts of property `e`, conjunctions and definitions without
 /// parameters looked through, into `out`.
 fn property_parts<'a>(model: &'a Model, name: &str, e: &'a Expr, out: &mut Vec<Part<'a>>) {
@@ -313,14 +361,55 @@ fn property_parts<'a>(model: &'a Model, name: &str, e: &'a Expr, out: &mut Vec<P
     }
 }
 
+/// A predicate the search checks: an expression of the root module, or
+/// a property's predicate with the environment it was written in (under
+/// an instance's substitutions: `Refines == A!Spec`).
+enum Check<'a> {
+    Expr(&'a Expr),
+    Pred(Box<Pred<'a>>),
+}
+
+impl<'a> Check<'a> {
+    fn holds<'v>(
+        &'a self,
+        model: &'a Model,
+        s: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<bool, EvalError>
+    where
+        'a: 'v,
+    {
+        match self {
+            Self::Expr(e) => model.holds(e, s, arena),
+            Self::Pred(p) => model.pred_holds(p, s, None, arena),
+        }
+    }
+
+    fn holds_on_step<'v>(
+        &'a self,
+        model: &'a Model,
+        s: &[Value<'v>],
+        t: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<bool, EvalError>
+    where
+        'a: 'v,
+    {
+        match self {
+            Self::Expr(e) => model.holds_on_step(e, s, t, arena),
+            Self::Pred(p) => model.pred_holds(p, s, Some(t), arena),
+        }
+    }
+}
+
 /// What the configuration asks for, resolved against the model.
 struct Plan<'a> {
     init: Vec<&'a Expr>,
     actions: Vec<Action<'a>>,
-    invariants: Vec<(String, &'a Expr)>,
+    invariants: Vec<(String, Check<'a>)>,
     /// Properties' state predicates, of the initial states.
-    implied_inits: Vec<(String, &'a Expr)>,
-    properties: Vec<(String, &'a Expr)>,
+    implied_inits: Vec<(String, Check<'a>)>,
+    properties: Vec<(String, Check<'a>)>,
     constraints: Vec<&'a Expr>,
     action_constraints: Vec<&'a Expr>,
     /// `ALIAS`: how a counterexample's states are shown.
@@ -329,6 +418,9 @@ struct Plan<'a> {
     view: Option<&'a Expr>,
     /// The liveness properties, if any.
     live: Option<Liveness<'a>>,
+    /// TLC's warning of liveness properties under a specification
+    /// without fairness, naming it.
+    unfair: Option<String>,
     fingerprints: Fingerprinter,
     check_deadlock: bool,
 }
@@ -377,13 +469,30 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         let mut parts = Vec::new();
         property_parts(model, &name.text, body(model, name)?, &mut parts);
         let mut temporal = Vec::new();
+        let mut lives = Vec::new();
         for part in parts {
             match part {
-                Part::Init(n, e) => implied_inits.push((n, e)),
-                Part::Invariant(n, e) => implied_invariants.push((n, e)),
-                Part::Step(n, e) => properties.push((n, e)),
-                Part::Temporal(e) => temporal.push(model.temporal(e)?),
+                Part::Init(n, e) => implied_inits.push((n, Check::Expr(e))),
+                Part::Invariant(n, e) => implied_invariants.push((n, Check::Expr(e))),
+                Part::Step(n, e) => properties.push((n, Check::Expr(e))),
+                Part::Temporal(e) => lives.push(model.temporal(e)?),
             }
+        }
+        // The same division of what is left, expanded: through an
+        // instance's substitutions (`Refines == A!Spec`), as TLC divides.
+        let whole = lives.len() == 1;
+        for live in lives {
+            split_live(
+                live,
+                &name.text,
+                whole,
+                &mut LiveParts {
+                    inits: &mut implied_inits,
+                    invariants: &mut implied_invariants,
+                    steps: &mut properties,
+                    rest: &mut temporal,
+                },
+            );
         }
         match temporal.len() {
             0 => {}
@@ -436,7 +545,7 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         invariants: config
             .invariants
             .iter()
-            .map(|n| Ok((n.text.clone(), body(model, n)?)))
+            .map(|n| Ok((n.text.clone(), Check::Expr(body(model, n)?))))
             .chain(implied_invariants.into_iter().map(Ok))
             .collect::<Result<_, CheckError>>()?,
         implied_inits,
@@ -453,6 +562,25 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             .collect::<Result<_, _>>()?,
         alias: config.alias.as_ref().map(|n| body(model, n)).transpose()?,
         view: config.view.as_ref().map(|n| body(model, n)).transpose()?,
+        unfair: match (&live, &config.specification) {
+            (Some(_), Some(name)) if behavior.fairness.is_empty() => {
+                let at = model
+                    .def(&name.text)
+                    .and_then(|d| model.spec().def(d).loc.as_ref())
+                    .map_or_else(|| "?".to_owned(), ToString::to_string);
+                Some(format!(
+                    "Temporal properties (PROPERTY or PROPERTIES) are being verified without a \
+                     fairness constraint conjoined to the behavior specification {n} defined at \
+                     {at}. This may lead to trivial counterexamples in which the system exhibits \
+                     infinite stuttering immediately after the initial state. To avoid this, it \
+                     is recommended to conjoin a suitable fairness constraint to {n} (compare \
+                     Chapter 8, page 87ff of Specifying Systems at \
+                     https://lamport.azurewebsites.net/tla/book.html).",
+                    n = name.text
+                ))
+            }
+            _ => None,
+        },
         live,
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
@@ -812,7 +940,7 @@ where
             }
             set_level(level);
             for (name, p) in &plan.properties {
-                match model.holds_on_step(p, state, t, arena) {
+                match p.holds_on_step(model, state, t, arena) {
                     Ok(true) => {}
                     Ok(false) => {
                         succ.rare().property = Some(Ok(name.clone()));
@@ -890,7 +1018,7 @@ where
     'a: 'v,
 {
     for (name, inv) in &plan.invariants {
-        match model.holds(inv, state, arena) {
+        match inv.holds(model, state, arena) {
             Ok(true) => {}
             Ok(false) => return Some(Ok(name.clone())),
             Err(e) => return Some(Err(e)),
@@ -1058,7 +1186,9 @@ impl InOrder<'_, '_> {
                         then: state(),
                     },
                 ));
-                counted = k + 1;
+                // TLC checks a successor's implied actions before queueing
+                // it, and queues none that violates one.
+                (counted, skip) = (k + 1, Some(k));
                 break;
             }
         }
@@ -1260,7 +1390,7 @@ impl Search<'_, '_, '_> {
             .map(|f| f.map(Verdict::InvariantViolatedInitial))
             .or_else(|| {
                 self.plan.implied_inits.iter().find_map(|(name, e)| {
-                    match self.model.holds(e, state, arena) {
+                    match e.holds(self.model, state, arena) {
                         Ok(true) => None,
                         Ok(false) => Some(Ok(Verdict::PropertyViolatedInitial(name.clone()))),
                         Err(e) => Some(Err(e)),
@@ -1404,7 +1534,10 @@ impl Search<'_, '_, '_> {
         }
         self.out.initial = self.out.distinct;
         self.seen.between_batches().map_err(Self::failed)?;
-        events(Event::InitialStates(self.out.initial));
+        events(Event::InitialStates {
+            generated: self.out.generated,
+            distinct: self.out.initial,
+        });
         Ok(())
     }
 
@@ -1619,6 +1752,11 @@ pub fn check(
     events: &mut dyn FnMut(Event),
 ) -> Result<Outcome, CheckError> {
     let plan = plan(model, config, options)?;
+    // TLC's order: its warnings, the liveness branches, the assumptions,
+    // then the initial states.
+    if let Some(warning) = &plan.unfair {
+        events(Event::Warning(warning.clone()));
+    }
     if plan.live.is_some() && config.symmetry.is_some() {
         events(Event::Warning(
             "Declaring symmetry during liveness checking is dangerous. It might cause TLC to miss \
@@ -1626,6 +1764,9 @@ pub fn check(
              defined."
                 .to_owned(),
         ));
+    }
+    if let Some(live) = &plan.live {
+        events(Event::LivenessBranches(live.branches()));
     }
     let empty = Outcome {
         verdict: Verdict::Pass,
@@ -1645,8 +1786,10 @@ pub fn check(
                 Ok(Value::Bool(true)) => continue,
                 Ok(_) => Verdict::AssumptionFalse(
                     assume
+                        .body
                         .loc
                         .as_ref()
+                        .or(assume.loc.as_ref())
                         .map_or_else(|| "?".to_owned(), ToString::to_string),
                 ),
                 Err(e) => Verdict::Error(e),
@@ -1660,9 +1803,15 @@ pub fn check(
                 .to_owned(),
         ));
     }
+    if !options.recover {
+        events(Event::ComputingInitialStates);
+    }
     if plan.init.is_empty() {
         // Assumptions alone (`Model::behavior`): no initial state.
-        events(Event::InitialStates(0));
+        events(Event::InitialStates {
+            generated: 0,
+            distinct: 0,
+        });
         return Ok(empty);
     }
     let pool = rayon::ThreadPoolBuilder::new()

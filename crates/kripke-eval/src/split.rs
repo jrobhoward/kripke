@@ -100,9 +100,12 @@ impl Model {
                 args,
                 ..
             } => {
+                // Each disjunct its own action, labelled by where it is
+                // written under the definition's name, as TLC labels it.
                 for a in args {
                     if let Arg::Expr(a) = a {
-                        self.split_into(a, env, label.clone(), loc.clone(), out)?;
+                        let at = a.loc.clone().or_else(|| loc.clone());
+                        self.split_into(a, env, label.clone(), at, out)?;
                     }
                 }
                 return Ok(());
@@ -116,8 +119,9 @@ impl Model {
                 if let [Arg::Expr(body)] = args.as_slice()
                     && let Ok(envs) = self.bindings(bounds, env, Ctx::CONSTANT)
                 {
+                    let at = body.loc.clone().or_else(|| loc.clone());
                     for inner in envs {
-                        self.split_into(body, inner, label.clone(), loc.clone(), out)?;
+                        self.split_into(body, inner, label.clone(), at.clone(), out)?;
                     }
                     return Ok(());
                 }

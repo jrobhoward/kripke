@@ -136,7 +136,7 @@ impl App {
             return;
         }
         match event {
-            Event::InitialStates(_) | Event::Recovered { .. } => self.phase = Phase::Searching,
+            Event::InitialStates { .. } | Event::Recovered { .. } => self.phase = Phase::Searching,
             Event::Progress(progress) => {
                 self.history.push(Sample {
                     at,

@@ -123,6 +123,8 @@ struct Disjunct {
     ae: Vec<usize>,
     ea: Vec<usize>,
     tableau: Tableau,
+    /// What is left to the tableau, for TLC's count of branches.
+    tf: Option<Nnf>,
 }
 
 /// A property to check, with its normal form.
@@ -241,6 +243,7 @@ impl<'a> Liveness<'a> {
                 Item::Tableau(f) => left.extend(self.formulas.get(f).cloned()),
             }
         }
+        let tf = (!left.is_empty()).then(|| Nnf::And(left.clone()));
         let tableau = if left.is_empty() {
             Tableau::trivial(self.intern(Cond::And(Vec::new())))
         } else {
@@ -257,6 +260,7 @@ impl<'a> Liveness<'a> {
             ae,
             ea,
             tableau,
+            tf,
         })
     }
 
@@ -340,6 +344,18 @@ impl<'a> Liveness<'a> {
             },
             Nnf::Pred(..) => self.tableau_item(n),
         }
+    }
+
+    /// TLC's number of branches (`OrderOfSolution`s): the distinct tableau
+    /// formulas of the cases, those without one counting as one.
+    pub(crate) fn branches(&self) -> usize {
+        let mut seen: Vec<&Option<Nnf>> = Vec::new();
+        for d in self.properties.iter().flat_map(|p| &p.disjuncts) {
+            if !seen.contains(&&d.tf) {
+                seen.push(&d.tf);
+            }
+        }
+        seen.len()
     }
 
     fn case(&self, property: usize, disjunct: usize) -> Option<&Disjunct> {

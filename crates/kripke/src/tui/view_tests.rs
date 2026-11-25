@@ -62,7 +62,13 @@ fn running_app() -> App {
         "states/24-11-24".to_owned(),
         Palette::new(true),
     );
-    app.on_event(&Event::InitialStates(3), Duration::ZERO);
+    app.on_event(
+        &Event::InitialStates {
+            generated: 3,
+            distinct: 3,
+        },
+        Duration::ZERO,
+    );
     for (s, level, distinct, left) in [
         (10, 1, 100, 90),
         (20, 2, 1_000, 800),

@@ -15,10 +15,11 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
         Verdict::Pass => 0,
         Verdict::AssumptionFalse(_) => 10,
         Verdict::Deadlock => 11,
-        Verdict::InvariantViolated(_)
-        | Verdict::InvariantViolatedInitial(_)
-        | Verdict::ActionPropertyViolated(_) => 12,
-        Verdict::TemporalViolated(_) | Verdict::PropertyViolatedInitial(_) => 13,
+        Verdict::InvariantViolated(_) | Verdict::InvariantViolatedInitial(_) => 12,
+        // TLC 2026.02.28 exits with 13 for an action property too.
+        Verdict::ActionPropertyViolated(_)
+        | Verdict::TemporalViolated(_)
+        | Verdict::PropertyViolatedInitial(_) => 13,
         // TLC records it as a behavior violating an invariant.
         Verdict::TemporalPrefixViolated(_) => 12,
         Verdict::Error(_) => 75,
@@ -106,10 +107,16 @@ pub fn progress_line(p: &Progress, previous: &Progress, minutes: f64, at: System
 
 /// `Finished computing initial states: N distinct states generated at T.`
 #[must_use]
-pub fn initial_line(n: u64, at: SystemTime) -> String {
-    let states = if n == 1 { "state" } else { "states" };
+pub fn initial_line(generated: u64, distinct: u64, at: SystemTime) -> String {
+    if generated > distinct {
+        return format!(
+            "Finished computing initial states: {generated} states generated, with {distinct} of them distinct at {}.",
+            timestamp(at)
+        );
+    }
+    let states = if distinct == 1 { "state" } else { "states" };
     format!(
-        "Finished computing initial states: {n} distinct {states} generated at {}.",
+        "Finished computing initial states: {distinct} distinct {states} generated at {}.",
         timestamp(at)
     )
 }

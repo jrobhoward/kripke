@@ -28,6 +28,32 @@ pub struct Pred<'a> {
     pub action: bool,
     /// As TLA+.
     pub text: String,
+    /// Where TLC names it from: the `[]` around it (`[][A]_v`), when
+    /// there is one.
+    named_at: Option<String>,
+}
+
+impl Pred<'_> {
+    /// Where it is written, as TLC names a part of a property.
+    #[must_use]
+    pub fn location(&self) -> Option<String> {
+        match self.kind {
+            PredKind::Expr(e) => self
+                .named_at
+                .clone()
+                .or_else(|| e.loc.as_ref().map(ToString::to_string)),
+            PredKind::Angle { .. } | PredKind::Enabled { .. } => None,
+        }
+    }
+
+    /// Whether it is `[A]_v`, which under `[]` is a property of each step.
+    #[must_use]
+    pub fn is_square(&self) -> bool {
+        matches!(
+            self.kind,
+            PredKind::Expr(e) if matches!(e.as_apply(), Some((OpRef::BuiltIn(BuiltIn::SquareAct), _, _)))
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -146,6 +172,7 @@ impl Model {
             top: env.top,
             action,
             text,
+            named_at: None,
         })
     }
 
@@ -195,7 +222,13 @@ impl Model {
                             Live::all(vec![Live::not(c), one(args, 2)?]),
                         ])
                     }
-                    BuiltIn::Always => Live::Always(Box::new(one(args, 0)?)),
+                    BuiltIn::Always => Live::Always(Box::new(match one(args, 0)? {
+                        Live::Pred(mut p) => {
+                            p.named_at = loc.map(ToString::to_string);
+                            Live::Pred(p)
+                        }
+                        other => other,
+                    })),
                     BuiltIn::Eventually => Live::Eventually(Box::new(one(args, 0)?)),
                     BuiltIn::LeadsTo => Live::Always(Box::new(Live::Or(vec![
                         Live::Not(Box::new(one(args, 0)?)),

@@ -489,6 +489,32 @@ fn kripke____recursive_function_over_nat____is_applied_without_being_made() {
 }
 
 #[test]
+fn kripke____refinement_through_an_instance____is_divided_as_tlc_does() {
+    let held = kripke("Refine", "Refine", &[]);
+    let broken = kripke("Refine", "RefineWrapped", &[]);
+
+    // TLC 2026.02.28: the refinement holds (4 generated, 4 distinct); with
+    // the wrap-around step its `[][Next]_c` is violated, exit 13, the
+    // conjunct named by its location in RefineAbs, the trace TLC's.
+    let text = stdout(&held);
+    assert_eq!(held.status.code(), Some(0), "{text}");
+    let text = stdout(&broken);
+    assert_eq!(broken.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains("Error: Action property line 9, col 17 to line 9, col 26 of module RefineAbs is violated."),
+        "{text}"
+    );
+    assert!(
+        text.contains("State 5: <Back line 10, col 9 to line 10, col 23 of module Refine>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("5 states generated, 4 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

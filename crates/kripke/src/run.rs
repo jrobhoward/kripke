@@ -343,17 +343,16 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         .as_ref()
         .map(|c| c.dir.display().to_string())
         .unwrap_or_default();
+    // "Computing initial states..." is the search's, after the assumptions
+    // hold, as TLC prints it.
     if args.recover.is_some() {
         out.line(format!("Starting recovery from checkpoint {run_dir}"));
-    } else {
-        if let Some(c) = &checkpointing
-            && checkpoint::exists(&c.dir)
-        {
-            out.line(format!(
-                "Warning: {run_dir} holds a checkpoint; this run's first checkpoint replaces it (-recover {run_dir} resumes it instead)."
-            ));
-        }
-        out.line("Computing initial states...");
+    } else if let Some(c) = &checkpointing
+        && checkpoint::exists(&c.dir)
+    {
+        out.line(format!(
+            "Warning: {run_dir} holds a checkpoint; this run's first checkpoint replaces it (-recover {run_dir} resumes it instead)."
+        ));
     }
     let options = Options {
         check_deadlock: args.check_deadlock,
