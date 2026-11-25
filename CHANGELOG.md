@@ -38,8 +38,7 @@ All notable changes are recorded here. The format follows
   counterexample, a lasso ending in `Back to state n: <action>` or
   `Stuttering`; kripke's is the one nearest an initial state, so it may
   be shorter than TLC's. `~>` and other formulas needing a tableau are
-  refused until ROADMAP L2. With liveness properties no checkpoint is
-  taken and `-recover` is refused; with `SYMMETRY`, TLC's warning is
+  refused until ROADMAP L2. With `SYMMETRY`, TLC's warning is
   printed. From bulkhead: `L1_Crashes`, `L1_Links` and spike S16's
   `Crashes` and `Links` give TLC's results.
 - Membership in a set filter, `e \in {x \in S : P}`, tested as TLC's
@@ -99,6 +98,9 @@ All notable changes are recorded here. The format follows
   otherwise, and split again), not doubled into the cases. From
   tlaplus/Examples: `ElevatorLivenessLarge` (50,653 states, 10 `SF`s)
   passes in 6.6 s, `ElevatorLivenessMedium` in 1.5 s.
+- Checkpoints of runs with liveness properties: the behaviour graph and
+  TLC's early check are kept in the checkpoint (`graph-N.bin`), and
+  `-recover` goes on with them, giving the uninterrupted run's result.
 - Liveness in less memory: the behaviour graph keeps each distinct set
   of conditions' values once, its steps an index into them, and TLC's
   early check is kept only for a tableau that can settle a case (one with

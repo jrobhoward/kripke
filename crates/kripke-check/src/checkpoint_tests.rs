@@ -32,7 +32,7 @@ fn model(spec: &str, cfg: &str) -> (Model, Config) {
 }
 
 /// The `tests/specs` configurations, with deadlock checking as each needs.
-const CONFIGS: [(&str, &str, bool); 7] = [
+const CONFIGS: [(&str, &str, bool); 11] = [
     ("Counter", "Counter", true),
     ("Counter", "CounterSmall", true),
     ("Shapes", "Shapes", false),
@@ -40,6 +40,12 @@ const CONFIGS: [(&str, &str, bool); 7] = [
     ("Symmetric", "Symmetric", true),
     ("Symmetric", "SymmetricFull", true),
     ("Strings", "Strings", true),
+    // Liveness: the behaviour graph and the early check go on from the
+    // checkpoint.
+    ("Live", "LiveCycle", false),
+    ("Live", "LiveFair", false),
+    ("Live", "LiveStays", false),
+    ("Live", "LiveLeadsUnfair", false),
 ];
 
 fn summary(model: &Model, o: &Outcome) -> String {
@@ -49,8 +55,8 @@ fn summary(model: &Model, o: &Outcome) -> String {
         .map(|s| format!("{} {}", s.label, model.show_state(s.state)))
         .collect();
     format!(
-        "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?}",
-        o.verdict, o.initial, o.distinct, o.generated, o.depth, o.left, trace
+        "{:?} initial {} distinct {} generated {} depth {} left {} trace {:?} {:?}",
+        o.verdict, o.initial, o.distinct, o.generated, o.depth, o.left, trace, o.lasso
     )
 }
 

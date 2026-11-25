@@ -18,6 +18,8 @@
 //!   holds them, rows of indices into those tables with their parents'
 //!   places in the log, ending with an XXH3-128 digest of what precedes
 //!   it.
+//! - `graph-N.bin`, with liveness properties: the behaviour graph so far
+//!   (`liveness.rs`, `saved`), ending with its XXH3-128 digest.
 //! - `checkpoint.json`: what the checkpoint is (counts, the log's length
 //!   and digest, the states file and its digest, kripke's version and
 //!   digests of the inputs), replaced in one rename once the rest is on
@@ -35,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_128;
 
 use crate::fingerprint::Fingerprint;
+use crate::liveness::{Graph, read_graph, write_graph};
 use crate::queue::{Block, Tables};
 use crate::tracelog::TraceLog;
 
@@ -45,6 +48,7 @@ use crate::tracelog::TraceLog;
 const FORMAT: u32 = 3;
 const MANIFEST: &str = "checkpoint.json";
 const STATES_MAGIC: &[u8; 8] = b"KRIPKEST";
+const GRAPH_MAGIC: &[u8; 8] = b"KRIPKELG";
 
 /// Where and how often to write checkpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +80,8 @@ pub(crate) struct Recovered<'h> {
     pub(crate) rest: Vec<Block>,
     /// The next level's states found so far.
     pub(crate) next: Vec<Block>,
+    /// The behaviour graph, when the checkpoint holds one.
+    pub(crate) graph: Option<Graph>,
     pub(crate) writer: Writer,
 }
 
@@ -108,6 +114,11 @@ struct Manifest {
     states_digest: String,
     rest: u64,
     next: u64,
+    /// The behaviour graph's file and digest, with liveness properties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    graph: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    graph_digest: Option<String>,
 }
 
 fn hex(d: u128) -> String {
@@ -162,8 +173,8 @@ impl Writer {
         at: At,
         log: &mut TraceLog,
         tables: &Tables<'_>,
-        rest: &[Block],
-        next: &[Block],
+        (rest, next): (&[Block], &[Block]),
+        graph: Option<&Graph>,
     ) -> Result<(), String> {
         let dir = self.cfg.dir.clone();
         fs::create_dir_all(&dir).map_err(|e| io_error(&dir, &e))?;
@@ -203,6 +214,30 @@ impl Writer {
         })();
         written.map_err(|e| io_error(&states_path, &e))?;
 
+        // The behaviour graph, with liveness properties.
+        let graph_file = match graph {
+            None => None,
+            Some(g) => {
+                let name = format!("graph-{sequence}.bin");
+                let path = dir.join(&name);
+                let mut body = Vec::new();
+                body.extend_from_slice(GRAPH_MAGIC);
+                body.extend_from_slice(&FORMAT.to_le_bytes());
+                write_graph(g, &mut body);
+                let digest = xxh3_128(&body);
+                let tmp = dir.join(format!("{name}.tmp"));
+                let written = (|| -> io::Result<()> {
+                    let mut file = File::create(&tmp)?;
+                    file.write_all(&body)?;
+                    file.write_all(&digest.to_le_bytes())?;
+                    file.sync_all()?;
+                    fs::rename(&tmp, &path)
+                })();
+                written.map_err(|e| io_error(&path, &e))?;
+                Some((name, hex(digest)))
+            }
+        };
+
         // The manifest, in one rename.
         let manifest = Manifest {
             format: FORMAT,
@@ -228,6 +263,8 @@ impl Writer {
             states_digest: hex(digest),
             rest: rest_n,
             next: next_n,
+            graph_digest: graph_file.as_ref().map(|(_, d)| d.clone()),
+            graph: graph_file.map(|(n, _)| n),
         };
         let manifest_path = dir.join(MANIFEST);
         let tmp = dir.join(format!("{MANIFEST}.tmp"));
@@ -242,14 +279,16 @@ impl Writer {
         })();
         replaced.map_err(|e| io_error(&manifest_path, &e))?;
 
-        // The states file the manifest named before.
+        // The files the manifest named before.
         if self.sequence > 0 {
-            let old = dir.join(format!("states-{}.bin", self.sequence));
-            if let Err(e) = fs::remove_file(&old)
-                && e.kind() != io::ErrorKind::NotFound
-            {
-                // Left behind, not in the way: the manifest names the new one.
-                eprintln!("kripke: could not remove {}: {e}", old.display());
+            for kind in ["states", "graph"] {
+                let old = dir.join(format!("{kind}-{}.bin", self.sequence));
+                if let Err(e) = fs::remove_file(&old)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    // Left behind, not in the way: the manifest names the new one.
+                    eprintln!("kripke: could not remove {}: {e}", old.display());
+                }
             }
         }
         self.sequence = sequence;
@@ -385,6 +424,30 @@ pub(crate) fn recover<'h>(
         return Err(corrupt("its counts do not match the checkpoint"));
     }
 
+    // The behaviour graph, when the checkpoint names one.
+    let graph = match (&m.graph, &m.graph_digest) {
+        (Some(name), Some(want)) => {
+            let path = dir.join(name);
+            let data = fs::read(&path).map_err(|e| io_error(&path, &e))?;
+            let corrupt = |what: &str| format!("{}: {what}", path.display());
+            let (body, trailer) = data
+                .split_last_chunk::<16>()
+                .ok_or_else(|| corrupt("cut short"))?;
+            if xxh3_128(body) != u128::from_le_bytes(*trailer) || hex(xxh3_128(body)) != *want {
+                return Err(corrupt("its digest does not match the checkpoint"));
+            }
+            let mut input = body;
+            if take(&mut input, 8) != Some(&GRAPH_MAGIC[..]) {
+                return Err(corrupt("not a kripke behaviour graph"));
+            }
+            if take(&mut input, 4).map(u32_of) != Some(FORMAT) {
+                return Err(corrupt("of another format"));
+            }
+            Some(read_graph(input).ok_or_else(|| corrupt("not a behaviour graph kripke wrote"))?)
+        }
+        _ => None,
+    };
+
     let writer = Writer {
         cfg,
         sequence: m.sequence,
@@ -400,6 +463,7 @@ pub(crate) fn recover<'h>(
         values,
         rest,
         next,
+        graph,
         writer,
     })
 }

@@ -1574,8 +1574,8 @@ impl Search<'_, '_, '_> {
             at,
             &mut self.log,
             &self.tables,
-            rest,
-            self.next.blocks(),
+            (rest, self.next.blocks()),
+            self.plan.live.is_some().then_some(&self.graph),
         ) {
             Ok(()) => events(Event::CheckpointWritten),
             Err(e) => events(Event::CheckpointFailed(e)),
@@ -1808,12 +1808,6 @@ pub fn check(
             return Ok(Outcome { verdict, ..empty });
         }
     }
-    if plan.live.is_some() && options.recover {
-        return Err(CheckError::Unsupported(
-            "liveness properties with -recover (the behaviour graph is not checkpointed yet)"
-                .to_owned(),
-        ));
-    }
     if !options.recover {
         events(Event::ComputingInitialStates);
     }
@@ -1889,6 +1883,16 @@ pub fn check(
             search.out.generated = r.generated;
             search.out.distinct = r.distinct;
             search.out.depth = r.depth;
+            // The behaviour graph so far, which a run with liveness
+            // properties goes on with.
+            if plan.live.is_some() {
+                search.graph = r.graph.ok_or_else(|| {
+                    CheckError::Checkpoint(
+                        "the checkpoint holds no behaviour graph (it was taken without liveness properties)"
+                            .to_owned(),
+                    )
+                })?;
+            }
             search.writer = Some(r.writer);
             events(Event::Recovered {
                 distinct: r.distinct,
@@ -1901,12 +1905,8 @@ pub fn check(
                 "no checkpoint directory given".to_owned(),
             ));
         }
-        // With liveness properties no checkpoint is taken: one would not
-        // hold the behaviour graph (ROADMAP L1).
         (Some(cfg), false) => {
-            if plan.live.is_none() {
-                search.writer = Some(Writer::new(cfg.clone()));
-            }
+            search.writer = Some(Writer::new(cfg.clone()));
             None
         }
         (None, false) => None,
