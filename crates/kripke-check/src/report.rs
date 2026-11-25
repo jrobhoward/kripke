@@ -305,7 +305,8 @@ pub fn result_lines(
             outcome.depth
         ));
         if outcome.verdict == Verdict::Pass
-            && let Some(line) = outdegree_line(&outcome.outdegree)
+            && let Some(buckets) = &outcome.outdegree
+            && let Some(line) = outdegree_line(buckets)
         {
             out.push(line);
         }

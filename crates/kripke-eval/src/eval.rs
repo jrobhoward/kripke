@@ -314,7 +314,7 @@ fn binary_search<'v>(
     sorted: &[Value<'v>],
     key: &Value<'v>,
     arena: &'v Bump,
-) -> Result<Result<usize, usize>, kripke_value::ValueError> {
+) -> Result<Result<usize, usize>, ValueError> {
     let (mut lo, mut hi) = (0, sorted.len());
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -576,22 +576,18 @@ impl Model {
                     _ => Binding::Op(OpRef::Param(*q)),
                 },
                 Arg::Op { op, .. } => Binding::Op(*op),
-                // A parameter passed on that is still a thunk stays one.
-                Arg::Expr(e)
-                    if let Some((OpRef::Param(q), [], [])) = e.as_apply()
-                        && let Some(b @ Binding::Thunk(..)) = env.lookup_binding(q) =>
-                {
-                    b
-                }
-                // A function constructor stays a thunk: over a set that
-                // cannot be listed it is applied without being made.
+                // A function over a set that cannot be listed, written here
+                // or reached through parameters passed on, stays a thunk:
+                // it is applied without being made (`FcnApply`). A thunk of
+                // the parameter, not its body, so that its value, once made,
+                // is the frame's where it was bound.
                 Arg::Expr(e)
                     if e.level == Some(Level::Constant)
-                        && !matches!(
-                            e.as_apply(),
-                            Some((OpRef::BuiltIn(BuiltIn::FcnConstructor), _, _))
-                        ) =>
+                        && self.lazy_function(e, env, ctx)?.is_some() =>
                 {
+                    thunk(e, env)
+                }
+                Arg::Expr(e) if e.level == Some(Level::Constant) => {
                     Binding::Value(self.eval(e, env, ctx)?)
                 }
                 Arg::Expr(e) => thunk(e, env),
@@ -1521,11 +1517,14 @@ impl Model {
                 .find(|(name, _)| *name == s)
                 .map(|(_, v)| *v)
                 .ok_or_else(missing),
-            // A domain of consecutive integers, indexed.
+            // A domain of consecutive integers, indexed: the key found is
+            // checked to be the argument, else the domain is scanned below.
             (Value::Fcn(fcn), Value::Int(i))
                 if let (Some(Value::Int(lo)), Some(Value::Int(hi))) =
                     (fcn.domain.first(), fcn.domain.last())
-                    && i64::from(*hi) - i64::from(*lo) + 1 == fcn.domain.len() as i64 =>
+                    && i64::from(*hi) - i64::from(*lo) + 1 == fcn.domain.len() as i64
+                    && let Ok(k) = usize::try_from(i64::from(i) - i64::from(*lo))
+                    && matches!(fcn.domain.get(k), Some(Value::Int(n)) if *n == i) =>
             {
                 usize::try_from(i64::from(i) - i64::from(*lo))
                     .ok()
@@ -1757,6 +1756,39 @@ impl Model {
             ctx,
             loc,
         )
+    }
+
+    /// The function constructor over a set that cannot be listed that `e`
+    /// is, or that a parameter `e` names stands for through the thunks of
+    /// parameters passed on, with the environment it is written in.
+    fn lazy_function<'a, 'f, 'v>(
+        &'a self,
+        e: &'a Expr,
+        env: Env<'f, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<(&'a Expr, Env<'f, 'a, 'v>)>, Fail> {
+        let (mut e, mut at) = (e, env);
+        while let Some((OpRef::Param(p), [], [])) = e.as_apply() {
+            match at.lookup_binding(p) {
+                Some(Binding::Thunk(body, captured)) => {
+                    e = body;
+                    at = at.at(captured);
+                }
+                _ => return Ok(None),
+            }
+        }
+        let Some((OpRef::BuiltIn(BuiltIn::FcnConstructor), _, bounds)) = e.as_apply() else {
+            return Ok(None);
+        };
+        for bound in bounds {
+            let Some(domain) = &bound.domain else {
+                return Ok(None);
+            };
+            if cardinality(&self.eval(domain, at, ctx)?).is_err() {
+                return Ok(Some((e, at)));
+            }
+        }
+        Ok(None)
     }
 
     /// `[x \in S |-> e][a]` with `S` one that cannot be listed: applied
@@ -2161,10 +2193,8 @@ impl Model {
                     return Ok(v);
                 }
                 // An operator's argument that is such a function.
-                if let Some((OpRef::Param(p), [], _)) = arg_expr(f)?.as_apply()
-                    && let Some(Binding::Thunk(body, captured)) = env.lookup_binding(p)
-                    && let Some(v) =
-                        self.apply_fcn_constructor(body, argument, env.at(captured), ctx, loc)?
+                if let Some((body, at)) = self.lazy_function(arg_expr(f)?, env, ctx)?
+                    && let Some(v) = self.apply_fcn_constructor(body, argument, at, ctx, loc)?
                 {
                     return Ok(v);
                 }

@@ -97,7 +97,7 @@ pub(crate) struct At {
     pub(crate) distinct: u64,
     pub(crate) depth: u64,
     pub(crate) seen_runs: Vec<(String, u64)>,
-    pub(crate) outdegree: [u64; crate::search::OUTDEGREE_BUCKETS],
+    pub(crate) outdegree: Option<[u64; crate::search::OUTDEGREE_BUCKETS]>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -281,7 +281,7 @@ impl Writer {
             next: next_n,
             graph_digest: graph_file.as_ref().map(|(_, d)| d.clone()),
             seen_runs: at.seen_runs.clone(),
-            outdegree: at.outdegree.to_vec(),
+            outdegree: at.outdegree.map(|b| b.to_vec()).unwrap_or_default(),
             graph: graph_file.map(|(n, _)| n),
         };
         let manifest_path = dir.join(MANIFEST);

@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{Action, EvalError, Live, Model, Pred, State, set_level};
+use kripke_eval::{Action, EvalError, Live, Model, Pred, State, Stats, set_level, set_stats};
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
@@ -196,8 +196,10 @@ pub struct Outcome {
     pub simulation: Option<Simulation>,
     /// TLC's outdegree histogram: for each expanded state, how many of its
     /// successors in the model were new, the last bucket also counting
-    /// more (TLC's workers keep 32 buckets).
-    pub outdegree: [u64; OUTDEGREE_BUCKETS],
+    /// more (TLC's workers keep 32 buckets). `None` after recovering a
+    /// checkpoint that did not keep it, so that a part is not printed as
+    /// the whole.
+    pub outdegree: Option<[u64; OUTDEGREE_BUCKETS]>,
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -1455,8 +1457,10 @@ impl InOrder<'_, '_> {
                 self.next.push(idx, row);
             }
         }
-        for n in new {
-            self.out.outdegree[n.min(OUTDEGREE_BUCKETS - 1)] += 1;
+        if let Some(buckets) = &mut self.out.outdegree {
+            for n in new {
+                buckets[n.min(OUTDEGREE_BUCKETS - 1)] += 1;
+            }
         }
     }
 }
@@ -1672,13 +1676,13 @@ impl Search<'_, '_, '_> {
                 };
                 finished?;
                 self.seen.between_batches().map_err(Self::failed)?;
-                kripke_eval::set_stats(kripke_eval::Stats {
+                set_stats(Stats {
                     initial: self.out.initial,
                     generated: self.out.generated,
                     distinct: self.out.distinct,
                     queue: (after + self.next.len()) as u64,
                     diameter: level,
-                    ..kripke_eval::Stats::default()
+                    ..Stats::default()
                 });
                 if last_report.elapsed() >= progress_every {
                     last_report = Instant::now();
@@ -2000,7 +2004,7 @@ pub fn check(
         reached: 0,
         goals: Vec::new(),
         simulation: None,
-        outdegree: [0; OUTDEGREE_BUCKETS],
+        outdegree: Some([0; OUTDEGREE_BUCKETS]),
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -2022,12 +2026,12 @@ pub fn check(
     if let Some(sim) = &options.simulate {
         let mut out = simulate::simulate(model, &plan, options, sim, empty, events)?;
         if let Some(s) = &out.simulation {
-            kripke_eval::set_stats(kripke_eval::Stats {
+            set_stats(Stats {
                 generated: out.generated,
                 traces: s.traces,
                 level_mean: s.lengths.0,
                 level_variance: s.lengths.1,
-                ..kripke_eval::Stats::default()
+                ..Stats::default()
             });
         }
         if out.verdict == Verdict::Pass
@@ -2130,9 +2134,7 @@ pub fn check(
             search.out.distinct = r.distinct;
             search.out.depth = r.depth;
             search.out.reached = reached;
-            for (bucket, &n) in search.out.outdegree.iter_mut().zip(&r.outdegree) {
-                *bucket = n;
-            }
+            search.out.outdegree = r.outdegree.as_slice().try_into().ok();
             // The behaviour graph so far, which a run with liveness
             // properties goes on with.
             if plan.live.is_some() {
@@ -2179,13 +2181,13 @@ pub fn check(
     }
     // `POSTCONDITION`, after a search (and liveness check) that found
     // nothing, with its final counts, as TLC.
-    kripke_eval::set_stats(kripke_eval::Stats {
+    set_stats(Stats {
         initial: search.out.initial,
         generated: search.out.generated,
         distinct: search.out.distinct,
         queue: search.out.left,
         diameter: search.out.depth,
-        ..kripke_eval::Stats::default()
+        ..Stats::default()
     });
     if search.out.verdict == Verdict::Pass
         && let Some(verdict) = postconditions(model, &plan)

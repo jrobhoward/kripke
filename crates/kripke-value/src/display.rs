@@ -111,6 +111,24 @@ impl Display for Shown<'_> {
                 }
                 f.write_str("]")
             }
+            // A function over strings some made during the search, each a
+            // name: a record, as TLC prints it.
+            Value::Fcn(fcn)
+                if !fcn.domain.is_empty()
+                    && fcn.domain.iter().all(|k| {
+                        matches!(k, Value::Str(_) | Value::Text(_))
+                            && k.as_text(s).is_some_and(is_name)
+                    }) =>
+            {
+                f.write_str("[")?;
+                for (i, (k, v)) in fcn.domain.iter().zip(fcn.values.iter()).enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{} |-> {}", k.as_text(s).unwrap_or_default(), v.show(s))?;
+                }
+                f.write_str("]")
+            }
             Value::Fcn(fcn) => {
                 f.write_str("(")?;
                 for (i, (k, v)) in fcn.domain.iter().zip(fcn.values.iter()).enumerate() {

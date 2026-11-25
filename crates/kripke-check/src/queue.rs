@@ -159,16 +159,12 @@ impl<'h> Tables<'h> {
         hash: u128,
         like: Option<Value<'h>>,
     ) -> u32 {
-        // The value's fingerprint hash, an XXH3-128 of its canonical
-        // encoding, when the search gives it; else one of its snapshot. A
-        // value keyed both ways is kept twice, which no lookup depends on.
-        let key = if hash == 0 {
-            local.buf.clear();
-            snapshot::write(value, &mut local.buf);
-            xxh3_128(&local.buf)
-        } else {
-            hash
-        };
+        // Keyed by its snapshot, which tells apart forms of one value
+        // (`1..3` and `{1, 2, 3}`, whose fingerprint hashes are one): the
+        // state keeps the form its action made, as TLC's does.
+        local.buf.clear();
+        snapshot::write(value, &mut local.buf);
+        let key = xxh3_128(&local.buf);
         if let Some(&id) = local.ids.get(&(var, key)) {
             return id;
         }
@@ -296,13 +292,9 @@ impl<'h> Tables<'h> {
                 let id = u32::try_from(id).unwrap_or(u32::MAX);
                 let h = hash(&v)?;
                 // Keyed as [`Tables::index`] keys it.
-                let key = if h == 0 {
-                    buf.clear();
-                    snapshot::write(&v, &mut buf);
-                    xxh3_128(&buf)
-                } else {
-                    h
-                };
+                buf.clear();
+                snapshot::write(&v, &mut buf);
+                let key = xxh3_128(&buf);
                 ids.entry(key).or_insert(id);
                 table.values.set(id, (v, h));
                 *count = id + 1;

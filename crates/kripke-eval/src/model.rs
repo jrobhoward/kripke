@@ -613,7 +613,7 @@ impl Model {
             // Any other temporal formula (`<>[][A]_v`, `[]<>P`): with the
             // fairness, the hypothesis under which TLC checks the
             // properties.
-            _ if e.level == Some(kripke_ir::Level::Temporal) => {
+            _ if e.level == Some(Level::Temporal) => {
                 out.fairness.push(wrap(e));
                 Ok(())
             }

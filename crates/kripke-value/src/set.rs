@@ -390,7 +390,7 @@ fn lazy_contains<'v>(
         LazySet::Unkept => Err(ValueError::Unkept),
         LazySet::Nat => Ok(matches!(element, Value::Int(n) if *n >= 0)),
         LazySet::Int => Ok(matches!(element, Value::Int(_))),
-        LazySet::Strings => Ok(matches!(element, Value::Str(_))),
+        LazySet::Strings => Ok(matches!(element, Value::Str(_) | Value::Text(_))),
         LazySet::Seq(s) => {
             let Value::Tuple(items) = element else {
                 return Ok(false);

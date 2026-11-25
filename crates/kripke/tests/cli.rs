@@ -1165,3 +1165,12 @@ fn kripke____search_that_finds_nothing____prints_tlc_outdegree_line() {
     assert!(stdout(&one).contains(line), "{}", stdout(&one));
     assert!(stdout(&four).contains(line), "{}", stdout(&four));
 }
+
+#[test]
+fn kripke____two_forms_of_one_value____each_state_keeps_its_own_as_tlc() {
+    let out = kripke("Forms", "Forms", &["-deadlock"]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("5 distinct states found"), "{text}");
+}

@@ -11,7 +11,8 @@ All notable changes are recorded here. The format follows
 - TLC's line "The average outdegree of the complete state graph is ..."
   after a search that finds nothing, from each expanded state's new
   successors in the model, as one TLC worker counts them, at any number
-  of workers; a checkpoint keeps the counts.
+  of workers; a checkpoint keeps the counts, and a recovery from one that
+  did not leaves the line out.
 - A function over a set that cannot be listed, applied where it is
   written (`[n \in Nat |-> 2 * n][7]`) or as an operator's argument,
   passed on or not, as TLC applies it; only one named by a definition
@@ -435,11 +436,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
-- The queue's tables key a value by its fingerprint hash, already
-  computed, rather than by a second encoding and hash: about 2% on
-  bulkhead's `DrF_Vac_Leased` on one worker. A table counts its values
-  itself, so a value held under both kinds of key, after a recovery,
-  keeps every index distinct.
+- The queue's tables count their values themselves rather than by
+  their keys. (Keying them by the fingerprint hash, 2% faster, was tried
+  and taken back: `1..3` and `{1, 2, 3}` share it, and a state took the
+  other form, which `ToString` shows.)
 - A function definition `f[x \in S] == e` of constants over a set that
   can be listed is computed once, as TLC computes it, rather than its
   body evaluated at each application; a function of more than eight
@@ -582,6 +582,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A string made during the search is in `STRING`, and a function over
+  such strings that are names prints as a record, as TLC; a function over
+  an infinite set passed on through parameters is applied lazily without
+  evaluating it again at each level of a recursion.
 - An unbounded `CHOOSE` evaluated (`CHOOSE v : v \notin Val` with no
   model value for it in the configuration) is an evaluation error with
   TLC's advice, as in TLC, where kripke called it unsupported.
