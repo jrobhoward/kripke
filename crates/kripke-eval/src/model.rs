@@ -268,8 +268,15 @@ impl Model {
                         ConstBinding::Value(v) => Override::Value(v),
                         ConstBinding::Def(other) => Override::Def(other),
                     };
-                    for copy in self.instance_copies(d) {
-                        self.overrides[copy.index()] = Some(o);
+                    // A module's override (`c = [M] v`) holds for the copies
+                    // instances make of its definition too; the root's
+                    // (`c <- d`) only for the root's own, so that `d` may
+                    // reach the original through an instance (`CC!c`), as
+                    // in TLC.
+                    if module.is_some() {
+                        for copy in self.instance_copies(d) {
+                            self.overrides[copy.index()] = Some(o);
+                        }
                     }
                     self.overrides[d.index()] = Some(o);
                 }
@@ -298,8 +305,8 @@ impl Model {
     }
 
     /// The copies instances made of definition `d` (`N!Op` of `Op`): each
-    /// named `I!` and `d`'s name, its body `d`'s under substitutions. An
-    /// override of `d` is one of them too, as in TLC.
+    /// named `I!` and `d`'s name, its body `d`'s under substitutions. A
+    /// module-scoped override of `d` is one of them too, as in TLC.
     fn instance_copies(&self, d: DefId) -> Vec<DefId> {
         let def = self.spec.def(d);
         let suffix = format!("!{}", def.name);

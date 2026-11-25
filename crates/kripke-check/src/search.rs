@@ -469,6 +469,9 @@ struct Stop {
     then: Option<State>,
 }
 
+/// Each worker's stack.
+const WORKER_STACK: usize = 64 << 20;
+
 /// How many frontier states each batch takes by default: enough that the
 /// workers seldom wait at a batch's end (16,384 rather than 4,096 took a
 /// 12-worker run of `DrF_Vac_Leased` from 9.5 s to 9.1 s), few enough
@@ -1344,6 +1347,10 @@ pub fn check(
     }
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.workers.max(1))
+        // Evaluation recurses with the specification's expressions and
+        // recursive definitions; 2 MB, the default, ran out on deep ones.
+        // Reserved, not used, until a worker needs it.
+        .stack_size(WORKER_STACK)
         .build()
         .map_err(|e| CheckError::Unsupported(format!("{} workers: {e}", options.workers)))?;
     // The run's directory: the checkpoints', or `-metadir`'s.

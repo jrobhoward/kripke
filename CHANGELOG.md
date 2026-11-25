@@ -256,6 +256,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A root module's override (`Op <- Other`) no longer holds for the copies
+  instances make of `Op`, only a module's (`Op = [M] v`) does, as in TLC:
+  `Other` calling the original through an instance (`CC!Op`) recursed
+  until the stack overflowed (`MCCheckpointCoordinationFailure` from
+  tlaplus/Examples, which now finds TLC's violation). Workers have 64 MB
+  stacks, reserved as needed, for deeply recursive specifications.
 - A declared constant operator replaced by a definition (`Bump <- BumpImpl`),
   directly or through an instance's substitution, is evaluated and walked
   for successors as that definition, an action included; an assignment
