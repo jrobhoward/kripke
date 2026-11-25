@@ -295,3 +295,115 @@ fn contains____union_of_an_infinite_set____decides_set_by_set() {
     assert_eq!(got, (true, true, false));
     assert!(elements(&union, arena()).is_err());
 }
+
+/// The elements of `lazy` as made, against the same elements sorted and
+/// with duplicates removed: equal, element by element.
+fn made_in_order(lazy: LazySet<'static>) {
+    let a = arena();
+    let made = elements(&vlazy(lazy), a).unwrap();
+    let mut sorted = made.to_vec();
+    let n = crate::value::normalize(&mut sorted, a).unwrap();
+
+    assert_eq!(n, made.len(), "duplicates among the elements made");
+    for (m, s) in made.iter().zip(&sorted) {
+        assert!(
+            tlc_eq(m, s, a).unwrap(),
+            "{m:?} where TLC's order has {s:?}"
+        );
+    }
+}
+
+#[test]
+fn elements____subsets_functions_and_products____are_made_in_tlc_order() {
+    let mut symbols = Symbols::new();
+    let mv: Vec<Value<'static>> = ["a", "b", "c"]
+        .iter()
+        .map(|n| Value::model(&mut symbols, n))
+        .collect();
+    let strings: Vec<Value<'static>> = ["x", "y"]
+        .iter()
+        .map(|n| Value::Str(symbols.intern(n)))
+        .collect();
+    let pairs = set(vec![
+        vtuple(vec![int(1), int(2)]),
+        vtuple(vec![int(2), int(1)]),
+        vtuple(vec![int(1), int(1)]),
+    ]);
+    let sets = set(vec![
+        set(vec![]),
+        set(vec![int(1)]),
+        set(vec![int(1), int(2)]),
+    ]);
+    let bases = [
+        set(vec![int(3), int(1), int(2), int(4)]),
+        set(mv.clone()),
+        set(strings.clone()),
+        pairs,
+        sets,
+    ];
+
+    for base in &bases {
+        made_in_order(LazySet::Subset(*base));
+        made_in_order(LazySet::Functions {
+            domain: set(vec![int(1), int(2)]),
+            range: *base,
+        });
+        made_in_order(LazySet::Functions {
+            domain: set(strings.clone()),
+            range: *base,
+        });
+        made_in_order(LazySet::Functions {
+            domain: set(mv.clone()),
+            range: *base,
+        });
+        let product: &'static [Value<'static>] =
+            arena().alloc_slice_copy(&[*base, set(vec![int(0), int(1)]), *base]);
+        made_in_order(LazySet::Product(product));
+    }
+}
+
+#[test]
+fn contains____finite_sets____agrees_with_a_scan_for_members_and_others() {
+    let a = arena();
+    let mut symbols = Symbols::new();
+    let mv: Vec<Value<'static>> = ["a", "b", "c"]
+        .iter()
+        .map(|n| Value::model(&mut symbols, n))
+        .collect();
+    let tuples = vec![
+        vtuple(vec![int(1), int(2)]),
+        vtuple(vec![int(2), int(1)]),
+        vtuple(vec![int(1), int(1)]),
+    ];
+    let sets = vec![
+        set(vec![]),
+        set(vec![int(1)]),
+        set(vec![int(1), int(2)]),
+        set(vec![int(3)]),
+    ];
+    let kinds = [vec![int(5), int(-1), int(3), int(9)], mv, tuples, sets];
+
+    for values in &kinds {
+        let whole = set(values.clone());
+        for (i, _) in values.iter().enumerate() {
+            let fewer = set(values
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, v)| *v)
+                .collect());
+            for probe in values {
+                let scan = elements(&fewer, a)
+                    .unwrap()
+                    .iter()
+                    .any(|e| tlc_eq(e, probe, a).unwrap());
+                assert_eq!(
+                    contains(&fewer, probe, a).unwrap(),
+                    scan,
+                    "{probe:?} in {fewer:?}"
+                );
+                assert!(contains(&whole, probe, a).unwrap());
+            }
+        }
+    }
+}

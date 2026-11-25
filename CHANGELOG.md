@@ -394,6 +394,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `SUBSET S`, `[S -> T]` and `S \X T` are made in TLC's order, and a set
+  filter, `\cap` and `\` keep their operand's order, so none is sorted
+  again; membership in a finite set is a binary search, as in TLC. On
+  `MCInnerSerial` (SUBSET of pairs) comparisons of functions fall from 20%
+  to 7% of a one-worker profile; 111 models of tlaplus/Examples print the
+  same output as before.
 - A checkpoint names the fingerprint store's runs on disk, and `-recover`
   reopens them (each written now with a sidecar, `fp-N.idx`, of its index
   and Bloom filter) and inserts only the log's later fingerprints, rather

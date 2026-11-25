@@ -8,7 +8,7 @@
 use bumpalo::Bump;
 
 use crate::error::ValueError;
-use crate::order::tlc_eq;
+use crate::order::{tlc_cmp, tlc_eq};
 use crate::value::{LazySet, Value, Values, normalize};
 
 /// The most elements kripke enumerates: TLC's sets are indexed by 32-bit
@@ -133,6 +133,12 @@ pub(crate) fn enumerate<'v>(
     arena: &'v Bump,
 ) -> Result<&'v [Value<'v>], ValueError> {
     let mut out = Values::new_in(arena);
+    // Subsets, functions and tuples of a product are made in TLC's order
+    // from normalized parts, and a filter, an intersection or a difference
+    // keeps a normalized set's elements in its order, so they need no
+    // sorting (and no sort of values that compare slowly, as sets of
+    // pairs do).
+    let mut in_order = false;
     match *lazy {
         LazySet::Unkept => return Err(ValueError::Unkept),
         // The domain's elements that satisfy the predicate, in the
@@ -143,23 +149,41 @@ pub(crate) fn enumerate<'v>(
                     out.push(*e);
                 }
             }
+            in_order = true;
         }
         LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_) => {
             return Err(ValueError::Infinite("an infinite set"));
         }
+        // TLC's order of sets: by size, then element by element; of a
+        // normalized base, the subsets of each size as combinations of
+        // its indices in lexicographic order.
         LazySet::Subset(s) => {
             let base = elements(&s, arena)?;
-            for mask in 0..(1u64 << base.len()) {
-                let mut members = Values::new_in(arena);
-                members.extend(
-                    base.iter()
-                        .enumerate()
-                        .filter(|(i, _)| mask & (1 << i) != 0)
-                        .map(|(_, v)| *v),
-                );
-                // Already in order and without duplicates.
-                out.push(Value::Set(members.into_bump_slice()));
+            let n = base.len();
+            if n >= 64 {
+                return Err(ValueError::Infinite(
+                    "SUBSET of a set of 64 elements or more",
+                ));
             }
+            for k in 0..=n {
+                let mut idx: Vec<usize> = (0..k).collect();
+                loop {
+                    let mut members = Values::with_capacity_in(k, arena);
+                    members.extend(idx.iter().map(|&i| base[i]));
+                    // Already in order and without duplicates.
+                    out.push(Value::Set(members.into_bump_slice()));
+                    // The next combination: the rightmost index that can
+                    // move, moved, and those after it just past it.
+                    let Some(i) = (0..k).rev().find(|&i| idx[i] < n - k + i) else {
+                        break;
+                    };
+                    idx[i] += 1;
+                    for j in i + 1..k {
+                        idx[j] = idx[j - 1] + 1;
+                    }
+                }
+            }
+            in_order = true;
         }
         LazySet::Functions { domain, range } => {
             let domain = elements(&domain, arena)?;
@@ -169,6 +193,9 @@ pub(crate) fn enumerate<'v>(
                 pairs.extend(domain.iter().copied().zip(choice.iter().map(|&i| range[i])));
                 out.push(Value::function(pairs)?);
             }
+            // One domain, values compared in its order, the last one
+            // turning fastest: in TLC's order of functions.
+            in_order = true;
         }
         LazySet::Records(fields) => {
             let sets = fields
@@ -197,6 +224,9 @@ pub(crate) fn enumerate<'v>(
                 tuple.extend(choice.iter().zip(&sets).map(|(&i, s)| s[i]));
                 out.push(Value::tuple(tuple));
             }
+            // Tuples of one length, compared component by component, the
+            // last one turning fastest: in TLC's order.
+            in_order = true;
         }
         LazySet::Cup(a, b) => {
             if infinite(&a) || infinite(&b) {
@@ -205,18 +235,23 @@ pub(crate) fn enumerate<'v>(
             out.extend_from_slice(elements(&a, arena)?);
             out.extend_from_slice(elements(&b, arena)?);
         }
-        LazySet::Cap(a, b) => match (infinite(&a), infinite(&b)) {
-            (false, _) => filtered(&a, &b, true, &mut out, arena)?,
-            (true, false) => filtered(&b, &a, true, &mut out, arena)?,
-            (true, true) => {
-                return Err(ValueError::Infinite("an intersection of infinite sets"));
+        // Some of one normalized set's elements, in its order.
+        LazySet::Cap(a, b) => {
+            match (infinite(&a), infinite(&b)) {
+                (false, _) => filtered(&a, &b, true, &mut out, arena)?,
+                (true, false) => filtered(&b, &a, true, &mut out, arena)?,
+                (true, true) => {
+                    return Err(ValueError::Infinite("an intersection of infinite sets"));
+                }
             }
-        },
+            in_order = true;
+        }
         LazySet::Diff(a, b) => {
             if infinite(&a) {
                 return Err(ValueError::Infinite("a difference from an infinite set"));
             }
             filtered(&a, &b, false, &mut out, arena)?;
+            in_order = true;
         }
         LazySet::Union(sets) => {
             for s in elements(&sets, arena)? {
@@ -227,8 +262,16 @@ pub(crate) fn enumerate<'v>(
             }
         }
     }
-    let n = normalize(&mut out, arena)?;
-    out.truncate(n);
+    if in_order {
+        debug_assert!(
+            out.windows(2)
+                .all(|w| tlc_cmp(&w[0], &w[1], arena).is_ok_and(|c| c == std::cmp::Ordering::Less)),
+            "a set made in order is not in TLC's order"
+        );
+    } else {
+        let n = normalize(&mut out, arena)?;
+        out.truncate(n);
+    }
     Ok(out.into_bump_slice())
 }
 
@@ -254,6 +297,21 @@ fn product_indices(sizes: &[usize]) -> Vec<Vec<usize>> {
             current[position] = 0;
         }
     }
+}
+
+/// Whether `element` is among `elements`, which are in TLC's order, by
+/// binary search; `None` when a comparison fails.
+fn search<'v>(elements: &[Value<'v>], element: &Value<'v>, arena: &'v Bump) -> Option<bool> {
+    let (mut lo, mut hi) = (0, elements.len());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match tlc_cmp(&elements[mid], element, arena).ok()? {
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+            std::cmp::Ordering::Equal => return Some(true),
+        }
+    }
+    Some(false)
 }
 
 /// Whether `element` is in `set`.
@@ -289,6 +347,12 @@ pub fn contains<'v>(
     }
     match set {
         Value::Set(elements) => {
+            // A set's elements are in TLC's order: a binary search, as
+            // TLC's `SetEnumValue.member` does; where two values do not
+            // compare, the scan below decides, as before.
+            if let Some(found) = search(elements, element, arena) {
+                return Ok(found);
+            }
             for e in elements.iter() {
                 if tlc_eq(e, element, arena)? {
                     return Ok(true);
