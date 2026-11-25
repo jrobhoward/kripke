@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use kripke_check::{Event, Progress};
+use kripke_check::{Event, Progress, SimProgress};
 
 use super::estimate::{Estimate, estimate};
 use super::history::{History, Sample};
@@ -81,6 +81,9 @@ pub struct App {
     pub stopping: bool,
     /// The result, once the search has ended.
     pub ending: Option<Ending>,
+    /// A simulation's latest progress (`-simulate`): traces rather than
+    /// levels.
+    pub simulation: Option<SimProgress>,
     /// The colours to draw with.
     pub palette: Palette,
 }
@@ -105,6 +108,7 @@ impl App {
             stop_pending: None,
             stopping: false,
             ending: None,
+            simulation: None,
             palette,
         }
     }
@@ -142,6 +146,10 @@ impl App {
                     at,
                     progress: *progress,
                 });
+            }
+            Event::SimulationProgress(p) => {
+                self.simulation = Some(*p);
+                self.phase = Phase::Searching;
             }
             Event::CheckpointStarted => self.phase = Phase::Checkpointing,
             Event::CheckingLiveness { .. } => self.phase = Phase::CheckingLiveness,

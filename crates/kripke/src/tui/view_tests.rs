@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use kripke_check::{Event, Progress};
+use kripke_check::{Event, Progress, SimProgress};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -335,4 +335,29 @@ fn draw____no_swap_in_use____leaves_out_the_swap_line() {
     let got = screen(&app, Duration::from_secs(80), 110, 36);
 
     assert!(!got.contains("swap"), "{got}");
+}
+
+#[test]
+fn draw____running_simulation____shows_traces_not_levels() {
+    let mut app = App::new(
+        "Counter.tla, Counter.cfg, 4 workers".to_owned(),
+        "states/x".to_owned(),
+        Palette::new(true),
+    );
+    app.on_event(&Event::ComputedInitialStates(1), Duration::ZERO);
+    app.on_event(
+        &Event::SimulationProgress(SimProgress {
+            checked: 12_345,
+            traces: 678,
+            lengths: (18, 4, 2),
+        }),
+        Duration::from_secs(5),
+    );
+
+    let got = screen(&app, Duration::from_secs(6), 110, 36);
+
+    assert!(got.contains("simulating, 678 traces"), "{got}");
+    assert!(got.contains("12,345"), "{got}");
+    assert!(got.contains("mean 18, sd 2"), "{got}");
+    assert!(!got.contains("time left"), "{got}");
 }

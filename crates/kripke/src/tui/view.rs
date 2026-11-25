@@ -118,6 +118,13 @@ fn header_widget(app: &App, now: Duration) -> Paragraph<'static> {
                 .as_ref()
                 .map_or_else(Style::default, |e| p.ended(e.ended)),
         ),
+        (false, Phase::Searching) if app.simulation.is_some() => (
+            format!(
+                "simulating, {} traces",
+                count(app.simulation.map_or(0, |s| s.traces))
+            ),
+            p.active(),
+        ),
         (false, Phase::Searching) => (
             app.history.current().map_or_else(
                 || "searching".to_owned(),
@@ -150,6 +157,14 @@ fn styled_field(label: &str, value: String, style: Style) -> Line<'static> {
 
 fn states_lines(app: &App) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
+    // A simulation: its traces, the states they checked, their lengths.
+    if let Some(sim) = app.simulation {
+        let (mean, _, sd) = sim.lengths;
+        lines.push(field("traces", count(sim.traces)));
+        lines.push(field("checked", count(sim.checked)));
+        lines.push(field("length", format!("mean {mean}, sd {sd}")));
+        return lines;
+    }
     if let Some(latest) = app.history.latest() {
         let p = latest.progress;
         lines.push(field("level", count(p.level)));
@@ -198,7 +213,8 @@ fn resources_lines(app: &App) -> Vec<Line<'static>> {
     }
     lines.push(disk_line(app));
     lines.push(cpu_line(app));
-    if app.ending.is_none() {
+    // No estimate of a simulation: it runs until stopped or `num`.
+    if app.ending.is_none() && app.simulation.is_none() {
         let estimate = app.estimate();
         let (left, detail) = estimate_text(&estimate);
         lines.push(Line::default());

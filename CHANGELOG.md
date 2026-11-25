@@ -8,6 +8,8 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `-tui` with `-simulate`: the view shows the traces, the states checked
+  and the traces' lengths, and no estimate of the time left.
 - A temporal formula in the specification beyond `Init`, `[][Next]_v`
   and fairness (`<>[][A]_v`, `[]<>P`) is, with the fairness, the
   hypothesis the properties are checked under, as in TLC, where kripke
