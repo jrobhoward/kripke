@@ -319,7 +319,19 @@ fn context(
     done: &mut HashMap<String, Context>,
     open: &mut Vec<String>,
 ) -> Context {
-    let mut ctx = Context::global();
+    context_from(Context::global(), module, load, done, open)
+}
+
+/// The context of `module` starting from `ctx`: the global context's
+/// copy, or for a module written inside another an empty one (SANY's
+/// `Generator` pushes `new Context(...)` for it).
+fn context_from(
+    mut ctx: Context,
+    module: &Module,
+    load: &mut dyn FnMut(&str) -> Option<Module>,
+    done: &mut HashMap<String, Context>,
+    open: &mut Vec<String>,
+) -> Context {
     ctx.module.clone_from(&module.name);
     open.push(module.name.clone());
     for name in &module.extends {
@@ -398,11 +410,18 @@ fn context(
                     }
                 }
             }
-            Unit::Module(_)
-            | Unit::Proof
-            | Unit::Separator
-            | Unit::Assume(None, _)
-            | Unit::Theorem(None, _) => {}
+            Unit::Module(inner) => {
+                let empty = Context {
+                    syms: Vec::new(),
+                    table: Table::new(),
+                    names: HashSet::new(),
+                    module: String::new(),
+                    params: false,
+                };
+                let inner_ctx = context_from(empty, inner, load, done, open);
+                done.insert(inner.name.clone(), inner_ctx);
+            }
+            Unit::Proof | Unit::Separator | Unit::Assume(None, _) | Unit::Theorem(None, _) => {}
         }
     }
     open.pop();

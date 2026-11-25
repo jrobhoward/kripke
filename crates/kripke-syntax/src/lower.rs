@@ -38,9 +38,14 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
     order(root, load, &mut seen, &mut modules)?;
     let mut l = Lowering::default();
     for m in &modules {
-        l.module(m, load)?;
+        l.module(m, load, HashMap::new())?;
     }
-    let root_id = ModuleId::new(modules.len().saturating_sub(1));
+    let root_id = ModuleId::new(
+        l.modules
+            .iter()
+            .position(|m| m.name == root.name)
+            .unwrap_or(l.modules.len().saturating_sub(1)),
+    );
     let mut spec = Spec {
         root: root_id,
         modules: l.modules,
@@ -72,23 +77,43 @@ fn order(
     if seen.insert(m.name.clone(), ()).is_some() {
         return Ok(());
     }
-    for name in &m.extends {
-        if seen.contains_key(name) {
+    // Modules written inside `m` are lowered with it; what they use is
+    // loaded first.
+    let mut inner = Vec::new();
+    inners(m, &mut inner);
+    let mut used = Vec::new();
+    uses(m, &mut used);
+    for name in used {
+        if seen.contains_key(&name) || inner.contains(&name) {
             continue;
         }
-        let other = load(name).ok_or_else(|| LowerError::Module(name.clone()))?;
+        let other = load(&name).ok_or_else(|| LowerError::Module(name.clone()))?;
         order(&other, load, seen, out)?;
-    }
-    for unit in &m.units {
-        if let Unit::Instance(i) = unit
-            && !seen.contains_key(&i.module)
-        {
-            let other = load(&i.module).ok_or_else(|| LowerError::Module(i.module.clone()))?;
-            order(&other, load, seen, out)?;
-        }
     }
     out.push(m.clone());
     Ok(())
+}
+
+/// The names of the modules written inside `m`, at any depth.
+fn inners(m: &Module, out: &mut Vec<String>) {
+    for unit in &m.units {
+        if let Unit::Module(inner) = unit {
+            out.push(inner.name.clone());
+            inners(inner, out);
+        }
+    }
+}
+
+/// The modules `m` and the modules inside it extend and instance.
+fn uses(m: &Module, out: &mut Vec<String>) {
+    out.extend(m.extends.iter().cloned());
+    for unit in &m.units {
+        match unit {
+            Unit::Instance(i) => out.push(i.module.clone()),
+            Unit::Module(inner) => uses(inner, out),
+            _ => {}
+        }
+    }
 }
 
 /// What a module-level name is.
@@ -254,24 +279,47 @@ impl Lowering {
 
     // ---- Modules ----
 
-    fn module(&mut self, m: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<()> {
+    /// A module; `outer` is what a module written inside another sees of
+    /// it (the names declared and defined before it), empty otherwise.
+    fn module(
+        &mut self,
+        m: &Module,
+        load: &mut dyn FnMut(&str) -> Option<Module>,
+        outer: HashMap<String, Global>,
+    ) -> R<()> {
         self.module.clone_from(&m.name);
-        self.module_id = self.modules.len();
-        self.file = Some(Arc::from(m.name.as_str()));
-        self.globals.clear();
+        // The module's id is its place when it starts: those written
+        // inside it come after it.
+        let id = self.modules.len();
+        self.module_id = id;
+        self.modules.push(IrModule {
+            name: m.name.clone(),
+            extends: m.extends.clone(),
+            constants: Vec::new(),
+            variables: Vec::new(),
+            defs: Vec::new(),
+            instances: Vec::new(),
+            assumes: Vec::new(),
+            loc: None,
+        });
+        // A module inside another is in the outer one's file.
+        if outer.is_empty() {
+            self.file = Some(Arc::from(m.name.as_str()));
+        }
+        self.globals = outer;
         // What `EXTENDS` brings: the names of those modules not local.
+        let mut own: HashMap<String, (Global, bool)> = HashMap::new();
         for name in &m.extends {
             if let Some(scope) = self.scopes.get(name) {
                 for (n, (g, local)) in scope {
                     if !local {
-                        self.globals.entry(n.clone()).or_insert(*g);
+                        own.entry(n.clone()).or_insert((*g, false));
                     }
                 }
             }
         }
-        let mut own: HashMap<String, (Global, bool)> = HashMap::new();
-        for (n, g) in &self.globals {
-            own.insert(n.clone(), (*g, false));
+        for (n, (g, _)) in &own {
+            self.globals.insert(n.clone(), *g);
         }
         let mut assumes = Vec::new();
         let mut instances = Vec::new();
@@ -344,12 +392,22 @@ impl Lowering {
                     }
                     instances.push(record);
                 }
+                Unit::Module(inner) => {
+                    let saved = (
+                        self.module.clone(),
+                        self.module_id,
+                        self.file.clone(),
+                        self.globals.clone(),
+                    );
+                    let r = self.module(inner, load, saved.3.clone());
+                    (self.module, self.module_id, self.file, self.globals) = saved;
+                    r?;
+                }
                 Unit::Assume(..)
                 | Unit::Recursive(_)
                 | Unit::Theorem(..)
                 | Unit::Proof
-                | Unit::Separator
-                | Unit::Module(_) => {}
+                | Unit::Separator => {}
             }
         }
         for (id, d) in &bodies {
@@ -386,7 +444,7 @@ impl Lowering {
                 _ => None,
             })
             .collect();
-        self.modules.push(IrModule {
+        self.modules[id] = IrModule {
             name: m.name.clone(),
             extends: m.extends.clone(),
             constants,
@@ -395,7 +453,7 @@ impl Lowering {
             instances,
             assumes,
             loc: None,
-        });
+        };
         self.scopes.insert(m.name.clone(), own);
         self.theorems.insert(m.name.clone(), theorems);
         Ok(())
