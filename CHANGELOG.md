@@ -410,6 +410,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Liveness: with fairness of the next-state action itself
+  (`WF_vars(Next)`), `<<Next>>_v` and `ENABLED <<Next>>_v` are read from
+  the steps the search found instead of evaluating `Next` again on each
+  step; tlaplus/Examples' `MCQuicksort` checks in 10 s, past 3 minutes
+  before.
 - Faster comparison of two tuples of one length, or of two records of
   the same fields, and set filters built without sorting their result:
   tlaplus/Examples' `MCInnerSerial` takes 173 s on 8 workers, from 255 s

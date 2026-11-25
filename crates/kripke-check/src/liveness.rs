@@ -24,7 +24,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use kripke_eval::{EvalError, Live, Model, Pred};
+use kripke_eval::{EvalError, Live, Model, OfNext, Pred};
+use kripke_ir::Expr;
 use kripke_value::{Bump, Value};
 
 use crate::fingerprint::Fingerprint;
@@ -190,6 +191,9 @@ pub(crate) struct Liveness<'a> {
     /// A successor's state conditions are taken of the successor itself,
     /// not of the state its fingerprint stands for (`SYMMETRY`, `VIEW`).
     pub(crate) actual_targets: bool,
+    /// Each predicate's [`OfNext`]: of the next-state action, decided by
+    /// the steps the search found rather than by evaluating it.
+    of_next: Vec<Option<OfNext>>,
     properties: Vec<Property>,
 }
 
@@ -226,6 +230,7 @@ impl<'a> Liveness<'a> {
             formulas: Vec::new(),
             strong: Vec::new(),
             actual_targets: false,
+            of_next: Vec::new(),
             properties: Vec::new(),
         };
         // Strong fairness as pairs; the rest of the fairness into the
@@ -444,11 +449,23 @@ impl<'a> Liveness<'a> {
 
     /// Each predicate's value: of `s`, or of the step from `s` to `t`
     /// for an action predicate (`t` itself `s`, stuttering, when absent).
+    /// Marks the predicates of `next`, the behavior's next-state action
+    /// ([`Model::of_next`]).
+    pub(crate) fn mark_next(&mut self, model: &Model, next: &Expr) {
+        self.of_next = self.preds.iter().map(|p| model.of_next(p, next)).collect();
+    }
+
+    fn of_next(&self, i: usize) -> Option<OfNext> {
+        self.of_next.get(i).copied().flatten()
+    }
+
+    /// The predicates' values on the step from `s` to `t`, a step of the
+    /// next-state action when `of_next`.
     fn values<'v>(
         &self,
         model: &'a Model,
         s: &[Value<'v>],
-        t: &[Value<'v>],
+        (t, of_next): (&[Value<'v>], bool),
         state: &[Option<bool>],
         arena: &'v Bump,
     ) -> Result<Vec<bool>, EvalError>
@@ -460,16 +477,23 @@ impl<'a> Liveness<'a> {
             .enumerate()
             .map(|(i, p)| match state.get(i).copied().flatten() {
                 Some(v) => Ok(v),
+                None if of_next && self.of_next(i) == Some(OfNext::Angle) => {
+                    model.pred_changes(p, s, t, arena)
+                }
                 None => model.pred_holds(p, s, Some(t), arena),
             })
             .collect()
     }
 
     /// The state predicates' values of `s` (the others `None`).
+    /// With `all`, every successor of `s` by the next-state action
+    /// (before constraints, as `ENABLED` takes it), `ENABLED <<Next>>_v`
+    /// is read from them.
     fn state_values<'v>(
         &self,
         model: &'a Model,
         s: &[Value<'v>],
+        all: Option<&[&[Value<'v>]]>,
         arena: &'v Bump,
     ) -> Result<Vec<Option<bool>>, EvalError>
     where
@@ -477,12 +501,20 @@ impl<'a> Liveness<'a> {
     {
         self.preds
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(i, p)| {
                 if p.action {
-                    Ok(None)
-                } else {
-                    model.pred_holds(p, s, None, arena).map(Some)
+                    return Ok(None);
                 }
+                if let (Some(all), Some(OfNext::Enabled)) = (all, self.of_next(i)) {
+                    for t in all {
+                        if model.pred_changes(p, s, t, arena)? {
+                            return Ok(Some(true));
+                        }
+                    }
+                    return Ok(Some(false));
+                }
+                model.pred_holds(p, s, None, arena).map(Some)
             })
             .collect()
     }
@@ -498,7 +530,8 @@ impl<'a> Liveness<'a> {
     }
 
     /// The steps of `s` to `successors` (fingerprint and state), and the
-    /// stuttering one, with the conditions' values on each.
+    /// stuttering one, with the conditions' values on each; `all` is
+    /// every successor by the next-state action, before constraints.
     ///
     /// # Errors
     ///
@@ -508,15 +541,16 @@ impl<'a> Liveness<'a> {
         model: &'a Model,
         s: &[Value<'v>],
         successors: &[(Fingerprint, &[Value<'v>])],
+        all: &[&[Value<'v>]],
         arena: &'v Bump,
     ) -> Result<Steps, EvalError>
     where
         'a: 'v,
     {
-        let state = self.state_values(model, s, arena)?;
+        let state = self.state_values(model, s, Some(all), arena)?;
         let mut steps = Vec::with_capacity(successors.len() + 1);
         for &(fp, t) in successors {
-            let values = self.values(model, s, t, &state, arena)?;
+            let values = self.values(model, s, (t, true), &state, arena)?;
             let target = if self.actual_targets {
                 Some(self.initial(model, t, arena)?)
             } else {
@@ -524,7 +558,9 @@ impl<'a> Liveness<'a> {
             };
             steps.push((Some(fp), self.bits(&values), target));
         }
-        let values = self.values(model, s, s, &state, arena)?;
+        // Stuttering: `<<Next>>_v` is false on it, `v` unchanged, whether
+        // or not it is a step of `Next`.
+        let values = self.values(model, s, (s, true), &state, arena)?;
         steps.push((None, self.bits(&values), None));
         Ok(Steps { steps })
     }
@@ -543,7 +579,7 @@ impl<'a> Liveness<'a> {
     where
         'a: 'v,
     {
-        let state = self.state_values(model, s, arena)?;
+        let state = self.state_values(model, s, None, arena)?;
         let values: Vec<bool> = state.iter().map(|v| v.unwrap_or(false)).collect();
         Ok(self.bits(&values))
     }

@@ -1008,3 +1008,14 @@ fn kripke____temporal_formula_in_the_specification____is_a_hypothesis_of_the_pro
     assert_eq!(fails.status.code(), Some(13), "{text}");
     assert!(text.contains("State 3: Stuttering"), "{text}");
 }
+
+#[test]
+fn kripke____fairness_of_next_under_a_constraint____enabled_takes_no_constraint_as_tlc() {
+    let holds = kripke("FairNext", "FairNext", &[]);
+    let fails = kripke("FairNext", "FairNextFails", &[]);
+
+    assert_eq!(holds.status.code(), Some(0), "{}", stdout(&holds));
+    let text = stdout(&fails);
+    assert_eq!(fails.status.code(), Some(13), "{text}");
+    assert!(text.contains("State 5: Stuttering"), "{text}");
+}

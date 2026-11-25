@@ -24,5 +24,5 @@ mod tlc;
 pub use error::EvalError;
 pub use model::{Behavior, Model, State, config_texts};
 pub use split::Action;
-pub use temporal::{Live, Pred};
+pub use temporal::{Live, OfNext, Pred};
 pub use tlc::{Run, Stats, set_level, set_run, set_stats};

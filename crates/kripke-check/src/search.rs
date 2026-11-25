@@ -561,7 +561,11 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             .iter()
             .map(|f| model.temporal(f))
             .collect::<Result<Vec<_>, _>>()?;
-        Some(Liveness::new(liveness, fairness).map_err(CheckError::Unsupported)?)
+        let mut live = Liveness::new(liveness, fairness).map_err(CheckError::Unsupported)?;
+        if let Some(next) = behavior.next {
+            live.mark_next(model, next);
+        }
+        Some(live)
     };
     let mut perms = Vec::new();
     if let Some(name) = &config.symmetry {
@@ -1123,7 +1127,7 @@ where
                 .filter(|(s, _)| s.in_model && s.rare.is_none())
                 .map(|(s, &t)| (s.fp, t))
                 .collect();
-            match live.steps(model, state, &to, arena) {
+            match live.steps(model, state, &to, &successors, arena) {
                 Ok(steps) => Some(Box::new(steps)),
                 Err(e) => return Expanded::Failed(e),
             }

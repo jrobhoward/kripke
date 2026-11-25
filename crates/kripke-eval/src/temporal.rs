@@ -56,6 +56,16 @@ impl Pred<'_> {
     }
 }
 
+/// A predicate of the behavior's next-state action ([`Model::of_next`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OfNext {
+    /// `<<Next>>_v`.
+    Angle,
+    /// `ENABLED <<Next>>_v`.
+    Enabled,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum PredKind<'a> {
     /// An expression of state or action level.
@@ -294,6 +304,63 @@ impl Model {
             },
             _ => Err(EvalError::unsupported("this temporal formula", loc)),
         }
+    }
+
+    /// Whether `p` is `<<Next>>_v` or `ENABLED <<Next>>_v` of `next`, the
+    /// behavior's next-state action, written where nothing is bound
+    /// (`WF_vars(Next)` in the specification). A step the search found is
+    /// a step of `Next`, so on it `<<Next>>_v` is whether `v` changes, and
+    /// `ENABLED <<Next>>_v` is whether one of the state's successors
+    /// changes `v`: [`Model::pred_changes`] instead of evaluating `Next`
+    /// again.
+    #[must_use]
+    pub fn of_next(&self, p: &Pred<'_>, next: &Expr) -> Option<OfNext> {
+        let (action, of) = match p.kind {
+            PredKind::Angle { action, .. } => (action, OfNext::Angle),
+            PredKind::Enabled { action, .. } => (action, OfNext::Enabled),
+            PredKind::Expr(_) => return None,
+        };
+        let def = |e: &Expr| match &e.kind {
+            ExprKind::Apply {
+                op: OpRef::Def(d),
+                args,
+                bounds,
+            } if args.is_empty() && bounds.is_empty() => Some(*d),
+            _ => None,
+        };
+        let same = std::ptr::eq(action, next) || def(action).is_some_and(|d| def(next) == Some(d));
+        (same && p.links.is_empty()).then_some(of)
+    }
+
+    /// Whether the `v` of `p`, `<<A>>_v` or `ENABLED <<A>>_v`, differs
+    /// between `s` and `t`; for another predicate, whether it holds of
+    /// the step.
+    ///
+    /// # Errors
+    ///
+    /// The errors of evaluating `v`.
+    pub fn pred_changes<'a, 'v>(
+        &'a self,
+        p: &'a Pred<'a>,
+        s: &[Value<'v>],
+        t: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<bool, EvalError>
+    where
+        'a: 'v,
+    {
+        let (PredKind::Angle { vars, .. } | PredKind::Enabled { vars, .. }) = p.kind else {
+            return self.pred_holds(p, s, Some(t), arena);
+        };
+        let frames = Frames::new(arena);
+        frames.reset(&p.links);
+        let env = Env::new(&frames, p.top);
+        let ctx = Ctx {
+            cur: Vars::Full(s),
+            next: Vars::Full(t),
+            primed: false,
+        };
+        self.changes(vars, env, ctx).map_err(|e| *e)
     }
 
     /// Whether `p` holds of state `s`, or, for an action predicate, of the
