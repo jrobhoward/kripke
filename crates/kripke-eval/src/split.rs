@@ -69,6 +69,12 @@ impl Model {
         out: &mut Vec<Action<'a>>,
     ) -> Result<(), Fail> {
         match &e.kind {
+            // An instance's action: split under its substitutions, which
+            // the split actions keep in their frames.
+            ExprKind::SubstIn { substs, body } => {
+                let inner = Self::substitute(substs, env);
+                return self.split_into(body, inner, label, loc, out);
+            }
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::Or | BuiltIn::DisjList),
                 args,

@@ -8,6 +8,14 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Named theorems and lemmas applied as operators (`LEMMA L == e` used as
+  `L`, or as `P(s)!L` through a parameterized instance, whose parameters
+  it takes), and theorem statements under an instance's substitutions
+  (SANY's `APSubstInNode`). A `SPECIFICATION` reached through an
+  instance (`INSTANCE Majority` bringing in `Spec`) is split under its
+  substitutions, and so are its actions. From tlaplus/Examples:
+  `MCMajority` gives the manifest's 2,733 distinct states, and
+  `MCReachabilityTestAllGraphs` checks its lemmas.
 - `VIEW` (ROADMAP E2): a state's fingerprint is that of the view's
   value, as TLC's, so states with one view are one state (refused with
   `SYMMETRY` for now). From tlaplus/Examples: `MCNanoSmall` and
