@@ -354,7 +354,7 @@ fn context(
                 }
             }
             Unit::Definition(d) => ctx.add(&d.name, Kind::Def, d.local),
-            Unit::Assume(Some(name), _) | Unit::Theorem(Some(name)) => {
+            Unit::Assume(Some(name), _) | Unit::Theorem(Some(name), _) => {
                 ctx.add(name, Kind::Theorem, false);
             }
             Unit::Instance(inst) => {
@@ -402,7 +402,7 @@ fn context(
             | Unit::Proof
             | Unit::Separator
             | Unit::Assume(None, _)
-            | Unit::Theorem(None) => {}
+            | Unit::Theorem(None, _) => {}
         }
     }
     open.pop();

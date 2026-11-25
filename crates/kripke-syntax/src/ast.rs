@@ -26,9 +26,9 @@ pub enum Unit {
     Instance(Instance),
     /// `ASSUME`, `ASSUMPTION` or `AXIOM`, named or not.
     Assume(Option<String>, Expr),
-    /// `THEOREM` and the like, named or not: their statements and proofs
-    /// are not parsed yet.
-    Theorem(Option<String>),
+    /// `THEOREM` and the like, named or not, with the statement when it
+    /// is an expression (not `ASSUME ... PROVE`); proofs are skipped.
+    Theorem(Option<String>, Option<Expr>),
     /// `USE` or `HIDE`: not parsed yet.
     Proof,
     /// `RECURSIVE F(_), G`: each name and its arity.

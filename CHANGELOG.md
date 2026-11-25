@@ -34,9 +34,11 @@ All notable changes are recorded here. The format follows
   and has SANY's level at every node (`levels`: SANY's built-in levels
   and weights, a definition weighing the parameters its body's level
   depends on, `SubstIn`, `@` after earlier changes of its `EXCEPT`).
-  Not yet: definitions' locations, inner modules, an `INSTANCE` in a `LET`, theorems and
-  assumptions used as operators, subexpression names (`Inv!2`); it
-  refuses them by name.
+  Named theorems and assumptions used as operators (`ASSUME A == e`,
+  `P!L` through an instance) are definitions of their statements, as in
+  kripke-sany. Not yet: definitions' locations, inner modules, an
+  `INSTANCE` in a `LET`, subexpression names (`Inv!2`); it refuses them
+  by name.
 - Fuzz targets (`fuzz/`, cargo-fuzz, its own workspace) for
   `kripke-syntax`'s lexer, parser and order of declarations, for the
   configuration reader (what parses prints back to text that parses the

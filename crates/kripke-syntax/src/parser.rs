@@ -346,11 +346,16 @@ impl Parser {
                 // The statement, unless `ASSUME ... PROVE`, which is
                 // skipped with the proof.
                 let start = self.pos;
-                if self.kw(0, "ASSUME") || self.expr().is_err() {
+                let statement = if self.kw(0, "ASSUME") {
+                    None
+                } else {
+                    self.expr().ok()
+                };
+                if statement.is_none() {
                     self.pos = start;
                 }
                 self.skip_proof();
-                Ok(Unit::Theorem(name))
+                Ok(Unit::Theorem(name, statement))
             }
             Tok::Keyword("USE" | "HIDE") => {
                 self.pos += 1;

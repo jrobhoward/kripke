@@ -115,6 +115,10 @@ struct Lowering {
     string_ids: HashMap<String, StrId>,
     /// Each module's names, local ones marked.
     scopes: HashMap<String, HashMap<String, (Global, bool)>>,
+    /// Each module's named theorems and assumptions, its own and those of
+    /// the modules it extends: definitions of their statements, reached
+    /// by name and not listed among the module's definitions.
+    theorems: HashMap<String, Vec<DefId>>,
     /// The module being lowered.
     module: String,
     module_id: usize,
@@ -271,6 +275,13 @@ impl Lowering {
         }
         let mut assumes = Vec::new();
         let mut instances = Vec::new();
+        let mut theorems: Vec<DefId> = m
+            .extends
+            .iter()
+            .filter_map(|n| self.theorems.get(n))
+            .flatten()
+            .copied()
+            .collect();
         // Declarations and definitions' ids first, so that a definition
         // may name one written after it (`RECURSIVE`).
         let mut bodies = Vec::new();
@@ -298,6 +309,28 @@ impl Lowering {
                     own.insert(d.name.clone(), (g, d.local));
                     bodies.push((id, d.clone()));
                 }
+                // `ASSUME A == e`, `LEMMA L == e`: `A` and `L` name `e`.
+                Unit::Assume(Some(name), e) | Unit::Theorem(Some(name), Some(e)) => {
+                    let id = DefId::new(self.defs.len());
+                    self.defs.push(None);
+                    let g = Global::Def(id, 0);
+                    if !self.globals.contains_key(name) {
+                        self.globals.insert(name.clone(), g);
+                        own.insert(name.clone(), (g, false));
+                    }
+                    theorems.push(id);
+                    bodies.push((
+                        id,
+                        Definition {
+                            name: name.clone(),
+                            params: Vec::new(),
+                            function: None,
+                            body: e.clone(),
+                            local: false,
+                            line: e.span.line,
+                        },
+                    ));
+                }
                 Unit::Instance(i) => {
                     let (names, record) = self.instance(i)?;
                     for (name, g) in names {
@@ -313,7 +346,7 @@ impl Lowering {
                 }
                 Unit::Assume(..)
                 | Unit::Recursive(_)
-                | Unit::Theorem(_)
+                | Unit::Theorem(..)
                 | Unit::Proof
                 | Unit::Separator
                 | Unit::Module(_) => {}
@@ -364,6 +397,7 @@ impl Lowering {
             loc: None,
         });
         self.scopes.insert(m.name.clone(), own);
+        self.theorems.insert(m.name.clone(), theorems);
         Ok(())
     }
 
@@ -404,7 +438,8 @@ impl Lowering {
         let param_ids: Vec<ParamId> = params.iter().map(|(_, id, _)| *id).collect();
 
         let mut out = Vec::new();
-        for &id in &m.defs {
+        let theorems = self.theorems.get(&i.module).cloned().unwrap_or_default();
+        for &id in m.defs.iter().chain(&theorems) {
             let Some(def) = self.defs[id.index()].clone() else {
                 continue;
             };

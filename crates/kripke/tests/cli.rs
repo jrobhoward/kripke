@@ -723,8 +723,9 @@ fn masked(o: &Output) -> String {
 #[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
-    // What kripke-syntax does not lower yet: refused by name.
-    let refused = ["Detect", "Lemmas", "Wrapped"];
+    // What kripke-syntax does not lower yet (a subexpression name, an
+    // `INSTANCE` in a `LET`): refused by name.
+    let refused = ["Detect", "Wrapped"];
     let mut names: Vec<String> = std::fs::read_dir(root.join("tests/specs"))
         .unwrap()
         .flatten()

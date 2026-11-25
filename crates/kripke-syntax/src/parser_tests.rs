@@ -142,7 +142,7 @@ fn parse____units____are_read_in_order() {
             Unit::Definition(d) if d.function.is_some() => "function",
             Unit::Definition(_) => "definition",
             Unit::Assume(..) => "assume",
-            Unit::Theorem(_) => "theorem",
+            Unit::Theorem(..) => "theorem",
             Unit::Separator => "separator",
             _ => "other",
         })
