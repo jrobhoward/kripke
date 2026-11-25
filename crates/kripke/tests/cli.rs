@@ -448,6 +448,21 @@ fn kripke____bags____are_evaluated_by_their_definitions() {
 }
 
 #[test]
+fn kripke____tlc_get_level____is_each_state_depth_as_in_tlc() {
+    for workers in ["1", "4"] {
+        let got = kripke("Leveled", "Leveled", &["-workers", workers]);
+
+        // TLC 2026.02.28: no error, 4 generated, 4 distinct.
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(0), "{workers}: {text}");
+        assert!(
+            text.contains("4 states generated, 4 distinct states found"),
+            "{workers}: {text}"
+        );
+    }
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

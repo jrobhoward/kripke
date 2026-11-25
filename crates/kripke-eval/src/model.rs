@@ -165,6 +165,7 @@ impl Model {
                     .any(|d| substituted[d.index()])
             })
             .collect();
+        let volatile = volatile_defs(&spec);
         let mut precomputed = vec![false; spec.defs.len()];
         let mut let_defs = vec![true; spec.defs.len()];
         for module in &spec.modules {
@@ -173,6 +174,7 @@ impl Model {
                 let def = spec.def(d);
                 precomputed[d.index()] = def.params.is_empty()
                     && def.level == Some(Level::Constant)
+                    && !volatile[d.index()]
                     && !instantiated
                         .get(def.module.index())
                         .copied()
@@ -648,5 +650,93 @@ fn intern_literals(symbols: &mut Symbols, strings: &[String], e: &Expr) {
         }
         ExprKind::SubstIn { body, .. } => intern_literals(symbols, strings, body),
         ExprKind::Num(_) | ExprKind::Decimal { .. } => {}
+    }
+}
+
+/// The definitions whose value can change between evaluations although
+/// SANY gives them constant level: those reaching TLC's `TLCGet`,
+/// `TLCSet`, `RandomElement` or `JavaTime`, which TLC does not evaluate
+/// once either (`Lvl == TLCGet("level")` is each state's depth).
+fn volatile_defs(spec: &Spec) -> Vec<bool> {
+    let mut volatile: Vec<bool> = (0..spec.defs.len())
+        .map(|i| {
+            let id = DefId::new(i);
+            spec.standard_module(id) == Some("TLC")
+                && matches!(
+                    spec.def(id).name.as_str(),
+                    "TLCGet" | "TLCSet" | "RandomElement" | "JavaTime"
+                )
+        })
+        .collect();
+    let uses: Vec<Vec<DefId>> = spec
+        .defs
+        .iter()
+        .map(|def| {
+            let mut out = Vec::new();
+            defs_used(&def.body, &mut out);
+            out
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, used) in uses.iter().enumerate() {
+            if !volatile[i]
+                && used
+                    .iter()
+                    .any(|u| volatile.get(u.index()).copied().unwrap_or(false))
+            {
+                volatile[i] = true;
+                changed = true;
+            }
+        }
+    }
+    volatile
+}
+
+/// The definitions `e` applies or passes, into `out`.
+fn defs_used(e: &Expr, out: &mut Vec<DefId>) {
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => {}
+        ExprKind::Apply { op, args, bounds } => {
+            if let OpRef::Def(d) = op {
+                out.push(*d);
+            }
+            for a in args {
+                match a {
+                    Arg::Expr(x) => defs_used(x, out),
+                    Arg::Op {
+                        op: OpRef::Def(d), ..
+                    } => out.push(*d),
+                    Arg::Op { .. } => {}
+                }
+            }
+            for b in bounds {
+                if let Some(domain) = &b.domain {
+                    defs_used(domain, out);
+                }
+            }
+        }
+        ExprKind::Let { defs, body } => {
+            out.extend(defs.iter().copied());
+            defs_used(body, out);
+        }
+        ExprKind::Label { body, .. } => defs_used(body, out),
+        ExprKind::At { base, path } => {
+            defs_used(base, out);
+            defs_used(path, out);
+        }
+        ExprKind::SubstIn { substs, body } => {
+            for s in substs {
+                match &s.with {
+                    Arg::Expr(x) => defs_used(x, out),
+                    Arg::Op {
+                        op: OpRef::Def(d), ..
+                    } => out.push(*d),
+                    Arg::Op { .. } => {}
+                }
+            }
+            defs_used(body, out);
+        }
     }
 }

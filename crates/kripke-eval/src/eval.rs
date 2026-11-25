@@ -854,6 +854,41 @@ impl Model {
                 ),
                 loc,
             )),
+            StdOp::TlcGet => {
+                let [k] = args else {
+                    return Err(fail("TLCGet takes one argument".to_owned()));
+                };
+                match self.arg_value(k, env, ctx)? {
+                    Value::Str(s) if self.symbols.text(s) == "level" => {
+                        i32::try_from(crate::tlc::level())
+                            .map(Value::Int)
+                            .map_err(|_| fail("TLCGet(\"level\") past TLC's integers".to_owned()))
+                    }
+                    Value::Int(i) => crate::tlc::register(i).ok_or_else(|| {
+                        fail(format!("TLCGet({i}): the register was not set by TLCSet"))
+                    }),
+                    other => Err(EvalError::unsupported(
+                        format!("TLCGet({})", other.show(&self.symbols)),
+                        loc,
+                    )),
+                }
+            }
+            StdOp::TlcSet => {
+                let [k, v] = args else {
+                    return Err(fail("TLCSet takes two arguments".to_owned()));
+                };
+                match self.arg_value(k, env, ctx)? {
+                    Value::Int(i) => {
+                        let value = self.arg_value(v, env, ctx)?;
+                        crate::tlc::set_register(i, self.keep_value(&value));
+                        Ok(Value::TRUE)
+                    }
+                    other => Err(EvalError::unsupported(
+                        format!("TLCSet({}, ...)", other.show(&self.symbols)),
+                        loc,
+                    )),
+                }
+            }
             StdOp::Assert => {
                 let [c, m] = args else {
                     return Err(fail("Assert takes two arguments".to_owned()));

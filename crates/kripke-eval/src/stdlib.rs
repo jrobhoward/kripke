@@ -40,6 +40,8 @@ pub(crate) enum StdOp {
     Permutations,
     SortSeq,
     TlcEval,
+    TlcGet,
+    TlcSet,
     /// A standard-module operator kripke does not evaluate (yet).
     Unsupported,
 }
@@ -79,6 +81,8 @@ impl StdOp {
             ("Permutations", 1) => Self::Permutations,
             ("SortSeq", 2) => Self::SortSeq,
             ("TLCEval", 1) => Self::TlcEval,
+            ("TLCGet", 1) => Self::TlcGet,
+            ("TLCSet", 2) => Self::TlcSet,
             _ => Self::Unsupported,
         }
     }
@@ -253,7 +257,12 @@ pub(crate) fn apply<'v>(
             permute(items, &mut (0..items.len()).collect(), 0, &mut perms)?;
             Value::set(perms).map_err(|e| e.to_string())?
         }
-        StdOp::Assert | StdOp::SelectSeq | StdOp::SortSeq | StdOp::Unsupported => {
+        StdOp::Assert
+        | StdOp::SelectSeq
+        | StdOp::SortSeq
+        | StdOp::TlcGet
+        | StdOp::TlcSet
+        | StdOp::Unsupported => {
             return Err("internal: operator needs the evaluator".to_owned());
         }
     })

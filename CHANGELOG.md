@@ -55,6 +55,13 @@ All notable changes are recorded here. The format follows
 - Bags: its operators are evaluated by their definitions in `Bags.tla`,
   which TLC's Java versions follow. From tlaplus/Examples: `EWD998PCal`
   gives the manifest's 321,370 distinct states.
+- `TLCGet("level")` as TLC has it: 0 in the initial predicate, the depth
+  of the state expanded in the next-state action and action constraints,
+  of the state checked in invariants and constraints; and `TLCSet(i, v)`
+  and `TLCGet(i)`, whose registers are per worker, as in TLC. A
+  definition reaching `TLCGet`, `TLCSet`, `RandomElement` or `JavaTime`
+  is not computed once although it has constant level. Other `TLCGet`
+  keys (`"config"`, `"stats"`, ...) are refused, naming the key.
 - Liveness with a tableau (ROADMAP L2): `~>`, and `[]` and `<>` over
   temporal formulas (`[](P => []Q)`), checked as TLC checks them, with
   the product of the behaviour graph and the tableau of what is left of

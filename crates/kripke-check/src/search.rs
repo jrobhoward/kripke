@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{Action, EvalError, Live, Model, State};
+use kripke_eval::{Action, EvalError, Live, Model, State, set_level};
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
@@ -567,6 +567,7 @@ fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
         let arena = Bump::new();
         // The last state is its own next, as in TLC.
         let next = steps.get(i + 1).map_or(steps[i].state, |s| s.state);
+        set_level(i as u64 + 1);
         let shown = match model.value_of(alias, steps[i].state, Some(next), &arena) {
             Ok(Value::Record(fields)) => fields
                 .iter()
@@ -740,6 +741,7 @@ fn expand<'a, 'h, 'v>(
     seen: &FpStore,
     tables: &Tables<'h>,
     row: &[u8],
+    level: u64,
 ) -> Expanded
 where
     'a: 'v,
@@ -757,6 +759,10 @@ where
     };
     let mut rows = Vec::new();
     let mut successors = Vec::new();
+    // `TLCGet("level")` as TLC has it: the expanded state's depth in the
+    // actions and action constraints, the successor's in its constraints
+    // and invariants.
+    set_level(level);
     let found = model.all_action_states(&plan.actions, state, arena, &mut |t| {
         successors.push(t);
         Ok(())
@@ -777,12 +783,14 @@ where
             };
             let mut hashes = Vec::new();
             let admitted = (|| -> Result<(), EvalError> {
+                set_level(level + 1);
                 for c in &plan.constraints {
                     if !model.holds(c, t, arena)? {
                         succ.in_model = false;
                         return Ok(());
                     }
                 }
+                set_level(level);
                 for c in &plan.action_constraints {
                     if !model.holds_on_step(c, state, t, arena)? {
                         succ.in_model = false;
@@ -802,6 +810,7 @@ where
                 succ.rare().admit_error = Some(e);
                 return succ;
             }
+            set_level(level);
             for (name, p) in &plan.properties {
                 match model.holds_on_step(p, state, t, arena) {
                     Ok(true) => {}
@@ -829,6 +838,7 @@ where
                     }
                 };
             if !known {
+                set_level(level + 1);
                 if let Some(found) = invariants(model, plan, arena, t) {
                     succ.rare().invariant = Some(found);
                 }
@@ -849,6 +859,7 @@ where
         .collect();
     // The behaviour graph's steps from this state, to its successors in
     // the model and stuttering.
+    set_level(level);
     let steps = match &plan.live {
         None => None,
         Some(live) => {
@@ -903,6 +914,7 @@ fn phase1(
     seen: &FpStore,
     tables: &Tables<'_>,
     batch: &Block,
+    level: u64,
 ) -> Ahead {
     let runs = seen.runs_len();
     let expanded = pool.install(|| {
@@ -911,7 +923,7 @@ fn phase1(
             .map_init(Bump::new, |arena, i| {
                 // A state's values are freed together when it is done.
                 arena.reset();
-                expand(model, plan, arena, seen, tables, batch.row(i))
+                expand(model, plan, arena, seen, tables, batch.row(i), level)
             })
             .collect()
     });
@@ -1319,7 +1331,7 @@ impl Search<'_, '_, '_> {
                 let (seen, tables): (&FpStore, &Tables<'_>) = (seen, tables);
                 let this = match ahead.take() {
                     Some(done) => done,
-                    None => phase1(model, plan, pool, seen, tables, &frontier[b]),
+                    None => phase1(model, plan, pool, seen, tables, &frontier[b], level),
                 };
                 let mut order = InOrder {
                     plan,
@@ -1332,7 +1344,7 @@ impl Search<'_, '_, '_> {
                 let finished = match frontier.get(b + 1) {
                     Some(following) => pool.in_place_scope(|scope| {
                         scope.spawn(|_| {
-                            ahead = Some(phase1(model, plan, pool, seen, tables, following));
+                            ahead = Some(phase1(model, plan, pool, seen, tables, following, level));
                         });
                         order.finish(&frontier[b], this, level, after, None)
                     }),
@@ -1375,12 +1387,14 @@ impl Search<'_, '_, '_> {
     fn initial(&mut self, events: &mut dyn FnMut(Event)) -> Result<(), Stop> {
         let arena = Bump::new();
         let mut initial = Vec::new();
+        set_level(0);
         self.model
             .init_states(&self.plan.init, &arena, &mut |s| {
                 initial.push(s);
                 Ok(())
             })
             .map_err(|e| Self::eval_error(e, None))?;
+        set_level(1);
         for s in initial {
             self.out.generated += 1;
             if let Err(stop) = self.admit_initial(s, &arena) {
@@ -1486,6 +1500,9 @@ impl Search<'_, '_, '_> {
         };
         let mut steps: Vec<Step> = Vec::new();
         for (i, target) in chain.iter().enumerate() {
+            // The actions run again as in the search, at the depth of the
+            // state they leave.
+            set_level(i as u64);
             let found = if i == 0 {
                 let mut hit = None;
                 let _ = self.model.init_states(&self.plan.init, &arena, &mut |s| {
