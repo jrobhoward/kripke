@@ -55,8 +55,8 @@ pub struct Definition {
     pub local: bool,
     /// Where its name is.
     pub line: u32,
-    /// Where it is written: from its name to the end of its body, as
-    /// SANY's location of a definition.
+    /// Where it is written: from its name (or `LOCAL`) to the end of its
+    /// body, as SANY's location of a definition.
     pub span: Span,
 }
 

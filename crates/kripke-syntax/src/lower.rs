@@ -835,8 +835,9 @@ impl Lowering {
                 let path: Vec<&str> = segs.iter().map(|(n, _)| n.as_str()).collect();
                 let name = path.join("!");
                 // `Inv!2`, `Op!:`, `Op!<<`: a subexpression by its place.
+                // (`R!+` is an operator through an instance, not one.)
                 let selector = |s: &str| {
-                    s.chars().all(|c| c.is_ascii_digit()) || !s.chars().any(char::is_alphanumeric)
+                    s.chars().all(|c| c.is_ascii_digit()) || matches!(s, ":" | "<<" | ">>" | "@")
                 };
                 if let Some(first) = path.iter().skip(1).position(|s| selector(s)) {
                     let kind = self.subexpression(segs, first + 1, &name)?;

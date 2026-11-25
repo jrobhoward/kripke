@@ -476,7 +476,8 @@ impl Parser {
             body,
             local,
             line,
-            span: self.span_from(start),
+            // From `LOCAL` for a local one, as SANY's location.
+            span: self.span_from(from),
         }))
     }
 

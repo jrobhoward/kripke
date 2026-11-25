@@ -28,9 +28,10 @@ All notable changes are recorded here. The format follows
   syntax as SANY's built-ins, `LET`, recursive function definitions,
   `EXCEPT`'s `@`, `LAMBDA`, instances named or not, with their
   substitutions (`I!Op` under `SubstIn`, an existing name kept as SANY
-  keeps it). On the modules it lowers (409 of tlaplus/Examples' and
-  bulkhead's 438 that SANY accepts, 37 of 40 in `tests/specs`) every
-  definition prints as SANY's, substitutions included (9,757 and 291),
+  keeps it). On the modules it lowers (437 of tlaplus/Examples' and
+  bulkhead's 438 that SANY accepts, all 40 in `tests/specs`) every
+  definition prints as SANY's, with its substitutions and location
+  (10,383 and 315),
   and has SANY's level at every node (`levels`: SANY's built-in levels
   and weights, a definition weighing the parameters its body's level
   depends on, `SubstIn`, `@` after earlier changes of its `EXCEPT`).
