@@ -409,6 +409,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         ),
         goals: args.reach.clone(),
         simulate: simulate.clone(),
+        seed: args.seed.map_or(0, |s| s as u64),
         ..Options::default()
     };
     let mut view = open_view(&mut out, title(&spec, &cfg, workers), &dir);

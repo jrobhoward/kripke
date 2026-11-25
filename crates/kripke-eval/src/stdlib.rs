@@ -41,6 +41,8 @@ pub(crate) enum StdOp {
     SortSeq,
     TlcEval,
     TlcGet,
+    /// `RandomElement(S)`.
+    RandomElement,
     TlcSet,
     /// CommunityModules' `AreConnectedIn(m, n, G)`, of `UndirectedGraphs`
     /// when true.
@@ -90,6 +92,7 @@ impl StdOp {
             ("TLCEval", 1) => Self::TlcEval,
             ("TLCGet", 1) => Self::TlcGet,
             ("TLCSet", 2) => Self::TlcSet,
+            ("RandomElement", 1) => Self::RandomElement,
             _ => Self::Unsupported,
         }
     }
@@ -269,6 +272,7 @@ pub(crate) fn apply<'v>(
         | StdOp::SortSeq
         | StdOp::TlcGet
         | StdOp::TlcSet
+        | StdOp::RandomElement
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents

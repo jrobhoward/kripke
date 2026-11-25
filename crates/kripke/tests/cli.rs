@@ -966,3 +966,12 @@ fn kripke____simulation_result____has_its_seed_traces_and_actions() {
     assert!(json.contains("\"traces\": 5"), "{json}");
     assert!(json.contains("\"actions\""), "{json}");
 }
+
+#[test]
+fn kripke____tlcget_config_random_element_and_cdot____as_tlc() {
+    let got = kripke("Configured", "Configured", &["-workers", "2"]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("4 distinct states found"), "{text}");
+}

@@ -540,6 +540,26 @@ impl Model {
                     }
                     return k(part);
                 }
+                // `A \cdot B`: the states `A` leads to from this one, and
+                // from each of them the states `B` leads to, as TLC computes
+                // it (`-Dtlc2.tool.impl.Tool.cdot=true`).
+                (OpRef::BuiltIn(BuiltIn::Cdot), [Arg::Expr(a), Arg::Expr(b)]) => {
+                    if let Mode::Next(cur) = mode {
+                        let arena = env.arena();
+                        let mut middle: Vec<&'v [Value<'v>]> = Vec::new();
+                        let mut first =
+                            Partial::from_iter_in(self.variables.iter().map(|_| None), arena);
+                        let mut keep = |p: &mut Partial<'v>| -> Result<(), Fail> {
+                            middle.push(self.complete(p, "Successor")?);
+                            Ok(())
+                        };
+                        self.action(a, env, Mode::Next(cur), &mut first, &mut keep)?;
+                        for m in middle {
+                            self.action(b, env, Mode::Next(m), part, k)?;
+                        }
+                        return Ok(());
+                    }
+                }
                 (OpRef::BuiltIn(BuiltIn::AngleAct), [Arg::Expr(a), Arg::Expr(vars)]) => {
                     if let Mode::Next(cur) = mode {
                         let mut changed = |p: &mut Partial<'v>| -> Result<(), Fail> {

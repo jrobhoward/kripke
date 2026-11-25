@@ -75,6 +75,9 @@ pub struct Options {
     pub goals: Vec<String>,
     /// Simulate (`-simulate`) rather than search exhaustively.
     pub simulate: Option<Simulate>,
+    /// `-seed`, which `RandomElement` draws from (a simulation's own seed
+    /// is [`Simulate::seed`]).
+    pub seed: u64,
 }
 
 impl Default for Options {
@@ -93,6 +96,7 @@ impl Default for Options {
             fp_bits: table_bits(0, FPMEM),
             goals: Vec::new(),
             simulate: None,
+            seed: 0,
         }
     }
 }
@@ -1915,6 +1919,16 @@ pub fn check(
     events: &mut dyn FnMut(Event),
 ) -> Result<Outcome, CheckError> {
     let plan = plan(model, config, options)?;
+    // What `TLCGet("config")` reports, and the seed `RandomElement` takes.
+    kripke_eval::set_run(kripke_eval::Run {
+        simulate: options
+            .simulate
+            .as_ref()
+            .map(|s| (s.depth, s.traces.unwrap_or(0))),
+        deadlock: plan.check_deadlock,
+        workers: options.workers.max(1) as u64,
+        seed: options.simulate.as_ref().map_or(options.seed, |s| s.seed),
+    });
     // TLC's order: its warnings, the liveness branches, the assumptions,
     // then the initial states.
     if let Some(warning) = &plan.unfair {

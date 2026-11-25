@@ -1039,6 +1039,19 @@ impl Model {
                             .map(Value::Int)
                             .map_err(|_| fail("TLCGet(\"level\") past TLC's integers".to_owned()))
                     }
+                    Value::Str(s) if self.symbols.text(s) == "config" => {
+                        self.tlc_config(env.arena(), loc)
+                    }
+                    // A Java system property: TLC's value, or the key itself
+                    // when unset. `\cdot` is always there, as TLC with
+                    // `-Dtlc2.tool.impl.Tool.cdot=true`.
+                    Value::Str(s) if self.symbols.text(s).starts_with("-D") => {
+                        let key = self.symbols.text(s);
+                        match (key, self.symbols.get("true")) {
+                            ("-Dtlc2.tool.impl.Tool.cdot", Some(t)) => Ok(Value::Str(t)),
+                            _ => Ok(Value::Str(s)),
+                        }
+                    }
                     Value::Int(i) => crate::tlc::register(i).ok_or_else(|| {
                         fail(format!("TLCGet({i}): the register was not set by TLCSet"))
                     }),
@@ -1047,6 +1060,30 @@ impl Model {
                         loc,
                     )),
                 }
+            }
+            StdOp::RandomElement => {
+                let [s] = args else {
+                    return Err(fail("RandomElement takes one argument".to_owned()));
+                };
+                let set = self.arg_value(s, env, ctx)?;
+                let items = self.elements_of(&set, loc, env.arena())?;
+                if items.is_empty() {
+                    return Err(fail("RandomElement of the empty set".to_owned()));
+                }
+                // TLC draws at random; kripke from the set and the seed, so
+                // that every worker and every evaluation chooses alike.
+                let mut bytes = Vec::new();
+                kripke_value::encode(&set, &self.symbols, env.arena(), &mut bytes)
+                    .map_err(|e| EvalError::value(&e, loc))?;
+                let mut h = 0xcbf2_9ce4_8422_2325u64 ^ crate::tlc::run().seed;
+                for b in bytes {
+                    h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                h ^= h >> 33;
+                h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+                h ^= h >> 33;
+                let i = usize::try_from(h % items.len() as u64).unwrap_or(0);
+                Ok(items[i])
             }
             StdOp::TlcSet => {
                 let [k, v] = args else {
@@ -1589,6 +1626,40 @@ impl Model {
 
     fn set_of<'v>(&self, items: Values<'v>, loc: Option<&Loc>) -> Result<Value<'v>, Fail> {
         Value::set(items).map_err(|e| EvalError::value(&e, loc))
+    }
+
+    /// `TLCGet("config")`: TLC's record of how the run checks, its
+    /// fields those TLC gives (`mode`, `deadlock`, `worker`, `seed`; a
+    /// simulation's `depth`, `traces`, `aril`, `sched` too). A field whose
+    /// name, or whose string value, the specification never writes is left
+    /// out: kripke's strings are those of the specification, and it could
+    /// not read that field or compare that value.
+    fn tlc_config<'v>(&self, arena: &'v Bump, loc: Option<&Loc>) -> Result<Value<'v>, Fail> {
+        let run = crate::tlc::run();
+        let text = |t: &str| self.symbols.get(t).map(Value::Str);
+        let int = |n: u64| Some(Value::Int(i32::try_from(n).unwrap_or(i32::MAX)));
+        let mut wanted: Vec<(&str, Option<Value<'v>>)> = vec![
+            ("deadlock", Some(Value::Bool(run.deadlock))),
+            ("worker", int(run.workers)),
+            ("seed", text(&run.seed.to_string())),
+        ];
+        match run.simulate {
+            None => wanted.push(("mode", text("bfs"))),
+            Some((depth, traces)) => wanted.extend([
+                ("mode", text("simulate")),
+                ("depth", int(depth)),
+                ("traces", int(traces)),
+                ("aril", text("0")),
+                ("sched", text("random")),
+            ]),
+        }
+        let mut fields = Fields::with_capacity_in(wanted.len(), arena);
+        for (name, value) in wanted {
+            if let (Some(name), Some(value)) = (self.symbols.get(name), value) {
+                fields.push((name, value));
+            }
+        }
+        Value::record(fields).map_err(|e| EvalError::value(&e, loc))
     }
 
     fn elements_of<'v>(

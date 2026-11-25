@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::RwLock;
 
 use kripke_value::Value;
 
@@ -48,4 +49,45 @@ pub(crate) fn set_enabled(on: bool) -> bool {
 /// Whether this thread is walking an action for `ENABLED`.
 pub(crate) fn in_enabled() -> bool {
     ENABLED.with(Cell::get)
+}
+
+/// How the run checks, as `TLCGet("config")` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    /// A simulation's depth and traces (`-simulate`); `None` for a
+    /// breadth-first search.
+    pub simulate: Option<(u64, u64)>,
+    /// Whether deadlocks are reported.
+    pub deadlock: bool,
+    /// The workers.
+    pub workers: u64,
+    /// The seed (`-seed`), which `RandomElement` draws from too.
+    pub seed: u64,
+}
+
+static RUN: RwLock<Run> = RwLock::new(Run {
+    simulate: None,
+    deadlock: true,
+    workers: 1,
+    seed: 0,
+});
+
+/// Sets how the run checks, before it starts.
+pub fn set_run(run: Run) {
+    if let Ok(mut r) = RUN.write() {
+        *r = run;
+    }
+}
+
+/// How the run checks.
+pub(crate) fn run() -> Run {
+    RUN.read().map_or(
+        Run {
+            simulate: None,
+            deadlock: true,
+            workers: 1,
+            seed: 0,
+        },
+        |r| *r,
+    )
 }

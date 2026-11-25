@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `TLCGet("config")`, TLC's record of how the run checks (`mode`,
+  `deadlock`, `worker`, `seed`; a simulation's `depth`, `traces`, `aril`,
+  `sched`), the fields the specification names; `TLCGet("-D...")`, the
+  key itself as for TLC's unset property, `"true"` for
+  `-Dtlc2.tool.impl.Tool.cdot`; `RandomElement`, chosen from the set and
+  `-seed` alike on every worker; `A \cdot B` as an action, the states `B`
+  leads to from each state `A` leads to. tlaplus/Examples' `MCDieHardest`,
+  `MCReplicatedLog`, `SpanTreeRandom` and `MCReachabilityTestRandomGraphs`
+  now give the manifest's result.
 - `-simulate` (ROADMAP K5): random traces to `-depth` steps (100 by
   default), from `-seed` or the clock's, on many workers, with TLC's
   messages; `num=N` is N traces in all, each reproducible from the seed
