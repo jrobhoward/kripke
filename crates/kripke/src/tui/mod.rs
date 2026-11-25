@@ -124,16 +124,27 @@ impl View {
             ..options
         };
         self.disk_dir.clone_from(&options.metadir);
-        let (tx, rx) = mpsc::channel::<Event>();
+        let (tx, rx) = mpsc::channel::<Msg>();
         let mut lines = Vec::new();
+        // `Print`'s lines, and the checker's notes, to the view and the
+        // log rather than over the view, in order with the events.
+        let out_tx = std::sync::Mutex::new(tx.clone());
+        kripke_eval::output::set_sink(Some(Arc::new(move |line: &str| {
+            if let Ok(tx) = out_tx.lock() {
+                let _ = tx.send(Msg::Line(line.to_owned()));
+            }
+        })));
 
         let (outcome, ended) = thread::scope(|scope| {
             let searching = scope.spawn(move || {
                 let mut events = |event: Event| {
                     // The view gone, events have nowhere to go; the search
                     // goes on regardless.
-                    let _ = tx.send(event);
+                    let _ = tx.send(Msg::Event(event));
                 };
+                // The sink's sender dropped when the search ends, a panic
+                // too, so that the view sees the end.
+                let _sink = SinkGuard;
                 let outcome = check(model, config, &options, &mut events);
                 (outcome, Instant::now())
             });
@@ -218,6 +229,22 @@ impl Drop for View {
     }
 }
 
+/// Clears the output sink when dropped.
+struct SinkGuard;
+
+impl Drop for SinkGuard {
+    fn drop(&mut self) {
+        kripke_eval::output::set_sink(None);
+    }
+}
+
+/// What the search sends the view: its events, and the lines the
+/// specification prints (`Print`) or the checker notes.
+enum Msg {
+    Event(Event),
+    Line(String),
+}
+
 /// What the view loop updates.
 struct Ui<'a> {
     app: &'a mut App,
@@ -250,7 +277,7 @@ impl Ui<'_> {
 
     /// Takes in the rest of the search's events with the view closed,
     /// still stopping it on a signal.
-    fn without_view(&mut self, rx: &Receiver<Event>) {
+    fn without_view(&mut self, rx: &Receiver<Msg>) {
         loop {
             match rx.recv_timeout(FRAME) {
                 Ok(event) => self.take(&event),
@@ -266,8 +293,18 @@ impl Ui<'_> {
         }
     }
 
-    /// Takes in one event: its line of TLC's, if any, and the view's state.
-    fn take(&mut self, event: &Event) {
+    /// Takes in one event: its line of TLC's, if any, and the view's state;
+    /// or a line printed, as one of TLC's messages.
+    fn take(&mut self, msg: &Msg) {
+        let event = match msg {
+            Msg::Line(line) => {
+                (self.log)(line);
+                self.app.on_message(line.clone());
+                self.lines.push(line.clone());
+                return;
+            }
+            Msg::Event(event) => event,
+        };
         let now = Instant::now();
         if let Some(line) = self.transcript.line(event, now, SystemTime::now()) {
             (self.log)(&line);
@@ -278,7 +315,7 @@ impl Ui<'_> {
     }
 
     /// Takes in the events waiting; false once the search has ended.
-    fn drain(&mut self, rx: &Receiver<Event>) -> bool {
+    fn drain(&mut self, rx: &Receiver<Msg>) -> bool {
         loop {
             match rx.try_recv() {
                 Ok(event) => self.take(&event),
@@ -333,7 +370,7 @@ fn is_stop_key(key: &KeyEvent) -> bool {
 /// Draws the view until the search ends.
 fn view_loop(
     terminal: &mut DefaultTerminal,
-    rx: &Receiver<Event>,
+    rx: &Receiver<Msg>,
     ui: &mut Ui<'_>,
 ) -> io::Result<()> {
     let mut sampled: Option<Instant> = None;

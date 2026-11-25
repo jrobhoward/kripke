@@ -1117,7 +1117,7 @@ impl Model {
             _ => {
                 let symbols = &self.symbols;
                 let arena = env.arena();
-                let print = &mut |v: &Value<'v>| println!("{}", v.show(symbols));
+                let print = &mut |v: &Value<'v>| crate::output::print(&v.show(symbols).to_string());
                 let v = |a| self.arg_value(a, env, ctx);
                 // Most operators take one to three arguments: on the stack,
                 // not collected into a vector.

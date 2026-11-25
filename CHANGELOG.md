@@ -408,6 +408,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Under `-tui`, what a specification prints during the search (`Print`,
+  `PrintT`) no longer draws over the view: its lines are among the
+  view's messages and in `kripke.out`, in order with TLC's, as the plain
+  run prints them; so is kripke's note of a checkpoint file it could not
+  remove, which went to stderr.
 - `UNCHANGED` of an expression that is not a variable (`UNCHANGED dna`
   under `dna <- sumList(doubles)`) is decided as TLC's `verifyUnchanged`
   decides it, its values in the two states compared, when the next

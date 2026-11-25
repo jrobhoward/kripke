@@ -300,6 +300,39 @@ fn tui____liveness_violation____logs_the_plain_output_and_prints_a_summary() {
 }
 
 #[test]
+fn tui____specification_printing____logs_its_lines_as_the_plain_run_prints_them() {
+    if !have_script() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let meta = dir.path().join("meta");
+    let mut args = vec![
+        "-metadir".to_owned(),
+        meta.display().to_string(),
+        "-workers".to_owned(),
+        "1".to_owned(),
+    ];
+    args.extend(model_args("Printed", "Printed"));
+    let expected = plain_run(&args);
+    let mut tui_args = vec!["-tui".to_owned()];
+    tui_args.extend(args.iter().cloned());
+
+    let mut pty = Pty::spawn(&tui_args);
+    assert!(pty.wait_for(" Result "), "no result:\n{}", pty.text());
+    pty.send("q");
+    let (status, text) = pty.wait();
+
+    assert_eq!(status.code(), Some(0), "{text}");
+    let log = fs::read_to_string(meta.join("kripke.out")).unwrap();
+    assert!(log.contains("<<\"x\", 2>>"), "{log}");
+    assert_eq!(
+        masked(&log),
+        masked(&String::from_utf8_lossy(&expected.stdout)),
+        "the log differs from the plain run's output"
+    );
+}
+
+#[test]
 fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the_terminal_back() {
     if !have_script() {
         return;

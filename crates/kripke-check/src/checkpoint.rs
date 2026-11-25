@@ -287,7 +287,10 @@ impl Writer {
                     && e.kind() != io::ErrorKind::NotFound
                 {
                     // Left behind, not in the way: the manifest names the new one.
-                    eprintln!("kripke: could not remove {}: {e}", old.display());
+                    kripke_eval::output::note(&format!(
+                        "kripke: could not remove {}: {e}",
+                        old.display()
+                    ));
                 }
             }
         }
