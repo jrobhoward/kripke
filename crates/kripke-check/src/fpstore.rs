@@ -502,17 +502,24 @@ impl FpStore {
         let slots = 1usize << self.bits;
         let small: usize = self.small.iter_mut().map(|s| write(s).len()).sum();
         if self.table.is_none() && small >= slots / 4 {
+            // The shards emptied one at a time into a vector, 16 bytes a
+            // fingerprint where a shard takes about 34, before the table is
+            // made: the table (8 bytes a slot, written whole when made) is
+            // never held beside the shards, which take as much again.
+            let mut all: Vec<Fingerprint> = Vec::with_capacity(small);
+            for shard in &mut self.small {
+                all.extend(std::mem::take(
+                    shard.get_mut().unwrap_or_else(PoisonError::into_inner),
+                ));
+            }
             let table = Table::new(self.bits);
             let overflow = self
                 .overflow
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner);
-            for shard in &mut self.small {
-                let shard = std::mem::take(shard.get_mut().unwrap_or_else(PoisonError::into_inner));
-                for fp in shard {
-                    if table.insert(fp).is_none() {
-                        overflow.insert(fp);
-                    }
+            for fp in all {
+                if table.insert(fp).is_none() {
+                    overflow.insert(fp);
                 }
             }
             self.table = Some(table);

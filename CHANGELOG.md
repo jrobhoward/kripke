@@ -394,6 +394,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The fingerprint store's move from whole fingerprints into its table
+  empties the shards into a vector before making the table, so the two
+  are not held at full size together (about 12 bytes a slot at the move
+  rather than 16.5; not measured on a run that large).
 - `SUBSET S`, `[S -> T]` and `S \X T` are made in TLC's order, and a set
   filter, `\cap` and `\` keep their operand's order, so none is sorted
   again; membership in a finite set is a binary search, as in TLC. On
