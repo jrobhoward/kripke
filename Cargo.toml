@@ -66,6 +66,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 
 kripke-cfg = { path = "crates/kripke-cfg" }
+kripke-syntax = { path = "crates/kripke-syntax" }
 kripke-check = { path = "crates/kripke-check" }
 kripke-eval = { path = "crates/kripke-eval" }
 kripke-ir = { path = "crates/kripke-ir" }

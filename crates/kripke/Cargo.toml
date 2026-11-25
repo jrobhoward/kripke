@@ -13,7 +13,9 @@ publish.workspace = true
 kripke-cfg = { workspace = true }
 kripke-check = { workspace = true }
 kripke-eval = { workspace = true }
+kripke-ir = { workspace = true }
 kripke-sany = { workspace = true }
+kripke-syntax = { workspace = true }
 mimalloc = { workspace = true }
 sysinfo = { workspace = true }
 ratatui = { workspace = true, optional = true }

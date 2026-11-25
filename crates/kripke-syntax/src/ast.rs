@@ -68,6 +68,8 @@ pub struct Instance {
     pub substs: Vec<(String, Expr)>,
     /// Declared `LOCAL`.
     pub local: bool,
+    /// Where it is written, from `LOCAL` or its name.
+    pub span: Span,
 }
 
 /// The variables a quantifier, `CHOOSE`, set or function constructor

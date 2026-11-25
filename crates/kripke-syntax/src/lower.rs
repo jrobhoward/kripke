@@ -427,9 +427,10 @@ impl Lowering {
             let body = if substs.is_empty() {
                 def.body.clone()
             } else {
+                // SANY's location of the substitution: the instance's.
                 IrExpr {
                     level: None,
-                    loc: def.body.loc.clone(),
+                    loc: self.loc(i.span),
                     kind: IrKind::SubstIn {
                         substs: substs.clone(),
                         body: Box::new(def.body.clone()),
@@ -455,7 +456,7 @@ impl Lowering {
             substs,
             params: param_ids,
             local: i.local,
-            loc: None,
+            loc: self.loc(i.span),
         };
         Ok((out, record))
     }

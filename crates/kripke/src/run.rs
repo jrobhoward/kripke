@@ -295,19 +295,27 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         Some(xml) => std::fs::read_to_string(xml).map_err(|e| format!("{}: {e}", xml.display())),
         None => match env::var_os("KRIPKE_TLC_JAR") {
             Some(jar) => Sany {
-                java: env::var_os("KRIPKE_JAVA").map_or_else(|| PathBuf::from("java"), PathBuf::from),
+                java: env::var_os("KRIPKE_JAVA")
+                    .map_or_else(|| PathBuf::from("java"), PathBuf::from),
                 jar: PathBuf::from(jar),
             }
             .export(&spec, &library())
             .map_err(|e| e.to_string()),
-            None => Err("set KRIPKE_TLC_JAR to tla2tools.jar (kripke reads modules through SANY until ROADMAP P1), or pass -xml".to_owned()),
+            None => Ok(String::new()),
         },
     };
-    let (xml, ir) = match exported.and_then(|xml| {
-        kripke_sany::from_xml(&xml)
-            .map(|ir| (xml, ir))
-            .map_err(|e| e.to_string())
-    }) {
+    // Without SANY (no `-xml`, no `KRIPKE_TLC_JAR`), kripke's own front
+    // end (ROADMAP P1); the inputs' digest is then of the modules' text.
+    let loaded = exported.and_then(|xml| {
+        if xml.is_empty() && args.xml.is_none() {
+            own_front_end(&spec)
+        } else {
+            kripke_sany::from_xml(&xml)
+                .map(|ir| (xml, ir))
+                .map_err(|e| e.to_string())
+        }
+    });
+    let (xml, ir) = match loaded {
         Ok(loaded) => loaded,
         Err(e) => {
             println!("Error: {e}");
@@ -682,6 +690,29 @@ fn library() -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The specification read by `kripke-syntax` rather than SANY: its root
+/// module and the modules it uses, from beside it, `KRIPKE_TLA_LIBRARY`'s
+/// directories and TLC's standard modules; with the text of every module
+/// read, for the inputs' digest.
+fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
+    let source = std::fs::read_to_string(spec).map_err(|e| format!("{}: {e}", spec.display()))?;
+    let root = kripke_syntax::parse(&source).map_err(|e| format!("{}: {e}", spec.display()))?;
+    let mut places = vec![spec.parent().map(Path::to_owned).unwrap_or_default()];
+    places.extend(library());
+    let mut texts = source.clone();
+    let mut load = |name: &str| {
+        let text = places
+            .iter()
+            .find_map(|d| std::fs::read_to_string(d.join(format!("{name}.tla"))).ok())
+            .or_else(|| kripke_sany::standard_module(name).map(str::to_owned))?;
+        texts.push_str(&text);
+        kripke_syntax::parse(&text).ok()
+    };
+    let ir =
+        kripke_syntax::lower(&root, &mut load).map_err(|e| format!("{}: {e}", spec.display()))?;
+    Ok((texts, ir))
 }
 
 fn string_order(spec: &Path, config: &kripke_cfg::Config, out: &mut Out) -> Vec<String> {

@@ -228,12 +228,20 @@ impl Parser {
 
     /// An expression of `kind` from token `start` to the last token read.
     fn wrap(&self, start: usize, kind: ExprKind) -> Expr {
+        Expr {
+            kind,
+            span: self.span_from(start),
+        }
+    }
+
+    /// From token `start` to the last token read.
+    fn span_from(&self, start: usize) -> Span {
         let first = self.tokens.get(start).or_else(|| self.tokens.last());
         let last = self
             .tokens
             .get(self.pos.saturating_sub(1).max(start))
             .or(first);
-        let span = match (first, last) {
+        match (first, last) {
             (Some(f), Some(l)) => Span {
                 line: f.line,
                 col: f.col,
@@ -241,8 +249,7 @@ impl Parser {
                 end_col: l.end_col,
             },
             _ => Span::default(),
-        };
-        Expr { kind, span }
+        }
     }
 
     /// `f` with the lists' columns set aside, as inside brackets.
@@ -351,20 +358,22 @@ impl Parser {
                 Ok(Unit::Proof)
             }
             Tok::Keyword("LOCAL") => {
+                // SANY's location of a local instance starts at `LOCAL`.
+                let start = self.pos;
                 self.pos += 1;
                 if self.kw(0, "INSTANCE") {
-                    Ok(Unit::Instance(self.instance(None, true)?))
+                    Ok(Unit::Instance(self.instance(None, true, start)?))
                 } else {
-                    self.definition_unit(true)
+                    self.definition_unit(true, start)
                 }
             }
-            Tok::Keyword("INSTANCE") => Ok(Unit::Instance(self.instance(None, false)?)),
+            Tok::Keyword("INSTANCE") => Ok(Unit::Instance(self.instance(None, false, self.pos)?)),
             Tok::Step(_) => {
                 // A proof's step outside a theorem: skipped with it.
                 self.skip_proof();
                 Ok(Unit::Proof)
             }
-            _ => self.definition_unit(false),
+            _ => self.definition_unit(false, self.pos),
         }
     }
 
@@ -440,7 +449,7 @@ impl Parser {
     }
 
     /// A definition, or a named instance (`I == INSTANCE M`).
-    fn definition_unit(&mut self, local: bool) -> R<Unit> {
+    fn definition_unit(&mut self, local: bool, from: usize) -> R<Unit> {
         let start = self.pos;
         let (name, params, function, line) = self.head()?;
         if self.kw(0, "INSTANCE") {
@@ -448,7 +457,11 @@ impl Parser {
                 self.pos = start;
                 return self.err("a function cannot be an instance");
             }
-            return Ok(Unit::Instance(self.instance(Some((name, params)), local)?));
+            return Ok(Unit::Instance(self.instance(
+                Some((name, params)),
+                local,
+                from,
+            )?));
         }
         let body = self.expr()?;
         Ok(Unit::Definition(Definition {
@@ -516,6 +529,7 @@ impl Parser {
         &mut self,
         name: Option<(String, Vec<(String, usize)>)>,
         local: bool,
+        start: usize,
     ) -> R<Instance> {
         self.expect_kw("INSTANCE")?;
         let module = self.ident()?;
@@ -541,6 +555,7 @@ impl Parser {
             module,
             substs,
             local,
+            span: self.span_from(start),
         })
     }
 
@@ -1122,7 +1137,7 @@ impl Parser {
                 self.declarations()?;
                 continue;
             }
-            defs.push(self.definition_unit(false)?);
+            defs.push(self.definition_unit(false, self.pos)?);
         }
         self.expect_kw("IN")?;
         let body = self.expr()?;

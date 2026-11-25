@@ -638,7 +638,7 @@ fn kripke____checkpoint_zero____writes_no_directory() {
 }
 
 #[test]
-fn kripke____no_jar_and_no_xml____says_how_to_load() {
+fn kripke____no_jar_and_no_xml____reads_with_its_own_front_end() {
     let root = repo();
 
     let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
@@ -647,8 +647,24 @@ fn kripke____no_jar_and_no_xml____says_how_to_load() {
         .output()
         .unwrap();
 
+    assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
+    assert!(stdout(&got).contains("Model checking completed. No error has been found."));
+}
+
+#[test]
+fn kripke____own_front_end_refusing____names_what_and_exits_as_a_parse_error() {
+    let root = repo();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(root.join("tests/specs/Wrapped.cfg"))
+        .arg(root.join("tests/specs/Wrapped"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .output()
+        .unwrap();
+
     assert_eq!(got.status.code(), Some(150));
-    assert!(stdout(&got).contains("KRIPKE_TLC_JAR"));
+    assert!(stdout(&got).contains("not lowered yet"), "{}", stdout(&got));
 }
 
 #[test]
@@ -671,4 +687,75 @@ fn kripke____tui_without_a_terminal____prints_tlc_messages_saying_why() {
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(text.contains("Warning: -tui needs a terminal; printing TLC's messages instead."));
     assert!(text.contains("5 states generated, 4 distinct states found, 0 states left on queue."));
+}
+
+/// Runs `kripke -config <cfg> <spec>` with neither `-xml` nor
+/// `KRIPKE_TLC_JAR`: kripke's own front end.
+fn kripke_own(spec: &str, cfg: &str) -> Output {
+    let root = repo();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(root.join(format!("tests/specs/{cfg}.cfg")))
+        .arg(root.join(format!("tests/specs/{spec}")))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap()
+}
+
+/// TLC's messages without the lines that name times and versions.
+fn masked(o: &Output) -> String {
+    stdout(o)
+        .lines()
+        .filter(|l| {
+            !(l.starts_with("Finished in")
+                || l.starts_with("Starting")
+                || l.starts_with("Running")
+                || l.starts_with("Progress")
+                || l.starts_with("kripke "))
+        })
+        // The time a line names: " at 2026-11-25 10:27:35."
+        .map(|l| l.split(" at 20").next().unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
+    let root = repo();
+    // What kripke-syntax does not lower yet: refused by name.
+    let refused = ["Detect", "Lemmas", "Wrapped"];
+    let mut names: Vec<String> = std::fs::read_dir(root.join("tests/specs"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()?
+                .strip_suffix(".cfg")
+                .map(str::to_owned)
+        })
+        .filter(|n| root.join(format!("tests/specs/{n}.tla")).exists())
+        .filter(|n| {
+            root.join(format!("crates/kripke-sany/tests/fixtures/{n}.xml"))
+                .exists()
+        })
+        .filter(|n| !refused.contains(&n.as_str()))
+        .collect();
+    names.sort();
+    let mut differ = Vec::new();
+
+    for n in &names {
+        let sany = kripke(n, n, &[]);
+        let own = kripke_own(n, n);
+        if masked(&sany) != masked(&own) || sany.status.code() != own.status.code() {
+            differ.push(format!(
+                "{n}:\n--- SANY's\n{}\n--- own\n{}",
+                masked(&sany),
+                masked(&own)
+            ));
+        }
+    }
+
+    assert!(names.len() > 20, "{names:?}");
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }

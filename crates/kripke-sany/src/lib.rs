@@ -23,4 +23,4 @@ mod xml;
 pub use convert::from_xml;
 pub use error::SanyError;
 pub use export::Sany;
-pub use order::tlc_string_order;
+pub use order::{standard_module, tlc_string_order};

@@ -35,8 +35,9 @@ const SEMANTIC_PRELUDE: &[&str] = &[
 
 /// TLC's standard modules, as `tla2tools.jar` has them
 /// (`scripts/standard-modules.sh` copies them; TLC's licence is
-/// LICENSES/tlaplus-MIT.txt).
-fn standard_module(name: &str) -> Option<&'static str> {
+/// LICENSES/tlaplus-MIT.txt): the text of the one named `name`.
+#[must_use]
+pub fn standard_module(name: &str) -> Option<&'static str> {
     Some(match name {
         "Bags" => include_str!("../../standard-modules/Bags.tla"),
         "FiniteSets" => include_str!("../../standard-modules/FiniteSets.tla"),

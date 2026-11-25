@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Without `KRIPKE_TLC_JAR` or `-xml`, `kripke` reads the specification
+  with its own front end (`kripke-syntax`), standard modules included, so
+  no Java is needed; what it does not read yet it refuses by name. On
+  `tests/specs` its output is the same as through SANY's export, traces'
+  locations included.
 - `scripts/pgo.sh`: the `kripke` binary built with profile-guided
   optimization, trained on 14 models of tlaplus/Examples and bulkhead
   (`target/pgo/use/release/kripke`); 10 to 12% faster on bulkhead's
