@@ -81,6 +81,22 @@ impl Fingerprinter {
         xxh3_128_with_seed(&bytes, self.seed)
     }
 
+    /// The fingerprint of a state under `VIEW`: of the view's `value`
+    /// alone, so that states with one view are one state.
+    ///
+    /// # Errors
+    ///
+    /// The errors of encoding the value.
+    pub fn of_view<'v>(
+        &self,
+        model: &Model,
+        value: &Value<'v>,
+        arena: &'v Bump,
+    ) -> Result<Fingerprint, ValueError> {
+        let mut buf = Vec::with_capacity(256);
+        self.variable(model, value, arena, &mut buf)
+    }
+
     /// The fingerprint of `state`; `arena` holds what encoding and
     /// permuting make.
     ///

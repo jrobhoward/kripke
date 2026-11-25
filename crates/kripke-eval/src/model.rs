@@ -268,15 +268,21 @@ impl Model {
                         ConstBinding::Value(v) => Override::Value(v),
                         ConstBinding::Def(other) => Override::Def(other),
                     };
+                    for copy in self.instance_copies(d) {
+                        self.overrides[copy.index()] = Some(o);
+                    }
                     self.overrides[d.index()] = Some(o);
                 }
+                // As TLC: a value for a name the specification does not
+                // have is ignored (`L = L` beside `Leader = L`), a
+                // replacement of one is an error.
                 (None, None) => {
-                    return Err(EvalError::Config(format!(
-                        "line {}: {} is neither a constant nor a definition of {}",
-                        name.pos.line,
-                        name.text,
-                        self.spec.root_module().name
-                    )));
+                    if let ConstantEntry::Replace { .. } = entry {
+                        return Err(EvalError::Config(format!(
+                            "line {}: In the configuration file, the identifier {} does not appear in the specification.",
+                            name.pos.line, name.text
+                        )));
+                    }
                 }
             }
         }
@@ -289,6 +295,23 @@ impl Model {
             }
         }
         Ok(())
+    }
+
+    /// The copies instances made of definition `d` (`N!Op` of `Op`): each
+    /// named `I!` and `d`'s name, its body `d`'s under substitutions. An
+    /// override of `d` is one of them too, as in TLC.
+    fn instance_copies(&self, d: DefId) -> Vec<DefId> {
+        let def = self.spec.def(d);
+        let suffix = format!("!{}", def.name);
+        (0..self.spec.defs.len())
+            .map(DefId::new)
+            .filter(|&c| {
+                let copy = self.spec.def(c);
+                copy.name.ends_with(&suffix)
+                    && matches!(&copy.body.kind, ExprKind::SubstIn { body, .. }
+                        if body.loc.is_some() && body.loc == def.body.loc)
+            })
+            .collect()
     }
 
     /// A configuration's value, in the model's arena.

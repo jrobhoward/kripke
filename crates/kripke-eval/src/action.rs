@@ -221,6 +221,32 @@ impl Model {
             .map_err(|e| *e)
     }
 
+    /// The value of `e` in `state`, primed variables reading `next` when
+    /// given (a counterexample's `ALIAS`), made in `arena`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of evaluation, including a primed variable without
+    /// `next`.
+    pub fn value_of<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        state: &[Value<'v>],
+        next: Option<&[Value<'v>]>,
+        arena: &'v Bump,
+    ) -> Result<Value<'v>, EvalError>
+    where
+        'a: 'v,
+    {
+        let ctx = Ctx {
+            cur: Vars::Full(state),
+            next: next.map_or(Vars::Absent, Vars::Full),
+            primed: false,
+        };
+        let frames = Frames::new(arena);
+        self.eval(e, Env::new(&frames, 0), ctx).map_err(|e| *e)
+    }
+
     /// The value of a constant expression, made in `arena`.
     ///
     /// # Errors
@@ -297,6 +323,23 @@ impl Model {
         env: Env<'_, 'a, '_>,
     ) -> Option<usize> {
         let Arg::Expr(lhs) = lhs else { return None };
+        self.target_expr(lhs, mode, env)
+    }
+
+    /// As [`Model::target`], of an expression: a parameter passed `x'` by
+    /// name stands for it (`newHash = h` in a definition applied to
+    /// `lastHash'`), as TLC's `getPrimedVar` looks through its context.
+    fn target_expr<'a>(
+        &'a self,
+        lhs: &'a Expr,
+        mode: Mode<'_, '_>,
+        env: Env<'_, 'a, '_>,
+    ) -> Option<usize> {
+        if let Some((OpRef::Param(p), [], _)) = lhs.as_apply()
+            && let Some(Binding::Thunk(e, captured)) = env.lookup_binding(p)
+        {
+            return self.target_expr(e, mode, env.at(captured));
+        }
         let var = match mode {
             Mode::Init => lhs,
             Mode::Next(_) => match lhs.as_apply()? {
@@ -463,6 +506,23 @@ impl Model {
                     if let Mode::Next(cur) = mode {
                         self.action(a, env, mode, part, k)?;
                         return self.unchanged(vars, env, cur, part, k);
+                    }
+                }
+                (OpRef::Decl(d), _)
+                    if self
+                        .declared_op(*d, env)
+                        .is_some_and(|x| self.expands(x, args)) =>
+                {
+                    // A declared operator replaced by a definition (an
+                    // action, say): walked as the definition is.
+                    if let Some(x) = self.declared_op(*d, env) {
+                        let def = self.spec.def(x);
+                        let mark = env.mark();
+                        let walked = self
+                            .bind_args(&def.params, args, env, Self::ctx(mode, part), loc)
+                            .and_then(|inner| self.action(&def.body, inner, mode, part, k));
+                        env.end(mark);
+                        return walked;
                     }
                 }
                 (OpRef::Def(d), _) if self.expands(*d, args) => {

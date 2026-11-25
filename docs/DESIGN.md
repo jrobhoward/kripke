@@ -188,7 +188,7 @@ Each difference kripke keeps on purpose: what TLC does, what kripke does, and wh
 
 - **Fingerprints.** TLC hashes states to 64 bits with its own polynomial; kripke hashes each variable's canonical encoding with XXH3's 128 bits, then the variables' hashes, seeded by `-fp` (not a polynomial index); a successor keeps the hash of a variable it holds unchanged from its parent. Counts agree; the estimate of a collision differs, and kripke's message says "kripke" and "128-bit".
 - **Times are UTC.** TLC prints local time in `Starting...`, `Progress(...)` and `Finished...`; kripke prints UTC, to need no time-zone data.
-- **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW`, `ALIAS`, `POSTCONDITION`, `-simulate`.
+- **Refusals.** kripke refuses what it does not check yet rather than checking less: a `PROPERTY` other than `[][A]_v`, `VIEW` with `SYMMETRY`, `POSTCONDITION`, `-simulate`.
 - **Checkpoints are kripke's own.** A kripke checkpoint is not TLC's and TLC's is not kripke's; each `-recover`s only its own. A kripke checkpoint is taken at a batch boundary rather than mid-level, and records digests of the inputs, so it is refused, not resumed wrongly, after the specification or configuration changed.
 - **Workers do not change results.** With several workers TLC's counts, depth and counterexample after a violation depend on timing; kripke's are one worker's for any number of workers ("Breadth first, level by level").
 - **The first message.** kripke prints `kripke 0.1.0` where TLC prints `TLC2 Version ...`, and no `Parsing file` or `Semantic processing` lines (SANY runs quietly).
