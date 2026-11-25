@@ -14,10 +14,6 @@ use super::format::{about, bytes, count, duration, rate};
 use super::history::Span as LevelSpan;
 use super::style::Palette;
 
-/// Rows the States and Resources panes need while the search runs (six
-/// lines and the border), and once it has ended (pace and estimate gone).
-const MIDDLE_RUNNING: u16 = 8;
-const MIDDLE_FINISHED: u16 = 6;
 /// The fewest rows the Levels pane keeps while the search runs.
 const LEVELS_LEAST: u16 = 5;
 /// The most rows of TLC's messages, which give way first.
@@ -30,14 +26,15 @@ const SPARK_ROWS: u16 = 3;
 /// TLC's messages fill the bottom; once it has ended, the result does.
 pub fn draw(frame: &mut Frame<'_>, app: &App, now: Duration) {
     let area = frame.area();
-    let (middle_rows, levels_rows, bottom_rows) = match &app.ending {
+    let (states_text, resources_text) = (states_lines(app), resources_lines(app));
+    let middle_rows =
+        u16::try_from(states_text.len().max(resources_text.len()) + 2).unwrap_or(u16::MAX);
+    let (levels_rows, bottom_rows) = match &app.ending {
         None => (
-            MIDDLE_RUNNING,
             Constraint::Min(LEVELS_LEAST),
             Constraint::Max(MESSAGES_MOST),
         ),
         Some(ending) => (
-            MIDDLE_FINISHED,
             Constraint::Fill(1),
             Constraint::Length(ending_height(ending, area.width)),
         ),
@@ -54,8 +51,14 @@ pub fn draw(frame: &mut Frame<'_>, app: &App, now: Duration) {
         Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(middle);
 
     frame.render_widget(header_widget(app, now), header);
-    frame.render_widget(states_widget(app), states);
-    frame.render_widget(resources_widget(app), resources);
+    frame.render_widget(
+        Paragraph::new(states_text).block(Block::bordered().title(" States ")),
+        states,
+    );
+    frame.render_widget(
+        Paragraph::new(resources_text).block(Block::bordered().title(" Resources ")),
+        resources,
+    );
     draw_levels(frame, app, levels);
     match &app.ending {
         None => frame.render_widget(messages_widget(app, bottom.height), bottom),
@@ -144,7 +147,7 @@ fn styled_field(label: &str, value: String, style: Style) -> Line<'static> {
     ])
 }
 
-fn states_widget(app: &App) -> Paragraph<'static> {
+fn states_lines(app: &App) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if let Some(latest) = app.history.latest() {
         let p = latest.progress;
@@ -162,46 +165,89 @@ fn states_widget(app: &App) -> Paragraph<'static> {
         ));
         lines.push(field("", format!("{} generated/min", rate(pace.generated))));
     }
-    Paragraph::new(lines).block(Block::bordered().title(" States "))
+    lines
 }
 
-fn resources_widget(app: &App) -> Paragraph<'static> {
+/// Memory, disk and CPU, and while the search runs the time left.
+fn resources_lines(app: &App) -> Vec<Line<'static>> {
+    let p = app.palette;
     let unknown = || "not available".to_owned();
-    let mut lines = vec![
-        field(
-            "memory",
-            app.process.map_or_else(unknown, |p| {
-                format!("{} (peak {})", bytes(p.resident), bytes(p.peak))
-            }),
-        ),
-        app.machine.map_or_else(
-            || field("free", unknown()),
-            |m| {
-                styled_field(
-                    "free",
-                    format!("{} of {}", bytes(m.available), bytes(m.total)),
-                    app.palette.free(m),
-                )
-            },
-        ),
-        field(
-            "disk",
-            app.disk
-                .map_or_else(unknown, |d| format!("{} in {}", bytes(d), app.run_dir)),
-        ),
-    ];
+    let mut lines = vec![field(
+        "memory",
+        app.process.map_or_else(unknown, |m| {
+            format!("{} (peak {})", bytes(m.resident), bytes(m.peak))
+        }),
+    )];
+    lines.push(app.machine.map_or_else(
+        || field("free", unknown()),
+        |m| {
+            styled_field(
+                "free",
+                format!("{} of {}", bytes(m.available), bytes(m.total)),
+                p.free(m),
+            )
+        },
+    ));
+    if let Some(m) = app.machine.filter(|m| m.swap_used > 0) {
+        lines.push(styled_field(
+            "swap",
+            format!("{} in use", bytes(m.swap_used)),
+            p.swap(),
+        ));
+    }
+    lines.push(disk_line(app));
+    lines.push(cpu_line(app));
     if app.ending.is_none() {
         let estimate = app.estimate();
         let (left, detail) = estimate_text(&estimate);
         lines.push(Line::default());
-        lines.push(styled_field(
-            "time left",
-            left,
-            app.palette.estimate(&estimate),
-        ));
+        lines.push(styled_field("time left", left, p.estimate(&estimate)));
         lines.push(field("", detail).dim());
     }
-    Paragraph::new(lines).block(Block::bordered().title(" Resources "))
+    lines
+}
+
+/// `169.5 GiB used · 1.2 TiB free`: the run's directory, and what is left
+/// on its filesystem.
+fn disk_line(app: &App) -> Line<'static> {
+    let mut spans = vec![format!("{:<11}", "disk").dim()];
+    match (app.disk, app.filesystem) {
+        (None, None) => spans.push("not available".into()),
+        (used, fs) => {
+            spans.push(format!("{} used", used.map_or_else(|| "-".to_owned(), bytes)).into());
+            if let Some(fs) = fs {
+                spans.push(" · ".into());
+                spans.push(Span::styled(
+                    format!("{} free", bytes(fs.free)),
+                    app.palette.disk_free(fs),
+                ));
+            }
+        }
+    }
+    Line::from(spans)
+}
+
+/// `1,412% of 1,600% · load 15.8`: this process's CPU use against the
+/// machine's cores, and the machine's load.
+fn cpu_line(app: &App) -> Line<'static> {
+    let mut spans = vec![format!("{:<11}", "cpu").dim()];
+    let of = count(
+        u64::try_from(app.cores)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(100),
+    );
+    spans.push(match app.cpu {
+        Some(cpu) => format!("{}% of {of}%", rate(cpu)).into(),
+        None => format!("-% of {of}%").into(),
+    });
+    if let Some(load) = app.load {
+        spans.push(" · ".into());
+        spans.push(Span::styled(
+            format!("load {load:.1}"),
+            app.palette.load(load, app.cores),
+        ));
+    }
+    Line::from(spans)
 }
 
 /// The time left and what it rests on, in words.
@@ -346,7 +392,10 @@ fn footer_widget(app: &App) -> Paragraph<'static> {
     } else if app.stop_pending.is_some() {
         "Press q again to stop the search.".to_owned()
     } else {
-        "q twice: stop the search".to_owned()
+        format!(
+            "q twice: stop the search  ·  run directory: {}",
+            app.run_dir
+        )
     };
     Paragraph::new(Line::from(text).dim())
 }

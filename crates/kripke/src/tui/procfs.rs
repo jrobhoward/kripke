@@ -1,9 +1,11 @@
-//! Memory from `/proc`, and the disk the run's directory takes. On a system
-//! without `/proc` the memory readings are `None`.
+//! Memory, CPU and load from `/proc`, the disk the run's directory takes,
+//! and the space left on its filesystem. On a system without `/proc` those
+//! readings are `None`.
 
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::time::Duration;
 
 /// This process's memory, in bytes, from `/proc/self/status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +23,17 @@ pub struct Machine {
     pub total: u64,
     /// Memory available to start new work without swapping (`MemAvailable`).
     pub available: u64,
+    /// Swap in use (`SwapTotal` less `SwapFree`; 0 without swap).
+    pub swap_used: u64,
+}
+
+/// A filesystem's size and the space left on it, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filesystem {
+    /// Its size.
+    pub total: u64,
+    /// The space an unprivileged process may still use.
+    pub free: u64,
 }
 
 /// The value of a `Name:   1234 kB` line, in bytes.
@@ -46,10 +59,121 @@ pub fn parse_status(text: &str) -> Option<Process> {
 
 /// The machine's memory from the text of `/proc/meminfo`.
 pub fn parse_meminfo(text: &str) -> Option<Machine> {
+    let swap = kilobytes(text, "SwapTotal")
+        .zip(kilobytes(text, "SwapFree"))
+        .map_or(0, |(total, free)| total.saturating_sub(free));
     Some(Machine {
         total: kilobytes(text, "MemTotal")?,
         available: kilobytes(text, "MemAvailable")?,
+        swap_used: swap,
     })
+}
+
+/// The CPU time a process has used, user and system, in clock ticks, from
+/// the text of `/proc/<pid>/stat`: its 14th and 15th fields, counted after
+/// the command name, which is in parentheses and may hold spaces or
+/// parentheses itself.
+pub fn parse_stat(text: &str) -> Option<u64> {
+    let after = &text[text.rfind(')')? + 1..];
+    let mut fields = after.split_whitespace().skip(11);
+    let user: u64 = fields.next()?.parse().ok()?;
+    let system: u64 = fields.next()?.parse().ok()?;
+    user.checked_add(system)
+}
+
+/// The load average over the last minute, from the text of
+/// `/proc/loadavg`.
+pub fn parse_loadavg(text: &str) -> Option<f64> {
+    text.split_whitespace().next()?.parse().ok()
+}
+
+/// CPU use between readings of a process's ticks, as a percentage of one
+/// core (1,600% is 16 cores busy).
+#[derive(Debug, Clone, Copy)]
+pub struct CpuMeter {
+    ticks_per_second: u64,
+    last: Option<(Duration, u64)>,
+}
+
+impl CpuMeter {
+    /// A meter for a system of `ticks_per_second` clock ticks.
+    pub fn new(ticks_per_second: u64) -> Self {
+        Self {
+            ticks_per_second,
+            last: None,
+        }
+    }
+
+    /// Takes the reading `ticks` at `at`; the use since the reading
+    /// before, none for the first or when no time has passed.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a percentage for display; ticks far below 2^53"
+    )]
+    pub fn read(&mut self, at: Duration, ticks: u64) -> Option<f64> {
+        let last = self.last.replace((at, ticks));
+        let (then, before) = last?;
+        let seconds = at.saturating_sub(then).as_secs_f64();
+        if seconds <= 0.0 || self.ticks_per_second == 0 {
+            return None;
+        }
+        let used = ticks.saturating_sub(before) as f64 / self.ticks_per_second as f64;
+        Some(100.0 * used / seconds)
+    }
+}
+
+/// This process's CPU time in clock ticks, or `None` where `/proc` cannot
+/// be read.
+pub fn cpu_ticks() -> Option<u64> {
+    parse_stat(&fs::read_to_string("/proc/self/stat").ok()?)
+}
+
+/// The machine's load over the last minute, or `None` where `/proc` cannot
+/// be read.
+pub fn load() -> Option<f64> {
+    parse_loadavg(&fs::read_to_string("/proc/loadavg").ok()?)
+}
+
+/// Clock ticks a second, the unit of `/proc`'s CPU times.
+pub fn ticks_per_second() -> u64 {
+    #[cfg(unix)]
+    {
+        rustix::param::clock_ticks_per_second()
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
+/// The filesystem that holds `path`, or would once it is made: the space
+/// of its nearest ancestor that exists, the current directory for a
+/// relative path none of whose ancestors does. `None` where it cannot be
+/// read.
+pub fn filesystem(path: &Path) -> Option<Filesystem> {
+    let existing = path
+        .ancestors()
+        .map(|p| {
+            if p.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                p
+            }
+        })
+        .find(|p| p.exists())?;
+    #[cfg(unix)]
+    {
+        let s = rustix::fs::statvfs(existing).ok()?;
+        Some(Filesystem {
+            total: s.f_blocks.saturating_mul(s.f_frsize),
+            free: s.f_bavail.saturating_mul(s.f_frsize),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = existing;
+        None
+    }
 }
 
 /// This process's memory, or `None` where `/proc` cannot be read.

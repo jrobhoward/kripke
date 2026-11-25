@@ -10,8 +10,10 @@ All notable changes are recorded here. The format follows
 
 - `-tui` (ROADMAP U1): a terminal view of the search in place of its
   progress lines: the time running, the counts and their pace a minute,
-  states found and the queue level by level, memory and disk in use, and
-  an estimate of the time left, fitted to the latest levels and shown as
+  states found and the queue level by level, memory and swap, the disk
+  the run takes and the space left on its filesystem, kripke's CPU use
+  against the cores and the machine's load, and an estimate of the time
+  left, fitted to the latest levels and shown as
   an estimate. `q` twice stops the search at the next batch. When the
   search ends the view shows the result (the verdict, the length of any
   counterexample, the counts) until a key closes it, and the same summary

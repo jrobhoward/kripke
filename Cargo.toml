@@ -53,6 +53,10 @@ bumpalo-herd = "0.1"
 # feature. Its crossterm backend is used through `ratatui::crossterm`, so the
 # backend's version is always the one ratatui was built against.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; already built for
+# crossterm. The terminal view's free disk space (statvfs) and clock ticks,
+# without unsafe code in kripke.
+rustix = { version = "1", default-features = false, features = ["std", "fs", "param"] }
 
 kripke-cfg = { path = "crates/kripke-cfg" }
 kripke-check = { path = "crates/kripke-check" }

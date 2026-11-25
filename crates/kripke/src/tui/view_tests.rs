@@ -15,7 +15,7 @@ use crate::run::Ended;
 use crate::tui::app::{App, Ending};
 use crate::tui::estimate::Estimate;
 use crate::tui::history::Span;
-use crate::tui::procfs::Process;
+use crate::tui::procfs::{Filesystem, Machine, Process};
 use crate::tui::style::Palette;
 
 /// The view drawn on a terminal of `width` by `height`, as its buffer.
@@ -283,4 +283,50 @@ fn draw____without_colour____uses_no_colour_anywhere() {
     let got = buffer(&app, 80, 24);
 
     assert!(got.content().iter().all(|c| c.fg == Color::Reset));
+}
+
+/// `running_app` with every resource read: 16 cores, a load above them,
+/// swap in use, a filesystem nearly full.
+fn measured_app() -> App {
+    let mut app = running_app();
+    app.cores = 16;
+    app.cpu = Some(1_412.4);
+    app.load = Some(17.25);
+    app.machine = Some(Machine {
+        total: 64 << 30,
+        available: 40 << 30,
+        swap_used: 1 << 30,
+    });
+    app.disk = Some(169 << 30);
+    app.filesystem = Some(Filesystem {
+        total: 1000 << 30,
+        free: 40 << 30,
+    });
+    app
+}
+
+#[test]
+fn draw____every_resource_read____shows_disk_cpu_load_and_swap() {
+    let app = measured_app();
+
+    let got = buffer(&app, 110, 36);
+    let text = screen(&app, Duration::from_secs(80), 110, 36);
+
+    assert!(text.contains("169.0 GiB used · 40.0 GiB free"), "{text}");
+    assert!(text.contains("1,412% of 1,600% · load 17.2"), "{text}");
+    assert!(text.contains("1.0 GiB in use"), "{text}");
+    assert!(text.contains("run directory: states/24-11-24"), "{text}");
+    assert_eq!(colour_of(&got, "40.0 GiB free"), Some(Color::Red));
+    assert_eq!(colour_of(&got, "load 17.2"), Some(Color::Yellow));
+    assert_eq!(colour_of(&got, "1.0 GiB in use"), Some(Color::Yellow));
+}
+
+#[test]
+fn draw____no_swap_in_use____leaves_out_the_swap_line() {
+    let mut app = measured_app();
+    app.machine = app.machine.map(|m| Machine { swap_used: 0, ..m });
+
+    let got = screen(&app, Duration::from_secs(80), 110, 36);
+
+    assert!(!got.contains("swap"), "{got}");
 }

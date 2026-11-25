@@ -7,12 +7,13 @@ use ratatui::style::{Color, Style};
 use super::Palette;
 use crate::run::Ended;
 use crate::tui::estimate::Estimate;
-use crate::tui::procfs::Machine;
+use crate::tui::procfs::{Filesystem, Machine};
 
 fn machine(available: u64) -> Machine {
     Machine {
         total: 100,
         available,
+        swap_used: 0,
     }
 }
 
@@ -71,6 +72,7 @@ fn free____machine_of_no_memory____is_plain() {
     let got = p.free(Machine {
         total: 0,
         available: 0,
+        swap_used: 0,
     });
 
     assert_eq!(got, Style::default());
@@ -108,4 +110,31 @@ fn palette____without_colour____draws_everything_plain() {
     ];
 
     assert!(got.iter().all(|s| *s == Style::default()));
+}
+
+#[test]
+fn disk_free____by_share_of_the_filesystem____plain_then_warn_then_bad() {
+    let p = Palette::new(true);
+    let fs = |free| Filesystem { total: 1000, free };
+
+    let got = [fs(100), fs(99), fs(50), fs(49)].map(|f| p.disk_free(f).fg);
+
+    assert_eq!(
+        got,
+        [
+            None,
+            Some(Color::Yellow),
+            Some(Color::Yellow),
+            Some(Color::Red)
+        ]
+    );
+}
+
+#[test]
+fn load____above_the_cores____warns() {
+    let p = Palette::new(true);
+
+    let got = [p.load(16.0, 16).fg, p.load(16.5, 16).fg];
+
+    assert_eq!(got, [None, Some(Color::Yellow)]);
 }

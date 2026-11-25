@@ -34,6 +34,7 @@ use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind, KeyModifi
 use crate::run::Ended;
 use crate::transcript::Transcript;
 use app::{App, Ending};
+use procfs::CpuMeter;
 use style::Palette;
 
 /// How often the search reports to the view.
@@ -51,6 +52,7 @@ pub(crate) struct View {
     app: App,
     started: Instant,
     disk_dir: Option<PathBuf>,
+    cpu: CpuMeter,
 }
 
 impl View {
@@ -62,11 +64,14 @@ impl View {
     /// its alternate screen; the terminal is restored first.
     pub(crate) fn open(title: String, run_dir: String) -> io::Result<Self> {
         let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
+        let mut app = App::new(title, run_dir, Palette::from_env());
+        app.cores = thread::available_parallelism().map_or(1, usize::from);
         Ok(Self {
             terminal: Some(terminal),
-            app: App::new(title, run_dir, Palette::from_env()),
+            app,
             started: Instant::now(),
             disk_dir: None,
+            cpu: CpuMeter::new(procfs::ticks_per_second()),
         })
     }
 
@@ -105,6 +110,7 @@ impl View {
                 lines: &mut lines,
                 stop: &stop,
                 disk_dir: self.disk_dir.as_ref(),
+                cpu: &mut self.cpu,
                 started: self.started,
             };
             let shown = match &mut self.terminal {
@@ -141,6 +147,7 @@ impl View {
         };
         if let Some(dir) = &self.disk_dir {
             self.app.disk = procfs::disk_used(dir).ok();
+            self.app.filesystem = procfs::filesystem(dir);
         }
         self.app.finish(
             Ending {
@@ -173,6 +180,7 @@ struct Ui<'a> {
     lines: &'a mut Vec<String>,
     stop: &'a AtomicBool,
     disk_dir: Option<&'a PathBuf>,
+    cpu: &'a mut CpuMeter,
     started: Instant,
 }
 
@@ -202,6 +210,14 @@ impl Ui<'_> {
         self.app.process = procfs::process();
         self.app.machine = procfs::machine();
         self.app.disk = self.disk_dir.and_then(|d| procfs::disk_used(d).ok());
+        self.app.filesystem = self.disk_dir.and_then(|d| procfs::filesystem(d));
+        self.app.load = procfs::load();
+        if let Some(ticks) = procfs::cpu_ticks() {
+            // Kept from the reading before until two readings are apart.
+            if let Some(cpu) = self.cpu.read(self.started.elapsed(), ticks) {
+                self.app.cpu = Some(cpu);
+            }
+        }
     }
 
     /// Reads a key if one comes within [`FRAME`].

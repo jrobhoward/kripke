@@ -9,7 +9,7 @@ use kripke_check::{Event, Progress};
 
 use super::estimate::{Estimate, estimate};
 use super::history::{History, Sample};
-use super::procfs::{Machine, Process};
+use super::procfs::{Filesystem, Machine, Process};
 use super::style::Palette;
 use crate::run::Ended;
 
@@ -63,6 +63,14 @@ pub struct App {
     pub machine: Option<Machine>,
     /// The bytes in the run's directory.
     pub disk: Option<u64>,
+    /// The filesystem that holds the run's directory.
+    pub filesystem: Option<Filesystem>,
+    /// This process's CPU use, as a percentage of one core.
+    pub cpu: Option<f64>,
+    /// The machine's load over the last minute.
+    pub load: Option<f64>,
+    /// The machine's cores.
+    pub cores: usize,
     /// The run's directory.
     pub run_dir: String,
     /// When a stop key was pressed and not yet confirmed.
@@ -87,6 +95,10 @@ impl App {
             process: None,
             machine: None,
             disk: None,
+            filesystem: None,
+            cpu: None,
+            load: None,
+            cores: 1,
             run_dir,
             stop_pending: None,
             stopping: false,
