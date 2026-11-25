@@ -2,7 +2,8 @@
 \* A recursive function of two variables over Nat, applied without being
 \* made, and membership in a filter with a tuple pattern through a
 \* definition with arguments, tested without making the filter, and a
-\* function over Nat written as a value, applied without being made.
+\* function over Nat written as a value, applied without being made, by
+\* its name or in place.
 EXTENDS Naturals
 
 VARIABLE x
@@ -17,5 +18,5 @@ Spec == Init /\ [][Next]_x
 
 Counted == Steps[x, 2] = x + 2
 Ordered == <<x, x + 1>> \in Below(0..4) /\ <<x + 1, x>> \notin Below(0..4)
-Doubled == Double[x] = x + x
+Doubled == Double[x] = x + x /\ [n \in Nat |-> n * 3][x] = 3 * x
 ======================================================================

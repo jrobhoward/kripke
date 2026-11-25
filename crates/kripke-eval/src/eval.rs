@@ -1638,6 +1638,65 @@ impl Model {
                 return Ok(None);
             }
         }
+        let recursion = name.map(|n| (n, d));
+        self.apply_lambda(
+            bounds,
+            body_arg,
+            recursion,
+            &self.spec.def(d).name,
+            arg,
+            env,
+            ctx,
+            loc,
+        )
+    }
+
+    /// `[x \in S |-> e][a]` with `S` one that cannot be listed: applied
+    /// without making the function, as a definition is
+    /// ([`Model::apply_fcn_def`]).
+    fn apply_fcn_constructor<'a, 'v>(
+        &'a self,
+        f: &'a Expr,
+        arg: Value<'v>,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Option<Value<'v>>, Fail> {
+        let Some((OpRef::BuiltIn(BuiltIn::FcnConstructor), [body_arg], bounds)) = f.as_apply()
+        else {
+            return Ok(None);
+        };
+        let mut listable = true;
+        for bound in bounds {
+            let Some(domain) = &bound.domain else {
+                return Ok(None);
+            };
+            if cardinality(&self.eval(domain, env, ctx)?).is_err() {
+                listable = false;
+            }
+        }
+        if listable {
+            return Ok(None);
+        }
+        self.apply_lambda(bounds, body_arg, None, "the function", arg, env, ctx, loc)
+    }
+
+    /// A function's body at `arg`, each bound variable bound to its part
+    /// of `arg` after checking it is in its domain; `recursion` binds the
+    /// function's own name, for a recursive definition. `None` when the
+    /// bounds or `arg` are not of a form applied this way.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_lambda<'a, 'v>(
+        &'a self,
+        bounds: &'a [Bound],
+        body_arg: &'a Arg,
+        recursion: Option<(ParamId, DefId)>,
+        label: &str,
+        arg: Value<'v>,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Option<Value<'v>>, Fail> {
         // Each variable with its domain: `f[n \in Nat, v \in S]` is applied
         // to a pair, each part in its own domain.
         let mut vars: Vec<(ParamId, &Expr)> = Vec::new();
@@ -1657,8 +1716,8 @@ impl Model {
             _ => return Ok(None),
         };
         let mark = env.mark();
-        let mut inner = match name {
-            Some(name) => env.bind(name, Binding::FcnDef(d)),
+        let mut inner = match recursion {
+            Some((name, d)) => env.bind(name, Binding::FcnDef(d)),
             None => env,
         };
         let value = (|| {
@@ -1667,8 +1726,7 @@ impl Model {
                 if !contains(&set, &part, env.arena()).map_err(|e| EvalError::value(&e, loc))? {
                     return Err(EvalError::eval(
                         format!(
-                            "attempted to apply {} to {}, which is not in its domain",
-                            self.spec.def(d).name,
+                            "attempted to apply {label} to {}, which is not in its domain",
                             arg.show(&self.symbols)
                         ),
                         loc,
@@ -1986,6 +2044,11 @@ impl Model {
                 let argument = value(1)?;
                 if let Some(d) = self.fcn_def_of(arg_expr(f)?, env)
                     && let Some(v) = self.apply_fcn_def(d, argument, env, ctx, loc)?
+                {
+                    return Ok(v);
+                }
+                if let Some(v) =
+                    self.apply_fcn_constructor(arg_expr(f)?, argument, env, ctx, loc)?
                 {
                     return Ok(v);
                 }
