@@ -42,6 +42,10 @@ pub struct Token {
     pub line: u32,
     /// Its column, from 1.
     pub col: u32,
+    /// The line of its last character.
+    pub end_line: u32,
+    /// The column of its last character.
+    pub end_col: u32,
 }
 
 /// TLA+'s reserved words, proofs' among them.
@@ -225,8 +229,16 @@ impl Lexer<'_> {
         s.chars().enumerate().all(|(i, c)| self.peek(i) == Some(c))
     }
 
+    /// A token from `line` and `col` to the character just read.
     fn push(&mut self, kind: Tok, line: u32, col: u32) {
-        self.out.push(Token { kind, line, col });
+        let (end_line, end_col) = (self.line, self.col.saturating_sub(1));
+        self.out.push(Token {
+            kind,
+            line,
+            col,
+            end_line,
+            end_col,
+        });
     }
 
     /// Past the text before the module: to the first run of four or more
@@ -432,6 +444,9 @@ impl Lexer<'_> {
                 self.push(Tok::Keyword(fair), line, col);
                 if !rest.is_empty() {
                     let width = u32::try_from(fair.len()).unwrap_or(3);
+                    if let Some(t) = self.out.last_mut() {
+                        t.end_col = col + width - 1;
+                    }
                     self.push(Tok::Ident(rest.to_owned()), line, col + width);
                 }
                 return Ok(());

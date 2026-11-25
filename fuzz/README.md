@@ -1,0 +1,19 @@
+# Fuzz targets
+
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets, in their own workspace (libfuzzer needs nightly and sanitizer flags). CI runs each one for five minutes every night (`.github/workflows/fuzz.yml`), seeded with the repository's models.
+
+| Target | Input | Checks |
+| --- | --- | --- |
+| `syntax` | arbitrary text as TLA+ | `kripke-syntax`'s lexer, parser (every module of the text) and SANY's order of declarations, the text's modules extending and instancing each other, never panic or overflow the stack |
+| `cfg` | arbitrary text as a TLC configuration | `kripke_cfg::parse` never panics; a configuration it accepts prints back to text that parses to the same configuration, positions aside |
+| `sany_xml` | arbitrary text as SANY's XML export | `kripke_sany::from_xml` never panics |
+
+```sh
+cargo install cargo-fuzz
+cd fuzz
+cargo +nightly fuzz run syntax corpus/syntax ../tests/specs -- -max_total_time=60
+cargo +nightly fuzz run cfg corpus/cfg ../tests/specs -- -max_total_time=60
+cargo +nightly fuzz run sany_xml corpus/sany_xml ../crates/kripke-sany/tests/fixtures -- -max_total_time=60
+```
+
+The first directory collects the inputs found; the second seeds it. Crashing inputs land in `artifacts/<target>/`; replay one with `cargo +nightly fuzz run <target> artifacts/<target>/<file>`.

@@ -1,0 +1,42 @@
+[package]
+name = "kripke-fuzz"
+version = "0.0.0"
+description = "Fuzz targets for kripke (cargo-fuzz)"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: libfuzzer-sys needs nightly and sanitizer flags that the
+# main workspace must not see.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kripke-cfg = { path = "../crates/kripke-cfg" }
+kripke-sany = { path = "../crates/kripke-sany" }
+kripke-syntax = { path = "../crates/kripke-syntax" }
+
+[[bin]]
+name = "syntax"
+path = "fuzz_targets/syntax.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cfg"
+path = "fuzz_targets/cfg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sany_xml"
+path = "fuzz_targets/sany_xml.rs"
+test = false
+doc = false
+bench = false

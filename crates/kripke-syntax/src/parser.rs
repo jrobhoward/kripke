@@ -10,7 +10,7 @@
 //! theorem's text runs to the next token in column 1 that does not belong
 //! to a proof.
 
-use crate::ast::{Bound, Definition, Expr, Instance, Module, PathStep, Unit};
+use crate::ast::{Bound, Definition, Expr, ExprKind, Instance, Module, PathStep, Span, Unit};
 use crate::error::ParseError;
 use crate::lexer::{Tok, Token, lex};
 
@@ -27,6 +27,8 @@ pub fn parse(src: &str) -> R<Module> {
         tokens,
         pos: 0,
         fences: Vec::new(),
+        nest: 0,
+        height: 0,
     };
     p.module()
 }
@@ -43,6 +45,8 @@ pub fn parse_all(src: &str) -> R<Vec<Module>> {
         tokens,
         pos: 0,
         fences: Vec::new(),
+        nest: 0,
+        height: 0,
     };
     let mut out = Vec::new();
     while p.pos < p.tokens.len() {
@@ -123,7 +127,20 @@ struct Parser {
     /// The columns of the `/\` and `\/` lists open, innermost last; 0
     /// inside brackets.
     fences: Vec<u32>,
+    /// Calls of [`Self::expr_above`] open: the parser's own recursion.
+    nest: usize,
+    /// The height of the tree being read: those calls, and operators
+    /// applied to a left operand in each, which a drop of the tree
+    /// recurses through.
+    height: usize,
 }
+
+/// The most calls of [`Parser::expr_above`] open at once: about 11 KB of
+/// stack each in a debug build, so that 128 fit in a test thread's 2 MB.
+const MAX_NEST: usize = 128;
+
+/// The highest tree read, for dropping it with small frames.
+const MAX_HEIGHT: usize = 10_000;
 
 impl Parser {
     /// The token `k` ahead, unless the innermost list's column hides it.
@@ -208,6 +225,25 @@ impl Parser {
         }
     }
 
+    /// An expression of `kind` from token `start` to the last token read.
+    fn wrap(&self, start: usize, kind: ExprKind) -> Expr {
+        let first = self.tokens.get(start).or_else(|| self.tokens.last());
+        let last = self
+            .tokens
+            .get(self.pos.saturating_sub(1).max(start))
+            .or(first);
+        let span = match (first, last) {
+            (Some(f), Some(l)) => Span {
+                line: f.line,
+                col: f.col,
+                end_line: l.end_line,
+                end_col: l.end_col,
+            },
+            _ => Span::default(),
+        };
+        Expr { kind, span }
+    }
+
     /// `f` with the lists' columns set aside, as inside brackets.
     fn fenced<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.fences.push(0);
@@ -260,7 +296,17 @@ impl Parser {
             return self.err("expected a definition or declaration");
         };
         match t {
-            Tok::Dashes if self.kw(1, "MODULE") => Ok(Unit::Module(self.module()?)),
+            Tok::Dashes if self.kw(1, "MODULE") => {
+                // A module inside: the parser recurses, as for an
+                // expression.
+                self.nest += 1;
+                if self.nest > MAX_NEST {
+                    return self.err(format!("modules nested more than {MAX_NEST} deep"));
+                }
+                let inner = self.module();
+                self.nest -= 1;
+                Ok(Unit::Module(inner?))
+            }
             Tok::Dashes => {
                 self.pos += 1;
                 Ok(Unit::Separator)
@@ -505,22 +551,37 @@ impl Parser {
 
     /// An expression whose operators bind at `min` or tighter.
     fn expr_above(&mut self, min: u8) -> R<Expr> {
+        let outer = (self.nest, self.height);
+        let r = self.expr_nested(min);
+        (self.nest, self.height) = outer;
+        r
+    }
+
+    fn expr_nested(&mut self, min: u8) -> R<Expr> {
+        self.nest += 1;
+        if self.nest > MAX_NEST {
+            return self.err(format!("expressions nested more than {MAX_NEST} deep"));
+        }
+        self.higher()?;
+        let start = self.pos;
         let mut left = self.operand()?;
         while let Some(Tok::Op(op)) = self.tok(0).cloned() {
+            self.higher()?;
             if is_postfix(op) {
                 self.pos += 1;
-                left = Expr::Postfix(op, Box::new(left));
+                left = self.wrap(start, ExprKind::Postfix(op, Box::new(left)));
                 continue;
             }
             if op == "[" && min <= 16 {
                 self.pos += 1;
                 let args = self.list("]")?;
-                left = Expr::Apply(Box::new(left), args);
+                left = self.wrap(start, ExprKind::Apply(Box::new(left), args));
                 continue;
             }
             if op == "." && self.ident_at(1) {
                 self.pos += 1;
-                left = Expr::Field(Box::new(left), self.ident()?);
+                let field = self.ident()?;
+                left = self.wrap(start, ExprKind::Field(Box::new(left), field));
                 continue;
             }
             if matches!(op, "\\X" | "\\times") {
@@ -531,7 +592,7 @@ impl Parser {
                 while self.eat_op("\\X") || self.eat_op("\\times") {
                     sets.push(self.expr_above(14)?);
                 }
-                left = Expr::Times(sets);
+                left = self.wrap(start, ExprKind::Times(sets));
                 continue;
             }
             let Some((lo, hi)) = infix(op) else {
@@ -542,9 +603,20 @@ impl Parser {
             }
             self.pos += 1;
             let right = self.expr_above(hi + 1)?;
-            left = Expr::Infix(op, Box::new(left), Box::new(right));
+            left = self.wrap(start, ExprKind::Infix(op, Box::new(left), Box::new(right)));
         }
         Ok(left)
+    }
+
+    /// One level higher, unless that is too high.
+    fn higher(&mut self) -> R<()> {
+        self.height += 1;
+        if self.height > MAX_HEIGHT {
+            return self.err(format!(
+                "an expression more than {MAX_HEIGHT} operators high"
+            ));
+        }
+        Ok(())
     }
 
     /// A prefix operator's application, a list of `/\` or `\/`, or a
@@ -553,18 +625,20 @@ impl Parser {
         let Some(t) = self.tok(0).cloned() else {
             return self.err("expected an expression, found the end of an item");
         };
+        let start = self.pos;
         if let Tok::Op(b @ ("/\\" | "\\/")) = t {
-            return self.junction(b);
+            let list = self.junction(b)?;
+            return Ok(self.wrap(start, list));
         }
         if let Some((op, prec)) = prefix(&t) {
             self.pos += 1;
             let operand = self.expr_above(prec + 1)?;
-            return Ok(Expr::Prefix(op, Box::new(operand)));
+            return Ok(self.wrap(start, ExprKind::Prefix(op, Box::new(operand))));
         }
         self.primary()
     }
 
-    fn junction(&mut self, bullet: &'static str) -> R<Expr> {
+    fn junction(&mut self, bullet: &'static str) -> R<ExprKind> {
         let col = self.tokens.get(self.pos).map_or(0, |t| t.col);
         let mut items = Vec::new();
         while self
@@ -578,34 +652,40 @@ impl Parser {
             self.fences.pop();
             items.push(item?);
         }
-        Ok(Expr::Junction(bullet == "/\\", items))
+        Ok(ExprKind::Junction(bullet == "/\\", items))
+    }
+
+    /// A primary expression: a parenthesized one keeps its inner span.
+    fn primary(&mut self) -> R<Expr> {
+        let start = self.pos;
+        if self.eat_op("(") {
+            return self.fenced(|p| {
+                let e = p.expr()?;
+                p.expect_op(")")?;
+                Ok(e)
+            });
+        }
+        let kind = self.primary_kind()?;
+        Ok(self.wrap(start, kind))
     }
 
     #[allow(clippy::too_many_lines)]
-    fn primary(&mut self) -> R<Expr> {
+    fn primary_kind(&mut self) -> R<ExprKind> {
         let Some(t) = self.tok(0).cloned() else {
             return self.err("expected an expression");
         };
         match t {
             Tok::Number(n) => {
                 self.pos += 1;
-                Ok(Expr::Num(n))
+                Ok(ExprKind::Num(n))
             }
             Tok::Str(s) => {
                 self.pos += 1;
-                Ok(Expr::Str(s))
+                Ok(ExprKind::Str(s))
             }
             Tok::Op("@") => {
                 self.pos += 1;
-                Ok(Expr::At)
-            }
-            Tok::Op("(") => {
-                self.pos += 1;
-                self.fenced(|p| {
-                    let e = p.expr()?;
-                    p.expect_op(")")?;
-                    Ok(e)
-                })
+                Ok(ExprKind::At)
             }
             Tok::Op("{") => {
                 self.pos += 1;
@@ -626,7 +706,7 @@ impl Parser {
                 let a = self.expr()?;
                 self.expect_kw("ELSE")?;
                 let b = self.expr()?;
-                Ok(Expr::If(Box::new(c), Box::new(a), Box::new(b)))
+                Ok(ExprKind::If(Box::new(c), Box::new(a), Box::new(b)))
             }
             Tok::Keyword("CASE") => {
                 self.pos += 1;
@@ -645,14 +725,14 @@ impl Parser {
                 let bound = bounds.remove(0);
                 self.expect_op(":")?;
                 let body = self.expr()?;
-                Ok(Expr::Choose(Box::new(bound), Box::new(body)))
+                Ok(ExprKind::Choose(Box::new(bound), Box::new(body)))
             }
             Tok::Op(q @ ("\\A" | "\\E" | "\\AA" | "\\EE")) => {
                 self.pos += 1;
                 let bounds = self.bounds()?;
                 self.expect_op(":")?;
                 let body = self.expr()?;
-                Ok(Expr::Quant(q, bounds, Box::new(body)))
+                Ok(ExprKind::Quant(q, bounds, Box::new(body)))
             }
             Tok::Keyword("LAMBDA") => {
                 self.pos += 1;
@@ -662,7 +742,7 @@ impl Parser {
                 }
                 self.expect_op(":")?;
                 let body = self.expr()?;
-                Ok(Expr::Lambda(names, Box::new(body)))
+                Ok(ExprKind::Lambda(names, Box::new(body)))
             }
             Tok::Keyword(f @ ("WF_" | "SF_")) => {
                 self.pos += 1;
@@ -673,13 +753,17 @@ impl Parser {
                     p.expect_op(")")?;
                     Ok(e)
                 })?;
-                Ok(Expr::Fairness(f == "SF_", Box::new(sub), Box::new(action)))
+                Ok(ExprKind::Fairness(
+                    f == "SF_",
+                    Box::new(sub),
+                    Box::new(action),
+                ))
             }
             Tok::Ident(_) if self.op(1, "::") => {
                 let label = self.ident()?;
                 self.pos += 1;
                 let body = self.expr()?;
-                Ok(Expr::Label(label, Box::new(body)))
+                Ok(ExprKind::Label(label, Box::new(body)))
             }
             Tok::Ident(_) => self.name(),
             _ => self.err(format!("expected an expression, found {}", self.found())),
@@ -687,7 +771,7 @@ impl Parser {
     }
 
     /// A name, applied and qualified through instances: `I(x)!Op(y)`.
-    fn name(&mut self) -> R<Expr> {
+    fn name(&mut self) -> R<ExprKind> {
         let mut segments = Vec::new();
         loop {
             let name = match self.tok(0).cloned() {
@@ -705,7 +789,7 @@ impl Parser {
             };
             segments.push((name, args));
             if !self.eat_op("!") {
-                return Ok(Expr::Name(segments));
+                return Ok(ExprKind::Name(segments));
             }
         }
     }
@@ -719,8 +803,9 @@ impl Parser {
                 || prefix(&Tok::Op(o)).is_some())
             && (self.op(1, ",") || self.op(1, ")"))
         {
+            let start = self.pos;
             self.pos += 1;
-            return Ok(Expr::OpArg(o));
+            return Ok(self.wrap(start, ExprKind::OpArg(o)));
         }
         self.expr()
     }
@@ -827,17 +912,18 @@ impl Parser {
     }
 
     /// After `{`.
-    fn set(&mut self) -> R<Expr> {
+    fn set(&mut self) -> R<ExprKind> {
         if self.eat_op("}") {
-            return Ok(Expr::SetEnum(Vec::new()));
+            return Ok(ExprKind::SetEnum(Vec::new()));
         }
         let first = if self.bound_ahead() {
+            let bstart = self.pos;
             let mut bounds = self.bounds()?;
             if bounds.len() == 1 && self.eat_op(":") {
                 let bound = bounds.remove(0);
                 let test = self.expr()?;
                 self.expect_op("}")?;
-                return Ok(Expr::SetFilter(Box::new(bound), Box::new(test)));
+                return Ok(ExprKind::SetFilter(Box::new(bound), Box::new(test)));
             }
             // `{x \in S}`: a set of one truth value; bounds read back.
             let mut elems = Vec::new();
@@ -845,18 +931,21 @@ impl Parser {
                 let names: Vec<Expr> = b
                     .names
                     .into_iter()
-                    .map(|n| Expr::Name(vec![(n, Vec::new())]))
+                    .map(|n| self.wrap(bstart, ExprKind::Name(vec![(n, Vec::new())])))
                     .collect();
                 let lhs = if b.tuple {
-                    Expr::Tuple(names)
+                    self.wrap(bstart, ExprKind::Tuple(names))
                 } else {
                     names
                         .into_iter()
                         .next()
-                        .unwrap_or(Expr::SetEnum(Vec::new()))
+                        .unwrap_or_else(|| self.wrap(bstart, ExprKind::SetEnum(Vec::new())))
                 };
                 match b.set {
-                    Some(s) => elems.push(Expr::Infix("\\in", Box::new(lhs), Box::new(s))),
+                    Some(s) => {
+                        let member = ExprKind::Infix("\\in", Box::new(lhs), Box::new(s));
+                        elems.push(self.wrap(bstart, member));
+                    }
                     None => elems.push(lhs),
                 }
             }
@@ -865,14 +954,14 @@ impl Parser {
             } else {
                 self.expect_op("}")?;
             }
-            return Ok(Expr::SetEnum(elems));
+            return Ok(ExprKind::SetEnum(elems));
         } else {
             self.expr()?
         };
         if self.eat_op(":") {
             let bounds = self.bounds()?;
             self.expect_op("}")?;
-            return Ok(Expr::SetMap(Box::new(first), bounds));
+            return Ok(ExprKind::SetMap(Box::new(first), bounds));
         }
         let mut elems = vec![first];
         if self.eat_op(",") {
@@ -880,11 +969,11 @@ impl Parser {
         } else {
             self.expect_op("}")?;
         }
-        Ok(Expr::SetEnum(elems))
+        Ok(ExprKind::SetEnum(elems))
     }
 
     /// After `[`.
-    fn bracket(&mut self) -> R<Expr> {
+    fn bracket(&mut self) -> R<ExprKind> {
         if self.ident_at(0) && (self.op(1, "|->") || self.op(1, ":")) {
             let record = self.op(1, "|->");
             let mut fields = Vec::new();
@@ -898,9 +987,9 @@ impl Parser {
             }
             self.expect_op("]")?;
             return Ok(if record {
-                Expr::Record(fields)
+                ExprKind::Record(fields)
             } else {
-                Expr::RecordSet(fields)
+                ExprKind::RecordSet(fields)
             });
         }
         if self.maps_to_ahead() {
@@ -908,26 +997,26 @@ impl Parser {
             self.expect_op("|->")?;
             let body = self.expr()?;
             self.expect_op("]")?;
-            return Ok(Expr::Function(bounds, Box::new(body)));
+            return Ok(ExprKind::Function(bounds, Box::new(body)));
         }
         let e = self.expr()?;
         if self.eat_op("->") {
             let range = self.expr()?;
             self.expect_op("]")?;
-            return Ok(Expr::FunctionSet(Box::new(e), Box::new(range)));
+            return Ok(ExprKind::FunctionSet(Box::new(e), Box::new(range)));
         }
         if self.eat_kw("EXCEPT") {
             return self.except(e);
         }
         if self.eat_op("]_") {
             let sub = self.subscript()?;
-            return Ok(Expr::Subscript(false, Box::new(e), Box::new(sub)));
+            return Ok(ExprKind::Subscript(false, Box::new(e), Box::new(sub)));
         }
         self.err(format!("expected ]_, -> or EXCEPT, found {}", self.found()))
     }
 
     /// After `[f EXCEPT`.
-    fn except(&mut self, f: Expr) -> R<Expr> {
+    fn except(&mut self, f: Expr) -> R<ExprKind> {
         let mut changes = Vec::new();
         loop {
             self.expect_op("!")?;
@@ -948,13 +1037,13 @@ impl Parser {
             }
         }
         self.expect_op("]")?;
-        Ok(Expr::Except(Box::new(f), changes))
+        Ok(ExprKind::Except(Box::new(f), changes))
     }
 
     /// After `<<`.
-    fn tuple(&mut self) -> R<Expr> {
+    fn tuple(&mut self) -> R<ExprKind> {
         if self.eat_op(">>") {
-            return Ok(Expr::Tuple(Vec::new()));
+            return Ok(ExprKind::Tuple(Vec::new()));
         }
         let mut elems = vec![self.expr()?];
         while self.eat_op(",") {
@@ -966,15 +1055,16 @@ impl Parser {
             }
             let sub = self.subscript()?;
             let action = elems.remove(0);
-            return Ok(Expr::Subscript(true, Box::new(action), Box::new(sub)));
+            return Ok(ExprKind::Subscript(true, Box::new(action), Box::new(sub)));
         }
         self.expect_op(">>")?;
-        Ok(Expr::Tuple(elems))
+        Ok(ExprKind::Tuple(elems))
     }
 
     /// The subscript of `[A]_v`, `<<A>>_v`, `WF_v(A)`: a name, a tuple or
     /// a parenthesized expression.
     fn subscript(&mut self) -> R<Expr> {
+        let start = self.pos;
         match self.tok(0).cloned() {
             Some(Tok::Ident(n)) => {
                 self.pos += 1;
@@ -983,11 +1073,12 @@ impl Parser {
                     self.pos += 1;
                     segments.push((self.ident()?, Vec::new()));
                 }
-                Ok(Expr::Name(segments))
+                Ok(self.wrap(start, ExprKind::Name(segments)))
             }
             Some(Tok::Op("<<")) => {
                 self.pos += 1;
-                self.fenced(Self::tuple)
+                let tuple = self.fenced(Self::tuple)?;
+                Ok(self.wrap(start, tuple))
             }
             Some(Tok::Op("(")) => {
                 self.pos += 1;
@@ -1002,7 +1093,7 @@ impl Parser {
     }
 
     /// After `CASE`.
-    fn case(&mut self) -> R<Expr> {
+    fn case(&mut self) -> R<ExprKind> {
         let mut arms = Vec::new();
         let mut other = None;
         loop {
@@ -1019,11 +1110,11 @@ impl Parser {
                 break;
             }
         }
-        Ok(Expr::Case(arms, other))
+        Ok(ExprKind::Case(arms, other))
     }
 
     /// After `LET`.
-    fn let_in(&mut self) -> R<Expr> {
+    fn let_in(&mut self) -> R<ExprKind> {
         let mut defs = Vec::new();
         while !self.kw(0, "IN") {
             if self.eat_kw("RECURSIVE") {
@@ -1034,7 +1125,7 @@ impl Parser {
         }
         self.expect_kw("IN")?;
         let body = self.expr()?;
-        Ok(Expr::Let(defs, Box::new(body)))
+        Ok(ExprKind::Let(defs, Box::new(body)))
     }
 }
 

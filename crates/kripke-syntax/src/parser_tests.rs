@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::parse;
-use crate::ast::{Expr, Module, Unit};
+use crate::ast::{Expr, ExprKind, Module, Span, Unit};
 use crate::error::{LexError, ParseError};
 
 fn module(body: &str) -> Module {
@@ -14,7 +14,7 @@ fn module(body: &str) -> Module {
 }
 
 /// The body of the module's one definition.
-fn body(text: &str) -> Expr {
+fn body_expr(text: &str) -> Expr {
     let m = module(&format!("D ==\n{text}"));
     match m.units.into_iter().next() {
         Some(Unit::Definition(d)) => d.body,
@@ -22,86 +22,105 @@ fn body(text: &str) -> Expr {
     }
 }
 
-fn name(s: &str) -> Expr {
-    Expr::Name(vec![(s.to_owned(), Vec::new())])
+fn body(text: &str) -> ExprKind {
+    body_expr(text).kind
 }
 
-fn infix(op: &'static str, a: Expr, b: Expr) -> Expr {
-    Expr::Infix(op, Box::new(a), Box::new(b))
+/// An expression's shape, spans aside: `(op operands...)`.
+fn sx(e: &Expr) -> String {
+    let all = |es: &[Expr]| es.iter().map(sx).collect::<Vec<_>>().join(" ");
+    match &e.kind {
+        ExprKind::Name(segs) => segs
+            .iter()
+            .map(|(n, args)| {
+                if args.is_empty() {
+                    n.clone()
+                } else {
+                    format!("{n}({})", all(args))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("!"),
+        ExprKind::Num(n) => n.clone(),
+        ExprKind::Infix(op, a, b) => format!("({op} {} {})", sx(a), sx(b)),
+        ExprKind::Prefix(op, a) => format!("({op} {})", sx(a)),
+        ExprKind::Postfix(op, a) => format!("({op} {})", sx(a)),
+        ExprKind::Junction(and, items) => {
+            format!("({} {})", if *and { "/\\*" } else { "\\/*" }, all(items))
+        }
+        other => format!("{other:?}"),
+    }
 }
 
 #[test]
 fn parse____precedence____binds_tighter_operators_first() {
-    let got = body("a + b * c = d /\\ e");
+    let got = body_expr("a + b * c = d /\\ e");
 
-    let sum = infix("+", name("a"), infix("*", name("b"), name("c")));
-    assert_eq!(got, infix("/\\", infix("=", sum, name("d")), name("e")));
+    assert_eq!(sx(&got), "(/\\ (= (+ a (* b c)) d) e)");
 }
 
 #[test]
 fn parse____junction_lists____end_at_their_column() {
-    let got = body("  /\\ a\n  /\\ \\/ b\n     \\/ c\n  /\\ d");
+    let got = body_expr("  /\\ a\n  /\\ \\/ b\n     \\/ c\n  /\\ d");
 
-    let Expr::Junction(true, items) = got else {
-        panic!("{got:?}")
-    };
-    assert_eq!(items.len(), 3);
-    assert_eq!(items[1], Expr::Junction(false, vec![name("b"), name("c")]));
+    assert_eq!(sx(&got), "(/\\* a (\\/* b c) d)");
 }
 
 #[test]
 fn parse____a_list_then_an_operator_left_of_it____applies_to_the_list() {
-    let got = body("    /\\ a\n    /\\ b\n  => c");
+    let got = body_expr("    /\\ a\n    /\\ b\n  => c");
 
-    let Expr::Infix("=>", list, c) = got else {
-        panic!("{got:?}")
-    };
-    assert!(matches!(*list, Expr::Junction(true, ref items) if items.len() == 2));
-    assert_eq!(*c, name("c"));
+    assert_eq!(sx(&got), "(=> (/\\* a b) c)");
 }
 
 #[test]
 fn parse____quantifier_bodies____extend_to_the_right() {
     let got = body("\\A x \\in S : x > 0 /\\ x < 9");
 
-    let Expr::Quant("\\A", bounds, b) = got else {
+    let ExprKind::Quant("\\A", bounds, b) = got else {
         panic!("{got:?}")
     };
     assert_eq!(bounds[0].names, ["x"]);
-    assert!(matches!(*b, Expr::Infix("/\\", _, _)));
+    assert_eq!(sx(&b), "(/\\ (> x 0) (< x 9))");
 }
 
 #[test]
 fn parse____brackets____are_told_apart() {
-    assert!(matches!(body("[x \\in S |-> x]"), Expr::Function(..)));
-    assert!(matches!(body("[a |-> 1, b |-> 2]"), Expr::Record(_)));
-    assert!(matches!(body("[a : S]"), Expr::RecordSet(_)));
-    assert!(matches!(body("[S -> T]"), Expr::FunctionSet(..)));
+    assert!(matches!(body("[x \\in S |-> x]"), ExprKind::Function(..)));
+    assert!(matches!(body("[a |-> 1, b |-> 2]"), ExprKind::Record(_)));
+    assert!(matches!(body("[a : S]"), ExprKind::RecordSet(_)));
+    assert!(matches!(body("[S -> T]"), ExprKind::FunctionSet(..)));
     assert!(matches!(
         body("[f EXCEPT ![1] = @ + 1, !.a = 2]"),
-        Expr::Except(..)
+        ExprKind::Except(..)
     ));
-    assert!(matches!(body("[][Next]_vars"), Expr::Prefix("[]", _)));
-    assert!(matches!(body("<<A>>_<<x, y>>"), Expr::Subscript(true, ..)));
+    assert!(matches!(body("[][Next]_vars"), ExprKind::Prefix("[]", _)));
+    assert!(matches!(
+        body("<<A>>_<<x, y>>"),
+        ExprKind::Subscript(true, ..)
+    ));
 }
 
 #[test]
 fn parse____sets____are_told_apart() {
-    assert!(matches!(body("{x \\in S : x > 1}"), Expr::SetFilter(..)));
-    assert!(matches!(body("{x + 1 : x \\in S}"), Expr::SetMap(..)));
-    assert!(matches!(body("{1, 2}"), Expr::SetEnum(ref e) if e.len() == 2));
-    assert!(matches!(body("{x \\in S}"), Expr::SetEnum(ref e) if e.len() == 1));
+    assert!(matches!(
+        body("{x \\in S : x > 1}"),
+        ExprKind::SetFilter(..)
+    ));
+    assert!(matches!(body("{x + 1 : x \\in S}"), ExprKind::SetMap(..)));
+    assert!(matches!(body("{1, 2}"), ExprKind::SetEnum(ref e) if e.len() == 2));
+    assert!(matches!(body("{x \\in S}"), ExprKind::SetEnum(ref e) if e.len() == 1));
 }
 
 #[test]
 fn parse____fairness_and_primes____read_their_subscripts() {
     let got = body("WF_vars(Next) /\\ x' = x");
 
-    let Expr::Infix("/\\", wf, eq) = got else {
+    let ExprKind::Infix("/\\", wf, eq) = got else {
         panic!("{got:?}")
     };
-    assert!(matches!(*wf, Expr::Fairness(false, ..)));
-    assert!(matches!(*eq, Expr::Infix("=", ref l, _) if matches!(**l, Expr::Postfix("'", _))));
+    assert!(matches!(wf.kind, ExprKind::Fairness(false, ..)));
+    assert_eq!(sx(&eq), "(= (' x) x)");
 }
 
 #[test]
@@ -152,6 +171,59 @@ fn parse____a_missing_operand____is_refused_where_it_is() {
         matches!(got, Err(ParseError::Syntax { line: 3, .. })),
         "{got:?}"
     );
+}
+
+#[test]
+fn parse____nesting_past_the_limit____is_refused_not_overflowed() {
+    let deep = format!("{}1{}", "(".repeat(5000), ")".repeat(5000));
+    let long = format!("1{}", " + 1".repeat(20_000));
+
+    let deep = parse(&format!("---- MODULE M ----\nx == {deep}\n====\n"));
+    let long = parse(&format!("---- MODULE M ----\nx == {long}\n====\n"));
+
+    let modules = format!(
+        "{}{}",
+        "---- MODULE M ----\n".repeat(5000),
+        "====\n".repeat(5000)
+    );
+    let modules = parse(&modules);
+
+    assert!(matches!(deep, Err(ParseError::Syntax { .. })), "{deep:?}");
+    assert!(matches!(long, Err(ParseError::Syntax { .. })), "{long:?}");
+    assert!(
+        matches!(modules, Err(ParseError::Syntax { .. })),
+        "{modules:?}"
+    );
+}
+
+#[test]
+fn parse____nesting_within_the_limit____is_read() {
+    let deep = format!("{}1{}", "(".repeat(120), ")".repeat(120));
+    let long = format!("1{}", " + 1".repeat(5_000));
+
+    let deep = parse(&format!("---- MODULE M ----\nx == {deep}\n====\n"));
+    let long = parse(&format!("---- MODULE M ----\nx == {long}\n====\n"));
+
+    assert!(deep.is_ok(), "{deep:?}");
+    assert!(long.is_ok());
+}
+
+#[test]
+fn parse____spans____run_from_the_first_token_to_the_last() {
+    let got = body_expr("  /\\ x' = [y EXCEPT ![1] = 2]\n  /\\ z");
+
+    let ExprKind::Junction(true, items) = &got.kind else {
+        panic!("{got:?}")
+    };
+    let span = |line, col, end_line, end_col| Span {
+        line,
+        col,
+        end_line,
+        end_col,
+    };
+    assert_eq!(got.span, span(3, 3, 4, 6));
+    assert_eq!(items[0].span, span(3, 6, 3, 29));
+    assert_eq!(items[1].span, span(4, 6, 4, 6));
 }
 
 fn modules(dir: &Path, out: &mut Vec<PathBuf>) {

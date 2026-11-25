@@ -4,10 +4,11 @@
 //! semantic tree.
 //!
 //! ```
-//! use kripke_syntax::{Expr, Unit, parse};
+//! use kripke_syntax::{ExprKind, Unit, parse};
 //! let module = parse("---- MODULE M ----\nx == 1 + 2 * 3\n====\n")?;
 //! let Unit::Definition(d) = &module.units[0] else { unreachable!() };
-//! assert!(matches!(&d.body, Expr::Infix("+", _, _)));
+//! assert!(matches!(&d.body.kind, ExprKind::Infix("+", _, _)));
+//! assert_eq!((d.body.span.col, d.body.span.end_col), (6, 14));
 //! # Ok::<(), kripke_syntax::ParseError>(())
 //! ```
 
@@ -19,7 +20,7 @@ mod error;
 mod lexer;
 mod parser;
 
-pub use ast::{Bound, Definition, Expr, Instance, Module, PathStep, Unit};
+pub use ast::{Bound, Definition, Expr, ExprKind, Instance, Module, PathStep, Span, Unit};
 pub use context::{Declarations, declarations};
 pub use error::{LexError, ParseError};
 pub use lexer::{Tok, Token, lex};

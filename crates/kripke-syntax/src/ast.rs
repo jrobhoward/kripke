@@ -91,9 +91,33 @@ pub enum PathStep {
     Field(String),
 }
 
-/// An expression.
+/// Where an expression is written: from its first token's first
+/// character to its last token's last, lines and columns from 1, as
+/// SANY's locations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Span {
+    /// The first line.
+    pub line: u32,
+    /// The first column.
+    pub col: u32,
+    /// The last line.
+    pub end_line: u32,
+    /// The last column.
+    pub end_col: u32,
+}
+
+/// An expression and where it is written.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
+pub struct Expr {
+    /// What it is.
+    pub kind: ExprKind,
+    /// Where.
+    pub span: Span,
+}
+
+/// What an expression is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExprKind {
     /// A name, possibly applied and qualified through instances
     /// (`I(x)!Op(y)`): each segment's name and arguments.
     Name(Vec<(String, Vec<Expr>)>),

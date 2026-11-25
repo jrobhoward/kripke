@@ -90,7 +90,7 @@ Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timin
 - `corpus/`: corpus manifests for `kripke-oracle` (`bulkhead.toml`, `examples.toml`).
 - `docs/`: design and plan. `scripts/`: `check.sh` and `check-secrets.sh` (each `--help`).
 - `spikes/`: throwaway programs answering design questions, a separate workspace with its own lock file (`cd spikes && cargo build --release`), excluded from the conventions and the Definition of Done; each with a README of what it measured, how to rerun it and what it changed. `s1-fpstore` (the fingerprint store in memory and on disk), `s2-states` (encodings of queued states). Spike code is never copied into `crates/` as is.
-- `fuzz/` (ROADMAP P2): cargo-fuzz targets, a separate workspace.
+- `fuzz/`: cargo-fuzz targets, a separate workspace with its own lock file (`syntax`, `cfg`, `sany_xml`; its README says how to run them); `.github/workflows/fuzz.yml` runs each nightly.
 
 A crate depends on another only once it uses it (cargo warns on unused dependencies); DESIGN.md's crate table is the planned graph.
 

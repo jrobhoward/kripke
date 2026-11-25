@@ -13,8 +13,16 @@ All notable changes are recorded here. The format follows
   numbers in TLC's notations, strings with their escapes, proof steps,
   and `WF_`, `]_` and `>>_` split as SANY splits them. Every module of
   tlaplus/Examples and bulkhead (479) lexes. Not yet used by the command.
-- `kripke-syntax`'s parser, to a syntax tree (proofs skipped), which
-  reads every module of both corpora, and SANY's order of a module's
+- Fuzz targets (`fuzz/`, cargo-fuzz, its own workspace) for
+  `kripke-syntax`'s lexer, parser and order of declarations, for the
+  configuration reader (what parses prints back to text that parses the
+  same) and for the SANY XML reader, with a nightly CI job seeded from
+  `tests/specs` and the SANY fixtures. The parser refuses expressions
+  nested more than 128 deep or more than 10,000 operators high, and
+  modules nested more than 128 deep, rather than overflow the stack.
+- `kripke-syntax`'s parser, to a syntax tree (proofs skipped) whose
+  expressions carry SANY's spans (first token's start to last token's
+  end), which reads every module of both corpora, and SANY's order of a module's
   constants, variables and definitions, the order TLC prints a state's
   variables in, by simulating the `Hashtable` SANY keeps them in. It
   agrees with SANY's export on all 438 modules of both corpora SANY
