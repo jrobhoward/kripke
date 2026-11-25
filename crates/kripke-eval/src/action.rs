@@ -221,6 +221,29 @@ impl Model {
             .map_err(|e| *e)
     }
 
+    /// `ENABLED e` in state `cur`: whether `e` has a successor from it,
+    /// walked as the next-state action is, with a next state of its own
+    /// (TLC's `enabled`); primed variables `e` leaves without a value do
+    /// not matter. The walk stops at the first successor.
+    pub(crate) fn enabled<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        cur: &[Value<'v>],
+    ) -> Result<bool, Fail> {
+        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), env.arena());
+        let mark = env.mark();
+        let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |_| {
+            Err(EvalError::found())
+        });
+        env.end(mark);
+        match walked {
+            Ok(()) => Ok(false),
+            Err(e) if EvalError::is_found(&e) => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The value of `e` in `state`, primed variables reading `next` when
     /// given (a counterexample's `ALIAS`), made in `arena`.
     ///

@@ -472,14 +472,20 @@ impl<'a, 'input> Converter<'a, 'input> {
         Ok(id)
     }
 
-    /// A named theorem applied as an operator (`LEMMA L == e`, used as
-    /// `L` or `P(s)!L`): a definition without parameters whose body is its
-    /// statement, as TLC evaluates it.
-    fn theorem_def(&mut self, def_uid: u64, at: Node<'_, '_>) -> Result<DefId, SanyError> {
+    /// A named theorem or assumption applied as an operator (`LEMMA L ==
+    /// e`, `ASSUME A == e`, used as `L` or `P(s)!L`): a definition whose
+    /// body is its statement, as TLC evaluates it, with the parameters of
+    /// the instance that copied it, if any. `kind` is the entry's tag.
+    fn named_def(
+        &mut self,
+        def_uid: u64,
+        kind: &'static str,
+        at: Node<'_, '_>,
+    ) -> Result<DefId, SanyError> {
         if let Some(&id) = self.def_ids.get(&def_uid) {
             return Ok(id);
         }
-        let node = self.entry(def_uid, "TheoremDefNode", at)?;
+        let node = self.entry(def_uid, kind, at)?;
         let id = DefId::new(self.defs.len());
         self.defs.push(None);
         self.def_ids.insert(def_uid, id);
@@ -504,7 +510,7 @@ impl<'a, 'input> Converter<'a, 'input> {
             .find(|c| !matches!(c.tag_name().name(), "location" | "level" | "uniquename"))
             .ok_or_else(|| SanyError::Missing {
                 element: "statement",
-                parent: "TheoremDefNode".to_owned(),
+                parent: kind.to_owned(),
                 line: line(node),
             })
             .and_then(|e| self.expr(e));
@@ -530,10 +536,15 @@ impl<'a, 'input> Converter<'a, 'input> {
             "UserDefinedOpKindRef" => Ok(OpRef::Def(self.def(uid(node)?, node)?)),
             "OpDeclNodeRef" => Ok(OpRef::Decl(self.decl(uid(node)?, node)?)),
             "FormalParamNodeRef" => Ok(OpRef::Param(self.param(uid(node)?, node)?)),
-            "TheoremDefRef" => Ok(OpRef::Def(self.theorem_def(uid(node)?, node)?)),
+            "TheoremDefRef" => Ok(OpRef::Def(self.named_def(
+                uid(node)?,
+                "TheoremDefNode",
+                node,
+            )?)),
+            "AssumeDefRef" => Ok(OpRef::Def(self.named_def(uid(node)?, "AssumeDef", node)?)),
             other => Err(SanyError::Unexpected {
                 found: other.to_owned(),
-                context: "an operator (assumptions, modules and instances cannot be applied)",
+                context: "an operator (modules and instances cannot be applied)",
                 line: line(node),
             }),
         }

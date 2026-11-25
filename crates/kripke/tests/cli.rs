@@ -232,6 +232,19 @@ fn kripke____specification_of_an_unnamed_instance____is_split_under_it() {
 }
 
 #[test]
+fn kripke____enabled____is_evaluated_in_actions_and_invariants() {
+    let got = kripke("Enabled", "Enabled", &[]);
+
+    // TLC 2026.02.28: 12 generated, 12 distinct, depth 12.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("12 states generated, 12 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

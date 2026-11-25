@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Named assumptions applied as operators (`ASSUME A == e` used as `A`
+  or `P(s)!A`), as named theorems are. From tlaplus/Examples:
+  `TLCSailfish1` gives the manifest's 109,604 distinct states.
+- `ENABLED` (ROADMAP E2): `ENABLED A` holds in a state when `A` has a
+  successor from it, found by walking `A` as the next-state action is,
+  with a next state of its own, stopping at the first; primed variables
+  `A` leaves without a value do not matter, as in TLC. From
+  tlaplus/Examples: `ElevatorSafetySmall` gives the manifest's 4,122
+  distinct states.
 - Named theorems and lemmas applied as operators (`LEMMA L == e` used as
   `L`, or as `P(s)!L` through a parameterized instance, whose parameters
   it takes), and theorem statements under an instance's substitutions

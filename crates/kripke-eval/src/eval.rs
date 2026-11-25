@@ -1715,7 +1715,15 @@ impl Model {
                 }
                 f
             }
-            BuiltIn::Enabled => return Err(EvalError::unsupported("ENABLED", loc)),
+            BuiltIn::Enabled => {
+                let a = args
+                    .first()
+                    .ok_or_else(|| EvalError::eval("internal: missing operand", loc))?;
+                let Vars::Full(cur) = ctx.cur else {
+                    return Err(EvalError::eval("ENABLED outside a complete state", loc));
+                };
+                Value::Bool(self.enabled(arg_expr(a)?, env, cur)?)
+            }
             other => {
                 return Err(EvalError::unsupported(
                     format!(
