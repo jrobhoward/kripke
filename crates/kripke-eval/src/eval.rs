@@ -1103,6 +1103,28 @@ impl Model {
         self.eval(body, env, ctx)
     }
 
+    /// TLC draws at random; kripke from `set`, `extra` and the seed, so
+    /// that every worker and every evaluation chooses alike.
+    fn draw<'v>(
+        &self,
+        set: &Value<'v>,
+        extra: u64,
+        arena: &'v Bump,
+        loc: Option<&Loc>,
+    ) -> Result<u64, Fail> {
+        let mut bytes = Vec::new();
+        kripke_value::encode(set, &self.symbols, arena, &mut bytes)
+            .map_err(|e| EvalError::value(&e, loc))?;
+        let mut h = 0xcbf2_9ce4_8422_2325u64 ^ crate::tlc::run().seed ^ extra;
+        for b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        Ok(h)
+    }
+
     fn apply_std<'a, 'v>(
         &'a self,
         op: StdOp,
@@ -1280,20 +1302,41 @@ impl Model {
                 if items.is_empty() {
                     return Err(fail("RandomElement of the empty set".to_owned()));
                 }
-                // TLC draws at random; kripke from the set and the seed, so
-                // that every worker and every evaluation chooses alike.
-                let mut bytes = Vec::new();
-                kripke_value::encode(&set, &self.symbols, env.arena(), &mut bytes)
-                    .map_err(|e| EvalError::value(&e, loc))?;
-                let mut h = 0xcbf2_9ce4_8422_2325u64 ^ crate::tlc::run().seed;
-                for b in bytes {
-                    h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
-                }
-                h ^= h >> 33;
-                h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-                h ^= h >> 33;
+                let h = self.draw(&set, 0, env.arena(), loc)?;
                 let i = usize::try_from(h % items.len() as u64).unwrap_or(0);
                 Ok(items[i])
+            }
+            // `RandomSubset(k, S)`: `k` elements of `S`, all of them when
+            // it has no more, as TLC; drawn as `RandomElement` draws, a
+            // partial shuffle from the draw.
+            StdOp::RandomSubset => {
+                let [k, s] = args else {
+                    return Err(fail("RandomSubset takes two arguments".to_owned()));
+                };
+                let Value::Int(k) = self.arg_value(k, env, ctx)? else {
+                    return Err(fail(
+                        "the first argument of RandomSubset must be a number".to_owned(),
+                    ));
+                };
+                let set = self.arg_value(s, env, ctx)?;
+                let items = self.elements_of(&set, loc, env.arena())?;
+                let k = usize::try_from(k)
+                    .map_err(|_| fail(format!("RandomSubset of {k} elements")))?
+                    .min(items.len());
+                let mut h = self.draw(&set, k as u64, env.arena(), loc)?;
+                let mut order: Vec<usize> = (0..items.len()).collect();
+                for i in 0..k {
+                    h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                    let mut z = h;
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    z ^= z >> 31;
+                    let j = i + usize::try_from(z % (items.len() - i) as u64).unwrap_or(0);
+                    order.swap(i, j);
+                }
+                let chosen =
+                    Values::from_iter_in(order[..k].iter().map(|&i| items[i]), env.arena());
+                self.set_of(chosen, loc)
             }
             StdOp::TlcSet => {
                 let [k, v] = args else {

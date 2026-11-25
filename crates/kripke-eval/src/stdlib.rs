@@ -44,6 +44,8 @@ pub(crate) enum StdOp {
     ToString,
     /// `RandomElement(S)`.
     RandomElement,
+    /// `RandomSubset(k, S)` of module Randomization.
+    RandomSubset,
     TlcSet,
     /// CommunityModules' `AreConnectedIn(m, n, G)`, of `UndirectedGraphs`
     /// when true.
@@ -95,6 +97,7 @@ impl StdOp {
             ("TLCGet", 1) => Self::TlcGet,
             ("TLCSet", 2) => Self::TlcSet,
             ("RandomElement", 1) => Self::RandomElement,
+            ("RandomSubset", 2) => Self::RandomSubset,
             _ => Self::Unsupported,
         }
     }
@@ -276,6 +279,7 @@ pub(crate) fn apply<'v>(
         | StdOp::ToString
         | StdOp::TlcSet
         | StdOp::RandomElement
+        | StdOp::RandomSubset
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents

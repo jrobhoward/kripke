@@ -1192,3 +1192,21 @@ fn kripke____constant_replaced_by_a_constant____takes_its_value_as_tlc() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("1 distinct states found"), "{text}");
 }
+
+#[test]
+fn kripke____random_subset____k_elements_or_all_as_tlc() {
+    let one = kripke("Randomized", "Randomized", &["-workers", "1"]);
+    let four = kripke("Randomized", "Randomized", &["-workers", "4"]);
+
+    assert_eq!(one.status.code(), Some(0), "{}", stdout(&one));
+    assert!(
+        stdout(&one).contains("3 distinct states found"),
+        "{}",
+        stdout(&one)
+    );
+    assert!(
+        stdout(&four).contains("3 distinct states found"),
+        "{}",
+        stdout(&four)
+    );
+}

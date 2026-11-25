@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `RandomSubset(k, S)` of module Randomization: `k` elements of `S`
+  (all of them when it has no more, as TLC), drawn from the set, `k` and
+  the seed as `RandomElement` draws, so that every worker chooses alike.
 - A configuration's `c <- d` with `d` a declared constant (`Leader <- L`
   beside `L = L`) binds `c` to `d`'s value, as TLC; kripke looked for a
   definition `d` only. tlaplus/Examples' `EWD687a_anim` simulation now
