@@ -25,8 +25,11 @@ All notable changes are recorded here. The format follows
   substitutions (`I!Op` under `SubstIn`, an existing name kept as SANY
   keeps it). On the modules it lowers (409 of tlaplus/Examples' and
   bulkhead's 438 that SANY accepts, 37 of 40 in `tests/specs`) every
-  definition prints as SANY's, substitutions included (9,757 and 291).
-  Not yet: levels, inner modules, an `INSTANCE` in a `LET`, theorems and
+  definition prints as SANY's, substitutions included (9,757 and 291),
+  and has SANY's level at every node (`levels`: SANY's built-in levels
+  and weights, a definition weighing the parameters its body's level
+  depends on, `SubstIn`, `@` after earlier changes of its `EXCEPT`).
+  Not yet: definitions' locations, inner modules, an `INSTANCE` in a `LET`, theorems and
   assumptions used as operators, subexpression names (`Inv!2`); it
   refuses them by name.
 - Fuzz targets (`fuzz/`, cargo-fuzz, its own workspace) for

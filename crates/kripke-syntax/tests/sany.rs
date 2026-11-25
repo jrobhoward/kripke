@@ -153,6 +153,8 @@ fn parse____modules_of_the_corpora____have_sanys_declarations_and_definitions() 
     // The lowering, reported rather than asserted while it is partial:
     // modules lowered, definitions the same, differences, refusals.
     let lowering = Mutex::new((0usize, 0usize, Vec::new(), Vec::new()));
+    // Levels: definitions with SANY's levels everywhere, and those not.
+    let leveled = Mutex::new((0usize, Vec::new()));
 
     std::thread::scope(|s| {
         for _ in 0..8 {
@@ -180,7 +182,19 @@ fn parse____modules_of_the_corpora____have_sanys_declarations_and_definitions() 
                     match lower(&module, &mut |n| load_from(&dirs, n)) {
                         Ok(spec) => {
                             let ours = shown(&spec);
-                            let sany = shown(&kripke_sany::from_xml(&xml).unwrap());
+                            let sany_spec = kripke_sany::from_xml(&xml).unwrap();
+                            let sany = shown(&sany_spec);
+                            {
+                                let ours = def_levels(&spec);
+                                let mut lv = leveled.lock().unwrap();
+                                for (name, levels) in def_levels(&sany_spec) {
+                                    match ours.iter().find(|(n, _)| *n == name) {
+                                        Some((_, l)) if *l == levels => lv.0 += 1,
+                                        Some(_) => lv.1.push(format!("{}.{name}", file.display())),
+                                        None => {}
+                                    }
+                                }
+                            }
                             let mut l = lowering.lock().unwrap();
                             l.0 += 1;
                             for (name, text) in &sany {
@@ -217,6 +231,14 @@ fn parse____modules_of_the_corpora____have_sanys_declarations_and_definitions() 
     );
     for d in &ldiffer {
         eprintln!("lowering differs: {d}");
+    }
+    let (lsame, ldiff) = leveled.into_inner().unwrap();
+    eprintln!(
+        "levels: {lsame} definitions as SANY's, {} differ",
+        ldiff.len()
+    );
+    for d in &ldiff {
+        eprintln!("levels differ: {d}");
     }
     for r in &lrefused {
         eprintln!("lowering refused: {r}");
@@ -314,4 +336,105 @@ fn lower____modules_of_tests_specs____print_as_sanys_definitions() {
         differ.len(),
         differ.join("\n")
     );
+}
+
+/// Every level in an expression, in preorder.
+fn levels_of(e: &kripke_ir::Expr, out: &mut Vec<Option<kripke_ir::Level>>) {
+    use kripke_ir::{Arg, ExprKind};
+    out.push(e.level);
+    match &e.kind {
+        ExprKind::Apply { args, bounds, .. } => {
+            for a in args {
+                if let Arg::Expr(x) = a {
+                    levels_of(x, out);
+                }
+            }
+            for b in bounds {
+                if let Some(d) = &b.domain {
+                    levels_of(d, out);
+                }
+            }
+        }
+        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => levels_of(body, out),
+        ExprKind::At { base, path } => {
+            levels_of(base, out);
+            levels_of(path, out);
+        }
+        ExprKind::SubstIn { substs, body } => {
+            levels_of(body, out);
+            // Substitutions in an order of their own: SANY's is not
+            // the lowering's, and means nothing.
+            let mut each: Vec<Vec<Option<kripke_ir::Level>>> = substs
+                .iter()
+                .filter_map(|s| match &s.with {
+                    Arg::Expr(x) => {
+                        let mut v = Vec::new();
+                        levels_of(x, &mut v);
+                        Some(v)
+                    }
+                    Arg::Op { .. } => None,
+                })
+                .collect();
+            each.sort();
+            out.extend(each.into_iter().flatten());
+        }
+        _ => {}
+    }
+}
+
+/// The root module's own definitions' levels: the definition's, then its
+/// body's nodes', by name.
+fn def_levels(spec: &kripke_ir::Spec) -> Vec<(String, Vec<Option<kripke_ir::Level>>)> {
+    let root = spec.module(spec.root);
+    root.defs
+        .iter()
+        .filter(|&&id| spec.def(id).module == spec.root)
+        .map(|&id| {
+            let d = spec.def(id);
+            let mut out = vec![d.level];
+            levels_of(&d.body, &mut out);
+            (d.name.clone(), out)
+        })
+        .collect()
+}
+
+/// The lowering's levels against SANY's, on the fixtures it lowers.
+#[test]
+fn lower____modules_of_tests_specs____have_sanys_levels() {
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let dirs = [root.join("tests/specs")];
+    let mut xmls: Vec<_> = fs::read_dir(root.join("crates/kripke-sany/tests/fixtures"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "xml"))
+        .collect();
+    xmls.sort();
+    let (mut same, mut differ) = (0, Vec::new());
+    for xml in &xmls {
+        let stem = xml.file_stem().unwrap().to_string_lossy().into_owned();
+        let Ok(src) = fs::read_to_string(dirs[0].join(format!("{stem}.tla"))) else {
+            continue;
+        };
+        let Ok(spec) = lower(&parse(&src).unwrap(), &mut |n| load_from(&dirs, n)) else {
+            continue;
+        };
+        let ours = def_levels(&spec);
+        let sany = kripke_sany::from_xml(&fs::read_to_string(xml).unwrap()).unwrap();
+        for (name, levels) in def_levels(&sany) {
+            match ours.iter().find(|(n, _)| *n == name) {
+                Some((_, l)) if *l == levels => same += 1,
+                Some((_, l)) => differ.push(format!(
+                    "{stem}.{name}:\n  ours   {l:?}\n  SANY's {levels:?}"
+                )),
+                None => {}
+            }
+        }
+    }
+
+    eprintln!(
+        "levels: {same} definitions as SANY's, {} differ",
+        differ.len()
+    );
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }

@@ -17,6 +17,7 @@
 pub mod ast;
 mod context;
 mod error;
+mod levels;
 mod lexer;
 mod lower;
 mod parser;

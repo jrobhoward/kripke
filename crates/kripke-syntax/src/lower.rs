@@ -4,8 +4,7 @@
 //! the syntax's forms as SANY's built-in operators (`$ConjList`,
 //! `$FcnApply`, `$Except`, ...).
 //!
-//! Not yet: levels (each expression's is `None`), definitions' own
-//! locations, named instances and those with substitutions, decimal
+//! Levels are SANY's (`levels`). Not yet: definitions' own locations, named instances and those with substitutions, decimal
 //! numbers, proofs. What is not
 //! done is refused by name, never lowered differently.
 
@@ -42,7 +41,7 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
         l.module(m, load)?;
     }
     let root_id = ModuleId::new(modules.len().saturating_sub(1));
-    Ok(Spec {
+    let mut spec = Spec {
         root: root_id,
         modules: l.modules,
         defs: l
@@ -57,7 +56,9 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
         decls: l.decls,
         params: l.params,
         strings: l.strings,
-    })
+    };
+    crate::levels::assign(&mut spec);
+    Ok(spec)
 }
 
 /// The modules `m` depends on through `EXTENDS`, then `m`: each once, a
@@ -923,7 +924,10 @@ impl Lowering {
                     pairs.push(self.node(built(BuiltIn::Pair, es), span));
                 }
                 if let Some(o) = other {
-                    let guard = self.str_expr("$Other", span);
+                    // SANY's `OTHER` guard: the string, without a location
+                    // (or a level).
+                    let other = self.string("$Other");
+                    let guard = IrExpr::bare(IrKind::Str(other));
                     let v = self.expr(o)?;
                     pairs.push(self.node(built(BuiltIn::Pair, vec![guard, v]), span));
                 }
