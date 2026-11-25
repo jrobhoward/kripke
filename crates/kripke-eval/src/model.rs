@@ -391,9 +391,18 @@ impl Model {
         self.spec.find_def(self.spec.root, name)
     }
 
-    /// A state as TLC prints it: `/\ x = 1` per variable.
+    /// A state as TLC prints it: `/\ x = 1` per variable, or `x = 1` for
+    /// a state of one variable.
     #[must_use]
     pub fn show_state(&self, state: &[Value<'_>]) -> String {
+        // TLC shows a state of one variable without the conjunction.
+        if let ([v], [value]) = (self.variables.as_slice(), state) {
+            return format!(
+                "{} = {}",
+                self.spec.decl(*v).name,
+                value.show(&self.symbols)
+            );
+        }
         self.variables
             .iter()
             .zip(state)

@@ -337,7 +337,7 @@ fn replaced<'v>(arena: &'v Bump, items: &[Value<'v>], i: usize, new: Value<'v>) 
     )
 }
 
-fn arg_expr(arg: &Arg) -> Result<&Expr, Fail> {
+pub(crate) fn arg_expr(arg: &Arg) -> Result<&Expr, Fail> {
     match arg {
         Arg::Expr(e) => Ok(e),
         Arg::Op { loc, .. } => Err(EvalError::unsupported(

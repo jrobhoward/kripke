@@ -8,6 +8,25 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Liveness (ROADMAP L1): a `PROPERTY` of `[]<>P`, `<>[]P`, `<>P` and
+  `[]P`, `P` a state or action predicate (`<<A>>_v` among them), and
+  conjunctions, disjunctions, `IF` and quantifiers over them, checked
+  under the specification's `WF` and `SF`, as TLC checks them: the
+  behaviour graph recorded by the search, its strongly connected
+  components after it. A violation exits with 13 and prints TLC's
+  counterexample, a lasso ending in `Back to state n: <action>` or
+  `Stuttering`; kripke's is the one nearest an initial state, so it may
+  be shorter than TLC's. `~>` and other formulas needing a tableau are
+  refused until ROADMAP L2. With liveness properties no checkpoint is
+  taken and `-recover` is refused; with `SYMMETRY`, TLC's warning is
+  printed. From bulkhead: `L1_Crashes`, `L1_Links` and spike S16's
+  `Crashes` and `Links` give TLC's results.
+- A property's parts divided as TLC divides them: its state predicates
+  are checked of the initial states (`Property P is violated by the
+  initial state`, exit 13), its conjuncts `[]P` as invariants and its
+  conjuncts `[][A]_v` as action properties, a conjunct named by its
+  location, as in TLC; only the rest is liveness. `PROPERTY Spec`, the
+  specification itself, now passes as in TLC.
 - Named assumptions applied as operators (`ASSUME A == e` used as `A`
   or `P(s)!A`), as named theorems are. From tlaplus/Examples:
   `TLCSailfish1` gives the manifest's 109,604 distinct states.
@@ -273,6 +292,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A state of one variable is shown as TLC shows it, `x = 1`, without
+  `/\`.
 - A root module's override (`Op <- Other`) no longer holds for the copies
   instances make of `Op`, only a module's (`Op = [M] v`) does, as in TLC:
   `Other` calling the original through an instance (`CC!Op`) recursed

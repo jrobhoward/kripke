@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{Action, EvalError, Model, State};
-use kripke_ir::{Arg, BuiltIn, Expr, OpRef};
+use kripke_eval::{Action, EvalError, Live, Model, State};
+use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
 use thiserror::Error;
@@ -27,6 +27,7 @@ use crate::checkpoint::{self, At, Checkpointing, Writer};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::fpstore::{FPMEM, table_bits};
 use crate::fpstore::{FpStore, Seen};
+use crate::liveness::{Graph, Liveness, Steps};
 use crate::queue::{Block, Level, Tables};
 use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
@@ -93,10 +94,16 @@ pub enum Verdict {
     AssumptionFalse(String),
     /// An invariant violated by an initial state.
     InvariantViolatedInitial(String),
+    /// A property's state predicate (TLC's implied init) false of an
+    /// initial state.
+    PropertyViolatedInitial(String),
     /// An invariant violated by a reachable state.
     InvariantViolated(String),
     /// A `[][A]_v` property violated by a step.
     ActionPropertyViolated(String),
+    /// A liveness property violated by a behavior, the trace a lasso
+    /// ([`Outcome::lasso`]).
+    TemporalViolated(String),
     /// A reachable state without successors.
     Deadlock,
     /// An evaluation error, with the trace to the state it happened in.
@@ -137,8 +144,36 @@ pub struct Outcome {
     pub depth: u64,
     /// The counterexample, when the verdict has one.
     pub trace: Vec<Step>,
+    /// For a liveness violation, how the trace's cycle closes.
+    pub lasso: Option<LassoEnd>,
     /// The optimistic estimate of a fingerprint collision.
     pub collision: f64,
+}
+
+/// Into the behaviour graph, the steps of the states a batch expanded.
+fn graph_steps(graph: &mut Graph, batch: &Block, expanded: &mut [Expanded]) {
+    for (i, ex) in expanded.iter_mut().enumerate() {
+        if let Expanded::Successors(_, _, steps @ Some(_)) = ex
+            && let Some(steps) = steps.take()
+        {
+            graph.add_steps(batch.parent(i), *steps);
+        }
+    }
+}
+
+/// How a liveness counterexample's cycle closes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LassoEnd {
+    /// The last state steps back to the state at this place in the trace
+    /// (from 1), by the action labelled.
+    Back {
+        /// The state gone back to, from 1.
+        to: usize,
+        /// The step's action, as TLC labels it.
+        label: String,
+    },
+    /// The last state stutters for ever.
+    Stuttering,
 }
 
 /// A progress report.
@@ -177,6 +212,8 @@ pub enum Event {
         /// States still to expand.
         left: u64,
     },
+    /// A warning, as TLC words it.
+    Warning(String),
 }
 
 /// A model kripke cannot check as configured.
@@ -208,13 +245,65 @@ impl From<EvalError> for CheckError {
 }
 
 /// The `[A]_v` of a property `[][A]_v`.
-fn step_property(e: &Expr) -> Option<&Expr> {
-    match e.as_apply()? {
-        (OpRef::BuiltIn(BuiltIn::Always), [Arg::Expr(inner)], _) => match inner.as_apply()? {
-            (OpRef::BuiltIn(BuiltIn::SquareAct), _, _) => Some(inner),
-            _ => None,
+/// A part of a property, as TLC divides one (its implied inits,
+/// invariants and actions, and the temporal formulas left), each part
+/// named as TLC names it: the property's name when it is the whole
+/// property, else its location.
+enum Part<'a> {
+    /// A state predicate, of the initial states.
+    Init(String, &'a Expr),
+    /// `[]P`, `P` a state predicate: an invariant.
+    Invariant(String, &'a Expr),
+    /// `[][A]_v`: of every step.
+    Step(String, &'a Expr),
+    /// Anything else: for liveness.
+    Temporal(&'a Expr),
+}
+
+/// The parts of property `e`, conjunctions and definitions without
+/// parameters looked through, into `out`.
+fn property_parts<'a>(model: &'a Model, name: &str, e: &'a Expr, out: &mut Vec<Part<'a>>) {
+    let state_level =
+        |x: &Expr| matches!(x.level, None | Some(ExprLevel::Constant | ExprLevel::State));
+    let label = || name.to_owned();
+    if e.level != Some(ExprLevel::Temporal) {
+        if state_level(e) {
+            out.push(Part::Init(label(), e));
+        } else {
+            out.push(Part::Temporal(e));
+        }
+        return;
+    }
+    match &e.kind {
+        ExprKind::Label { body, .. } => property_parts(model, name, body, out),
+        ExprKind::Apply { op, args, .. } => match (op, args.as_slice()) {
+            (OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), parts) => {
+                for part in parts {
+                    if let Arg::Expr(x) = part {
+                        let at = x
+                            .loc
+                            .as_ref()
+                            .map_or_else(|| name.to_owned(), ToString::to_string);
+                        property_parts(model, &at, x, out);
+                    } else {
+                        out.push(Part::Temporal(e));
+                        return;
+                    }
+                }
+            }
+            (OpRef::BuiltIn(BuiltIn::Always), [Arg::Expr(inner)]) => match inner.as_apply() {
+                Some((OpRef::BuiltIn(BuiltIn::SquareAct), _, _)) => {
+                    out.push(Part::Step(label(), inner));
+                }
+                _ if state_level(inner) => out.push(Part::Invariant(label(), inner)),
+                _ => out.push(Part::Temporal(e)),
+            },
+            (OpRef::Def(d), []) if model.spec().def(*d).params.is_empty() => {
+                property_parts(model, name, &model.spec().def(*d).body, out);
+            }
+            _ => out.push(Part::Temporal(e)),
         },
-        _ => None,
+        _ => out.push(Part::Temporal(e)),
     }
 }
 
@@ -223,6 +312,8 @@ struct Plan<'a> {
     init: Vec<&'a Expr>,
     actions: Vec<Action<'a>>,
     invariants: Vec<(String, &'a Expr)>,
+    /// Properties' state predicates, of the initial states.
+    implied_inits: Vec<(String, &'a Expr)>,
     properties: Vec<(String, &'a Expr)>,
     constraints: Vec<&'a Expr>,
     action_constraints: Vec<&'a Expr>,
@@ -230,6 +321,8 @@ struct Plan<'a> {
     alias: Option<&'a Expr>,
     /// `VIEW`: what of a state its fingerprint is taken of.
     view: Option<&'a Expr>,
+    /// The liveness properties, if any.
+    live: Option<Liveness<'a>>,
     fingerprints: Fingerprinter,
     check_deadlock: bool,
 }
@@ -271,16 +364,37 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         ));
     }
     let mut properties = Vec::new();
+    let mut implied_inits = Vec::new();
+    let mut implied_invariants = Vec::new();
+    let mut liveness = Vec::new();
     for name in &config.properties {
-        let b = body(model, name)?;
-        let p = step_property(b).ok_or_else(|| {
-            CheckError::Unsupported(format!(
-                "PROPERTY {}: temporal properties other than [][A]_v (liveness is ROADMAP L1)",
-                name.text
-            ))
-        })?;
-        properties.push((name.text.clone(), p));
+        let mut parts = Vec::new();
+        property_parts(model, &name.text, body(model, name)?, &mut parts);
+        let mut temporal = Vec::new();
+        for part in parts {
+            match part {
+                Part::Init(n, e) => implied_inits.push((n, e)),
+                Part::Invariant(n, e) => implied_invariants.push((n, e)),
+                Part::Step(n, e) => properties.push((n, e)),
+                Part::Temporal(e) => temporal.push(model.temporal(e)?),
+            }
+        }
+        match temporal.len() {
+            0 => {}
+            1 => liveness.extend(temporal.into_iter().map(|t| (name.text.clone(), t))),
+            _ => liveness.push((name.text.clone(), Live::And(temporal))),
+        }
     }
+    let live = if liveness.is_empty() {
+        None
+    } else {
+        let fairness = behavior
+            .fairness
+            .iter()
+            .map(|f| model.temporal(f))
+            .collect::<Result<Vec<_>, _>>()?;
+        Some(Liveness::new(liveness, fairness).map_err(CheckError::Unsupported)?)
+    };
     let mut perms = Vec::new();
     if let Some(name) = &config.symmetry {
         let arena = Bump::new();
@@ -312,11 +426,14 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             Some(next) => model.split(next)?,
             None => Vec::new(),
         },
+        // TLC checks the properties' invariants after the configuration's.
         invariants: config
             .invariants
             .iter()
             .map(|n| Ok((n.text.clone(), body(model, n)?)))
+            .chain(implied_invariants.into_iter().map(Ok))
             .collect::<Result<_, CheckError>>()?,
+        implied_inits,
         properties,
         constraints: config
             .constraints
@@ -330,6 +447,7 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             .collect::<Result<_, _>>()?,
         alias: config.alias.as_ref().map(|n| body(model, n)).transpose()?,
         view: config.view.as_ref().map(|n| body(model, n)).transpose()?,
+        live,
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
     })
@@ -547,8 +665,9 @@ impl Succ {
 
 /// Phase 1's result for one frontier state.
 enum Expanded {
-    /// Its successors, and their rows for the queue end to end.
-    Successors(Vec<Succ>, Vec<u8>),
+    /// Its successors, their rows for the queue end to end, and its steps
+    /// in the behaviour graph when there are liveness properties.
+    Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>),
     Failed(EvalError),
 }
 
@@ -556,7 +675,7 @@ impl Expanded {
     /// Successor `j` and its row.
     fn get(&self, j: usize) -> Option<(&Succ, Option<&[u8]>)> {
         match self {
-            Self::Successors(succs, rows) => {
+            Self::Successors(succs, rows, _) => {
                 let s = succs.get(j)?;
                 let row = s
                     .row
@@ -639,9 +758,9 @@ where
     if let Err(e) = found {
         return Expanded::Failed(e);
     }
-    let succs = successors
-        .into_iter()
-        .map(|t| {
+    let succs: Vec<Succ> = successors
+        .iter()
+        .map(|&t| {
             let mut succ = Succ {
                 state: None,
                 fp: 0,
@@ -722,7 +841,24 @@ where
             succ
         })
         .collect();
-    Expanded::Successors(succs, rows)
+    // The behaviour graph's steps from this state, to its successors in
+    // the model and stuttering.
+    let steps = match &plan.live {
+        None => None,
+        Some(live) => {
+            let to: Vec<(Fingerprint, &[Value<'_>])> = succs
+                .iter()
+                .zip(&successors)
+                .filter(|(s, _)| s.in_model && s.rare.is_none())
+                .map(|(s, &t)| (s.fp, t))
+                .collect();
+            match live.steps(model, state, &to, arena) {
+                Ok(steps) => Some(Box::new(steps)),
+                Err(e) => return Expanded::Failed(e),
+            }
+        }
+    };
+    Expanded::Successors(succs, rows, steps)
 }
 
 /// The first invariant a state violates (`Ok`), or an error evaluating
@@ -782,6 +918,7 @@ fn phase1(
 struct InOrder<'s, 'p> {
     plan: &'s Plan<'p>,
     seen: &'s FpStore,
+    graph: &'s mut Graph,
     log: &'s mut TraceLog,
     next: &'s mut Level,
     out: &'s mut Outcome,
@@ -812,7 +949,7 @@ impl InOrder<'_, '_> {
                     early = Some(Early::Failed(i, e.clone()));
                     break;
                 }
-                Expanded::Successors(succs, _) => succs,
+                Expanded::Successors(succs, ..) => succs,
             };
             if succs.is_empty() && plan.check_deadlock {
                 early = Some(Early::Deadlock(i));
@@ -931,6 +1068,11 @@ impl InOrder<'_, '_> {
                 Some(Early::Property(_)) | None => {}
             }
         }
+        // A run that stops here checks no liveness.
+        let mut expanded = expanded;
+        if stop.is_none() {
+            graph_steps(self.graph, batch, &mut expanded);
+        }
         // The batch's successors, freed by the workers when they are not
         // busy with the next batch: one thread freeing them, and each
         // finished level, was more than a quarter of a 12-worker run of
@@ -978,6 +1120,8 @@ struct Search<'m, 'a, 'h> {
     log: TraceLog,
     /// Each variable's values, for the queue's rows.
     tables: Tables<'h>,
+    /// The behaviour graph, when there are liveness properties.
+    graph: Graph,
     /// The next level's states, in TLC's order.
     next: Level,
     out: Outcome,
@@ -1029,6 +1173,12 @@ impl Search<'_, '_, '_> {
             let new = self.seen.insert(fp);
             if new {
                 recorded = Some(self.log.push(fp, ROOT).map_err(Self::failed)?);
+                if let (Some(live), Some(place)) = (&self.plan.live, recorded) {
+                    let bits = live
+                        .initial(self.model, state, arena)
+                        .map_err(|e| Self::eval_error(e, recorded))?;
+                    self.graph.add_initial(place, bits);
+                }
                 self.out.distinct += 1;
                 self.out.depth = 1;
             }
@@ -1036,12 +1186,20 @@ impl Search<'_, '_, '_> {
         } else {
             true
         };
-        if unseen && let Some(found) = invariants(self.model, self.plan, arena, state) {
+        let found = invariants(self.model, self.plan, arena, state)
+            .map(|f| f.map(Verdict::InvariantViolatedInitial))
+            .or_else(|| {
+                self.plan.implied_inits.iter().find_map(|(name, e)| {
+                    match self.model.holds(e, state, arena) {
+                        Ok(true) => None,
+                        Ok(false) => Some(Ok(Verdict::PropertyViolatedInitial(name.clone()))),
+                        Err(e) => Some(Err(e)),
+                    }
+                })
+            });
+        if unseen && let Some(found) = found {
             return Err(Stop {
-                verdict: match found {
-                    Ok(name) => Verdict::InvariantViolatedInitial(name),
-                    Err(e) => Verdict::Error(e),
-                },
+                verdict: found.unwrap_or_else(Verdict::Error),
                 at: recorded,
                 then: recorded.is_none().then(|| self.model.keep(state)),
             });
@@ -1093,6 +1251,7 @@ impl Search<'_, '_, '_> {
                     seen,
                     log,
                     tables,
+                    graph,
                     next,
                     out,
                     ..
@@ -1107,6 +1266,7 @@ impl Search<'_, '_, '_> {
                 let mut order = InOrder {
                     plan,
                     seen,
+                    graph,
                     log,
                     next,
                     out,
@@ -1220,7 +1380,44 @@ impl Search<'_, '_, '_> {
             cursor = (parent != ROOT).then_some(parent);
         }
         chain.reverse();
+        let mut steps = self.steps_of(&chain);
+        if let Some(last) = then {
+            let label = steps
+                .last()
+                .and_then(|prev| {
+                    let want = self.fingerprint_of(last);
+                    self.successor(prev.state, |s| self.fingerprint_of(s) == want)
+                        .map(|s| s.label)
+                })
+                .unwrap_or_else(|| {
+                    if steps.is_empty() {
+                        "<Initial predicate>".to_owned()
+                    } else {
+                        "<?>".to_owned()
+                    }
+                });
+            steps.push(Step {
+                label,
+                state: last,
+                alias: None,
+            });
+        }
+        steps
+    }
 
+    /// A state's fingerprint, as the search took it.
+    fn fingerprint_of(&self, s: &[Value<'_>]) -> Option<Fingerprint> {
+        let scratch = Bump::new();
+        match self.plan.view {
+            Some(view) => view_fingerprint(self.model, self.plan, view, s, &scratch).ok(),
+            None => self.plan.fingerprints.of(self.model, s, &scratch).ok(),
+        }
+    }
+
+    /// The states whose fingerprints are `chain`, an initial state then a
+    /// successor of each, rebuilt by running the actions again, as TLC
+    /// rebuilds a trace; as far as they are found.
+    fn steps_of(&self, chain: &[Fingerprint]) -> Vec<Step> {
         let arena = Bump::new();
         let fp_of = |s: &[Value<'_>]| {
             let scratch = Bump::new();
@@ -1254,28 +1451,44 @@ impl Search<'_, '_, '_> {
                 None => return steps,
             }
         }
-        if let Some(last) = then {
-            let label = steps
-                .last()
-                .and_then(|prev| {
-                    let want = fp_of(last);
-                    self.successor(prev.state, |s| fp_of(s) == want)
-                        .map(|s| s.label)
-                })
-                .unwrap_or_else(|| {
-                    if steps.is_empty() {
-                        "<Initial predicate>".to_owned()
-                    } else {
-                        "<?>".to_owned()
-                    }
-                });
-            steps.push(Step {
-                label,
-                state: last,
-                alias: None,
-            });
-        }
         steps
+    }
+
+    /// After a search that found nothing else: the liveness properties
+    /// checked on the behaviour graph; a violation's verdict, its lasso as
+    /// the trace and how the cycle closes.
+    fn check_liveness(&mut self) {
+        let Some(live) = &self.plan.live else {
+            return;
+        };
+        let places = usize::try_from(self.log.len()).unwrap_or(usize::MAX);
+        let log = &self.log;
+        let Some(lasso) = self
+            .graph
+            .check(live, places, &|p| log.get(p).map(|(fp, _)| fp))
+        else {
+            return;
+        };
+        let chain: Vec<Fingerprint> = lasso
+            .path
+            .iter()
+            .filter_map(|&p| self.log.get(p).map(|(fp, _)| fp))
+            .collect();
+        let steps = self.steps_of(&chain);
+        let end = match lasso.back {
+            None => LassoEnd::Stuttering,
+            Some(k) => {
+                let want = chain.get(k).copied();
+                let label = steps
+                    .last()
+                    .and_then(|last| self.successor(last.state, |s| self.fingerprint_of(s) == want))
+                    .map_or_else(|| "<?>".to_owned(), |s| s.label);
+                LassoEnd::Back { to: k + 1, label }
+            }
+        };
+        self.out.verdict = Verdict::TemporalViolated(lasso.property);
+        self.out.trace = steps;
+        self.out.lasso = Some(end);
     }
 
     /// The first successor of `from`, by action, that `matches`.
@@ -1315,6 +1528,14 @@ pub fn check(
     events: &mut dyn FnMut(Event),
 ) -> Result<Outcome, CheckError> {
     let plan = plan(model, config, options)?;
+    if plan.live.is_some() && config.symmetry.is_some() {
+        events(Event::Warning(
+            "Declaring symmetry during liveness checking is dangerous. It might cause TLC to miss \
+             violations of the stated liveness properties. Please check liveness without symmetry \
+             defined."
+                .to_owned(),
+        ));
+    }
     let empty = Outcome {
         verdict: Verdict::Pass,
         initial: 0,
@@ -1323,6 +1544,7 @@ pub fn check(
         left: 0,
         depth: 0,
         trace: Vec::new(),
+        lasso: None,
         collision: 0.0,
     };
     for module in extended(model.spec()) {
@@ -1339,6 +1561,12 @@ pub fn check(
             };
             return Ok(Outcome { verdict, ..empty });
         }
+    }
+    if plan.live.is_some() && options.recover {
+        return Err(CheckError::Unsupported(
+            "liveness properties with -recover (the behaviour graph is not checkpointed yet)"
+                .to_owned(),
+        ));
     }
     if plan.init.is_empty() {
         // Assumptions alone (`Model::behavior`): no initial state.
@@ -1368,6 +1596,7 @@ pub fn check(
         seen: FpStore::new(options.fp_bits, dir.clone()),
         log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len(), &herd),
+        graph: Graph::default(),
         next: Level::new(options.batch),
         out: empty,
         writer: None,
@@ -1420,18 +1649,25 @@ pub fn check(
                 "no checkpoint directory given".to_owned(),
             ));
         }
+        // With liveness properties no checkpoint is taken: one would not
+        // hold the behaviour graph (ROADMAP L1).
         (Some(cfg), false) => {
-            search.writer = Some(Writer::new(cfg.clone()));
+            if plan.live.is_none() {
+                search.writer = Some(Writer::new(cfg.clone()));
+            }
             None
         }
         (None, false) => None,
     };
-    if let Err(stop) = search.run(options, recovered, events) {
-        search.out.trace = search.trace(stop.at, stop.then);
-        if let Some(alias) = plan.alias {
-            show_alias(model, alias, &mut search.out.trace);
+    match search.run(options, recovered, events) {
+        Err(stop) => {
+            search.out.trace = search.trace(stop.at, stop.then);
+            search.out.verdict = stop.verdict;
         }
-        search.out.verdict = stop.verdict;
+        Ok(()) => search.check_liveness(),
+    }
+    if let Some(alias) = plan.alias {
+        show_alias(model, alias, &mut search.out.trace);
     }
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());

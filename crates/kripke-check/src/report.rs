@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kripke_eval::Model;
 
-use crate::search::{Outcome, Progress, Verdict};
+use crate::search::{LassoEnd, Outcome, Progress, Verdict};
 
 /// TLC's exit status for a verdict.
 #[must_use]
@@ -18,6 +18,7 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
         Verdict::InvariantViolated(_)
         | Verdict::InvariantViolatedInitial(_)
         | Verdict::ActionPropertyViolated(_) => 12,
+        Verdict::TemporalViolated(_) | Verdict::PropertyViolatedInitial(_) => 13,
         Verdict::Error(_) => 75,
         // TLC's status for a run that did not finish.
         Verdict::Stopped | Verdict::Failed(_) => 255,
@@ -160,9 +161,14 @@ pub fn result_lines(
             out.extend(estimate_lines(outcome.collision));
         }
         Verdict::AssumptionFalse(loc) => out.push(format!("Error: Assumption {loc} is false.")),
-        Verdict::InvariantViolatedInitial(name) => {
+        Verdict::InvariantViolatedInitial(name) | Verdict::PropertyViolatedInitial(name) => {
+            let kind = if matches!(outcome.verdict, Verdict::InvariantViolatedInitial(_)) {
+                "Invariant"
+            } else {
+                "Property"
+            };
             out.push(format!(
-                "Error: Invariant {name} is violated by the initial state:"
+                "Error: {kind} {name} is violated by the initial state:"
             ));
             if let Some(step) = outcome.trace.last() {
                 out.push(
@@ -180,6 +186,23 @@ pub fn result_lines(
         Verdict::ActionPropertyViolated(name) => {
             out.push(format!("Error: Action property {name} is violated."));
             behavior(&mut out);
+        }
+        Verdict::TemporalViolated(_) => {
+            out.push("Error: Temporal properties were violated.".to_owned());
+            out.push(String::new());
+            out.push("Error: The following behavior constitutes a counter-example:".to_owned());
+            out.push(String::new());
+            trace_lines(model, outcome, &mut out);
+            match &outcome.lasso {
+                Some(LassoEnd::Back { to, label }) => {
+                    out.push(format!("Back to state {to}: {label}"))
+                }
+                Some(LassoEnd::Stuttering) => {
+                    out.push(format!("State {}: Stuttering", outcome.trace.len() + 1));
+                }
+                None => {}
+            }
+            out.push(String::new());
         }
         Verdict::Deadlock => {
             out.push("Error: Deadlock reached.".to_owned());

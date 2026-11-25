@@ -12,6 +12,7 @@
 pub mod checkpoint;
 mod fingerprint;
 mod fpstore;
+mod liveness;
 mod queue;
 pub mod report;
 mod search;
@@ -20,5 +21,7 @@ mod tracelog;
 pub use checkpoint::Checkpointing;
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use fpstore::{FPMEM, table_bits};
-pub use search::{BATCH, CheckError, Event, Options, Outcome, Progress, Step, Verdict, check};
+pub use search::{
+    BATCH, CheckError, Event, LassoEnd, Options, Outcome, Progress, Step, Verdict, check,
+};
 pub use tracelog::LOG_MEM;

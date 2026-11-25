@@ -17,7 +17,9 @@ mod eval;
 mod model;
 mod split;
 mod stdlib;
+mod temporal;
 
 pub use error::EvalError;
 pub use model::{Behavior, Model, State, config_texts};
 pub use split::Action;
+pub use temporal::{Live, Pred};

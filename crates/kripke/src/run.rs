@@ -56,8 +56,10 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
         Verdict::Pass => ("pass", None),
         Verdict::AssumptionFalse(at) => ("assumption_false", Some(at.clone())),
         Verdict::InvariantViolatedInitial(n) => ("invariant_violated_initial", Some(n.clone())),
+        Verdict::PropertyViolatedInitial(n) => ("property_violated_initial", Some(n.clone())),
         Verdict::InvariantViolated(n) => ("invariant_violated", Some(n.clone())),
         Verdict::ActionPropertyViolated(n) => ("action_property_violated", Some(n.clone())),
+        Verdict::TemporalViolated(n) => ("temporal_violated", Some(n.clone())),
         Verdict::Deadlock => ("deadlock", None),
         Verdict::Stopped => ("stopped", None),
         Verdict::Failed(m) => ("failed", Some(m.clone())),
@@ -266,6 +268,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             println!("Recovery completed. {distinct} states examined. {left} states on queue.");
             last = Instant::now();
         }
+        Event::Warning(w) => println!("Warning: {w}"),
         _ => {}
     };
     let options = Options {

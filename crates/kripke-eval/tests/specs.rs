@@ -72,7 +72,7 @@ fn init_states____counter____is_x_equals_zero() {
         })
         .unwrap();
 
-    assert_eq!(states, ["/\\ x = 0"]);
+    assert_eq!(states, ["x = 0"]);
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn next_states____counter_at_n____wraps_to_zero() {
         })
         .unwrap();
 
-    assert_eq!(states, ["/\\ x = 0"]);
+    assert_eq!(states, ["x = 0"]);
 }
 
 #[test]
