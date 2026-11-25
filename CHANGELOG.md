@@ -52,6 +52,13 @@ All notable changes are recorded here. The format follows
   (`ReduceSet(\intersect, S, base)`): the set operators, equality,
   membership and the boolean operators. From tlaplus/Examples:
   `MCKVsnap` passes, as in the manifest.
+- Set filters over a description (`{n \in Nat : n > 0}`,
+  `{s \in SUBSET S : P}`) are values, as TLC's `SetPredValue`: their
+  membership is tested without listing them, inside a function set too
+  (`[Jug -> {n \in Nat : n > 0}]`), and they are listed only when
+  something asks (counting, comparing, a state's variable). From
+  tlaplus/Examples: `MCDieHarder` gives the manifest's result, TLC's
+  counterexample and counts.
 - Bags: its operators are evaluated by their definitions in `Bags.tla`,
   which TLC's Java versions follow. From tlaplus/Examples: `EWD998PCal`
   gives the manifest's 321,370 distinct states.

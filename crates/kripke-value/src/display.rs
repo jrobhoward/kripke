@@ -108,6 +108,16 @@ impl Display for Shown<'_> {
                 LazySet::Cap(a, b) => write!(f, "({} \\cap {})", a.show(s), b.show(s)),
                 LazySet::Diff(a, b) => write!(f, "({} \\ {})", a.show(s), b.show(s)),
                 LazySet::Union(set) => write!(f, "UNION {}", set.show(s)),
+                // As TLC prints a `SetPredValue`: its elements, when they
+                // can be listed.
+                LazySet::Filter { domain, .. } => {
+                    let scratch = bumpalo::Bump::new();
+                    match crate::set::enumerate(lazy, &scratch) {
+                        Ok(items) => Value::Set(items).show(s).fmt(f),
+                        Err(_) => write!(f, "{{x \\in {} : ...}}", domain.show(s)),
+                    }
+                }
+                LazySet::Unkept => f.write_str("{x \\in ... : ...}"),
             },
         }
     }

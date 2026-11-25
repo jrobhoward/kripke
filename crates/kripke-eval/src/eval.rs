@@ -22,9 +22,11 @@ use bumpalo::collections::Vec as BumpVec;
 use kripke_ir::{
     Arg, Bound, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, Loc, OpRef, ParamId, Subst,
 };
+use std::fmt;
+
 use kripke_value::{
-    BOOLEAN, Bump, Fields, LazySet, Pairs, Symbol, Value, Values, contains, elements, tlc_eq,
-    try_sort,
+    BOOLEAN, Bump, Fields, FilterTest, LazySet, Pairs, Symbol, Value, ValueError, Values, contains,
+    elements, tlc_eq, try_sort,
 };
 
 use crate::error::{EvalError, Fail};
@@ -119,6 +121,14 @@ impl<'a, 'v> Frames<'a, 'v> {
         self.base.set(links);
         self.base_kept.borrow_mut().clear();
         self.frames.borrow_mut().clear();
+    }
+
+    /// Frames of `links`, taken from [`Frames::links`] of other frames,
+    /// pushed in order onto these, which have none: each keeps its index.
+    fn restore(&self, links: &[Link<'a, 'v>]) {
+        for &link in links {
+            self.push(link);
+        }
     }
 
     /// The frames below `top`, as links.
@@ -577,6 +587,73 @@ impl Model {
 
     /// The body of a definition to evaluate in place of an application,
     /// unless it is a standard operator or overridden.
+    /// `env` with the variables of one bound bound to `item`: the one
+    /// variable, or a tuple pattern's, each to its part.
+    pub(crate) fn bind_pattern<'f, 'a, 'v>(
+        &'a self,
+        bound: &'a Bound,
+        item: Value<'v>,
+        env: Env<'f, 'a, 'v>,
+    ) -> Result<Env<'f, 'a, 'v>, Fail> {
+        let loc = bound.domain.as_ref().and_then(|d| d.loc.as_ref());
+        match (bound.params.as_slice(), bound.tuple) {
+            ([p], false) => Ok(env.bind(*p, Binding::Value(item))),
+            (params, true) => {
+                let Value::Tuple(parts) = item else {
+                    return Err(EvalError::eval(
+                        "a tuple pattern over a set of non-tuples",
+                        loc,
+                    ));
+                };
+                if parts.len() != params.len() {
+                    return Err(EvalError::eval("a tuple pattern of the wrong length", loc));
+                }
+                let mut inner = env;
+                for (&p, &v) in params.iter().zip(parts.iter()) {
+                    inner = inner.bind(p, Binding::Value(v));
+                }
+                Ok(inner)
+            }
+            _ => Err(EvalError::unsupported(
+                "a set filter over several variables",
+                loc,
+            )),
+        }
+    }
+
+    /// The predicate of `{bound : body}` as a value's test, with the frames
+    /// and states of `env` and `ctx` copied into the arena; `None` while
+    /// an action is being walked (a next state given in part).
+    fn set_filter<'a, 'v>(
+        &'a self,
+        bound: &'a Bound,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Option<&'v (dyn FilterTest + 'v)>
+    where
+        'a: 'v,
+    {
+        let arena = env.arena();
+        let copy = |vars: Vars<'_, 'v>| match vars {
+            Vars::Full(values) => Some(Some(&*arena.alloc_slice_copy(values))),
+            Vars::Absent => Some(None),
+            Vars::Partial(_) => None,
+        };
+        let (cur, next) = (copy(ctx.cur)?, copy(ctx.next)?);
+        let links = arena.alloc_slice_copy(&env.frames.links(env.top));
+        Some(arena.alloc(SetFilter {
+            model: self,
+            bound,
+            body,
+            links,
+            top: env.top,
+            cur,
+            next,
+            primed: ctx.primed,
+        }))
+    }
+
     /// `elem \in {x \in S : P}` as TLC's `SetPredValue` tests it, without
     /// making the set: `elem \in S`, then `P` of `elem`. `set` is looked
     /// through labels and definitions without parameters; `None` when it
@@ -809,7 +886,9 @@ impl Model {
             .and_then(|inner| self.eval_def_body(d, inner, ctx));
         env.end(mark);
         let value = value?;
-        if cacheable {
+        // A set filter's predicate lives in the arena it was made in: a
+        // value holding one is evaluated at each use, not kept.
+        if cacheable && !value.holds_filter() {
             let _ = self.cache[d.index()].set(self.keep_value(&value));
         }
         Ok(value)
@@ -1749,22 +1828,30 @@ impl Model {
                         loc,
                     ));
                 };
-                if bound.domain.is_none() {
+                let Some(domain) = &bound.domain else {
                     return Err(EvalError::unsupported("an unbounded set filter", loc));
+                };
+                let set = self.eval(domain, env, ctx)?;
+                // Over a description (`Nat`, `SUBSET S`), a description
+                // too, as TLC's `SetPredValue`; listed only when asked.
+                if let Value::Lazy(_) = set
+                    && let Some(test) = self.set_filter(bound, body, env, ctx)
+                {
+                    return Ok(Value::lazy(LazySet::Filter { domain: set, test }, arena));
                 }
-                // The element kept is the bound's value: the element itself,
-                // or the tuple of a tuple pattern's parts.
+                // Each element whose binding satisfies the predicate: a
+                // tuple pattern's elements are the tuples bound.
                 let mut out = Values::new_in(arena);
-                let _: ControlFlow<()> =
-                    self.for_each_binding(bounds, env, ctx, false, &mut |inner, values| {
-                        if self.arg_bool(body, inner, ctx)? {
-                            out.push(match values {
-                                [one] if !bound.tuple => *one,
-                                _ => Value::Tuple(arena.alloc_slice_copy(values)),
-                            });
-                        }
-                        Ok(ControlFlow::Continue(()))
-                    })?;
+                for &item in self.elements_of(&set, domain.loc.as_ref(), arena)? {
+                    let mark = env.mark();
+                    let held = self
+                        .bind_pattern(bound, item, env)
+                        .and_then(|inner| self.arg_bool(body, inner, ctx));
+                    env.end(mark);
+                    if held? {
+                        out.push(item);
+                    }
+                }
                 self.set_of(out, loc)?
             }
             BuiltIn::SetEnumerate => {
@@ -1887,5 +1974,46 @@ impl Model {
                 ));
             }
         })
+    }
+}
+
+/// A set filter's predicate kept as a value's test ([`LazySet::Filter`]):
+/// the frames and states it was written in, copied into the arena it
+/// was made in, where each test is evaluated.
+struct SetFilter<'a, 'v> {
+    model: &'a Model,
+    bound: &'a Bound,
+    body: &'a Arg,
+    links: &'v [Link<'a, 'v>],
+    top: u32,
+    cur: Option<&'v [Value<'v>]>,
+    next: Option<&'v [Value<'v>]>,
+    primed: bool,
+}
+
+impl fmt::Debug for SetFilter<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SetFilter")
+    }
+}
+
+impl<'a: 'v, 'v> FilterTest for SetFilter<'a, 'v> {
+    fn holds<'x>(&self, element: &Value<'x>, arena: &'x Bump) -> Result<bool, ValueError>
+    where
+        Self: 'x,
+    {
+        let item = *element;
+        let frames = Frames::new(arena);
+        frames.restore(self.links);
+        let env = Env::new(&frames, self.top);
+        let ctx = Ctx {
+            cur: self.cur.map_or(Vars::Absent, Vars::Full),
+            next: self.next.map_or(Vars::Absent, Vars::Full),
+            primed: self.primed,
+        };
+        self.model
+            .bind_pattern(self.bound, item, env)
+            .and_then(|inner| self.model.arg_bool(self.body, inner, ctx))
+            .map_err(|e| ValueError::Filter(e.to_string()))
     }
 }

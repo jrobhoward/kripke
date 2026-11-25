@@ -38,4 +38,4 @@ pub use order::{tlc_cmp, tlc_eq, try_sort};
 pub use permute::permute;
 pub use set::{MAX_ELEMENTS, cardinality, contains, elements};
 pub use symbol::{Symbol, Symbols, model_type};
-pub use value::{BOOLEAN, Fcn, Fields, LazySet, Pairs, PairsIter, Value, Values};
+pub use value::{BOOLEAN, Fcn, Fields, FilterTest, LazySet, Pairs, PairsIter, Value, Values};

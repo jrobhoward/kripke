@@ -62,8 +62,13 @@ fn lazy_cardinality(lazy: &LazySet<'_>) -> Result<u64, ValueError> {
         LazySet::Product(sets) => sets
             .iter()
             .try_fold(1u64, |acc, s| too_large(acc.checked_mul(size_of(s)?))),
+        LazySet::Unkept => Err(ValueError::Unkept),
         // Listed to be counted, where they can be (`enumerate`).
-        LazySet::Cup(..) | LazySet::Cap(..) | LazySet::Diff(..) | LazySet::Union(_) => {
+        LazySet::Cup(..)
+        | LazySet::Cap(..)
+        | LazySet::Diff(..)
+        | LazySet::Union(_)
+        | LazySet::Filter { .. } => {
             let arena = Bump::new();
             Ok(enumerate(lazy, &arena)?.len() as u64)
         }
@@ -123,9 +128,22 @@ pub fn elements<'v>(set: &Value<'v>, arena: &'v Bump) -> Result<&'v [Value<'v>],
 }
 
 /// A lazy set's elements, normalized; its size has been checked.
-fn enumerate<'v>(lazy: &LazySet<'v>, arena: &'v Bump) -> Result<&'v [Value<'v>], ValueError> {
+pub(crate) fn enumerate<'v>(
+    lazy: &LazySet<'v>,
+    arena: &'v Bump,
+) -> Result<&'v [Value<'v>], ValueError> {
     let mut out = Values::new_in(arena);
     match *lazy {
+        LazySet::Unkept => return Err(ValueError::Unkept),
+        // The domain's elements that satisfy the predicate, in the
+        // domain's order, as TLC's `SetPredValue` lists them.
+        LazySet::Filter { domain, test } => {
+            for e in elements(&domain, arena)? {
+                if test.holds(e, arena)? {
+                    out.push(*e);
+                }
+            }
+        }
         LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_) => {
             return Err(ValueError::Infinite("an infinite set"));
         }
@@ -259,7 +277,11 @@ pub fn contains<'v>(
             set,
             Value::Set(_)
                 | Value::Lazy(
-                    LazySet::Cup(..) | LazySet::Cap(..) | LazySet::Diff(..) | LazySet::Union(_)
+                    LazySet::Cup(..)
+                        | LazySet::Cap(..)
+                        | LazySet::Diff(..)
+                        | LazySet::Union(_)
+                        | LazySet::Filter { .. }
                 )
         )
     {
@@ -298,6 +320,10 @@ fn lazy_contains<'v>(
     arena: &'v Bump,
 ) -> Result<bool, ValueError> {
     match lazy {
+        LazySet::Filter { domain, test } => {
+            Ok(contains(domain, element, arena)? && test.holds(element, arena)?)
+        }
+        LazySet::Unkept => Err(ValueError::Unkept),
         LazySet::Nat => Ok(matches!(element, Value::Int(n) if *n >= 0)),
         LazySet::Int => Ok(matches!(element, Value::Int(_))),
         LazySet::Strings => Ok(matches!(element, Value::Str(_))),

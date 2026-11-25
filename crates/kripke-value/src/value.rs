@@ -12,6 +12,8 @@
 //! (`crate::order`) and the encoding fingerprints hash (`crate::encode`)
 //! rely on it.
 
+use std::fmt;
+
 use bumpalo::Bump;
 use bumpalo::collections::Vec as BumpVec;
 
@@ -73,6 +75,31 @@ pub enum LazySet<'v> {
     Diff(Value<'v>, Value<'v>),
     /// `UNION S`, kept as a description when a set of `S` is infinite.
     Union(Value<'v>),
+    /// `{x \in S : P}` over a set `S` that is a description itself, as
+    /// TLC's `SetPredValue`: membership is `S`'s and `P`'s, the elements
+    /// listed only when something asks for them.
+    Filter {
+        /// The set filtered.
+        domain: Value<'v>,
+        /// The predicate, which only the evaluator can test.
+        test: &'v (dyn FilterTest + 'v),
+    },
+    /// A filter over an infinite set copied out of the evaluation that
+    /// made it ([`Value::copied`]): every use of it is an error.
+    Unkept,
+}
+
+/// A set filter's predicate, which the evaluator makes and tests.
+pub trait FilterTest: fmt::Debug + Send + Sync {
+    /// Whether `element` satisfies the predicate, what evaluating it makes
+    /// made in `arena`, which lives no longer than the predicate.
+    ///
+    /// # Errors
+    ///
+    /// [`ValueError::Filter`] with the evaluator's message.
+    fn holds<'x>(&self, element: &Value<'x>, arena: &'x Bump) -> Result<bool, ValueError>
+    where
+        Self: 'x;
 }
 
 /// A TLA+ value as TLC computes it, its parts in an arena that lives for
@@ -302,6 +329,35 @@ impl<'v> Value<'v> {
         }
     }
 
+    /// Whether a set filter's predicate is in it ([`LazySet::Filter`]),
+    /// which only the evaluation that made it can test.
+    #[must_use]
+    pub fn holds_filter(&self) -> bool {
+        match self {
+            Self::Set(items) | Self::Tuple(items) => items.iter().any(Self::holds_filter),
+            Self::Record(fields) => fields.iter().any(|(_, v)| v.holds_filter()),
+            Self::Fcn(f) => f
+                .domain
+                .iter()
+                .chain(f.values.iter())
+                .any(Self::holds_filter),
+            Self::Lazy(lazy) => match lazy {
+                LazySet::Filter { .. } => true,
+                LazySet::Seq(s) | LazySet::Subset(s) | LazySet::Union(s) => s.holds_filter(),
+                LazySet::Functions { domain, range } => {
+                    domain.holds_filter() || range.holds_filter()
+                }
+                LazySet::Records(fields) => fields.iter().any(|(_, v)| v.holds_filter()),
+                LazySet::Product(sets) => sets.iter().any(Self::holds_filter),
+                LazySet::Cup(a, b) | LazySet::Cap(a, b) | LazySet::Diff(a, b) => {
+                    a.holds_filter() || b.holds_filter()
+                }
+                LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Unkept => false,
+            },
+            _ => false,
+        }
+    }
+
     /// The value with its parts copied into `to`, for a value that must
     /// outlive the arena it was made in. Parts that are the very parts of
     /// `like` ([`Value::same`]), a value already in `to`, are taken from
@@ -381,6 +437,16 @@ impl<'v> Value<'v> {
                 LazySet::Cap(a, b) => LazySet::Cap(a.copied(to, None), b.copied(to, None)),
                 LazySet::Diff(a, b) => LazySet::Diff(a.copied(to, None), b.copied(to, None)),
                 LazySet::Union(s) => LazySet::Union(s.copied(to, None)),
+                // The predicate lives in the arena it was made in: the
+                // elements are kept instead, when they can be listed.
+                LazySet::Filter { .. } => {
+                    let scratch = Bump::new();
+                    return match crate::set::enumerate(lazy, &scratch) {
+                        Ok(items) => Value::Set(copied_items(items, &[], to)),
+                        Err(_) => Value::Lazy(to.lazy(LazySet::Unkept)),
+                    };
+                }
+                LazySet::Unkept => LazySet::Unkept,
             })),
         }
     }

@@ -31,6 +31,14 @@ pub enum ValueError {
     /// A function with a domain element given twice.
     #[error("function argument given twice")]
     DuplicateArgument,
+    /// A set filter's predicate failed to evaluate; the evaluator's
+    /// message.
+    #[error("{0}")]
+    Filter(String),
+    /// A set filter over an infinite set, kept beyond the evaluation that
+    /// made it, which alone can test its predicate.
+    #[error("a set filter over an infinite set, kept beyond the evaluation that made it")]
+    Unkept,
     /// Bytes that are not a value written by [`crate::snapshot::write()`].
     #[error("not a value written by kripke: {0}")]
     Snapshot(&'static str),

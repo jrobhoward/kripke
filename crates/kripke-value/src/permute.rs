@@ -66,6 +66,11 @@ pub fn permute<'v>(
                     LazySet::Cap(permute(&a, map, arena)?, permute(&b, map, arena)?)
                 }
                 LazySet::Union(s) => LazySet::Union(permute(&s, map, arena)?),
+                // Listed, then permuted as a set.
+                LazySet::Filter { .. } => {
+                    let items = crate::set::enumerate(lazy, arena)?;
+                    return permute(&Value::Set(items), map, arena);
+                }
                 LazySet::Diff(a, b) => {
                     LazySet::Diff(permute(&a, map, arena)?, permute(&b, map, arena)?)
                 }
