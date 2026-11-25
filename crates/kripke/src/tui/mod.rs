@@ -104,9 +104,11 @@ impl View {
         })
     }
 
-    /// Runs the search with the view, and returns its result and TLC's
-    /// messages during it, each also given to `log` as it comes. A failure
-    /// of the terminal closes the view, says so, and the search goes on.
+    /// Runs the search with the view, and returns its result, TLC's
+    /// messages during it (each also given to `log` as it comes), and when
+    /// it ended: taken on the search's thread, since the view notices the
+    /// end only at its next frame. A failure of the terminal closes the
+    /// view, says so, and the search goes on.
     pub(crate) fn search(
         &mut self,
         model: &Model,
@@ -114,7 +116,7 @@ impl View {
         options: Options,
         transcript: &mut Transcript,
         log: &mut dyn FnMut(&str),
-    ) -> (Result<Outcome, CheckError>, Vec<String>) {
+    ) -> (Result<Outcome, CheckError>, Vec<String>, Instant) {
         let stop = Arc::new(AtomicBool::new(false));
         let options = Options {
             progress_every: REPORT_EVERY,
@@ -125,14 +127,15 @@ impl View {
         let (tx, rx) = mpsc::channel::<Event>();
         let mut lines = Vec::new();
 
-        let outcome = thread::scope(|scope| {
+        let (outcome, ended) = thread::scope(|scope| {
             let searching = scope.spawn(move || {
                 let mut events = |event: Event| {
                     // The view gone, events have nowhere to go; the search
                     // goes on regardless.
                     let _ = tx.send(event);
                 };
-                check(model, config, &options, &mut events)
+                let outcome = check(model, config, &options, &mut events);
+                (outcome, Instant::now())
             });
             let mut ui = Ui {
                 app: &mut self.app,
@@ -162,7 +165,7 @@ impl View {
             // A panic in the search goes on as it would without the view.
             searching.join().unwrap_or_else(|p| panic::resume_unwind(p))
         });
-        (outcome, lines)
+        (outcome, lines, ended)
     }
 
     /// Shows the result, with the outcome's counts in `last`, until a

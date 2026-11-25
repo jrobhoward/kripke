@@ -97,6 +97,8 @@ mod no_view {
 
     use kripke_cfg::Config;
     use kripke_check::{CheckError, Options, Outcome, Progress};
+    use std::time::Instant;
+
     use kripke_eval::Model;
 
     use crate::transcript::Transcript;
@@ -117,7 +119,7 @@ mod no_view {
             _options: Options,
             _transcript: &mut Transcript,
             _log: &mut dyn FnMut(&str),
-        ) -> (Result<Outcome, CheckError>, Vec<String>) {
+        ) -> (Result<Outcome, CheckError>, Vec<String>, Instant) {
             match *self {}
         }
 
@@ -368,16 +370,21 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         }
         log
     });
-    let (searched, during) = match (&mut view, &mut log) {
+    let (searched, during, ended) = match (&mut view, &mut log) {
         (Some(v), Some(log)) => {
             let mut transcript = Transcript::new(run_dir, TLC_PROGRESS_EVERY, Instant::now());
             v.search(&model, &config, options, &mut transcript, &mut |line| {
                 log.write(line);
             })
         }
-        _ => (search(&model, &config, &options, run_dir), Vec::new()),
+        _ => (
+            search(&model, &config, &options, run_dir),
+            Vec::new(),
+            Instant::now(),
+        ),
     };
-    let took = start.elapsed();
+    // To the search's end: the view's own latency is not the run's.
+    let took = ended.saturating_duration_since(start);
 
     let (lines, summary, status, outcome) = match searched {
         Ok(outcome) => {

@@ -332,3 +332,16 @@ The same machine, load 3.5 to 7 from builds running beside, `-xml` from a saved 
 | `DrR_Vac_Failback` | 16 | 0.34 s | 0.33 s | |
 
 `DrF_Vac_Leased` on 16 workers is 1.46 times manyan's time (1.65 before), on 12 1.42 times (1.62). Before, timers in a measurement build gave phases 2 and 3 0.59 to 0.74 s of a 16-worker run on one thread. `DrR_Vac_Failback` does not change: most of its levels fit in one batch, and a level's last batch has no next batch to run beside.
+
+### The terminal view (U1, 2026-11-24)
+
+The same machine, load 1.0 to 5.5, `-xml` from a saved SANY export, `-deadlock -checkpoint 0`, whole runs; each row the median of runs alternating between a plain run and `-tui` on a pseudo-terminal of 100 by 30 (five, three for `DrF_Vac_Leased`), the time the `-result` JSON's `seconds`. The view's thread draws four times a second and samples memory, CPU and disk every two seconds; the search reports to it every second instead of every minute. Output identical with and without the view on 42 bulkhead configurations at 4 and 12 workers.
+
+| Config | Workers | plain | `-tui` |
+| --- | --- | --- | --- |
+| `DrF_Vac_Leased` | 1 | 40.09 s | 40.06 s |
+| `DrF_Vac_Leased` | 16 | 3.21 s | 3.24 s |
+| `DrR_Vac_Failback` | 1 | 3.18 s | 3.19 s |
+| `DrR_Vac_Failback` | 12 | 0.40 s | 0.40 s |
+
+No difference beyond the runs' spread. A first measurement gave `-tui` 0.15 to 0.19 s more on every row: the run's time was taken when the view noticed the search's end, up to a frame (250 ms) after it; it is now taken on the search's thread.
