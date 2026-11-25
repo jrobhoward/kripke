@@ -114,6 +114,7 @@ fn line____checking_liveness____prints_tlc_last_progress_and_check_lines() {
                 depth: 3,
                 generated: 15,
                 distinct: 6,
+                branches: 1,
             },
             t0,
             SystemTime::now(),

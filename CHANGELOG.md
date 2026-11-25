@@ -606,6 +606,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- TLC's output in five places: an action whose definition is a `LET` is
+  split through it and located at its body (`<Bump(b) line 30, col 9 ...>`
+  where kripke gave the `LET`'s place); no blank line after a liveness
+  counterexample's `State N: Stuttering`; "Computed N initial states..."
+  at each power of two of the initial states generated; "Checking 3
+  branches of temporal properties ..." when the properties have several;
+  TLC's message for a record's missing field.
 - A simulation does not check the properties' initial conditions, as
   TLC's does not (an exhaustive search does); tlaplus/Examples'
   `SmokeEWD998` now succeeds as its manifest records. Simulation workers

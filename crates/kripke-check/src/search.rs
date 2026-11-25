@@ -280,6 +280,8 @@ pub enum Event {
         generated: u64,
         /// Distinct states found.
         distinct: u64,
+        /// The cases of the properties' normal form, TLC's branches.
+        branches: usize,
     },
 }
 
@@ -1774,6 +1776,12 @@ impl Search<'_, '_, '_> {
             .map_err(|e| Self::eval_error(e, None))?;
         set_level(1);
         for s in initial {
+            // TLC's progress: the initial states generated so far, before
+            // each one, when they are a power of two past 1.
+            let so_far = self.out.generated;
+            if so_far > 1 && so_far.is_power_of_two() {
+                events(Event::ComputedInitialStates(so_far));
+            }
             self.out.generated += 1;
             if let Err(stop) = self.admit_initial(s, &arena) {
                 self.out.left = self.next.len() as u64;
@@ -1919,10 +1927,12 @@ impl Search<'_, '_, '_> {
         if self.plan.live.is_none() {
             return;
         }
+        let branches = self.plan.live.as_ref().map_or(1, Liveness::branches);
         events(Event::CheckingLiveness {
             depth: self.out.depth,
             generated: self.out.generated,
             distinct: self.out.distinct,
+            branches,
         });
         let started = Instant::now();
         self.find_lasso();

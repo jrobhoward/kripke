@@ -95,6 +95,13 @@ impl Model {
                 let inner = Self::substitute(substs, env);
                 return self.split_into(body, inner, label, loc, out);
             }
+            // As TLC: split through a `LET`, its definitions bound in the
+            // frames the actions keep, located at its body.
+            ExprKind::Let { defs, body } => {
+                let inner = self.bind_lets(defs, env);
+                let at = body.loc.clone().or_else(|| loc.clone());
+                return self.split_into(body, inner, label, at, out);
+            }
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::Or | BuiltIn::DisjList),
                 args,

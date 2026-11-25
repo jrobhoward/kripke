@@ -251,16 +251,17 @@ pub fn result_lines(
             out.push("Error: The following behavior constitutes a counter-example:".to_owned());
             out.push(String::new());
             trace_lines(model, outcome, &mut out);
+            // TLC's blank line after the one, not after the other.
             match &outcome.lasso {
                 Some(LassoEnd::Back { to, label }) => {
-                    out.push(format!("Back to state {to}: {label}"))
+                    out.push(format!("Back to state {to}: {label}"));
+                    out.push(String::new());
                 }
                 Some(LassoEnd::Stuttering) => {
                     out.push(format!("State {}: Stuttering", outcome.trace.len() + 1));
                 }
-                None => {}
+                None => out.push(String::new()),
             }
-            out.push(String::new());
             out.extend(liveness);
         }
         Verdict::TemporalPrefixViolated(_) => {

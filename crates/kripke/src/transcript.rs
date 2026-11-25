@@ -82,10 +82,17 @@ impl Transcript {
                 depth,
                 generated,
                 distinct,
+                branches,
             } => Some(format!(
                 "Progress({depth}) at {at}: {generated} states generated, {distinct} distinct \
-                 states found, 0 states left on queue.\nChecking temporal properties for the \
+                 states found, 0 states left on queue.\nChecking {}temporal properties for the \
                  complete state space with {distinct} total distinct states at ({at})",
+                // TLC names the branches when there are several.
+                if *branches > 1 {
+                    format!("{branches} branches of ")
+                } else {
+                    String::new()
+                },
                 at = report::timestamp(at)
             )),
             _ => None,

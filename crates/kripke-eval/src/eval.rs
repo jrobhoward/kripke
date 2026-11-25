@@ -1621,14 +1621,20 @@ impl Model {
         arena: &'v Bump,
     ) -> Result<Value<'v>, Fail> {
         let missing = || {
-            EvalError::eval(
-                format!(
+            let message = match (f, arg) {
+                // TLC's message for a record's missing field.
+                (Value::Record(_), Value::Str(field)) => format!(
+                    "attempted to select nonexistent field \"{}\" from the record {}",
+                    self.symbols.text(*field),
+                    f.show(&self.symbols)
+                ),
+                _ => format!(
                     "attempted to apply the function {} to {}, which is not in its domain",
                     f.show(&self.symbols),
                     arg.show(&self.symbols)
                 ),
-                loc,
-            )
+            };
+            EvalError::eval(message, loc)
         };
         match (*f, *arg) {
             (Value::Tuple(items), Value::Int(i)) => usize::try_from(i)

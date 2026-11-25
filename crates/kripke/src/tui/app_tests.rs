@@ -200,6 +200,7 @@ fn on_event____checking_liveness____shows_its_phase() {
             depth: 3,
             generated: 15,
             distinct: 6,
+            branches: 1,
         },
         secs(1),
     );
