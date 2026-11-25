@@ -161,6 +161,9 @@ struct Lowering {
     /// the modules it extends: definitions of their statements, reached
     /// by name and not listed among the module's definitions.
     theorems: HashMap<String, Vec<DefId>>,
+    /// Every definition of a theorem's or assumption's statement, copies
+    /// an `INSTANCE` made included.
+    theorem_ids: std::collections::HashSet<DefId>,
     /// Each module's definitions in the order an `INSTANCE` of it brings
     /// them (`context::instanced`).
     enumerations: HashMap<String, Vec<String>>,
@@ -387,6 +390,7 @@ impl Lowering {
                         own.insert(name.clone(), (g, false));
                     }
                     theorems.push(id);
+                    self.theorem_ids.insert(id);
                     bodies.push((
                         id,
                         Definition {
@@ -406,6 +410,12 @@ impl Lowering {
                         // SANY's `SymbolTable.addSymbol`.
                         if self.globals.contains_key(&name) {
                             continue;
+                        }
+                        // A theorem brought in goes on with this module.
+                        if let Global::Def(id, _) = g
+                            && self.theorem_ids.contains(&id)
+                        {
+                            theorems.push(id);
                         }
                         self.globals.insert(name.clone(), g);
                         own.insert(name, (g, i.local));
@@ -563,6 +573,9 @@ impl Lowering {
                 local: i.local,
                 loc: None,
             }));
+            if self.theorem_ids.contains(&id) {
+                self.theorem_ids.insert(copy);
+            }
             out.push((name, Global::Def(copy, arity)));
         }
         let record = kripke_ir::Instance {
