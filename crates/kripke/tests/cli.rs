@@ -1121,3 +1121,12 @@ fn kripke____strings_made_during_the_search____are_values_as_tlc() {
         "{text}"
     );
 }
+
+#[test]
+fn kripke____tlcget_revision____is_the_tlc_release_followed() {
+    let out = kripke("Revision", "Revision", &["-deadlock"]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("\"b9e4b69\"\n"), "{text}");
+}

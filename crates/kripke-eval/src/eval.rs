@@ -1063,6 +1063,9 @@ impl Model {
                     Value::Str(s) if self.symbols.text(s) == "config" => {
                         self.tlc_config(env.arena(), loc)
                     }
+                    Value::Str(s) if self.symbols.text(s) == "revision" => {
+                        self.tlc_revision(env.arena(), loc)
+                    }
                     Value::Str(s) if self.symbols.text(s) == "stats" => {
                         self.tlc_stats(env.arena(), loc)
                     }
@@ -1700,6 +1703,30 @@ impl Model {
         for (name, value) in wanted {
             if let (Some(name), Some(value)) = (self.symbols.get(name), value) {
                 fields.push((name, value));
+            }
+        }
+        Value::record(fields).map_err(|e| EvalError::value(&e, loc))
+    }
+
+    /// `TLCGet("revision")`: the record of the TLC release whose answers
+    /// kripke gives (2026.02.28), so that a specification's check of TLC's
+    /// version (`TLCGet("revision").timestamp >= ...`) holds where kripke
+    /// has what it asks for. Fields whose names the specification never
+    /// writes are left out, as for `"config"`.
+    fn tlc_revision<'v>(&self, arena: &'v Bump, loc: Option<&Loc>) -> Result<Value<'v>, Fail> {
+        let wanted = [
+            ("timestamp", Value::Int(1_772_241_356)),
+            (
+                "date",
+                Value::text("2026-02-28T01:15:56.452Z", &self.symbols, arena),
+            ),
+            ("count", Value::Int(8816)),
+            ("tag", Value::text("b9e4b69", &self.symbols, arena)),
+        ];
+        let mut fields = Fields::with_capacity_in(wanted.len(), arena);
+        for (name, v) in wanted {
+            if let Some(name) = self.symbols.get(name) {
+                fields.push((name, v));
             }
         }
         Value::record(fields).map_err(|e| EvalError::value(&e, loc))
