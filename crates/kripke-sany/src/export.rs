@@ -1,5 +1,6 @@
 //! Running SANY's XML exporter.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -52,14 +53,53 @@ impl Sany {
         })?;
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         if !output.status.success() || !stdout.trim_start().starts_with("<?xml") {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            // The exporter reports a module that does not parse as one
+            // without a root module; SANY itself says why.
+            let why = self.diagnose(dir, file, include).unwrap_or_else(|| {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                format!("{stderr}{stdout}").trim().to_owned()
+            });
             return Err(SanyError::Export {
                 spec: spec.to_owned(),
                 status: output.status.code(),
-                output: format!("{stderr}{stdout}").trim().to_owned(),
+                output: why,
             });
         }
         Ok(stdout)
+    }
+
+    /// SANY's own messages about `file` in `dir`, with `include` as its
+    /// library (`TLA-Library`): its errors, without the lines naming each
+    /// file it reads. `None` when SANY cannot be run or says nothing more.
+    fn diagnose(&self, dir: &Path, file: &OsStr, include: &[PathBuf]) -> Option<String> {
+        let mut command = Command::new(&self.java);
+        command.current_dir(dir);
+        if !include.is_empty() {
+            let library = std::env::join_paths(include).ok()?;
+            let mut property = OsString::from("-DTLA-Library=");
+            property.push(library);
+            command.arg(property);
+        }
+        let output = command
+            .arg("-cp")
+            .arg(&self.jar)
+            .arg("tla2sany.SANY")
+            .arg(file)
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| {
+                !l.is_empty()
+                    && !l.starts_with("Parsing file")
+                    && !l.starts_with("Semantic processing")
+                    && !l.starts_with("SANY finished")
+                    && !l.starts_with("****** SANY")
+            })
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// Exports `spec` with SANY and converts the export.

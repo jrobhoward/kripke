@@ -21,8 +21,8 @@ use std::ops::ControlFlow;
 use bumpalo::collections::Vec as BumpVec;
 use kripke_ir::{Arg, Bound, BuiltIn, DefId, Expr, ExprKind, Level, Loc, OpRef, ParamId};
 use kripke_value::{
-    BOOLEAN, Bump, Fields, LazySet, Pairs, Symbol, Value, Values, contains, elements, tlc_eq,
-    try_sort,
+    BOOLEAN, Bump, Fields, LazySet, Pairs, Symbol, Value, ValueError, Values, cardinality,
+    contains, elements, tlc_eq, try_sort,
 };
 
 use crate::error::{EvalError, Fail};
@@ -1337,6 +1337,19 @@ impl Model {
             }
             BuiltIn::Cup | BuiltIn::Cap | BuiltIn::SetMinus => {
                 let (a, s) = (value(0)?, value(1)?);
+                // With an infinite operand (`Nat \ {0}`), a description,
+                // whose membership is decided without listing it, as TLC's
+                // `SetCupValue`, `SetCapValue` and `SetDiffValue`.
+                let infinite =
+                    |v: &Value<'v>| matches!(cardinality(v), Err(ValueError::Infinite(_)));
+                if infinite(&a) || infinite(&s) {
+                    let set = match b {
+                        BuiltIn::Cup => LazySet::Cup(a, s),
+                        BuiltIn::Cap => LazySet::Cap(a, s),
+                        _ => LazySet::Diff(a, s),
+                    };
+                    return Ok(Value::lazy(set, arena));
+                }
                 let left = self.elements_of(&a, loc, arena)?;
                 let mut out = Values::new_in(arena);
                 if b == BuiltIn::Cup {

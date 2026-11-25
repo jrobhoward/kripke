@@ -254,9 +254,12 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         }
     }
     let behavior = model.behavior(config)?;
-    let next = behavior.next.ok_or_else(|| {
-        CheckError::Unsupported("a specification without a next-state action".to_owned())
-    })?;
+    // No initial predicate either: a model of assumptions alone.
+    if behavior.next.is_none() && !behavior.init.is_empty() {
+        return Err(CheckError::Unsupported(
+            "a specification without a next-state action".to_owned(),
+        ));
+    }
     let mut properties = Vec::new();
     for name in &config.properties {
         let b = body(model, name)?;
@@ -293,7 +296,10 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
     }
     Ok(Plan {
         init: behavior.init,
-        actions: model.split(next)?,
+        actions: match behavior.next {
+            Some(next) => model.split(next)?,
+            None => Vec::new(),
+        },
         invariants: config
             .invariants
             .iter()
@@ -1174,6 +1180,11 @@ pub fn check(
             };
             return Ok(Outcome { verdict, ..empty });
         }
+    }
+    if plan.init.is_empty() {
+        // Assumptions alone (`Model::behavior`): no initial state.
+        events(Event::InitialStates(0));
+        return Ok(empty);
     }
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(options.workers.max(1))

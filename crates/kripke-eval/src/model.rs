@@ -367,8 +367,16 @@ impl Model {
                 vars: None,
                 fairness: Vec::new(),
             }),
+            // Without variables there is no behaviour to name: the
+            // assumptions are checked, and no state is found, as in TLC.
+            (None, None) if self.variables.is_empty() => Ok(Behavior {
+                init: Vec::new(),
+                next: None,
+                vars: None,
+                fairness: Vec::new(),
+            }),
             (None, _) => Err(EvalError::Config(
-                "the configuration names neither SPECIFICATION nor INIT".to_owned(),
+                "The configuration file did not specify the initial state predicate.".to_owned(),
             )),
         }
     }

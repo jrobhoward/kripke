@@ -155,3 +155,22 @@ fn read____unknown_tag____is_refused() {
 
     assert_eq!(got.unwrap_err(), ValueError::Snapshot("an unknown tag"));
 }
+
+#[test]
+fn read____set_operations_on_infinite_sets____come_back_as_written() {
+    let symbols = table();
+    let nat = vlazy(LazySet::Nat);
+    let finite = vset(vec![Value::Int(0)]).unwrap();
+    for lazy in [
+        LazySet::Cup(nat, finite),
+        LazySet::Cap(finite, nat),
+        LazySet::Diff(nat, finite),
+    ] {
+        let v = vlazy(lazy);
+
+        let (got, left) = round_trip(&v, &symbols);
+
+        assert_eq!(left, 0);
+        assert_eq!(bytes(&got), bytes(&v));
+    }
+}

@@ -81,6 +81,27 @@ fn kripke____action_argument_of_a_variable____is_evaluated_in_each_state() {
 }
 
 #[test]
+fn kripke____assumptions_alone____are_checked_and_find_no_state() {
+    let got = kripke("Assumptions", "Assumptions", &[]);
+
+    // TLC: no variables and no behaviour named; the assumptions hold, and
+    // 0 states are found.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("Model checking completed. No error has been found."));
+    assert!(text.contains("0 states generated, 0 distinct states found"));
+}
+
+#[test]
+fn kripke____variables_and_no_initial_predicate____is_a_configuration_error() {
+    let got = kripke("Counter", "CounterNoInit", &[]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(151), "{text}");
+    assert!(text.contains("did not specify the initial state predicate"));
+}
+
+#[test]
 fn kripke____symmetry____counts_orbits() {
     let got = kripke("Symmetric", "Symmetric", &[]);
 

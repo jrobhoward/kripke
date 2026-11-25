@@ -179,7 +179,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
                 java: env::var_os("KRIPKE_JAVA").map_or_else(|| PathBuf::from("java"), PathBuf::from),
                 jar: PathBuf::from(jar),
             }
-            .export(&spec, &[])
+            .export(&spec, &library())
             .map_err(|e| e.to_string()),
             None => Err("set KRIPKE_TLC_JAR to tla2tools.jar (kripke reads modules through SANY until ROADMAP P1), or pass -xml".to_owned()),
         },
@@ -351,13 +351,31 @@ fn write_result(
 /// TLC's string order (ROADMAP V2), from the specification's source and
 /// the modules beside it; without it strings still compare, but not as in
 /// TLC, which a warning says.
+/// The directories `KRIPKE_TLA_LIBRARY` names, as `PATH` does: where
+/// modules are looked for after the specification's directory, as TLC's
+/// `TLA-Library` (the TLAPS library, an unpacked CommunityModules).
+fn library() -> Vec<PathBuf> {
+    env::var_os("KRIPKE_TLA_LIBRARY")
+        .map(|v| {
+            env::split_paths(&v)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn string_order(spec: &Path, config: &kripke_cfg::Config) -> Vec<String> {
     let dir = spec.parent().map(Path::to_owned).unwrap_or_default();
+    let mut places = vec![dir];
+    places.extend(library());
     let computed = std::fs::read_to_string(spec)
         .map_err(|e| format!("{}: {e}", spec.display()))
         .and_then(|source| {
-            let mut load =
-                |name: &str| std::fs::read_to_string(dir.join(format!("{name}.tla"))).ok();
+            let mut load = |name: &str| {
+                places
+                    .iter()
+                    .find_map(|d| std::fs::read_to_string(d.join(format!("{name}.tla"))).ok())
+            };
             kripke_sany::tlc_string_order(&source, &kripke_eval::config_texts(config), &mut load)
         });
     computed.unwrap_or_else(|e| {

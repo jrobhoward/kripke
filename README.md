@@ -13,7 +13,7 @@ cargo build --release
 target/release/kripke -help
 ```
 
-Until kripke has a parser of its own (ROADMAP P1), it reads modules through SANY, TLC's parser: checking a `.tla` file needs Java and `KRIPKE_TLC_JAR` naming `tla2tools.jar` (`KRIPKE_JAVA` names another `java`). `-xml FILE` reads a SANY export instead.
+Until kripke has a parser of its own (ROADMAP P1), it reads modules through SANY, TLC's parser: checking a `.tla` file needs Java and `KRIPKE_TLC_JAR` naming `tla2tools.jar` (`KRIPKE_JAVA` names another `java`). `KRIPKE_TLA_LIBRARY` names directories of further modules, separated as in `PATH`, as TLC's `TLA-Library` does: the TLAPS library, or CommunityModules' `.tla` files unpacked. `-xml FILE` reads a SANY export instead.
 
 ## Command line
 

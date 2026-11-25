@@ -62,7 +62,33 @@ fn lazy_cardinality(lazy: &LazySet<'_>) -> Result<u64, ValueError> {
         LazySet::Product(sets) => sets
             .iter()
             .try_fold(1u64, |acc, s| too_large(acc.checked_mul(size_of(s)?))),
+        // Listed to be counted, where they can be (`enumerate`).
+        LazySet::Cup(..) | LazySet::Cap(..) | LazySet::Diff(..) => {
+            let arena = Bump::new();
+            Ok(enumerate(lazy, &arena)?.len() as u64)
+        }
     }
+}
+
+/// Whether `set` is infinite (rather than finite, or not a set).
+fn infinite(set: &Value<'_>) -> bool {
+    matches!(cardinality(set), Err(ValueError::Infinite(_)))
+}
+
+/// The elements of `from` that are in `other` (`keep`), or not.
+fn filtered<'v>(
+    from: &Value<'v>,
+    other: &Value<'v>,
+    keep: bool,
+    out: &mut Values<'v>,
+    arena: &'v Bump,
+) -> Result<(), ValueError> {
+    for x in elements(from, arena)? {
+        if contains(other, x, arena)? == keep {
+            out.push(*x);
+        }
+    }
+    Ok(())
 }
 
 /// A set's elements, normalized: a finite set's own, or listed in
@@ -153,6 +179,26 @@ fn enumerate<'v>(lazy: &LazySet<'v>, arena: &'v Bump) -> Result<&'v [Value<'v>],
                 tuple.extend(choice.iter().zip(&sets).map(|(&i, s)| s[i]));
                 out.push(Value::tuple(tuple));
             }
+        }
+        LazySet::Cup(a, b) => {
+            if infinite(&a) || infinite(&b) {
+                return Err(ValueError::Infinite("a union with an infinite set"));
+            }
+            out.extend_from_slice(elements(&a, arena)?);
+            out.extend_from_slice(elements(&b, arena)?);
+        }
+        LazySet::Cap(a, b) => match (infinite(&a), infinite(&b)) {
+            (false, _) => filtered(&a, &b, true, &mut out, arena)?,
+            (true, false) => filtered(&b, &a, true, &mut out, arena)?,
+            (true, true) => {
+                return Err(ValueError::Infinite("an intersection of infinite sets"));
+            }
+        },
+        LazySet::Diff(a, b) => {
+            if infinite(&a) {
+                return Err(ValueError::Infinite("a difference from an infinite set"));
+            }
+            filtered(&a, &b, false, &mut out, arena)?;
         }
     }
     let n = normalize(&mut out, arena)?;
@@ -286,6 +332,9 @@ fn lazy_contains<'v>(
             }
             Ok(true)
         }
+        LazySet::Cup(a, b) => Ok(contains(a, element, arena)? || contains(b, element, arena)?),
+        LazySet::Cap(a, b) => Ok(contains(a, element, arena)? && contains(b, element, arena)?),
+        LazySet::Diff(a, b) => Ok(contains(a, element, arena)? && !contains(b, element, arena)?),
         LazySet::Product(sets) => {
             let Value::Tuple(components) = element else {
                 return Ok(false);

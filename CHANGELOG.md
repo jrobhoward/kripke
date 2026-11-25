@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `KRIPKE_TLA_LIBRARY` names directories where SANY looks for modules
+  after the specification's own, as TLC's `TLA-Library` (the TLAPS
+  library, CommunityModules' `.tla` files): `MCBakery` from
+  tlaplus/Examples, which extends `TLAPS`, gives the manifest's 655,200
+  distinct states. A specification SANY rejects is reported with SANY's
+  own message (`Cannot find source file for module TLAPS`) rather than
+  the XML exporter's.
 - `kripke-oracle` reads the tlaplus/Examples corpus (ROADMAP X1):
   `corpus/examples.toml` with `format = "tlaplus-examples"` takes its
   models from each specification's `manifest.json` (the 191
@@ -220,6 +227,17 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `\cup`, `\cap` and `\` with an infinite operand give a set kept as a
+  description, as TLC's do, instead of an error: membership is decided
+  without listing it (`N \in Nat \ {0}`), and an intersection or
+  difference with a finite side is listed by filtering that side.
+  `Chameneos` from tlaplus/Examples gives the manifest's 34,534 distinct
+  states.
+- A configuration that names neither `SPECIFICATION` nor `INIT` is checked
+  as TLC checks it: for a specification without variables, the
+  assumptions are evaluated and the run passes with no states (the
+  `CarTalkPuzzle` models of tlaplus/Examples); with variables, it is
+  TLC's configuration error, exit 151.
 - A state's place in the trace log was 32 bits, so past 4.3 billion
   distinct states parents were recorded wrongly and counterexamples
   would have been wrong; places are 40 bits (1.1 trillion states).

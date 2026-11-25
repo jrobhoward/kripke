@@ -104,6 +104,9 @@ impl Display for Shown<'_> {
                     f.write_str("]")
                 }
                 LazySet::Product(sets) => list(f, s, sets.iter(), " \\X "),
+                LazySet::Cup(a, b) => write!(f, "({} \\cup {})", a.show(s), b.show(s)),
+                LazySet::Cap(a, b) => write!(f, "({} \\cap {})", a.show(s), b.show(s)),
+                LazySet::Diff(a, b) => write!(f, "({} \\ {})", a.show(s), b.show(s)),
             },
         }
     }

@@ -33,6 +33,9 @@ const SUBSET: u8 = 14;
 const FUNCTIONS: u8 = 15;
 const RECORDS: u8 = 16;
 const PRODUCT: u8 = 17;
+const CUP: u8 = 18;
+const CAP: u8 = 19;
+const DIFF: u8 = 20;
 
 /// Appends `n` as LEB128.
 pub fn write_len(n: usize, out: &mut Vec<u8>) {
@@ -144,6 +147,15 @@ pub fn write(value: &Value<'_>, out: &mut Vec<u8>) {
                 fields_out(fields, out);
             }
             LazySet::Product(items) => list(PRODUCT, items, out),
+            LazySet::Cup(a, b) | LazySet::Cap(a, b) | LazySet::Diff(a, b) => {
+                out.push(match lazy {
+                    LazySet::Cup(..) => CUP,
+                    LazySet::Cap(..) => CAP,
+                    _ => DIFF,
+                });
+                write(a, out);
+                write(b, out);
+            }
         },
     }
 }
@@ -219,6 +231,15 @@ pub fn read<'t, A: Arena<'t>>(
         }
         RECORDS => lazy(LazySet::Records(to.fields(&fields_in(input, symbols, to)?))),
         PRODUCT => lazy(LazySet::Product(to.values(&items(input, symbols, to)?))),
+        tag @ (CUP | CAP | DIFF) => {
+            let a = read(input, symbols, to)?;
+            let b = read(input, symbols, to)?;
+            lazy(match tag {
+                CUP => LazySet::Cup(a, b),
+                CAP => LazySet::Cap(a, b),
+                _ => LazySet::Diff(a, b),
+            })
+        }
         _ => return Err(ValueError::Snapshot("an unknown tag")),
     })
 }

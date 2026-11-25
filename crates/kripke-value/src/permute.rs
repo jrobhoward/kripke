@@ -59,6 +59,15 @@ pub fn permute<'v>(
                 },
                 LazySet::Records(items) => LazySet::Records(fields(items)?.into_bump_slice()),
                 LazySet::Product(sets) => LazySet::Product(each(sets)?.into_bump_slice()),
+                LazySet::Cup(a, b) => {
+                    LazySet::Cup(permute(&a, map, arena)?, permute(&b, map, arena)?)
+                }
+                LazySet::Cap(a, b) => {
+                    LazySet::Cap(permute(&a, map, arena)?, permute(&b, map, arena)?)
+                }
+                LazySet::Diff(a, b) => {
+                    LazySet::Diff(permute(&a, map, arena)?, permute(&b, map, arena)?)
+                }
                 other => other,
             },
             arena,

@@ -65,6 +65,12 @@ pub enum LazySet<'v> {
     Records(&'v [(Symbol, Value<'v>)]),
     /// `S1 \X S2 \X ...`.
     Product(&'v [Value<'v>]),
+    /// `S \cup T`, kept as a description when either is infinite.
+    Cup(Value<'v>, Value<'v>),
+    /// `S \cap T`, kept as a description when either is infinite.
+    Cap(Value<'v>, Value<'v>),
+    /// `S \ T`, kept as a description when either is infinite.
+    Diff(Value<'v>, Value<'v>),
 }
 
 /// A TLA+ value as TLC computes it, its parts in an arena that lives for
@@ -369,6 +375,9 @@ impl<'v> Value<'v> {
                     LazySet::Records(to.fields(&out))
                 }
                 LazySet::Product(sets) => LazySet::Product(copied_items(sets, &[], to)),
+                LazySet::Cup(a, b) => LazySet::Cup(a.copied(to, None), b.copied(to, None)),
+                LazySet::Cap(a, b) => LazySet::Cap(a.copied(to, None), b.copied(to, None)),
+                LazySet::Diff(a, b) => LazySet::Diff(a.copied(to, None), b.copied(to, None)),
             })),
         }
     }

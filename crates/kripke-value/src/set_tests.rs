@@ -245,3 +245,34 @@ fn contains____seq____checks_each_element() {
 
     assert_eq!(got, [true, true, false, false]);
 }
+
+#[test]
+fn contains____difference_from_an_infinite_set____is_decided_without_listing() {
+    let positive = vlazy(LazySet::Diff(vlazy(LazySet::Nat), set(vec![int(0)])));
+
+    let got = (
+        contains(&positive, &int(3), arena()).unwrap(),
+        contains(&positive, &int(0), arena()).unwrap(),
+        contains(&positive, &int(-1), arena()).unwrap(),
+    );
+
+    assert_eq!(got, (true, false, false));
+    assert!(matches!(
+        cardinality(&positive),
+        Err(ValueError::Infinite(_))
+    ));
+}
+
+#[test]
+fn elements____intersection_with_a_finite_set____lists_it_filtered() {
+    let small = set(vec![int(-2), int(1), int(5)]);
+    let cap = vlazy(LazySet::Cap(vlazy(LazySet::Nat), small));
+    let union = vlazy(LazySet::Cup(vlazy(LazySet::Int), small));
+
+    let got = elements(&cap, arena()).unwrap();
+
+    assert!(tlc_eq(&Value::Set(got), &set(vec![int(1), int(5)]), arena()).unwrap());
+    assert_eq!(cardinality(&cap), Ok(Some(2)));
+    assert!(contains(&union, &int(-7), arena()).unwrap());
+    assert!(elements(&union, arena()).is_err());
+}
