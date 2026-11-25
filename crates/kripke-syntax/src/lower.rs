@@ -5,7 +5,8 @@
 //! `$FcnApply`, `$Except`, ...).
 //!
 //! Not yet: levels (each expression's is `None`), definitions' own
-//! locations, `INSTANCE`, `LAMBDA`, decimal numbers, proofs. What is not
+//! locations, named instances and those with substitutions, decimal
+//! numbers, proofs. What is not
 //! done is refused by name, never lowered differently.
 
 use std::collections::HashMap;
@@ -14,7 +15,7 @@ use std::sync::Arc;
 use kripke_ir::{
     Arg, Assume, Bound as IrBound, BuiltIn, Decl, DeclId, DeclKind, DefId, Expr as IrExpr,
     ExprKind as IrKind, Loc, Module as IrModule, ModuleId, OpDef, OpRef, Param, ParamId, Spec,
-    StrId,
+    StrId, Subst,
 };
 
 use crate::ast::{Bound, Definition, Expr, ExprKind, Module, PathStep, Span, Unit};
@@ -297,18 +298,17 @@ impl Lowering {
                     bodies.push((id, d.clone()));
                 }
                 Unit::Instance(i) => {
-                    for (name, g) in self.instance(i)? {
+                    let (names, record) = self.instance(i)?;
+                    for (name, g) in names {
+                        // A name already bound keeps its binding, as in
+                        // SANY's `SymbolTable.addSymbol`.
+                        if self.globals.contains_key(&name) {
+                            continue;
+                        }
                         self.globals.insert(name.clone(), g);
                         own.insert(name, (g, i.local));
                     }
-                    instances.push(kripke_ir::Instance {
-                        name: None,
-                        module: i.module.clone(),
-                        substs: Vec::new(),
-                        params: Vec::new(),
-                        local: i.local,
-                        loc: None,
-                    });
+                    instances.push(record);
                 }
                 Unit::Assume(..)
                 | Unit::Recursive(_)
@@ -366,53 +366,126 @@ impl Lowering {
         Ok(())
     }
 
-    /// What an unnamed `INSTANCE` of a module without constants or
-    /// variables brings in: the module's definitions that are not local,
-    /// the same definitions, or for a `LOCAL INSTANCE` copies that are
-    /// the instancing module's own, as SANY makes them.
-    fn instance(&mut self, i: &crate::ast::Instance) -> R<Vec<(String, Global)>> {
-        if i.name.is_some() || !i.substs.is_empty() {
-            return Err(LowerError::Unsupported(format!(
-                "a named or substituted INSTANCE {}",
-                i.module
-            )));
+    /// What an `INSTANCE` brings in, as SANY makes it, and the instance.
+    /// A named one (`I(p) == INSTANCE M`): `I!Op` for each definition
+    /// visible in `M` that is not local, taking `p` before `Op`'s own
+    /// parameters. An unnamed one: `Op` itself, as the same definition
+    /// unless the instance is `LOCAL` or `Op`'s module has parameters to
+    /// substitute, when it is a new one of this module. A new
+    /// definition's body is the original's under the substitutions:
+    /// `WITH`'s, and `x <- x` for each constant and variable of `M` it
+    /// leaves out.
+    fn instance(
+        &mut self,
+        i: &crate::ast::Instance,
+    ) -> R<(Vec<(String, Global)>, kripke_ir::Instance)> {
+        let missing = || LowerError::Module(i.module.clone());
+        let scope = self.scopes.get(&i.module).ok_or_else(missing)?.clone();
+        let m = self
+            .modules
+            .iter()
+            .find(|m| m.name == i.module)
+            .ok_or_else(missing)?
+            .clone();
+        let depth = self.locals.len();
+        let params: Vec<(String, ParamId, usize)> = i
+            .name
+            .iter()
+            .flat_map(|(_, ps)| ps.iter())
+            .map(|(n, arity)| (n.clone(), self.param(n, *arity, None), *arity))
+            .collect();
+        for (n, id, arity) in &params {
+            self.locals.push((n.clone(), Local::Param(*id, *arity)));
         }
-        let Some(scope) = self.scopes.get(&i.module) else {
-            return Err(LowerError::Module(i.module.clone()));
-        };
-        let Some(m) = self.modules.iter().find(|m| m.name == i.module) else {
-            return Err(LowerError::Module(i.module.clone()));
-        };
-        if !m.constants.is_empty() || !m.variables.is_empty() {
-            return Err(LowerError::Unsupported(format!(
-                "INSTANCE {}, which has parameters",
-                i.module
-            )));
-        }
-        let mut imported: Vec<(String, DefId, usize)> = Vec::new();
+        let substs = self.substitutions(i, &m);
+        self.locals.truncate(depth);
+        let substs = substs?;
+        let param_ids: Vec<ParamId> = params.iter().map(|(_, id, _)| *id).collect();
+
+        let mut out = Vec::new();
         for &id in &m.defs {
-            let Some(def) = self.defs[id.index()].as_ref() else {
+            let Some(def) = self.defs[id.index()].clone() else {
                 continue;
             };
-            if matches!(scope.get(&def.name), Some((_, false))) {
-                imported.push((def.name.clone(), id, def.params.len()));
+            if !matches!(scope.get(&def.name), Some((_, false))) {
+                continue;
             }
-        }
-        let mut out = Vec::new();
-        for (name, id, arity) in imported {
-            let id = if i.local {
-                let Some(mut copy) = self.defs[id.index()].clone() else {
-                    continue;
-                };
-                copy.module = ModuleId::new(self.module_id);
-                copy.local = true;
-                let new = DefId::new(self.defs.len());
-                self.defs.push(Some(copy));
-                new
-            } else {
-                id
+            let origin = &self.modules[def.module.index()];
+            let substituted = !origin.constants.is_empty() || !origin.variables.is_empty();
+            let (name, new) = match &i.name {
+                Some((prefix, _)) => (format!("{prefix}!{}", def.name), true),
+                None => (def.name.clone(), i.local || substituted),
             };
-            out.push((name, Global::Def(id, arity)));
+            if !new {
+                out.push((name, Global::Def(id, def.params.len())));
+                continue;
+            }
+            let mut ps = param_ids.clone();
+            ps.extend(def.params.iter().copied());
+            let arity = ps.len();
+            let body = if substs.is_empty() {
+                def.body.clone()
+            } else {
+                IrExpr {
+                    level: None,
+                    loc: def.body.loc.clone(),
+                    kind: IrKind::SubstIn {
+                        substs: substs.clone(),
+                        body: Box::new(def.body.clone()),
+                    },
+                }
+            };
+            let copy = DefId::new(self.defs.len());
+            self.defs.push(Some(OpDef {
+                name: name.clone(),
+                module: ModuleId::new(self.module_id),
+                params: ps,
+                body,
+                level: None,
+                recursive: def.recursive,
+                local: i.local,
+                loc: None,
+            }));
+            out.push((name, Global::Def(copy, arity)));
+        }
+        let record = kripke_ir::Instance {
+            name: i.name.as_ref().map(|(n, _)| n.clone()),
+            module: i.module.clone(),
+            substs,
+            params: param_ids,
+            local: i.local,
+            loc: None,
+        };
+        Ok((out, record))
+    }
+
+    /// An instance's substitutions: for each constant and variable of
+    /// `m`, `WITH`'s expression, or the name in this module.
+    fn substitutions(&mut self, i: &crate::ast::Instance, m: &IrModule) -> R<Vec<Subst>> {
+        let mut out = Vec::new();
+        for &target in m.constants.iter().chain(&m.variables) {
+            let (name, arity) = {
+                let d = &self.decls[target.index()];
+                (d.name.clone(), d.arity)
+            };
+            let with = match i.substs.iter().find(|(n, _)| canonical(n) == name) {
+                Some((_, e)) => self.argument(e)?,
+                None => {
+                    let (op, _) = self
+                        .lookup(&name)
+                        .ok_or_else(|| LowerError::Undefined(name.clone()))?;
+                    if arity > 0 {
+                        Arg::Op { op, loc: None }
+                    } else {
+                        Arg::Expr(IrExpr {
+                            kind: apply(op, Vec::new(), Vec::new()),
+                            level: None,
+                            loc: None,
+                        })
+                    }
+                }
+            };
+            out.push(Subst { target, with });
         }
         Ok(out)
     }
@@ -515,6 +588,35 @@ impl Lowering {
     /// takes arguments, or is a symbol; an expression otherwise.
     fn argument(&mut self, e: &Expr) -> R<Arg> {
         match &e.kind {
+            // A definition named `LAMBDA`, passed as an operator.
+            ExprKind::Lambda(names, body) => {
+                let depth = self.locals.len();
+                let params: Vec<ParamId> = names
+                    .iter()
+                    .map(|n| {
+                        let id = self.param(n, 0, None);
+                        self.locals.push((n.clone(), Local::Param(id, 0)));
+                        id
+                    })
+                    .collect();
+                let lowered = self.expr(body);
+                self.locals.truncate(depth);
+                let id = DefId::new(self.defs.len());
+                self.defs.push(Some(OpDef {
+                    name: "LAMBDA".to_owned(),
+                    module: ModuleId::new(self.module_id),
+                    params,
+                    body: lowered?,
+                    level: None,
+                    recursive: false,
+                    local: false,
+                    loc: None,
+                }));
+                Ok(Arg::Op {
+                    op: OpRef::Def(id),
+                    loc: self.loc(e.span),
+                })
+            }
             ExprKind::OpArg(sym) => {
                 let op = match infix_builtin(sym).or_else(|| prefix_builtin(sym)) {
                     Some(b) => OpRef::BuiltIn(b),
@@ -594,14 +696,22 @@ impl Lowering {
         let kind = match &e.kind {
             ExprKind::Num(n) => IrKind::Num(number(n)?),
             ExprKind::Str(s) => IrKind::Str(self.string(s)),
+            ExprKind::Name(segs) if segs.len() > 1 => {
+                // `I(x)!Op(y)`: the definition `I!Op`, applied to the
+                // instance's arguments, then the operator's.
+                let path: Vec<&str> = segs.iter().map(|(n, _)| n.as_str()).collect();
+                let name = path.join("!");
+                let (op, _) = self
+                    .lookup(&name)
+                    .ok_or_else(|| LowerError::Undefined(name.clone()))?;
+                let args = segs
+                    .iter()
+                    .flat_map(|(_, a)| a.iter())
+                    .map(|a| self.argument(a))
+                    .collect::<R<Vec<_>>>()?;
+                apply(op, args, Vec::new())
+            }
             ExprKind::Name(segs) => {
-                if segs.len() != 1 {
-                    let path: Vec<&str> = segs.iter().map(|(n, _)| n.as_str()).collect();
-                    return Err(LowerError::Unsupported(format!(
-                        "the instance path {}",
-                        path.join("!")
-                    )));
-                }
                 let (name, args) = &segs[0];
                 if args.is_empty()
                     && let Some(b) = constant_builtin(name)
@@ -825,7 +935,11 @@ impl Lowering {
                 self.locals.truncate(depth);
                 r?
             }
-            ExprKind::Lambda(..) => return Err(LowerError::Unsupported("LAMBDA".to_owned())),
+            ExprKind::Lambda(..) => {
+                return Err(LowerError::Unsupported(
+                    "LAMBDA outside an argument".to_owned(),
+                ));
+            }
             ExprKind::Label(name, body) => IrKind::Label {
                 name: name.clone(),
                 params: Vec::new(),

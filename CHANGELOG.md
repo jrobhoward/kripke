@@ -21,11 +21,14 @@ All notable changes are recorded here. The format follows
 - `kripke-syntax`'s lowering of the syntax tree to `kripke-ir`, in the
   form kripke-sany's import of SANY's export gives: names resolved, the
   syntax as SANY's built-ins, `LET`, recursive function definitions,
-  `EXCEPT`'s `@`, unnamed instances of modules without parameters. On the
-  modules it lowers (219 of tlaplus/Examples' and bulkhead's 438 that
-  SANY accepts, 32 of 40 in `tests/specs`) every definition prints as
-  SANY's (2,838 and 178). Not yet: levels, named and substituted
-  instances, `LAMBDA`; it refuses them by name.
+  `EXCEPT`'s `@`, `LAMBDA`, instances named or not, with their
+  substitutions (`I!Op` under `SubstIn`, an existing name kept as SANY
+  keeps it). On the modules it lowers (409 of tlaplus/Examples' and
+  bulkhead's 438 that SANY accepts, 37 of 40 in `tests/specs`) every
+  definition prints as SANY's, substitutions included (9,757 and 291).
+  Not yet: levels, inner modules, an `INSTANCE` in a `LET`, theorems and
+  assumptions used as operators, subexpression names (`Inv!2`); it
+  refuses them by name.
 - Fuzz targets (`fuzz/`, cargo-fuzz, its own workspace) for
   `kripke-syntax`'s lexer, parser and order of declarations, for the
   configuration reader (what parses prints back to text that parses the

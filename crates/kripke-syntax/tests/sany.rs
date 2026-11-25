@@ -238,7 +238,25 @@ fn shown(spec: &kripke_ir::Spec) -> Vec<(String, String)> {
     root.defs
         .iter()
         .filter(|&&id| spec.def(id).module == spec.root)
-        .map(|&id| (spec.def(id).name.clone(), spec.show_def(id).to_string()))
+        .map(|&id| {
+            let mut text = spec.show_def(id).to_string();
+            // The printer leaves out an instance's substitutions.
+            if let kripke_ir::ExprKind::SubstIn { substs, .. } = &spec.def(id).body.kind {
+                let mut with: Vec<String> = substs
+                    .iter()
+                    .map(|s| {
+                        let value = match &s.with {
+                            kripke_ir::Arg::Expr(e) => spec.show(e).to_string(),
+                            kripke_ir::Arg::Op { .. } => "(an operator)".to_owned(),
+                        };
+                        format!("{} <- {value}", spec.decl(s.target).name)
+                    })
+                    .collect();
+                with.sort();
+                text.push_str(&format!(" WITH {}", with.join(", ")));
+            }
+            (spec.def(id).name.clone(), text)
+        })
         .collect()
 }
 
