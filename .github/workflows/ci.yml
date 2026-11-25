@@ -24,14 +24,16 @@ defaults:
 
 jobs:
   # x86-64 and arm64: fingerprints, hashing and the state encoding must give
-  # the same results on both.
+  # the same results on both. macOS (Apple Silicon) and Windows (x86-64)
+  # too (ROADMAP B1); `tests/tui.rs` skips where util-linux's `script` is
+  # missing, which is both.
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
