@@ -338,6 +338,48 @@ fn scalar_eq(a: &Value<'_>, b: &Value<'_>) -> bool {
     }
 }
 
+/// The most operators with parameters, and functions applied lazily, that
+/// one evaluation nests: past it the recursion is an error, as TLC's
+/// stack overflow is, before the thread's own stack (64 MB) overflows and
+/// aborts the run. A debug build's frames are several times larger.
+const MAX_DEPTH: u32 = if cfg!(debug_assertions) {
+    1_000
+} else {
+    10_000
+};
+
+thread_local! {
+    static DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// One level of [`MAX_DEPTH`], left when dropped.
+struct Depth;
+
+impl Depth {
+    fn enter(loc: Option<&Loc>) -> Result<Self, Fail> {
+        DEPTH.with(|d| {
+            let n = d.get() + 1;
+            if n > MAX_DEPTH {
+                return Err(EvalError::eval(
+                    format!(
+                        "operators applied more than {MAX_DEPTH} deep, a recursion that would \
+                         overflow the stack (TLC overflows its own sooner)"
+                    ),
+                    loc,
+                ));
+            }
+            d.set(n);
+            Ok(Self)
+        })
+    }
+}
+
+impl Drop for Depth {
+    fn drop(&mut self) {
+        DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 /// A thunk of `e` in `env`, its value not yet computed.
 pub(crate) fn thunk<'a, 'v>(e: &'a Expr, env: Env<'_, 'a, 'v>) -> Binding<'a, 'v> {
     Binding::Thunk(e, env.top)
@@ -1018,6 +1060,11 @@ impl Model {
         if cacheable && let Some(v) = self.cache[d.index()].get() {
             return Ok(*v);
         }
+        let _depth = if def.params.is_empty() {
+            None
+        } else {
+            Some(Depth::enter(loc)?)
+        };
         let mark = env.mark();
         let value = self
             .bind_args(&def.params, args, env, ctx, loc)
@@ -1855,6 +1902,7 @@ impl Model {
             (n, Value::Tuple(items)) if items.len() == n => items.to_vec(),
             _ => return Ok(None),
         };
+        let _depth = Depth::enter(loc)?;
         let mark = env.mark();
         let mut inner = match recursion {
             Some((name, d)) => env.bind(name, Binding::FcnDef(d)),

@@ -1174,3 +1174,12 @@ fn kripke____two_forms_of_one_value____each_state_keeps_its_own_as_tlc() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("5 distinct states found"), "{text}");
 }
+
+#[test]
+fn kripke____recursion_too_deep____is_an_error_not_an_abort() {
+    let out = kripke("Deep", "Deep", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(75), "{text}");
+    assert!(text.contains("operators applied more than "), "{text}");
+}
