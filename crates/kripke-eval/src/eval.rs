@@ -1171,9 +1171,12 @@ impl Model {
                 }
             }
             _ => {
-                let symbols = &self.symbols;
                 let arena = env.arena();
-                let print = &mut |v: &Value<'v>| crate::output::print(&v.show(symbols).to_string());
+                // `Print(a, b)` prints both, two spaces apart, as TLC.
+                let print = &mut |vs: &[Value<'v>]| {
+                    let shown: Vec<String> = vs.iter().map(|v| self.show_value(v)).collect();
+                    crate::output::print(&shown.join("  "));
+                };
                 let v = |a| self.arg_value(a, env, ctx);
                 // Most operators take one to three arguments: on the stack,
                 // not collected into a vector.

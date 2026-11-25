@@ -139,7 +139,7 @@ pub(crate) fn apply<'v>(
     op: StdOp,
     args: &[Value<'v>],
     arena: &'v Bump,
-    print: &mut dyn FnMut(&Value<'v>),
+    print: &mut dyn FnMut(&[Value<'v>]),
 ) -> Result<Value<'v>, String> {
     let a = |i: usize| args.get(i).ok_or_else(|| "missing argument".to_owned());
     let tuple = |items: &[Value<'v>]| Value::Tuple(arena.alloc_slice_copy(items));
@@ -253,11 +253,11 @@ pub(crate) fn apply<'v>(
             Value::function(pairs).map_err(|e| e.to_string())?
         }
         StdOp::Print => {
-            print(a(0)?);
+            print(&[*a(0)?, *a(1)?]);
             *a(1)?
         }
         StdOp::PrintT => {
-            print(a(0)?);
+            print(&[*a(0)?]);
             Value::TRUE
         }
         StdOp::TlcEval => *a(0)?,

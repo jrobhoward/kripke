@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
 use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, ModuleId, OpRef, Spec};
-use kripke_value::{Bump, Herd, Symbol, Symbols, Value, Values};
+use kripke_value::{Bump, Herd, Symbol, Symbols, Value, Values, pprint};
 
 use crate::error::EvalError;
 use crate::stdlib::StdOp;
@@ -443,17 +443,20 @@ impl Model {
         self.spec.find_def(self.spec.root, name)
     }
 
+    /// A value as TLC prints it in a state or by `Print`: broken over
+    /// lines when longer than one ([`kripke_value::pprint`]).
+    #[must_use]
+    pub fn show_value(&self, value: &Value<'_>) -> String {
+        pprint::ppr(&value.show(&self.symbols).to_string(), pprint::WIDTH)
+    }
+
     /// A state as TLC prints it: `/\ x = 1` per variable, or `x = 1` for
     /// a state of one variable.
     #[must_use]
     pub fn show_state(&self, state: &[Value<'_>]) -> String {
         // TLC shows a state of one variable without the conjunction.
         if let ([v], [value]) = (self.variables.as_slice(), state) {
-            return format!(
-                "{} = {}",
-                self.spec.decl(*v).name,
-                value.show(&self.symbols)
-            );
+            return format!("{} = {}", self.spec.decl(*v).name, self.show_value(value));
         }
         self.variables
             .iter()
@@ -462,7 +465,7 @@ impl Model {
                 format!(
                     "/\\ {} = {}",
                     self.spec.decl(v).name,
-                    value.show(&self.symbols)
+                    self.show_value(value)
                 )
             })
             .collect::<Vec<_>>()

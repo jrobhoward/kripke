@@ -823,7 +823,7 @@ fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
                     format!(
                         "/\\ {} = {}",
                         model.symbols().text(*name),
-                        v.show(model.symbols())
+                        model.show_value(v)
                     )
                 })
                 .collect::<Vec<_>>()

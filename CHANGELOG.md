@@ -410,6 +410,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A value longer than 80 characters is broken over several lines as TLC
+  breaks it (`tlc2.pprint`): in the states of a trace, `ALIAS` and
+  `Print`/`PrintT`; `Print(out, val)` prints both arguments, two spaces
+  apart, as TLC, where kripke printed `out` alone.
 - Liveness: with fairness of the next-state action itself
   (`WF_vars(Next)`), `<<Next>>_v` and `ENABLED <<Next>>_v` are read from
   the steps the search found instead of evaluating `Next` again on each

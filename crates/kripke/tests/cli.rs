@@ -1019,3 +1019,21 @@ fn kripke____fairness_of_next_under_a_constraint____enabled_takes_no_constraint_
     assert_eq!(fails.status.code(), Some(13), "{text}");
     assert!(text.contains("State 5: Stuttering"), "{text}");
 }
+
+#[test]
+fn kripke____values_longer_than_a_line____are_broken_as_tlc_breaks_them() {
+    let out = kripke("Wrap", "Wrap", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(12), "{text}");
+    assert!(text.contains("\"hello\"  TRUE\n"), "{text}");
+    assert!(
+        text.contains(
+            "/\\ x = [ alpha |-> 100,\n  beta |-> 2,\n  gamma |-> 3,\n  delta |-> 4,\n  \
+             epsilon |-> 5,\n  zeta |-> 6,\n  eta |-> 7,\n  theta |-> 8 ]\n\
+             /\\ y = { <<\"ten\">>,\n  <<\"one\", \"two\", \"three\">>,\n  \
+             <<\"four\", \"five\", \"six\">>,\n  <<\"seven\", \"eight\", \"nine\">> }"
+        ),
+        "{text}"
+    );
+}
