@@ -587,6 +587,41 @@ impl Model {
 
     /// The body of a definition to evaluate in place of an application,
     /// unless it is a standard operator or overridden.
+    /// Graph `g` (`[node |-> N, edge |-> E]`) of CommunityModules: its
+    /// nodes and, by edge, each node a node steps to (an undirected edge
+    /// `{a, b}` both ways, a directed one `<<a, b>>` one way).
+    fn graph<'v>(
+        &self,
+        g: Value<'v>,
+        undirected: bool,
+        arena: &'v Bump,
+        loc: Option<&Loc>,
+    ) -> Result<Graph<'v>, Fail> {
+        let field = |name: &str| -> Result<Value<'v>, Fail> {
+            let Value::Record(fields) = g else {
+                return Err(EvalError::eval("a graph that is not a record", loc));
+            };
+            self.symbols
+                .get(name)
+                .and_then(|s| fields.iter().find(|(f, _)| *f == s).map(|&(_, v)| v))
+                .ok_or_else(|| EvalError::eval(format!("a graph without the field {name}"), loc))
+        };
+        let nodes = self.elements_of(&field("node")?, loc, arena)?;
+        let mut steps = Vec::new();
+        for e in self.elements_of(&field("edge")?, loc, arena)? {
+            match (*e, undirected) {
+                (Value::Tuple([a, b]), false) => steps.push((*a, *b)),
+                (Value::Set([a, b]), true) => {
+                    steps.push((*a, *b));
+                    steps.push((*b, *a));
+                }
+                (Value::Set([a]), true) => steps.push((*a, *a)),
+                _ => {}
+            }
+        }
+        Ok(Graph { nodes, steps })
+    }
+
     /// `env` with the variables of one bound bound to `item`: the one
     /// variable, or a tuple pattern's, each to its part.
     pub(crate) fn bind_pattern<'f, 'a, 'v>(
@@ -960,6 +995,35 @@ impl Model {
                 ),
                 loc,
             )),
+            StdOp::AreConnectedIn(undirected) => {
+                let [m, n, g] = args else {
+                    return Err(fail("AreConnectedIn takes three arguments".to_owned()));
+                };
+                let (m, n, g) = (
+                    self.arg_value(m, env, ctx)?,
+                    self.arg_value(n, env, ctx)?,
+                    self.arg_value(g, env, ctx)?,
+                );
+                let graph = self.graph(g, undirected, env.arena(), loc)?;
+                graph
+                    .connected(m, n, env.arena())
+                    .map(Value::Bool)
+                    .map_err(|e| EvalError::value(&e, loc))
+            }
+            StdOp::SimplePath(_) | StdOp::ConnectedComponents => {
+                let [g] = args else {
+                    return Err(fail("expected one argument".to_owned()));
+                };
+                let g = self.arg_value(g, env, ctx)?;
+                let arena = env.arena();
+                let graph = self.graph(g, !matches!(op, StdOp::SimplePath(false)), arena, loc)?;
+                let found = match op {
+                    StdOp::ConnectedComponents => graph.components(arena),
+                    _ => graph.simple_paths(arena),
+                };
+                let items = found.map_err(|e| EvalError::value(&e, loc))?;
+                self.set_of(Values::from_iter_in(items, arena), loc)
+            }
             StdOp::TlcGet => {
                 let [k] = args else {
                     return Err(fail("TLCGet takes one argument".to_owned()));
@@ -2057,5 +2121,134 @@ impl<'a: 'v, 'v> FilterTest for SetFilter<'a, 'v> {
             .bind_pattern(self.bound, item, env)
             .and_then(|inner| self.model.arg_bool(self.body, inner, ctx))
             .map_err(|e| ValueError::Filter(e.to_string()))
+    }
+}
+
+/// A graph of CommunityModules' `Graphs` or `UndirectedGraphs`, for the
+/// operators TLC implements in Java: its nodes, and each step along an
+/// edge.
+struct Graph<'v> {
+    nodes: &'v [Value<'v>],
+    steps: Vec<(Value<'v>, Value<'v>)>,
+}
+
+impl<'v> Graph<'v> {
+    fn has(&self, v: &Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
+        for n in self.nodes {
+            if tlc_eq(n, v, arena)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The nodes one step from `v`.
+    fn next(&self, v: &Value<'v>, arena: &'v Bump) -> Result<Vec<Value<'v>>, ValueError> {
+        let mut out = Vec::new();
+        for (a, b) in &self.steps {
+            if tlc_eq(a, v, arena)? && self.has(b, arena)? {
+                out.push(*b);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The nodes reached from `from`, itself among them.
+    fn reached(&self, from: Value<'v>, arena: &'v Bump) -> Result<Vec<Value<'v>>, ValueError> {
+        let mut seen = vec![from];
+        let mut todo = vec![from];
+        while let Some(v) = todo.pop() {
+            for w in self.next(&v, arena)? {
+                let mut fresh = true;
+                for s in &seen {
+                    if tlc_eq(s, &w, arena)? {
+                        fresh = false;
+                        break;
+                    }
+                }
+                if fresh {
+                    seen.push(w);
+                    todo.push(w);
+                }
+            }
+        }
+        Ok(seen)
+    }
+
+    /// `AreConnectedIn(m, n, G)`: a path of nodes from `m` to `n`, the
+    /// one-node path `<<m>>` among them.
+    fn connected(&self, m: Value<'v>, n: Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
+        if !self.has(&m, arena)? || !self.has(&n, arena)? {
+            return Ok(false);
+        }
+        for r in self.reached(m, arena)? {
+            if tlc_eq(&r, &n, arena)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// `ConnectedComponents(G)` of an undirected graph: its components,
+    /// each a set of nodes.
+    fn components(&self, arena: &'v Bump) -> Result<Vec<Value<'v>>, ValueError> {
+        let mut done: Vec<Value<'v>> = Vec::new();
+        let mut out = Vec::new();
+        for &n in self.nodes {
+            let mut placed = false;
+            for d in &done {
+                if tlc_eq(d, &n, arena)? {
+                    placed = true;
+                    break;
+                }
+            }
+            if placed {
+                continue;
+            }
+            let comp = self.reached(n, arena)?;
+            done.extend(comp.iter().copied());
+            out.push(Value::set(Values::from_iter_in(comp, arena))?);
+        }
+        Ok(out)
+    }
+
+    /// `SimplePath(G)`: the non-empty sequences of distinct nodes, each a
+    /// step from the one before.
+    fn simple_paths(&self, arena: &'v Bump) -> Result<Vec<Value<'v>>, ValueError> {
+        let mut out = Vec::new();
+        let mut path: Vec<Value<'v>> = Vec::new();
+        for &n in self.nodes {
+            path.push(n);
+            self.extend(&mut path, &mut out, arena)?;
+            path.pop();
+        }
+        Ok(out)
+    }
+
+    fn extend(
+        &self,
+        path: &mut Vec<Value<'v>>,
+        out: &mut Vec<Value<'v>>,
+        arena: &'v Bump,
+    ) -> Result<(), ValueError> {
+        out.push(Value::Tuple(arena.alloc_slice_copy(path)));
+        let Some(&last) = path.last() else {
+            return Ok(());
+        };
+        for w in self.next(&last, arena)? {
+            let mut fresh = true;
+            for p in path.iter() {
+                if tlc_eq(p, &w, arena)? {
+                    fresh = false;
+                    break;
+                }
+            }
+            if fresh {
+                path.push(w);
+                self.extend(path, out, arena)?;
+                path.pop();
+            }
+        }
+        Ok(())
     }
 }

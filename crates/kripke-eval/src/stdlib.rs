@@ -42,6 +42,13 @@ pub(crate) enum StdOp {
     TlcEval,
     TlcGet,
     TlcSet,
+    /// CommunityModules' `AreConnectedIn(m, n, G)`, of `UndirectedGraphs`
+    /// when true.
+    AreConnectedIn(bool),
+    /// CommunityModules' `SimplePath(G)`, of `UndirectedGraphs` when true.
+    SimplePath(bool),
+    /// CommunityModules' `UndirectedGraphs!ConnectedComponents(G)`.
+    ConnectedComponents,
     /// A standard-module operator kripke does not evaluate (yet).
     Unsupported,
 }
@@ -262,6 +269,9 @@ pub(crate) fn apply<'v>(
         | StdOp::SortSeq
         | StdOp::TlcGet
         | StdOp::TlcSet
+        | StdOp::AreConnectedIn(_)
+        | StdOp::SimplePath(_)
+        | StdOp::ConnectedComponents
         | StdOp::Unsupported => {
             return Err("internal: operator needs the evaluator".to_owned());
         }

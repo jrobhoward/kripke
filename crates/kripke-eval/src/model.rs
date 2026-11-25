@@ -136,8 +136,35 @@ impl Model {
         let std_ops = (0..spec.defs.len())
             .map(|i| {
                 let id = DefId::new(i);
+                let def = spec.def(id);
+                // The CommunityModules operators TLC implements in Java,
+                // by module and name as TLC binds them, whose definitions
+                // it cannot evaluate (`\E p \in Path(G)` over `Seq`).
+                // An instance's copy (`D!AreConnectedIn`) is known by where
+                // its body is written, as a standard module's is.
+                let module = def
+                    .body
+                    .loc
+                    .as_ref()
+                    .map_or(spec.module(def.module).name.as_str(), |l| &*l.module);
+                let name = def.name.rsplit('!').next().unwrap_or(&def.name);
+                let undirected = match module {
+                    "Graphs" => Some(false),
+                    "UndirectedGraphs" => Some(true),
+                    _ => None,
+                };
+                if let Some(u) = undirected {
+                    match (name, def.params.len(), u) {
+                        ("AreConnectedIn", 3, _) => return Some(StdOp::AreConnectedIn(u)),
+                        ("SimplePath", 1, _) => return Some(StdOp::SimplePath(u)),
+                        ("ConnectedComponents", 1, true) => {
+                            return Some(StdOp::ConnectedComponents);
+                        }
+                        _ => {}
+                    }
+                }
                 spec.standard_module(id).and_then(|module| {
-                    let op = StdOp::from_name(&spec.def(id).name, spec.def(id).params.len());
+                    let op = StdOp::from_name(&def.name, def.params.len());
                     (!(module == "Bags" && matches!(op, StdOp::Unsupported))).then_some(op)
                 })
             })

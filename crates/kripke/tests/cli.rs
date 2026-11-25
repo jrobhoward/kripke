@@ -575,6 +575,20 @@ fn kripke____strong_fairness_violated____prints_a_lasso() {
 }
 
 #[test]
+fn kripke____community_graph_operators____are_native_as_in_tlc() {
+    let got = kripke("Graphed", "Graphed", &[]);
+
+    // TLC 2026.02.28 with CommunityModules' Java overrides: no error, 8
+    // generated, 4 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("8 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

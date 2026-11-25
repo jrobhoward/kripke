@@ -84,6 +84,13 @@ All notable changes are recorded here. The format follows
   (`Temporal formulas containing actions must be of forms <>[]A or
   []<>A.`), a lone `[]A` among them. A counterexample's path is the
   shortest in states.
+- CommunityModules' graph operators that TLC implements in Java, bound as
+  TLC binds them, by module and operator name: `Graphs`' and
+  `UndirectedGraphs`' `AreConnectedIn` and `SimplePath`, and
+  `UndirectedGraphs`' `ConnectedComponents`, whose definitions cannot be
+  evaluated (`\E p \in Path(G)` over `Seq`). From tlaplus/Examples:
+  `MCEWD687a` (TLC's counts with the CommunityModules jar),
+  `YoYoAllGraphs` and `MCYoYoNoPruning` give the manifest's results.
 - Strong fairness is checked as a Streett condition on each component
   (an `SF` kept by a step of its action, or by its action staying
   disabled; a component cut to the steps that keep it disabled
