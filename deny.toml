@@ -14,6 +14,7 @@ targets = [
     { triple = "aarch64-unknown-linux-gnu" },
     { triple = "x86_64-apple-darwin" },
     { triple = "aarch64-apple-darwin" },
+    { triple = "x86_64-pc-windows-msvc" },
 ]
 # Optional dependencies still count: a user who enables a feature gets its
 # graph too, so all features must be evaluated.

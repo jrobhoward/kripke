@@ -12,8 +12,9 @@ All notable changes are recorded here. The format follows
   progress lines: the time running, the counts and their pace a minute,
   states found and the queue level by level, memory and swap, the disk
   the run takes and the space left on its filesystem, kripke's CPU use
-  against the cores and the machine's load, and an estimate of the time
-  left, fitted to the latest levels and shown as
+  against the cores and the machine's load (read through sysinfo, so on
+  macOS and Windows too; no load average on Windows), and an estimate of
+  the time left, fitted to the latest levels and shown as
   an estimate. `q` twice stops the search at the next batch, and so does
   SIGTERM, SIGINT or SIGHUP, the view then closing at once (a second
   signal gives the terminal back and exits with status 1). When the

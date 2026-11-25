@@ -7,7 +7,7 @@ use std::env;
 use ratatui::style::{Color, Style};
 
 use super::estimate::Estimate;
-use super::procfs::{Filesystem, Machine};
+use super::system::{Filesystem, Machine};
 use crate::run::Ended;
 
 /// Free memory below this share of the machine's is a warning.

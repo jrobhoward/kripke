@@ -7,7 +7,7 @@ use ratatui::style::{Color, Style};
 use super::Palette;
 use crate::run::Ended;
 use crate::tui::estimate::Estimate;
-use crate::tui::procfs::{Filesystem, Machine};
+use crate::tui::system::{Filesystem, Machine};
 
 fn machine(available: u64) -> Machine {
     Machine {

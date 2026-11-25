@@ -12,9 +12,9 @@ mod app;
 mod estimate;
 mod format;
 mod history;
-mod procfs;
 mod signals;
 mod style;
+mod system;
 mod view;
 
 use std::io;
@@ -36,9 +36,9 @@ use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind, KeyModifi
 use crate::run::{Ended, say};
 use crate::transcript::Transcript;
 use app::{App, Ending};
-use procfs::CpuMeter;
 use signals::Signals;
 use style::Palette;
+use system::Sampler;
 
 /// How often the search reports to the view.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
@@ -55,7 +55,7 @@ pub(crate) struct View {
     app: App,
     started: Instant,
     disk_dir: Option<PathBuf>,
-    cpu: CpuMeter,
+    sampler: Sampler,
     signals: Signals,
 }
 
@@ -99,7 +99,7 @@ impl View {
             app,
             started: Instant::now(),
             disk_dir: None,
-            cpu: CpuMeter::new(procfs::ticks_per_second()),
+            sampler: Sampler::new(),
             signals,
         })
     }
@@ -141,7 +141,7 @@ impl View {
                 log,
                 stop: &stop,
                 disk_dir: self.disk_dir.as_ref(),
-                cpu: &mut self.cpu,
+                sampler: &mut self.sampler,
                 signals: &self.signals,
                 started: self.started,
             };
@@ -186,8 +186,8 @@ impl View {
             return;
         }
         if let Some(dir) = &self.disk_dir {
-            self.app.disk = procfs::disk_used(dir).ok();
-            self.app.filesystem = procfs::filesystem(dir);
+            self.app.disk = system::disk_used(dir).ok();
+            self.app.filesystem = system::filesystem(dir);
         }
         self.app.finish(
             Ending {
@@ -223,7 +223,7 @@ struct Ui<'a> {
     log: &'a mut dyn FnMut(&str),
     stop: &'a AtomicBool,
     disk_dir: Option<&'a PathBuf>,
-    cpu: &'a mut CpuMeter,
+    sampler: &'a mut Sampler,
     signals: &'a Signals,
     started: Instant,
 }
@@ -286,17 +286,16 @@ impl Ui<'_> {
     }
 
     fn sample(&mut self) {
-        self.app.process = procfs::process();
-        self.app.machine = procfs::machine();
-        self.app.disk = self.disk_dir.and_then(|d| procfs::disk_used(d).ok());
-        self.app.filesystem = self.disk_dir.and_then(|d| procfs::filesystem(d));
-        self.app.load = procfs::load();
-        if let Some(ticks) = procfs::cpu_ticks() {
-            // Kept from the reading before until two readings are apart.
-            if let Some(cpu) = self.cpu.read(self.started.elapsed(), ticks) {
-                self.app.cpu = Some(cpu);
-            }
+        let readings = self.sampler.sample();
+        self.app.process = readings.process;
+        self.app.machine = readings.machine;
+        self.app.load = readings.load;
+        // Kept from the sample before until two samples are apart.
+        if readings.cpu.is_some() {
+            self.app.cpu = readings.cpu;
         }
+        self.app.disk = self.disk_dir.and_then(|d| system::disk_used(d).ok());
+        self.app.filesystem = self.disk_dir.and_then(|d| system::filesystem(d));
     }
 
     /// Reads a key if one comes within [`FRAME`].

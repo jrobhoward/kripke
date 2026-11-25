@@ -54,9 +54,12 @@ bumpalo-herd = "0.1"
 # backend's version is always the one ratatui was built against.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; already built for
-# crossterm. The terminal view's free disk space (statvfs) and clock ticks,
-# without unsafe code in kripke.
-rustix = { version = "1", default-features = false, features = ["std", "fs", "param"] }
+# crossterm. The terminal view's free disk space on Unix (statvfs), without
+# unsafe code in kripke.
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+# MIT. The terminal view's memory, swap, CPU and load on Linux, macOS and
+# Windows; its `disk` feature, free disk space on Windows only.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # Apache-2.0 OR MIT; already built for crossterm. SIGTERM, SIGINT and
 # SIGHUP while the terminal view holds the terminal.
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }

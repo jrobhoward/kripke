@@ -9,8 +9,8 @@ use kripke_check::{Event, Progress};
 
 use super::estimate::{Estimate, estimate};
 use super::history::{History, Sample};
-use super::procfs::{Filesystem, Machine, Process};
 use super::style::Palette;
+use super::system::{Filesystem, Machine, Process};
 use crate::run::Ended;
 
 /// How long the pace is measured over.

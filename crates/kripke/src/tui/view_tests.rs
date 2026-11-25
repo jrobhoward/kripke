@@ -15,8 +15,8 @@ use crate::run::Ended;
 use crate::tui::app::{App, Ending};
 use crate::tui::estimate::Estimate;
 use crate::tui::history::Span;
-use crate::tui::procfs::{Filesystem, Machine, Process};
 use crate::tui::style::Palette;
+use crate::tui::system::{Filesystem, Machine, Process};
 
 /// The view drawn on a terminal of `width` by `height`, as its buffer.
 fn buffer(app: &App, width: u16, height: u16) -> Buffer {
