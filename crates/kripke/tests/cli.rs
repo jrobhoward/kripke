@@ -1130,3 +1130,12 @@ fn kripke____tlcget_revision____is_the_tlc_release_followed() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("\"b9e4b69\"\n"), "{text}");
 }
+
+#[test]
+fn kripke____recursive_operator_passing_its_operator_on____terminates_as_tlc() {
+    let out = kripke("Recursive", "Recursive", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("3 distinct states found"), "{text}");
+}

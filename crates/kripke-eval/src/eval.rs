@@ -523,6 +523,16 @@ impl Model {
         let mut out = env;
         for (&p, a) in params.iter().zip(args) {
             let binding = match a {
+                // An operator parameter passed on is bound to the operator
+                // it stands for: `G(Op, n - 1)` inside `G`, bound to `Op`
+                // itself, would name itself for ever.
+                Arg::Op {
+                    op: OpRef::Param(q),
+                    ..
+                } => match env.lookup_binding(*q) {
+                    Some(Binding::Op(inner)) => Binding::Op(inner),
+                    _ => Binding::Op(OpRef::Param(*q)),
+                },
                 Arg::Op { op, .. } => Binding::Op(*op),
                 // A parameter passed on that is still a thunk stays one.
                 Arg::Expr(e)

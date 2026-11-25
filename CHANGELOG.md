@@ -565,6 +565,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A recursive operator that passes its operator argument on to itself
+  (`G(Op, n - 1)` inside `G(Op(_, _), n)`) ran for ever past its second
+  level: the argument is now bound to the operator it stands for.
 - A function over strings one of which is not a name (`"a b"`, `"12"`,
   `""`) prints as a function, `("a b" :> 3)`, as TLC prints it, where
   kripke printed a record with the key bare; a string prints with TLA+'s
