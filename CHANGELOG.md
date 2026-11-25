@@ -39,8 +39,10 @@ All notable changes are recorded here. The format follows
   kripke-sany. Modules written inside another are lowered where they
   are written, seeing what the outer one declared before them; a named
   `INSTANCE` in a `LET` gives the `LET` its `I!Op` definitions in SANY's
-  order. Not yet: definitions' locations, subexpression names (`Inv!2`);
-  it refuses them by name.
+  order; a subexpression name (`Inv!2`, `Thm!:`) is SANY's `$Nop` of the
+  node it selects. Not yet: definitions' locations, subexpression names
+  with arguments or other selectors (`A(x)!1`, `Op!<<`), an unnamed
+  `INSTANCE` in a `LET`; it refuses them by name.
 - Fuzz targets (`fuzz/`, cargo-fuzz, its own workspace) for
   `kripke-syntax`'s lexer, parser and order of declarations, for the
   configuration reader (what parses prints back to text that parses the

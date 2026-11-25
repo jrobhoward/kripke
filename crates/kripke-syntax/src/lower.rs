@@ -822,10 +822,9 @@ impl Lowering {
                 let selector = |s: &str| {
                     s.chars().all(|c| c.is_ascii_digit()) || !s.chars().any(char::is_alphanumeric)
                 };
-                if path.iter().skip(1).any(|s| selector(s)) {
-                    return Err(LowerError::Unsupported(format!(
-                        "the subexpression name {name}"
-                    )));
+                if let Some(first) = path.iter().skip(1).position(|s| selector(s)) {
+                    let kind = self.subexpression(segs, first + 1, &name)?;
+                    return Ok(self.node(kind, span));
                 }
                 let (op, _) = self
                     .lookup(&name)
@@ -1076,6 +1075,40 @@ impl Lowering {
             },
         };
         Ok(self.node(kind, span))
+    }
+
+    /// `Inv!2`, `Thm!:`: SANY's `$Nop` of the subexpression itself, the
+    /// definition's body followed by the selectors: a number takes that
+    /// operand (from 1), `:` the body. `at` is the first selector's
+    /// segment; the segments before it name the definition.
+    fn subexpression(&mut self, segs: &[(String, Vec<Expr>)], at: usize, name: &str) -> R<IrKind> {
+        let refuse = || LowerError::Unsupported(format!("the subexpression name {name}"));
+        if segs.iter().any(|(_, a)| !a.is_empty()) {
+            return Err(refuse());
+        }
+        let def: Vec<&str> = segs[..at].iter().map(|(n, _)| n.as_str()).collect();
+        let Some((OpRef::Def(id), 0)) = self.lookup(&def.join("!")) else {
+            return Err(refuse());
+        };
+        let mut e = self.defs[id.index()]
+            .as_ref()
+            .ok_or_else(refuse)?
+            .body
+            .clone();
+        for (s, _) in &segs[at..] {
+            if s == ":" {
+                continue;
+            }
+            let k: usize = s.parse().map_err(|_| refuse())?;
+            e = match e.kind {
+                IrKind::Apply { args, .. } => match args.into_iter().nth(k.wrapping_sub(1)) {
+                    Some(Arg::Expr(x)) => x,
+                    _ => return Err(refuse()),
+                },
+                _ => return Err(refuse()),
+            };
+        }
+        Ok(built(BuiltIn::Nop, vec![e]))
     }
 
     fn let_in(&mut self, units: &[Unit], body: &Expr) -> R<IrKind> {

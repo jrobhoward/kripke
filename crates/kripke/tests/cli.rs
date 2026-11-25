@@ -653,12 +653,18 @@ fn kripke____no_jar_and_no_xml____reads_with_its_own_front_end() {
 
 #[test]
 fn kripke____own_front_end_refusing____names_what_and_exits_as_a_parse_error() {
-    let root = repo();
+    let dir = tempfile::tempdir().unwrap();
+    // A subexpression of a definition applied to arguments, which it
+    // does not read yet.
+    std::fs::write(
+        dir.path().join("Refused.tla"),
+        "---- MODULE Refused ----\nVARIABLE x\nA(p) == p = 0 /\\ p = 0\nInit == A(x)!1\nNext == x' = x\n====\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("Refused.cfg"), "INIT Init\nNEXT Next\n").unwrap();
 
     let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
-        .arg("-config")
-        .arg(root.join("tests/specs/Detect.cfg"))
-        .arg(root.join("tests/specs/Detect"))
+        .arg(dir.path().join("Refused"))
         .env_remove("KRIPKE_TLC_JAR")
         .output()
         .unwrap();
@@ -723,9 +729,8 @@ fn masked(o: &Output) -> String {
 #[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
-    // What kripke-syntax does not lower yet (a subexpression name):
-    // refused by name.
-    let refused = ["Detect"];
+    // What kripke-syntax does not lower yet: refused by name.
+    let refused: [&str; 0] = [];
     let mut names: Vec<String> = std::fs::read_dir(root.join("tests/specs"))
         .unwrap()
         .flatten()
