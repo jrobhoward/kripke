@@ -629,9 +629,13 @@ impl Model {
                 {
                     thunk(e, env)
                 }
-                Arg::Expr(e) if e.level == Some(Level::Constant) => {
-                    Binding::Value(self.eval(e, env, ctx)?)
-                }
+                // Evaluated now, and kept as a thunk when that fails: TLC
+                // passes arguments by name, so an error in one the body
+                // never uses is no error (`Pick(1, 1 \div 0)`).
+                Arg::Expr(e) if e.level == Some(Level::Constant) => match self.eval(e, env, ctx) {
+                    Ok(v) => Binding::Value(v),
+                    Err(_) => thunk(e, env),
+                },
                 Arg::Expr(e) => thunk(e, env),
             };
             out = out.bind(p, binding);

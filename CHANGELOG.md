@@ -582,6 +582,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An operator argument whose evaluation fails is an error only if the
+  operator's body uses it, as TLC passes arguments by name
+  (`Pick(1, 1 \div 0)` with `Pick(a, b) == IF TRUE THEN a ELSE b` is 1).
 - The initial predicate is evaluated on a thread with the workers' 64 MB
   stack, so a recursive operator in it goes past 15,000 levels where it
   aborted at about 2,500; past 10,000 nested operators or lazily applied
