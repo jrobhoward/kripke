@@ -195,7 +195,14 @@ impl Parser {
     fn found(&self) -> String {
         match self.tok(0) {
             None => "the end of an item or of the module".to_owned(),
-            Some(t) => format!("{t:?}"),
+            // As written: `Next`, `"text"`, `\in`.
+            Some(t) => match t {
+                Tok::Ident(s) | Tok::Number(s) | Tok::Step(s) => s.clone(),
+                Tok::Str(s) => format!("\"{s}\""),
+                Tok::Keyword(s) | Tok::Op(s) => (*s).to_owned(),
+                Tok::Dashes => "a line of dashes".to_owned(),
+                Tok::End => "the end of the module".to_owned(),
+            },
         }
     }
 

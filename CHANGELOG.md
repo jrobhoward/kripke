@@ -439,6 +439,8 @@ All notable changes are recorded here. The format follows
 - An unknown name in a module read by kripke's own front end is reported
   with the place of the expression that uses it, as SANY reports it
   (`unknown name y (line 5, col 18 to line 5, col 18 of module Un)`).
+  A syntax error names the token found as written (`found Next`), where
+  it printed its internal form (`found Ident("Next")`).
 - The queue's tables count their values themselves rather than by
   their keys. (Keying them by the fingerprint hash, 2% faster, was tried
   and taken back: `1..3` and `{1, 2, 3}` share it, and a state took the
