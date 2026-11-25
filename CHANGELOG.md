@@ -419,6 +419,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `kripke-oracle` reads a property TLC names by its place ("Action
+  property line 28, col 17 to line 28, col 29 of module M is violated"),
+  and counts a violated action property, or a property false initially,
+  as a manifest's "liveness failure", as TLC's exit status 13 does:
+  tlaplus/Examples' SpecificationRefinement `bad` now compares as the
+  same.
 - `-fpmem`'s share of physical memory is of the memory the command finds
   through sysinfo, so on macOS and Windows too, where `kripke-check` read
   `/proc/meminfo` and assumed 8 GB without it; `table_bits` takes the

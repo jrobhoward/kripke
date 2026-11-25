@@ -118,6 +118,20 @@ fn read____action_property_violation____gives_name() {
 }
 
 #[test]
+fn read____action_property_named_by_its_place____gives_the_place() {
+    let output = "Error: Action property line 28, col 17 to line 28, col 29 of module abstract is violated.\n";
+
+    let got = read(output, Some(13));
+
+    assert_eq!(
+        got.verdict,
+        Verdict::ActionPropertyViolated {
+            name: "line 28, col 17 to line 28, col 29 of module abstract".to_owned()
+        }
+    );
+}
+
+#[test]
 fn read____deadlock____gives_deadlock() {
     let output = "Error: Deadlock reached.\nError: The behavior up to this point is:\nState 1: <Initial predicate>\n";
 

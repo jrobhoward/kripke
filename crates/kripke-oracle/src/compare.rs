@@ -149,17 +149,21 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
 }
 
 /// The kind of result `verdict` is, as a corpus's record names it;
-/// `None` for an error, a timeout or a failure.
+/// `None` for an error, a timeout or a failure. The records follow TLC's
+/// exit statuses: 12 is a safety failure, 13 a liveness failure, which
+/// is also TLC's status for a property (`PROPERTY`) violated by a step
+/// or by the initial state.
 fn kind(verdict: &Verdict) -> Option<ExpectedResult> {
     Some(match verdict {
         Verdict::Pass => ExpectedResult::Pass,
-        Verdict::InvariantViolated { .. }
-        | Verdict::InvariantViolatedInitial { .. }
-        | Verdict::ActionPropertyViolated { .. }
-        | Verdict::PropertyViolatedInitial { .. } => ExpectedResult::SafetyViolation,
+        Verdict::InvariantViolated { .. } | Verdict::InvariantViolatedInitial { .. } => {
+            ExpectedResult::SafetyViolation
+        }
         Verdict::Deadlock => ExpectedResult::Deadlock,
         Verdict::AssumptionFalse => ExpectedResult::AssumptionFalse,
-        Verdict::TemporalViolated { .. } => ExpectedResult::LivenessViolation,
+        Verdict::TemporalViolated { .. }
+        | Verdict::ActionPropertyViolated { .. }
+        | Verdict::PropertyViolatedInitial { .. } => ExpectedResult::LivenessViolation,
         _ => return None,
     })
 }

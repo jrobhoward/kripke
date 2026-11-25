@@ -38,10 +38,12 @@ fn verdict_from_line(line: &str) -> Option<Verdict> {
     if let Some(name) = between(line, "Invariant ", " is violated.") {
         return Some(Verdict::InvariantViolated { name });
     }
-    if let Some(name) = between(line, "Action property ", " is violated.") {
+    // A property that is a part of a definition is named by its place:
+    // "Action property line 28, col 17 to line 28, col 29 of module M".
+    if let Some(name) = between_text(line, "Action property ", " is violated.") {
         return Some(Verdict::ActionPropertyViolated { name });
     }
-    if let Some(name) = between(line, "Property ", " is violated by the initial state") {
+    if let Some(name) = between_text(line, "Property ", " is violated by the initial state") {
         return Some(Verdict::PropertyViolatedInitial { name });
     }
     temporal(line)

@@ -174,6 +174,18 @@ fn compare_expected____safety_failure____matches_any_violated_invariant() {
 }
 
 #[test]
+fn compare_expected____liveness_failure____matches_a_violated_action_property() {
+    let tlc = expected(ExpectedResult::LivenessViolation, None);
+    let action = Verdict::ActionPropertyViolated {
+        name: "Refinement".to_owned(),
+    };
+
+    let got = compare_expected(&tlc, &outcome(action, 7, 3, Some(3), 9));
+
+    assert!(matches!(got, Comparison::Same { .. }));
+}
+
+#[test]
 fn compare_expected____other_kind_or_count____differs() {
     let tlc = expected(ExpectedResult::Pass, Some(10));
 
