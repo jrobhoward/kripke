@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `scripts/remote-check.sh TARGET` builds and tests the tree on another
+  machine over ssh, with a search of a million states on 1 and 4 workers:
+  FreeBSD and Linux on a Raspberry Pi, supported without a CI job (both
+  pass, 2026-11-25).
 - `kripke-oracle` runs TLC with jars beside `tla2tools.jar` and SANY's
   library path (`--tlc-class-path`, `--tlc-library`, or
   `KRIPKE_TLC_CLASS_PATH` and `KRIPKE_TLC_LIBRARY`), as tlaplus/Examples'
