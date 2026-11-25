@@ -31,8 +31,9 @@ use crate::fingerprint::Fingerprint;
 use crate::tableau::Tableau;
 use crate::tracelog::Place;
 
-/// The most disjuncts a property's normal form may have.
-const MAX_DISJUNCTS: usize = 4096;
+/// The most disjuncts a property's normal form may have (strong
+/// fairness doubles them: `SF` is a disjunction).
+const MAX_DISJUNCTS: usize = 1 << 16;
 
 /// TLC's refusal of an action predicate elsewhere than `[]<>A` and
 /// `<>[]A` (`EC.TLC_LIVE_WRONG_FORMULA_FORMAT`).
@@ -60,6 +61,14 @@ impl Cond {
             Self::Pred(i, _) => preds.get(*i).is_some_and(|p| p.action),
             Self::And(cs) | Self::Or(cs) => cs.iter().any(|c| c.reads_step(preds)),
         }
+    }
+}
+
+impl Disjunct {
+    /// Whether `other` has the same product: tableau, initial and always
+    /// conditions.
+    fn same_product(&self, other: &Self) -> bool {
+        self.tf == other.tf && self.init == other.init && self.always == other.always
     }
 }
 
@@ -117,6 +126,7 @@ enum Item {
 
 /// One disjunct of a property's normal form.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_field_names)]
 struct Disjunct {
     init: Vec<usize>,
     always: Vec<usize>,
@@ -154,6 +164,9 @@ pub(crate) struct Liveness<'a> {
     conds: Vec<Cond>,
     /// Each condition's index, so that one is kept once.
     interned: HashMap<Cond, usize>,
+    /// Each tableau built, by its formula: cases share one (`SF` doubles
+    /// the cases, not their tableaux).
+    tableaux: HashMap<Nnf, Tableau>,
     /// The formulas left to tableaux, by [`Item::Tableau`].
     formulas: Vec<Nnf>,
     /// A successor's state conditions are taken of the successor itself,
@@ -191,6 +204,7 @@ impl<'a> Liveness<'a> {
             preds: Vec::new(),
             conds: Vec::new(),
             interned: HashMap::new(),
+            tableaux: HashMap::new(),
             formulas: Vec::new(),
             actual_targets: false,
             properties: Vec::new(),
@@ -254,15 +268,22 @@ impl<'a> Liveness<'a> {
             }
         }
         let tf = (!left.is_empty()).then(|| Nnf::And(left.clone()));
-        let tableau = if left.is_empty() {
-            Tableau::trivial(self.intern(Cond::And(Vec::new())))
-        } else {
-            let action: Vec<bool> = self.preds.iter().map(|p| p.action).collect();
-            Tableau::new(
-                &left,
-                &|i| action.get(i).copied().unwrap_or(false),
-                &mut |c| self.intern(c),
-            )?
+        let tableau = match &tf {
+            None => Tableau::trivial(self.intern(Cond::And(Vec::new()))),
+            Some(f) => {
+                if let Some(t) = self.tableaux.get(f) {
+                    t.clone()
+                } else {
+                    let action: Vec<bool> = self.preds.iter().map(|p| p.action).collect();
+                    let t = Tableau::new(
+                        &left,
+                        &|i| action.get(i).copied().unwrap_or(false),
+                        &mut |c| self.intern(c),
+                    )?;
+                    self.tableaux.insert(f.clone(), t.clone());
+                    t
+                }
+            }
         };
         Ok(Disjunct {
             init,
@@ -523,10 +544,18 @@ struct Early {
 impl Graph {
     /// An empty graph for `live`'s cases.
     pub(crate) fn new(live: &Liveness<'_>) -> Self {
-        let mut early = Vec::new();
+        let mut early: Vec<Early> = Vec::new();
         for (property, p) in live.properties.iter().enumerate() {
             for (disjunct, d) in p.disjuncts.iter().enumerate() {
-                if !d.tableau.trivial && d.always.is_empty() {
+                // One for each group of cases with one tableau and initial
+                // conditions, as TLC's check is one for each of its groups.
+                let shared = early.iter().any(|e| {
+                    e.property == property
+                        && live
+                            .case(property, e.disjunct)
+                            .is_some_and(|o| o.tf == d.tf && o.init == d.init)
+                });
+                if !d.tableau.trivial && d.always.is_empty() && !shared {
                     early.push(Early {
                         property,
                         disjunct,
@@ -684,8 +713,18 @@ impl Graph {
             .filter_map(|(fp, bits)| Some((usize::try_from(*place_of.get(fp)?).ok()?, &bits[..])))
             .collect();
         for property in &live.properties {
+            // Cases that share a tableau and their initial and always
+            // conditions share a product and its components, as TLC's
+            // `OrderOfSolution` groups its cases (`SF` doubles them).
+            let mut groups: Vec<Vec<&Disjunct>> = Vec::new();
             for d in &property.disjuncts {
-                if let Some((path, back)) = Self::lasso(d, &edges, &initial) {
+                match groups.iter_mut().find(|g| g[0].same_product(d)) {
+                    Some(g) => g.push(d),
+                    None => groups.push(vec![d]),
+                }
+            }
+            for group in &groups {
+                if let Some((path, back)) = Self::lasso(group, &edges, &initial) {
                     return Some(Lasso {
                         property: property.name.clone(),
                         path,
@@ -697,94 +736,123 @@ impl Graph {
         None
     }
 
-    /// A lasso satisfying `d`: the path's places and where the cycle goes
-    /// back to (`None`: the last state stutters).
+    /// A lasso satisfying a case of `group`, which share a product: the
+    /// path's places and where the cycle goes back to (`None`: the last
+    /// state stutters).
     fn lasso(
-        d: &Disjunct,
+        group: &[&Disjunct],
         edges: &[Vec<Edge<'_>>],
         initial: &[(usize, &[u64])],
     ) -> Option<(Vec<Place>, Option<usize>)> {
+        let first = group.first()?;
         let product = Product {
             edges,
-            tableau: &d.tableau,
-            k: d.tableau.nodes.len().max(1),
+            tableau: &first.tableau,
+            k: first.tableau.nodes.len().max(1),
         };
-        let path_ok = |bits: &[u64]| d.always.iter().all(|&c| bit(bits, c));
-        let cycle_ok = |bits: &[u64]| path_ok(bits) && d.ea.iter().all(|&c| bit(bits, c));
-        let reach = Self::reach(d, &product, initial, &path_ok);
-        for nodes in components(&product, &reach, &cycle_ok) {
-            // The component's own steps, by node.
-            let local: HashMap<usize, usize> =
-                nodes.iter().enumerate().map(|(i, &v)| (v, i)).collect();
-            let inner: Vec<Vec<(usize, &[u64])>> = nodes
-                .iter()
-                .map(|&v| {
-                    product
-                        .succ(v, &cycle_ok)
-                        .into_iter()
-                        .filter_map(|(w, bits)| Some((*local.get(&w)?, bits)))
-                        .collect()
-                })
-                .collect();
-            if inner.iter().all(Vec::is_empty) {
-                continue;
-            }
-            // What the cycle must pass through: a step meeting each
-            // always-eventually condition, a node keeping each promise.
-            let mut wants: Vec<Want<'_>> = Vec::new();
-            for &c in &d.ae {
-                wants.push(Want::Step(Box::new(move |bits: &[u64]| bit(bits, c))));
-            }
-            for keeps in &d.tableau.promises {
-                let nodes = &nodes;
-                let k = product.k;
-                wants.push(Want::Node(Box::new(move |v| {
-                    keeps.get(nodes[v] % k).copied().unwrap_or(false)
-                })));
-            }
-            if !wants.iter().all(|want| match want {
-                Want::Step(ok) => inner.iter().flatten().any(|(_, bits)| ok(bits)),
-                Want::Node(ok) => (0..inner.len()).any(ok),
-            }) {
-                continue;
-            }
-            // The path to the component's nearest node, then the cycle, as
-            // states: a step between two nodes of one state is stuttering,
-            // not a state of its own.
-            let start = nodes[0];
-            let mut chain = vec![start];
-            let mut at = start;
-            while let Some(p) = reach.pred[at] {
-                chain.push(p);
-                at = p;
-            }
-            chain.reverse();
-            let mut path: Vec<usize> = Vec::new();
-            for v in chain {
-                let s = product.state(v);
-                if path.last() != Some(&s) {
-                    path.push(s);
+        let path_ok = |bits: &[u64]| first.always.iter().all(|&c| bit(bits, c));
+        let reach = Self::reach(first, &product, initial, &path_ok);
+        let comps = components(&product, &reach, &path_ok);
+        for d in group {
+            let cycle_ok = |bits: &[u64]| path_ok(bits) && d.ea.iter().all(|&c| bit(bits, c));
+            for comp in &comps {
+                // Within the component, the steps that keep the case's
+                // eventually-always conditions, split again.
+                let parts = if d.ea.is_empty() {
+                    vec![comp.clone()]
+                } else {
+                    within(&product, comp, &reach, &cycle_ok)
+                };
+                for nodes in parts {
+                    if let Some(found) = Self::accept(d, &product, &reach, &nodes, &cycle_ok) {
+                        return Some(found);
+                    }
                 }
             }
-            let back_index = path.len() - 1;
-            let start_state = product.state(start);
-            let cycle = cycle(&wants, &inner)?;
-            let mut shown: Vec<usize> = Vec::new();
-            for i in cycle {
-                let s = product.state(nodes[i]);
-                if shown.last().copied().unwrap_or(start_state) != s {
-                    shown.push(s);
-                }
-            }
-            if shown.last() == Some(&start_state) {
-                shown.pop();
-            }
-            let stutters = shown.is_empty();
-            path.extend(shown);
-            let places = path.into_iter().map(|v| v as Place).collect();
-            return Some((places, (!stutters).then_some(back_index)));
         }
         None
+    }
+
+    /// The lasso of case `d` through strongly connected `nodes` (nearest
+    /// an initial node first), if they make one: a step inside, a step
+    /// meeting each always-eventually condition, a node keeping each
+    /// promise.
+    fn accept(
+        d: &Disjunct,
+        product: &Product<'_, '_>,
+        reach: &Reach,
+        nodes: &[usize],
+        cycle_ok: &dyn Fn(&[u64]) -> bool,
+    ) -> Option<(Vec<Place>, Option<usize>)> {
+        // The component's own steps, by node.
+        let local: HashMap<usize, usize> = nodes.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+        let inner: Vec<Vec<(usize, &[u64])>> = nodes
+            .iter()
+            .map(|&v| {
+                product
+                    .succ(v, cycle_ok)
+                    .into_iter()
+                    .filter_map(|(w, bits)| Some((*local.get(&w)?, bits)))
+                    .collect()
+            })
+            .collect();
+        if inner.iter().all(Vec::is_empty) {
+            return None;
+        }
+        // What the cycle must pass through: a step meeting each
+        // always-eventually condition, a node keeping each promise.
+        let mut wants: Vec<Want<'_>> = Vec::new();
+        for &c in &d.ae {
+            wants.push(Want::Step(Box::new(move |bits: &[u64]| bit(bits, c))));
+        }
+        for keeps in &d.tableau.promises {
+            let nodes = &nodes;
+            let k = product.k;
+            wants.push(Want::Node(Box::new(move |v| {
+                keeps.get(nodes[v] % k).copied().unwrap_or(false)
+            })));
+        }
+        if !wants.iter().all(|want| match want {
+            Want::Step(ok) => inner.iter().flatten().any(|(_, bits)| ok(bits)),
+            Want::Node(ok) => (0..inner.len()).any(ok),
+        }) {
+            return None;
+        }
+        // The path to the component's nearest node, then the cycle, as
+        // states: a step between two nodes of one state is stuttering,
+        // not a state of its own.
+        let start = nodes[0];
+        let mut chain = vec![start];
+        let mut at = start;
+        while let Some(p) = reach.pred[at] {
+            chain.push(p);
+            at = p;
+        }
+        chain.reverse();
+        let mut path: Vec<usize> = Vec::new();
+        for v in chain {
+            let s = product.state(v);
+            if path.last() != Some(&s) {
+                path.push(s);
+            }
+        }
+        let back_index = path.len() - 1;
+        let start_state = product.state(start);
+        let cycle = cycle(&wants, &inner)?;
+        let mut shown: Vec<usize> = Vec::new();
+        for i in cycle {
+            let s = product.state(nodes[i]);
+            if shown.last().copied().unwrap_or(start_state) != s {
+                shown.push(s);
+            }
+        }
+        if shown.last() == Some(&start_state) {
+            shown.pop();
+        }
+        let stutters = shown.is_empty();
+        path.extend(shown);
+        let places = path.into_iter().map(|v| v as Place).collect();
+        Some((places, (!stutters).then_some(back_index)))
     }
 
     /// The product's nodes reachable from its initial ones (an initial
@@ -1012,6 +1080,40 @@ impl<'b> Product<'_, 'b> {
             })
             .collect()
     }
+}
+
+/// The strongly connected components of `comp`'s nodes along steps where
+/// `cycle_ok` holds, each its nodes nearest an initial node first, the
+/// component nearest first.
+fn within(
+    product: &Product<'_, '_>,
+    comp: &[usize],
+    reach: &Reach,
+    cycle_ok: &dyn Fn(&[u64]) -> bool,
+) -> Vec<Vec<usize>> {
+    let local: HashMap<usize, usize> = comp.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+    let found = tarjan(comp.len(), |i| {
+        product
+            .succ(comp[i], cycle_ok)
+            .into_iter()
+            .filter_map(|(w, _)| local.get(&w).copied())
+            .collect()
+    });
+    let mut members: Vec<Vec<usize>> = Vec::new();
+    for (i, c) in found.iter().enumerate() {
+        if let Some(c) = *c {
+            if members.len() <= c {
+                members.resize_with(c + 1, Vec::new);
+            }
+            members[c].push(comp[i]);
+        }
+    }
+    members.retain(|nodes| !nodes.is_empty());
+    for nodes in &mut members {
+        nodes.sort_by_key(|&v| reach.order[v]);
+    }
+    members.sort_by_key(|nodes| nodes.first().map_or(usize::MAX, |&v| reach.order[v]));
+    members
 }
 
 /// What [`Graph::reach`] finds: each node's predecessor on a shortest

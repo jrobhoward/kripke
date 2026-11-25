@@ -84,6 +84,13 @@ All notable changes are recorded here. The format follows
   (`Temporal formulas containing actions must be of forms <>[]A or
   []<>A.`), a lone `[]A` among them. A counterexample's path is the
   shortest in states.
+- Liveness at scale: cases that share a tableau and their initial and
+  always conditions share a product and its components, each case
+  looking only within them (TLC's grouping), one tableau is built for
+  each formula and one early check kept for each group; a property may
+  have up to 65,536 cases (strong fairness doubles them). From
+  tlaplus/Examples: `ElevatorLivenessMedium` (10 `SF`s, 6 branches)
+  takes 7 s and 113 MB, from 31 s and 1.5 GB.
 - TLC's lines before the search, in TLC's order: its warning of liveness
   properties under a specification without fairness, `Implied-temporal
   checking--satisfiability problem has N branches.` (N the distinct
