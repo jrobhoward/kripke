@@ -537,6 +537,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A function over strings one of which is not a name (`"a b"`, `"12"`,
+  `""`) prints as a function, `("a b" :> 3)`, as TLC prints it, where
+  kripke printed a record with the key bare; a string prints with TLA+'s
+  escapes (`"q\"q"`, `"b\\b"`, `\n`, `\t`, `\r`, `\f`), as TLC.
 - `TLCGet("stats").worker` is 0, the number of the worker evaluating as
   TLC gives it in a postcondition, where it was the number of workers.
 - `kripke-oracle` reads a property TLC names by its place ("Action

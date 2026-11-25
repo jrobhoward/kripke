@@ -44,6 +44,13 @@ fn list<'a>(
     Ok(())
 }
 
+/// Whether `text` is a TLA+ name, which TLC prints a record field as:
+/// letters, digits and `_`, with a letter among them.
+fn is_name(text: &str) -> bool {
+    text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && text.chars().any(|c| c.is_ascii_alphabetic())
+}
+
 impl Display for Shown<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let s = self.symbols;
@@ -51,7 +58,22 @@ impl Display for Shown<'_> {
             Value::Bool(true) => f.write_str("TRUE"),
             Value::Bool(false) => f.write_str("FALSE"),
             Value::Int(n) => write!(f, "{n}"),
-            Value::Str(sym) => write!(f, "\"{}\"", s.text(*sym)),
+            Value::Str(sym) => {
+                // TLA+'s escapes, as TLC prints a string.
+                f.write_str("\"")?;
+                for c in s.text(*sym).chars() {
+                    match c {
+                        '"' => f.write_str("\\\"")?,
+                        '\\' => f.write_str("\\\\")?,
+                        '\n' => f.write_str("\\n")?,
+                        '\t' => f.write_str("\\t")?,
+                        '\r' => f.write_str("\\r")?,
+                        '\u{c}' => f.write_str("\\f")?,
+                        c => write!(f, "{c}")?,
+                    }
+                }
+                f.write_str("\"")
+            }
             Value::Model { name, .. } => f.write_str(s.text(*name)),
             Value::Set(elements) => {
                 f.write_str("{")?;
@@ -63,6 +85,18 @@ impl Display for Shown<'_> {
                 f.write_str("<<")?;
                 list(f, s, elements.iter(), ", ")?;
                 f.write_str(">>")
+            }
+            // A function over strings one of which is not a name (`"a b"`,
+            // `"12"`): TLC prints it as a function.
+            Value::Record(fields) if !fields.iter().all(|(name, _)| is_name(s.text(*name))) => {
+                f.write_str("(")?;
+                for (i, (name, v)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(" @@ ")?;
+                    }
+                    write!(f, "{} :> {}", Value::Str(*name).show(s), v.show(s))?;
+                }
+                f.write_str(")")
             }
             Value::Record(fields) => {
                 f.write_str("[")?;
