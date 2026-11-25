@@ -1265,3 +1265,15 @@ fn kripke____two_variables_of_one_quantifier____first_varies_fastest_as_tlc() {
     assert!(text.contains("State 2: <Next"), "{text}");
     assert!(text.contains("x = <<2, 1>>"), "{text}");
 }
+
+#[test]
+fn kripke____initial_predicate_once_assigned____evaluates_the_rest_as_tlc() {
+    let out = kripke("InitTail", "InitTail", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("Finished computing initial states: 2 distinct states generated"),
+        "{text}"
+    );
+}

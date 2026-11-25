@@ -509,6 +509,16 @@ impl Model {
         part: &mut Partial<'v>,
         k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
+        // TLC's `getInitStates`: once the initial predicate has given every
+        // variable its value, what is left is evaluated, not walked, so a
+        // `\/` or `\E` there gives the state once.
+        if matches!(mode, Mode::Init) && !part.is_empty() && part.iter().all(Option::is_some) {
+            return if self.eval_bool(e, env, Self::ctx(mode, part))? {
+                k(part)
+            } else {
+                Ok(())
+            };
+        }
         let loc = e.loc.as_ref();
         match &e.kind {
             ExprKind::Label { body, .. } => return self.action(body, env, mode, part, k),

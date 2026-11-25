@@ -606,6 +606,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The initial predicate, once it has given every variable its value, is
+  evaluated rather than walked for the rest, as TLC's: the initial states
+  generated are TLC's (`MCBakery` 655,200, where kripke counted 659,952,
+  each true disjunct or witness of what was left giving the state again).
 - An action's label joins its arguments with a comma alone, as TLC
   (`JugToJug("j2","j1")`); the liveness check's line counts the
   states of each branch, the distinct states times the branches, as TLC.
