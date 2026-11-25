@@ -2,9 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use std::fs;
-
-use super::{FpStore, REM_BITS, Seen};
+use super::{FpStore, Seen};
 
 /// A table of 1,024 slots.
 const MIN_BITS: u32 = 10;
@@ -98,17 +96,8 @@ fn spill____runs____are_sorted_without_repeats() {
 
     fill(&mut store, &fps, 64);
 
-    let width = (MIN_BITS + REM_BITS).div_ceil(8) as usize;
     for (n, run) in store.runs.iter().enumerate() {
-        let bytes = fs::read(dir.join(format!("fp-{n}.bin"))).unwrap();
-        let keys: Vec<u128> = bytes
-            .chunks_exact(width)
-            .map(|k| {
-                let mut full = [0u8; 16];
-                full[..width].copy_from_slice(k);
-                u128::from_le_bytes(full)
-            })
-            .collect();
+        let keys = run.keys().unwrap();
         assert!(keys.windows(2).all(|w| w[0] < w[1]), "run {n}");
         assert_eq!(keys.len(), run.len, "run {n}");
     }

@@ -639,6 +639,7 @@ dependencies = [
  "kripke-ir",
  "kripke-sany",
  "kripke-value",
+ "proptest",
  "rayon",
  "serde",
  "serde_json",

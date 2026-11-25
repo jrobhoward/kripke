@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod checkpoint;
+mod eliasfano;
 mod fingerprint;
 mod fpstore;
 mod liveness;

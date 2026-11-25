@@ -23,6 +23,7 @@ xxhash-rust = { workspace = true }
 
 [dev-dependencies]
 kripke-sany = { workspace = true }
+proptest = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

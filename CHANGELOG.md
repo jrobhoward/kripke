@@ -431,6 +431,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The fingerprint store's runs on disk are coded with Elias-Fano in
+  blocks of 1,024 keys, a position sampled every 64 keys: 7.1 bytes a
+  key against 9 on `PaxosCommit`'s runs, at the same speed. A checkpoint
+  whose runs an earlier kripke wrote is recovered by rebuilding the set
+  from the trace log, as for a damaged sidecar.
 - `-simulate` chooses each step as TLC does: an action at random (the
   next by a random prime stride while one has no successor in the
   model), then one of its successors; every successor of each action

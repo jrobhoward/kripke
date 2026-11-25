@@ -171,14 +171,17 @@ impl Table {
     }
 }
 
-/// A run's file: keys in order, `width` bytes each, little-endian.
+/// A run's file: keys in order, in blocks of [`BLOCK`] coded with
+/// Elias-Fano ([`crate::eliasfano`]), each block's first key in the
+/// index.
 struct Run {
     file: File,
     path: PathBuf,
     len: usize,
-    width: usize,
     /// The first key of each block.
     index: Vec<u128>,
+    /// Where each block starts in the file, and where the last ends.
+    offsets: Vec<u64>,
     bloom: Vec<u64>,
 }
 
@@ -216,10 +219,28 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
 }
 
 impl Run {
-    fn decode(&self, bytes: &[u8]) -> u128 {
-        let mut full = [0u8; 16];
-        full[..self.width].copy_from_slice(bytes);
-        u128::from_le_bytes(full)
+    /// Block `b`'s bytes and its number of keys.
+    fn block(&self, b: usize) -> Result<(Vec<u8>, usize), String> {
+        let (Some(&start), Some(&end)) = (self.offsets.get(b), self.offsets.get(b + 1)) else {
+            return Err(format!("{}: no block {b}", self.path.display()));
+        };
+        let size = usize::try_from(end.saturating_sub(start)).unwrap_or(0);
+        let mut bytes = vec![0u8; size];
+        read_at(&self.file, &mut bytes, start).map_err(|e| io_error(&self.path, &e))?;
+        Ok((bytes, BLOCK.min(self.len - b * BLOCK)))
+    }
+
+    /// Every key of the run, in order.
+    #[cfg(test)]
+    fn keys(&self) -> Result<Vec<u128>, String> {
+        let mut out = Vec::with_capacity(self.len);
+        for (b, &first) in self.index.iter().enumerate() {
+            let (bytes, n) = self.block(b)?;
+            let keys = crate::eliasfano::keys(&bytes, first, n)
+                .ok_or_else(|| format!("{}: block {b} damaged", self.path.display()))?;
+            out.extend(keys);
+        }
+        Ok(out)
     }
 
     fn contains(&self, key: u128) -> Result<bool, String> {
@@ -233,22 +254,9 @@ impl Run {
         let Some(block) = block.checked_sub(1) else {
             return Ok(false);
         };
-        let start = block * BLOCK;
-        let n = BLOCK.min(self.len - start);
-        let mut bytes = vec![0u8; n * self.width];
-        read_at(&self.file, &mut bytes, (start * self.width) as u64)
-            .map_err(|e| io_error(&self.path, &e))?;
-        let at = |i: usize| self.decode(&bytes[i * self.width..(i + 1) * self.width]);
-        let (mut lo, mut hi) = (0, n);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            match at(mid).cmp(&key) {
-                std::cmp::Ordering::Less => lo = mid + 1,
-                std::cmp::Ordering::Greater => hi = mid,
-                std::cmp::Ordering::Equal => return Ok(true),
-            }
-        }
-        Ok(false)
+        let (bytes, n) = self.block(block)?;
+        crate::eliasfano::contains(&bytes, self.index[block], n, key)
+            .ok_or_else(|| format!("{}: block {block} damaged", self.path.display()))
     }
 }
 
@@ -258,35 +266,56 @@ struct RunWriter {
     path: PathBuf,
     /// The table's bits, which the keys' width follows.
     bits: u32,
-    width: usize,
     len: usize,
+    /// The keys of the block being filled.
+    block: Vec<u128>,
+    /// The bytes written so far.
+    written: u64,
     index: Vec<u128>,
+    offsets: Vec<u64>,
     bloom: Vec<u64>,
 }
 
 impl RunWriter {
     /// A writer for a run of `expected` keys, whose Bloom filter is sized
     /// for them.
-    fn create(path: PathBuf, bits: u32, width: usize, expected: usize) -> Result<Self, String> {
+    fn create(path: PathBuf, bits: u32, expected: usize) -> Result<Self, String> {
         let file = File::create(&path).map_err(|e| io_error(&path, &e))?;
         Ok(Self {
             out: BufWriter::with_capacity(1 << 20, file),
             path,
             bits,
-            width,
             len: 0,
+            block: Vec::with_capacity(BLOCK),
+            written: 0,
             index: Vec::new(),
+            offsets: Vec::new(),
             bloom: vec![0u64; (expected * BLOOM_BITS).div_ceil(64).max(1)],
         })
     }
 
-    fn push(&mut self, key: u128) -> Result<(), String> {
-        if self.len.is_multiple_of(BLOCK) {
-            self.index.push(key);
-        }
+    /// Codes and writes the block being filled.
+    fn flush_block(&mut self) -> Result<(), String> {
+        let Some(&first) = self.block.first() else {
+            return Ok(());
+        };
+        let mut bytes = Vec::new();
+        crate::eliasfano::encode(&self.block, &mut bytes);
         self.out
-            .write_all(&key.to_le_bytes()[..self.width])
+            .write_all(&bytes)
             .map_err(|e| io_error(&self.path, &e))?;
+        self.index.push(first);
+        self.offsets.push(self.written);
+        self.written += bytes.len() as u64;
+        self.block.clear();
+        Ok(())
+    }
+
+    fn push(&mut self, key: u128) -> Result<(), String> {
+        self.block.push(key);
+        if self.block.len() == BLOCK {
+            self.flush_block()?;
+        }
         let bits = self.bloom.len() as u64 * 64;
         for p in probes(key, bits) {
             self.bloom[(p / 64) as usize] |= 1 << (p % 64);
@@ -296,13 +325,15 @@ impl RunWriter {
     }
 
     fn finish(mut self) -> Result<Run, String> {
+        self.flush_block()?;
+        self.offsets.push(self.written);
         self.out.flush().map_err(|e| io_error(&self.path, &e))?;
         write_sidecar(
             &self.path,
             self.bits,
-            self.width,
             self.len,
             &self.index,
+            &self.offsets,
             &self.bloom,
         )?;
         let file = File::open(&self.path).map_err(|e| io_error(&self.path, &e))?;
@@ -310,8 +341,8 @@ impl RunWriter {
             file,
             path: self.path,
             len: self.len,
-            width: self.width,
             index: self.index,
+            offsets: self.offsets,
             bloom: self.bloom,
         })
     }
@@ -592,8 +623,7 @@ impl FpStore {
             remove_runs(&dir);
         }
         let path = dir.join(format!("fp-{}.bin", self.runs.len()));
-        let width = (self.bits + REM_BITS).div_ceil(8) as usize;
-        let mut writer = RunWriter::create(path, self.bits, width, table.len() + overflow.len())?;
+        let mut writer = RunWriter::create(path, self.bits, table.len() + overflow.len())?;
         let shift = 128 - (self.bits + REM_BITS);
         let mut extra: Vec<u128> = overflow.iter().map(|fp| fp >> shift).collect();
         extra.sort_unstable();
@@ -666,34 +696,40 @@ fn remove_runs(dir: &Path) {
 }
 
 /// A run's sidecar's first bytes.
-const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEFI";
+/// The sidecar's magic, its format's: a sidecar of another (`KRIPKEFI`,
+/// runs of fixed-width keys) is not reopened, and the set is rebuilt from
+/// the log.
+const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEF2";
 
 /// The sidecar of run `path`: `fp-N.idx` beside `fp-N.bin`.
 fn sidecar_path(path: &Path) -> PathBuf {
     path.with_extension("idx")
 }
 
-/// Writes a run's block index and Bloom filter beside it, so that a
-/// recovery reopens the run without reading it: the magic, the table's
-/// bits, the keys' width and count, the index, the filter, and the
-/// XXH3-128 of all that.
+/// Writes a run's block index, its blocks' offsets and its Bloom filter
+/// beside it, so that a recovery reopens the run without reading it: the
+/// magic, the table's bits, the keys' count, the index, the offsets, the
+/// filter, and the XXH3-128 of all that.
 fn write_sidecar(
     path: &Path,
     bits: u32,
-    width: usize,
     len: usize,
     index: &[u128],
+    offsets: &[u64],
     bloom: &[u64],
 ) -> Result<(), String> {
     let side = sidecar_path(path);
-    let mut body = Vec::with_capacity(32 + index.len() * 16 + bloom.len() * 8);
+    let mut body = Vec::with_capacity(40 + index.len() * 16 + offsets.len() * 8 + bloom.len() * 8);
     body.extend_from_slice(SIDECAR_MAGIC);
     body.extend_from_slice(&bits.to_le_bytes());
-    body.extend_from_slice(&(width as u32).to_le_bytes());
     body.extend_from_slice(&(len as u64).to_le_bytes());
     body.extend_from_slice(&(index.len() as u64).to_le_bytes());
     for k in index {
         body.extend_from_slice(&k.to_le_bytes());
+    }
+    body.extend_from_slice(&(offsets.len() as u64).to_le_bytes());
+    for o in offsets {
+        body.extend_from_slice(&o.to_le_bytes());
     }
     body.extend_from_slice(&(bloom.len() as u64).to_le_bytes());
     for w in bloom {
@@ -723,7 +759,6 @@ fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
     if u32_of(take(4)?)? != bits {
         return None;
     }
-    let width = u32_of(take(4)?)? as usize;
     if u64_of(take(8)?)? != len as u64 {
         return None;
     }
@@ -733,20 +768,28 @@ fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
         index.push(u128::from_le_bytes(take(16)?.try_into().ok()?));
     }
     let n = usize::try_from(u64_of(take(8)?)?).ok()?;
+    let mut offsets = Vec::with_capacity(n.min(1 << 24));
+    for _ in 0..n {
+        offsets.push(u64_of(take(8)?)?);
+    }
+    if offsets.len() != index.len() + 1 || index.len() != len.div_ceil(BLOCK) {
+        return None;
+    }
+    let n = usize::try_from(u64_of(take(8)?)?).ok()?;
     let mut bloom = Vec::with_capacity(n.min(1 << 28));
     for _ in 0..n {
         bloom.push(u64_of(take(8)?)?);
     }
     let file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() != (len * width) as u64 {
+    if Some(&file.metadata().ok()?.len()) != offsets.last() {
         return None;
     }
     Some(Run {
         file,
         path: path.to_owned(),
         len,
-        width,
         index,
+        offsets,
         bloom,
     })
 }
