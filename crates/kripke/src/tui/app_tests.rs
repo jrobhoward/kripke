@@ -206,3 +206,87 @@ fn on_event____checking_liveness____shows_its_phase() {
 
     assert_eq!(a.phase, Phase::CheckingLiveness);
 }
+
+/// A progress line of TLC's: its time in seconds of the day and day of
+/// the month, and the report.
+fn progress_line(line: &str) -> Option<(u64, Progress)> {
+    let rest = line.strip_prefix("Progress(")?;
+    let (level, rest) = rest.split_once(") at ")?;
+    let (stamp, rest) = rest.split_once(": ")?;
+    let (date, time) = stamp.split_once(' ')?;
+    let day: u64 = date.rsplit('-').next()?.parse().ok()?;
+    let mut hms = time.split(':').map(|p| p.parse::<u64>().ok());
+    let (h, m, s) = (hms.next()??, hms.next()??, hms.next()??);
+    let number = |text: &str| text.replace(',', "").parse::<u64>().ok();
+    let generated = number(rest.split(" states generated").next()?)?;
+    let distinct = number(rest.split("), ").nth(1)?.split(" distinct").next()?)?;
+    let left = number(rest.rsplit("), ").next()?.split(" states left").next()?)?;
+    Some((
+        day * 86_400 + h * 3600 + m * 60 + s,
+        Progress {
+            level: level.parse().ok()?,
+            generated,
+            distinct,
+            left,
+        },
+    ))
+}
+
+/// A run's log replayed through the view's estimate (ROADMAP U2): at
+/// each tenth of the run, the time the estimate gives against the time
+/// the run took. Only when `KRIPKE_REPLAY_LOG` names a log that ends in
+/// `Finished in ... at (...)`; prints, and fails on nothing.
+#[test]
+fn estimate____replayed_run____against_its_end() {
+    let Ok(path) = std::env::var("KRIPKE_REPLAY_LOG") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let reports: Vec<(u64, Progress)> = text.lines().filter_map(progress_line).collect();
+    let end_line = text
+        .lines()
+        .find(|l| l.starts_with("Finished in "))
+        .unwrap();
+    let stamp = end_line
+        .rsplit("at (")
+        .next()
+        .unwrap()
+        .trim_end_matches(')');
+    let (date, time) = stamp.split_once(' ').unwrap();
+    let day: u64 = date.rsplit('-').next().unwrap().parse().unwrap();
+    let hms: Vec<u64> = time.split(':').map(|p| p.parse().unwrap()).collect();
+    let end = day * 86_400 + hms[0] * 3600 + hms[1] * 60 + hms[2];
+    let start = reports[0].0 - 60;
+    let total = end - start;
+    let mut app = App::new(String::new(), String::new(), Palette::new(false));
+    let mut next_tenth = 1;
+
+    eprintln!("elapsed  actual-left  estimate-left  error  (minutes)");
+    for (t, p) in &reports {
+        let at = secs(t - start);
+        app.on_event(&Event::Progress(*p), at);
+        let elapsed = t - start;
+        if elapsed * 10 >= total * next_tenth {
+            next_tenth += 1;
+            let actual = (end - t) as f64 / 60.0;
+            let shown = match app.estimate() {
+                Estimate::Shrinking { left, .. } => format!("{:.0}", left.as_secs_f64() / 60.0),
+                Estimate::Growing { ratio } => format!("growing x{ratio:.3}"),
+                Estimate::Unknown => "unknown".to_owned(),
+            };
+            let error = match app.estimate() {
+                Estimate::Shrinking { left, .. } if actual > 0.0 => {
+                    format!(
+                        "{:+.0}%",
+                        (left.as_secs_f64() / 60.0 - actual) / actual * 100.0
+                    )
+                }
+                _ => String::new(),
+            };
+            eprintln!(
+                "{:7.0}  {actual:11.0}  {shown:>13}  {error}",
+                elapsed as f64 / 60.0
+            );
+        }
+    }
+}
