@@ -195,6 +195,43 @@ fn kripke____replaced_operators_through_an_instance____are_walked_and_valued() {
 }
 
 #[test]
+fn kripke____override_calling_the_original_through_an_instance____does_not_recurse() {
+    let got = kripke("Wrapped", "Wrapped", &[]);
+
+    // TLC 2026.02.28: 5 generated, 5 distinct, depth 5. Carrying the
+    // root's override to W!Ok made LooseOk call itself.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("5 states generated, 5 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____lemmas_through_a_parameterized_instance____are_evaluated() {
+    let got = kripke("Lemmas", "Lemmas", &[]);
+
+    // TLC 2026.02.28 passes: P(k)!Small holds for k < 10, not for 10.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("Model checking completed. No error has been found."));
+}
+
+#[test]
+fn kripke____specification_of_an_unnamed_instance____is_split_under_it() {
+    let got = kripke("SpecInstance", "SpecInstance", &[]);
+
+    // TLC 2026.02.28: 5 generated, 5 distinct, depth 5.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("5 states generated, 5 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

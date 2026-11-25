@@ -89,6 +89,9 @@ struct Converter<'a, 'input> {
     builtins: HashMap<u64, BuiltIn>,
     strings: Vec<String>,
     string_ids: HashMap<String, StrId>,
+    /// Named instances, by name, for the parameters of the theorems they
+    /// copy (`P(s) == INSTANCE M` makes `P!L` of `M`'s `LEMMA L`).
+    instances: HashMap<String, Node<'a, 'input>>,
 }
 
 impl<'a, 'input> Converter<'a, 'input> {
@@ -105,7 +108,14 @@ impl<'a, 'input> Converter<'a, 'input> {
                 })?;
             entries.insert(id, content);
         }
+        let instances = context
+            .document()
+            .descendants()
+            .filter(|n| n.has_tag_name("InstanceNode"))
+            .filter_map(|n| Some((text(child(n, "uniquename")?).to_owned(), n)))
+            .collect();
         Ok(Self {
+            instances,
             entries,
             files: HashMap::new(),
             module_ids: HashMap::new(),
@@ -462,6 +472,56 @@ impl<'a, 'input> Converter<'a, 'input> {
         Ok(id)
     }
 
+    /// A named theorem applied as an operator (`LEMMA L == e`, used as
+    /// `L` or `P(s)!L`): a definition without parameters whose body is its
+    /// statement, as TLC evaluates it.
+    fn theorem_def(&mut self, def_uid: u64, at: Node<'_, '_>) -> Result<DefId, SanyError> {
+        if let Some(&id) = self.def_ids.get(&def_uid) {
+            return Ok(id);
+        }
+        let node = self.entry(def_uid, "TheoremDefNode", at)?;
+        let id = DefId::new(self.defs.len());
+        self.defs.push(None);
+        self.def_ids.insert(def_uid, id);
+        let module = self
+            .def_modules
+            .get(&def_uid)
+            .copied()
+            .unwrap_or(self.current_module);
+        // A copy a parameterized instance made takes its parameters.
+        let name = need_text(node, "uniquename")?.to_owned();
+        let instance = name
+            .split_once('!')
+            .and_then(|(prefix, _)| self.instances.get(prefix).copied());
+        let params = match instance.and_then(|i| child(i, "params")) {
+            Some(list) => elements(list)
+                .map(|p| self.param(uid(p)?, p))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+        };
+        let outer = std::mem::replace(&mut self.current_module, module);
+        let statement = elements(node)
+            .find(|c| !matches!(c.tag_name().name(), "location" | "level" | "uniquename"))
+            .ok_or_else(|| SanyError::Missing {
+                element: "statement",
+                parent: "TheoremDefNode".to_owned(),
+                line: line(node),
+            })
+            .and_then(|e| self.expr(e));
+        self.current_module = outer;
+        self.defs[id.index()] = Some(OpDef {
+            name,
+            module,
+            params,
+            body: statement?,
+            level: Self::level(node)?,
+            recursive: false,
+            local: false,
+            loc: self.loc(node)?,
+        });
+        Ok(id)
+    }
+
     // Expressions.
 
     fn op_ref(&mut self, node: Node<'_, '_>) -> Result<OpRef, SanyError> {
@@ -470,9 +530,10 @@ impl<'a, 'input> Converter<'a, 'input> {
             "UserDefinedOpKindRef" => Ok(OpRef::Def(self.def(uid(node)?, node)?)),
             "OpDeclNodeRef" => Ok(OpRef::Decl(self.decl(uid(node)?, node)?)),
             "FormalParamNodeRef" => Ok(OpRef::Param(self.param(uid(node)?, node)?)),
+            "TheoremDefRef" => Ok(OpRef::Def(self.theorem_def(uid(node)?, node)?)),
             other => Err(SanyError::Unexpected {
                 found: other.to_owned(),
-                context: "an operator (theorems, assumptions, modules and instances cannot be applied)",
+                context: "an operator (assumptions, modules and instances cannot be applied)",
                 line: line(node),
             }),
         }
@@ -583,7 +644,9 @@ impl<'a, 'input> Converter<'a, 'input> {
                     path: Box::new(self.expr(path)?),
                 }
             }
-            "SubstInNode" => {
+            // A theorem's statement under an instance's substitutions has
+            // the same form.
+            "SubstInNode" | "APSubstInNode" => {
                 let substs = elements(need(node, "substs")?)
                     .map(|s| self.subst(s))
                     .collect::<Result<Vec<_>, _>>()?;

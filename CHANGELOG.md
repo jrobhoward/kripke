@@ -20,6 +20,14 @@ All notable changes are recorded here. The format follows
   Without a terminal `-tui` prints TLC's messages as usual. Built with
   the `tui` cargo feature (ratatui, MIT), on by default;
   `--no-default-features` leaves it out.
+- Named theorems and lemmas applied as operators (`LEMMA L == e` used as
+  `L`, or as `P(s)!L` through a parameterized instance, whose parameters
+  it takes), and theorem statements under an instance's substitutions
+  (SANY's `APSubstInNode`). A `SPECIFICATION` reached through an
+  instance (`INSTANCE Majority` bringing in `Spec`) is split under its
+  substitutions, and so are its actions. From tlaplus/Examples:
+  `MCMajority` gives the manifest's 2,733 distinct states, and
+  `MCReachabilityTestAllGraphs` checks its lemmas.
 - `VIEW` (ROADMAP E2): a state's fingerprint is that of the view's
   value, as TLC's, so states with one view are one state (refused with
   `SYMMETRY` for now). From tlaplus/Examples: `MCNanoSmall` and
@@ -268,6 +276,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A root module's override (`Op <- Other`) no longer holds for the copies
+  instances make of `Op`, only a module's (`Op = [M] v`) does, as in TLC:
+  `Other` calling the original through an instance (`CC!Op`) recursed
+  until the stack overflowed (`MCCheckpointCoordinationFailure` from
+  tlaplus/Examples, which now finds TLC's violation). Workers have 64 MB
+  stacks, reserved as needed, for deeply recursive specifications.
 - A declared constant operator replaced by a definition (`Bump <- BumpImpl`),
   directly or through an instance's substitution, is evaluated and walked
   for successors as that definition, an action included; an assignment

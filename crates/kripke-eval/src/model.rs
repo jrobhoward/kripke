@@ -268,8 +268,15 @@ impl Model {
                         ConstBinding::Value(v) => Override::Value(v),
                         ConstBinding::Def(other) => Override::Def(other),
                     };
-                    for copy in self.instance_copies(d) {
-                        self.overrides[copy.index()] = Some(o);
+                    // A module's override (`c = [M] v`) holds for the copies
+                    // instances make of its definition too; the root's
+                    // (`c <- d`) only for the root's own, so that `d` may
+                    // reach the original through an instance (`CC!c`), as
+                    // in TLC.
+                    if module.is_some() {
+                        for copy in self.instance_copies(d) {
+                            self.overrides[copy.index()] = Some(o);
+                        }
                     }
                     self.overrides[d.index()] = Some(o);
                 }
@@ -298,8 +305,8 @@ impl Model {
     }
 
     /// The copies instances made of definition `d` (`N!Op` of `Op`): each
-    /// named `I!` and `d`'s name, its body `d`'s under substitutions. An
-    /// override of `d` is one of them too, as in TLC.
+    /// named `I!` and `d`'s name, its body `d`'s under substitutions. A
+    /// module-scoped override of `d` is one of them too, as in TLC.
     fn instance_copies(&self, d: DefId) -> Vec<DefId> {
         let def = self.spec.def(d);
         let suffix = format!("!{}", def.name);
@@ -429,7 +436,7 @@ impl Model {
                 vars: None,
                 fairness: Vec::new(),
             };
-            self.split_spec(body(spec)?, &mut behavior)?;
+            self.split_spec(body(spec)?, &[], &mut behavior)?;
             return Ok(behavior);
         }
         match (&config.init, &config.next) {
@@ -453,9 +460,24 @@ impl Model {
         }
     }
 
-    fn split_spec<'a>(&'a self, e: &'a Expr, out: &mut Behavior<'a>) -> Result<(), EvalError> {
+    /// Splits a specification's conjuncts into `out`, under `substs`,
+    /// the substitutions of the instances it was reached through
+    /// (`INSTANCE Majority` brings in `Spec` under them): each part is
+    /// kept under them too.
+    fn split_spec<'a>(
+        &'a self,
+        e: &'a Expr,
+        substs: &[&'a [kripke_ir::Subst]],
+        out: &mut Behavior<'a>,
+    ) -> Result<(), EvalError> {
         let level = e.level.unwrap_or(Level::Temporal);
+        let wrap = |x: &'a Expr| Self::under(substs, x);
         match &e.kind {
+            ExprKind::SubstIn { substs: more, body } => {
+                let mut inner = substs.to_vec();
+                inner.push(more);
+                self.split_spec(body, &inner, out)
+            }
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList),
                 args,
@@ -468,12 +490,12 @@ impl Model {
                             e.loc.as_ref(),
                         ));
                     };
-                    self.split_spec(a, out)?;
+                    self.split_spec(a, substs, out)?;
                 }
                 Ok(())
             }
             _ if level <= Level::State => {
-                out.init.push(e);
+                out.init.push(wrap(e));
                 Ok(())
             }
             ExprKind::Apply {
@@ -484,7 +506,7 @@ impl Model {
                 && self.std_ops[d.index()].is_none()
                 && self.overrides[d.index()].is_none() =>
             {
-                self.split_spec(&self.spec.def(*d).body, out)
+                self.split_spec(&self.spec.def(*d).body, substs, out)
             }
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::Always),
@@ -503,8 +525,8 @@ impl Model {
                     }),
                 ] => match inner.as_slice() {
                     [Arg::Expr(action), Arg::Expr(vars)] if out.next.is_none() => {
-                        out.next = Some(action);
-                        out.vars = Some(vars);
+                        out.next = Some(wrap(action));
+                        out.vars = Some(wrap(vars));
                         Ok(())
                     }
                     _ => Err(*EvalError::unsupported(
@@ -521,7 +543,7 @@ impl Model {
                 op: OpRef::BuiltIn(BuiltIn::WeakFair | BuiltIn::StrongFair | BuiltIn::BoundedForall),
                 ..
             } => {
-                out.fairness.push(e);
+                out.fairness.push(wrap(e));
                 Ok(())
             }
             _ => Err(*EvalError::unsupported(
@@ -532,6 +554,26 @@ impl Model {
                 e.loc.as_ref(),
             )),
         }
+    }
+    /// `e` under `substs`, outermost first: `e` itself without any, else
+    /// a new expression made once for the model's behavior and kept for
+    /// the process, as the model's arena is.
+    fn under<'a>(substs: &[&'a [kripke_ir::Subst]], e: &'a Expr) -> &'a Expr {
+        if substs.is_empty() {
+            return e;
+        }
+        let mut out = e.clone();
+        for s in substs.iter().rev() {
+            out = Expr {
+                level: out.level,
+                loc: out.loc.clone(),
+                kind: ExprKind::SubstIn {
+                    substs: s.to_vec(),
+                    body: Box::new(out),
+                },
+            };
+        }
+        Box::leak(Box::new(out))
     }
 }
 
