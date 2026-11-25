@@ -278,6 +278,21 @@ pub struct Declarations {
     pub visible: Vec<String>,
 }
 
+/// The definitions an `INSTANCE` of `module` brings, by their names in
+/// `module`, in SANY's order: its context's enumeration
+/// (`Context.getByClass`), those not local.
+pub(crate) fn instanced(
+    module: &Module,
+    load: &mut dyn FnMut(&str) -> Option<Module>,
+) -> Vec<String> {
+    let mut done = HashMap::new();
+    let ctx = context(module, load, &mut done, &mut Vec::new());
+    ctx.enumerated()
+        .filter(|s| !s.local && s.kind == Kind::Def)
+        .map(|s| s.name.clone())
+        .collect()
+}
+
 /// The constants and variables visible in `module` (its own and those
 /// `EXTENDS` brings in), in the order SANY lists them. `load` gives the
 /// module of a name `EXTENDS` or `INSTANCE` refers to; a module it does

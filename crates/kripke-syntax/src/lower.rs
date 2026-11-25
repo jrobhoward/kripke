@@ -104,9 +104,26 @@ fn inners(m: &Module, out: &mut Vec<String>) {
     }
 }
 
-/// The modules `m` and the modules inside it extend and instance.
+/// The modules `m` and the modules inside it extend and instance, at
+/// module level or in a `LET`.
 fn uses(m: &Module, out: &mut Vec<String>) {
     out.extend(m.extends.iter().cloned());
+    let mut in_let = |e: &Expr| {
+        if let ExprKind::Let(units, _) = &e.kind {
+            for u in units {
+                if let Unit::Instance(i) = u {
+                    out.push(i.module.clone());
+                }
+            }
+        }
+    };
+    for unit in &m.units {
+        match unit {
+            Unit::Definition(d) => visit(&d.body, &mut in_let),
+            Unit::Assume(_, e) | Unit::Theorem(_, Some(e)) => visit(e, &mut in_let),
+            _ => {}
+        }
+    }
     for unit in &m.units {
         match unit {
             Unit::Instance(i) => out.push(i.module.clone()),
@@ -144,6 +161,9 @@ struct Lowering {
     /// the modules it extends: definitions of their statements, reached
     /// by name and not listed among the module's definitions.
     theorems: HashMap<String, Vec<DefId>>,
+    /// Each module's definitions in the order an `INSTANCE` of it brings
+    /// them (`context::instanced`).
+    enumerations: HashMap<String, Vec<String>>,
     /// The module being lowered.
     module: String,
     module_id: usize,
@@ -456,6 +476,8 @@ impl Lowering {
         };
         self.scopes.insert(m.name.clone(), own);
         self.theorems.insert(m.name.clone(), theorems);
+        self.enumerations
+            .insert(m.name.clone(), crate::context::instanced(m, load));
         Ok(())
     }
 
@@ -796,6 +818,15 @@ impl Lowering {
                 // instance's arguments, then the operator's.
                 let path: Vec<&str> = segs.iter().map(|(n, _)| n.as_str()).collect();
                 let name = path.join("!");
+                // `Inv!2`, `Op!:`, `Op!<<`: a subexpression by its place.
+                let selector = |s: &str| {
+                    s.chars().all(|c| c.is_ascii_digit()) || !s.chars().any(char::is_alphanumeric)
+                };
+                if path.iter().skip(1).any(|s| selector(s)) {
+                    return Err(LowerError::Unsupported(format!(
+                        "the subexpression name {name}"
+                    )));
+                }
                 let (op, _) = self
                     .lookup(&name)
                     .ok_or_else(|| LowerError::Undefined(name.clone()))?;
@@ -1050,8 +1081,34 @@ impl Lowering {
     fn let_in(&mut self, units: &[Unit], body: &Expr) -> R<IrKind> {
         let mut defs = Vec::new();
         for unit in units {
+            // `LET I == INSTANCE M IN ...`: the definitions `I!Op` of the
+            // `LET`, in the order SANY lists them.
+            if let Unit::Instance(i) = unit
+                && let Some((prefix, _)) = &i.name
+            {
+                let (names, _) = self.instance(i)?;
+                for (name, g) in &names {
+                    if let Global::Def(id, arity) = g {
+                        self.locals.push((name.clone(), Local::Def(*id, *arity)));
+                    }
+                }
+                let order = self
+                    .enumerations
+                    .get(&i.module)
+                    .cloned()
+                    .unwrap_or_default();
+                for n in order {
+                    let full = format!("{prefix}!{n}");
+                    if let Some((_, Global::Def(id, _))) = names.iter().find(|(x, _)| *x == full) {
+                        defs.push(*id);
+                    }
+                }
+                continue;
+            }
             let Unit::Definition(d) = unit else {
-                return Err(LowerError::Unsupported("an INSTANCE in a LET".to_owned()));
+                return Err(LowerError::Unsupported(
+                    "an unnamed INSTANCE in a LET".to_owned(),
+                ));
             };
             let id = DefId::new(self.defs.len());
             self.defs.push(None);

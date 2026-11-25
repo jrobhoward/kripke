@@ -37,9 +37,10 @@ All notable changes are recorded here. The format follows
   Named theorems and assumptions used as operators (`ASSUME A == e`,
   `P!L` through an instance) are definitions of their statements, as in
   kripke-sany. Modules written inside another are lowered where they
-  are written, seeing what the outer one declared before them. Not yet:
-  definitions' locations, an `INSTANCE` in a `LET`, subexpression names
-  (`Inv!2`); it refuses them by name.
+  are written, seeing what the outer one declared before them; a named
+  `INSTANCE` in a `LET` gives the `LET` its `I!Op` definitions in SANY's
+  order. Not yet: definitions' locations, subexpression names (`Inv!2`);
+  it refuses them by name.
 - Fuzz targets (`fuzz/`, cargo-fuzz, its own workspace) for
   `kripke-syntax`'s lexer, parser and order of declarations, for the
   configuration reader (what parses prints back to text that parses the

@@ -657,8 +657,8 @@ fn kripke____own_front_end_refusing____names_what_and_exits_as_a_parse_error() {
 
     let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
         .arg("-config")
-        .arg(root.join("tests/specs/Wrapped.cfg"))
-        .arg(root.join("tests/specs/Wrapped"))
+        .arg(root.join("tests/specs/Detect.cfg"))
+        .arg(root.join("tests/specs/Detect"))
         .env_remove("KRIPKE_TLC_JAR")
         .output()
         .unwrap();
@@ -723,9 +723,9 @@ fn masked(o: &Output) -> String {
 #[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
-    // What kripke-syntax does not lower yet (a subexpression name, an
-    // `INSTANCE` in a `LET`): refused by name.
-    let refused = ["Detect", "Wrapped"];
+    // What kripke-syntax does not lower yet (a subexpression name):
+    // refused by name.
+    let refused = ["Detect"];
     let mut names: Vec<String> = std::fs::read_dir(root.join("tests/specs"))
         .unwrap()
         .flatten()
