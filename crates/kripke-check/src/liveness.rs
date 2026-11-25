@@ -162,6 +162,17 @@ pub(crate) struct Steps {
 /// and the target's own state conditions when they are kept.
 type Step = (Option<Fingerprint>, Box<[u64]>, Option<Box<[u64]>>);
 
+/// A step as the graph keeps it: its conditions and its target's own by
+/// index in [`Graph::table`], `NONE` for none.
+#[derive(Debug, Clone, Copy)]
+struct Recorded {
+    to: Option<Fingerprint>,
+    bits: u32,
+    target: u32,
+}
+
+const NONE: u32 = u32::MAX;
+
 /// The liveness properties of a run, their predicates and conditions.
 #[derive(Debug)]
 pub(crate) struct Liveness<'a> {
@@ -541,7 +552,11 @@ impl<'a> Liveness<'a> {
 /// The behaviour graph, by place in the trace log.
 #[derive(Debug, Default)]
 pub(crate) struct Graph {
-    steps: Vec<Option<Steps>>,
+    steps: Vec<Option<Box<[Recorded]>>>,
+    /// The distinct conditions' values the steps have, each kept once:
+    /// most steps share a few.
+    table: Vec<Box<[u64]>>,
+    ids: HashMap<Box<[u64]>, u32>,
     /// Each initial state's fingerprint and conditions.
     initial: Vec<(Fingerprint, Box<[u64]>)>,
     /// Each recorded state's place, by fingerprint, as far as the trace
@@ -589,7 +604,10 @@ impl Graph {
                             .case(property, e.disjunct)
                             .is_some_and(|o| o.tf == d.tf && o.init == d.init)
                 });
-                if !d.tableau.trivial && d.always.is_empty() && !shared {
+                // Only a tableau with an accepting node can settle a case
+                // (`~(P ~> Q)`'s, whose `[]~Q` never settles, has none).
+                let settles = d.tableau.nodes.iter().any(|n| n.accepting);
+                if !d.tableau.trivial && d.always.is_empty() && settles && !shared {
                     early.push(Early {
                         property,
                         disjunct,
@@ -646,6 +664,17 @@ impl Graph {
         self.initial.push((fp, bits));
     }
 
+    /// The index of `bits` in the table, kept once.
+    fn intern(&mut self, bits: Box<[u64]>) -> u32 {
+        if let Some(&i) = self.ids.get(&bits) {
+            return i;
+        }
+        let i = u32::try_from(self.table.len()).unwrap_or(NONE);
+        self.table.push(bits.clone());
+        self.ids.insert(bits, i);
+        i
+    }
+
     /// Each recorded state's place, as far as the trace log goes.
     fn read_log(&mut self, log_len: Place, fp_of: &dyn Fn(Place) -> Option<Fingerprint>) {
         while self.read < log_len {
@@ -672,13 +701,23 @@ impl Graph {
         if self.steps.len() <= at {
             self.steps.resize_with(at + 1, || None);
         }
-        self.steps[at] = Some(steps);
+        let recorded: Box<[Recorded]> = steps
+            .steps
+            .into_iter()
+            .map(|(to, bits, target)| Recorded {
+                to,
+                bits: self.intern(bits),
+                target: target.map_or(NONE, |t| self.intern(t)),
+            })
+            .collect();
+        self.steps[at] = Some(recorded);
         if self.early.is_empty() {
             return None;
         }
         self.read_log(log_len, fp_of);
         let Self {
             steps,
+            table,
             place_of,
             early,
             prefix,
@@ -688,7 +727,7 @@ impl Graph {
             let Some(d) = live.case(e.property, e.disjunct) else {
                 continue;
             };
-            if let Some(chain) = e.expand(at, &d.tableau, steps, place_of) {
+            if let Some(chain) = e.expand(at, &d.tableau, steps, table, place_of) {
                 *prefix = Some(chain);
                 return Some(live.properties.get(e.property)?.name.clone());
             }
@@ -713,12 +752,13 @@ impl Graph {
         }
         // A state's own state conditions: those of its first step, all of
         // which share them.
+        let row = |i: u32| self.table.get(i as usize).map_or(&[][..], |b| &b[..]);
         let own = |w: usize| -> &[u64] {
             self.steps
                 .get(w)
                 .and_then(Option::as_ref)
-                .and_then(|s| s.steps.first())
-                .map_or(&[], |(_, bits, _)| &bits[..])
+                .and_then(|s| s.first())
+                .map_or(&[], |r| row(r.bits))
         };
         let edges: Vec<Vec<Edge<'_>>> = (0..places)
             .map(|v| {
@@ -726,15 +766,18 @@ impl Graph {
                     .get(v)
                     .and_then(Option::as_ref)
                     .map(|s| {
-                        s.steps
-                            .iter()
-                            .filter_map(|(to, bits, target)| {
-                                let w = match to {
+                        s.iter()
+                            .filter_map(|r| {
+                                let w = match r.to {
                                     None => v,
-                                    Some(fp) => usize::try_from(*place_of.get(fp)?).ok()?,
+                                    Some(fp) => usize::try_from(*place_of.get(&fp)?).ok()?,
                                 };
-                                let target = target.as_deref().unwrap_or_else(|| own(w));
-                                Some((w, &bits[..], target))
+                                let target = if r.target == NONE {
+                                    own(w)
+                                } else {
+                                    row(r.target)
+                                };
+                                Some((w, row(r.bits), target))
                             })
                             .collect()
                     })
@@ -1018,17 +1061,19 @@ impl Early {
         &mut self,
         s: usize,
         tableau: &Tableau,
-        steps: &[Option<Steps>],
+        steps: &[Option<Box<[Recorded]>>],
+        table: &[Box<[u64]>],
         place_of: &HashMap<Fingerprint, Place>,
     ) -> Option<Vec<Place>> {
         let expanded = |v: usize| steps.get(v).is_some_and(Option::is_some);
+        let row = |i: u32| table.get(i as usize).map(|b| &b[..]);
         // A state's own state conditions, once it is expanded.
         let own = |v: usize| {
             steps
                 .get(v)
                 .and_then(Option::as_ref)
-                .and_then(|st| st.steps.first())
-                .map(|(_, bits, _)| &bits[..])
+                .and_then(|st| st.first())
+                .and_then(|r| row(r.bits))
         };
         let holds =
             |bits: &[u64], t: usize| tableau.nodes.get(t).is_some_and(|n| bit(bits, n.init_cond));
@@ -1066,12 +1111,17 @@ impl Early {
             };
             // The stuttering step first, as TLC takes it.
             let order = out
-                .steps
                 .iter()
                 .rev()
                 .take(1)
-                .chain(out.steps.iter().rev().skip(1).rev());
-            for (to, bits, target) in order {
+                .chain(out.iter().rev().skip(1).rev());
+            for r in order {
+                let (to, bits) = (&r.to, row(r.bits).unwrap_or_default());
+                let target = if r.target == NONE {
+                    None
+                } else {
+                    row(r.target)
+                };
                 if !holds(bits, t) {
                     continue;
                 }
@@ -1084,7 +1134,7 @@ impl Early {
                 };
                 // The target's own conditions: given with the step, or the
                 // state's once it is expanded, or tested when it is.
-                let known = target.as_deref().or_else(|| own(w));
+                let known = target.or_else(|| own(w));
                 for &m in &node.next {
                     if self.pred.contains_key(&(w, m)) {
                         continue;

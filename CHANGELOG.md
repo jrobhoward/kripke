@@ -97,6 +97,12 @@ All notable changes are recorded here. The format follows
   otherwise, and split again), not doubled into the cases. From
   tlaplus/Examples: `ElevatorLivenessLarge` (50,653 states, 10 `SF`s)
   passes in 6.6 s, `ElevatorLivenessMedium` in 1.5 s.
+- Liveness in less memory: the behaviour graph keeps each distinct set
+  of conditions' values once, its steps an index into them, and TLC's
+  early check is kept only for a tableau that can settle a case (one with
+  an accepting node: not `~(P ~> Q)`'s). Bulkhead's spike S12 (2,010,268
+  states, three `~>` properties) takes 260 s and 2.5 GB at 6 workers,
+  from 541 s and 11.3 GB (2026-11-25, the 16-core machine, shared).
 - Liveness at scale: cases that share a tableau and their initial and
   always conditions share a product and its components, each case
   looking only within them (TLC's grouping), one tableau is built for
