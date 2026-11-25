@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kripke_cfg::Config;
 use kripke_check::{
-    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Verdict, check, checkpoint, report,
-    table_bits,
+    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, Verdict, check,
+    checkpoint, report, table_bits,
 };
 use kripke_eval::{EvalError, Model};
 use kripke_sany::Sany;
@@ -38,6 +38,36 @@ const CHECKPOINT_MINUTES: u32 = 30;
 /// The file in the run's directory where a `-tui` run's output goes.
 const LOG_FILE: &str = "kripke.out";
 
+/// How a run ended, for the terminal view's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// No error found.
+    Passed,
+    /// A false assumption, a violated invariant or action property, or a
+    /// deadlock.
+    Violated,
+    /// Stopped before it finished.
+    Stopped,
+    /// An evaluation error, or a search that could not go on.
+    Failed,
+}
+
+impl Ended {
+    /// How a run with `verdict` ended.
+    pub(crate) fn of(verdict: &Verdict) -> Self {
+        match verdict {
+            Verdict::Pass => Self::Passed,
+            Verdict::AssumptionFalse(_)
+            | Verdict::InvariantViolatedInitial(_)
+            | Verdict::InvariantViolated(_)
+            | Verdict::ActionPropertyViolated(_)
+            | Verdict::Deadlock => Self::Violated,
+            Verdict::Stopped => Self::Stopped,
+            _ => Self::Failed,
+        }
+    }
+}
+
 /// Where TLC's messages go: stdout, and in a `-tui` run also the run's log.
 #[derive(Debug, Default)]
 struct Out {
@@ -60,7 +90,7 @@ mod no_view {
     use std::io;
 
     use kripke_cfg::Config;
-    use kripke_check::{CheckError, Options, Outcome};
+    use kripke_check::{CheckError, Options, Outcome, Progress};
     use kripke_eval::Model;
 
     use crate::transcript::Transcript;
@@ -84,7 +114,13 @@ mod no_view {
             match *self {}
         }
 
-        pub(crate) fn finish(self, _summary: Vec<String>, _log: String) {
+        pub(crate) fn finish(
+            self,
+            _summary: Vec<String>,
+            _log: String,
+            _last: Option<Progress>,
+            _ended: super::Ended,
+        ) {
             match self {}
         }
     }
@@ -342,15 +378,21 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             (vec![line.clone()], vec![line], status, None)
         }
     };
-    print_end(
-        view,
-        out,
-        &dir,
-        args.recover.is_some(),
-        &during,
-        &lines,
+    let end = End {
+        during: &during,
+        lines: &lines,
         summary,
-    );
+        last: outcome.as_ref().map(|o| Progress {
+            level: o.depth,
+            generated: o.generated,
+            distinct: o.distinct,
+            left: o.left,
+        }),
+        ended: outcome
+            .as_ref()
+            .map_or(Ended::Failed, |o| Ended::of(&o.verdict)),
+    };
+    print_end(view, out, &dir, args.recover.is_some(), end);
     if let (Some(path), Some(outcome)) = (&args.result, &outcome) {
         write_result(
             path,
@@ -363,6 +405,21 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         );
     }
     status
+}
+
+/// What the end of a run prints.
+#[derive(Debug)]
+struct End<'a> {
+    /// TLC's messages during the search, when the view kept them.
+    during: &'a [String],
+    /// TLC's lines from the verdict to the end.
+    lines: &'a [String],
+    /// The verdict and the counts, without the counterexample.
+    summary: Vec<String>,
+    /// The outcome's counts, for the view.
+    last: Option<Progress>,
+    /// How the run ended, for the view.
+    ended: Ended,
 }
 
 /// The terminal view, when this run's output is kept for its log (`-tui`
@@ -385,15 +442,14 @@ fn open_view(out: &mut Out, title: String, dir: &Path) -> Option<View> {
 /// and the run's whole output, the messages `during` the search included,
 /// written to the log in `dir` (all of it printed when the log cannot be
 /// written).
-fn print_end(
-    view: Option<View>,
-    mut out: Out,
-    dir: &Path,
-    recovered: bool,
-    during: &[String],
-    lines: &[String],
-    summary: Vec<String>,
-) {
+fn print_end(view: Option<View>, mut out: Out, dir: &Path, recovered: bool, end: End<'_>) {
+    let End {
+        during,
+        lines,
+        summary,
+        last,
+        ended,
+    } = end;
     let Some(view) = view else {
         for line in lines {
             println!("{line}");
@@ -406,7 +462,7 @@ fn print_end(
     match write_log(dir, &log, recovered) {
         Ok(path) => {
             let place = format!("Full output: {}", path.display());
-            view.finish(summary.clone(), place.clone());
+            view.finish(summary.clone(), place.clone(), last, ended);
             for line in summary.iter().chain([&place]) {
                 println!("{line}");
             }
@@ -416,7 +472,7 @@ fn print_end(
                 "Warning: the output could not be written to {}: {e}",
                 dir.join(LOG_FILE).display()
             );
-            view.finish(summary, failed.clone());
+            view.finish(summary, failed.clone(), last, ended);
             for line in during.iter().chain(lines).chain([&failed]) {
                 println!("{line}");
             }

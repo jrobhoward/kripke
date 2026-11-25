@@ -5,11 +5,13 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use kripke_check::Event;
+use kripke_check::{Event, Progress};
 
 use super::estimate::{Estimate, estimate};
 use super::history::{History, Sample};
 use super::procfs::{Machine, Process};
+use super::style::Palette;
+use crate::run::Ended;
 
 /// How long the pace is measured over.
 pub const PACE_WINDOW: Duration = Duration::from_secs(60);
@@ -40,6 +42,8 @@ pub struct Ending {
     pub summary: Vec<String>,
     /// Where the full output went, or why it could not be written.
     pub log: String,
+    /// How the run ended.
+    pub ended: Ended,
 }
 
 /// The view's state.
@@ -67,11 +71,14 @@ pub struct App {
     pub stopping: bool,
     /// The result, once the search has ended.
     pub ending: Option<Ending>,
+    /// The colours to draw with.
+    pub palette: Palette,
 }
 
 impl App {
-    /// The view of a run in `run_dir`, before any event.
-    pub fn new(title: String, run_dir: String) -> Self {
+    /// The view of a run in `run_dir`, drawn with `palette`, before any
+    /// event.
+    pub fn new(title: String, run_dir: String, palette: Palette) -> Self {
         Self {
             title,
             phase: Phase::Starting,
@@ -84,11 +91,25 @@ impl App {
             stop_pending: None,
             stopping: false,
             ending: None,
+            palette,
         }
     }
 
-    /// The search has ended with `ending`.
-    pub fn finish(&mut self, ending: Ending) {
+    /// The search has ended at `at` with `ending`, and with the counts in
+    /// `last` (the outcome's, newer than the last report). Its level is
+    /// kept from the last report: the level being expanded, where the
+    /// outcome gives the depth found.
+    pub fn finish(&mut self, ending: Ending, last: Option<Progress>, at: Duration) {
+        if let Some(last) = last {
+            let level = self
+                .history
+                .latest()
+                .map_or(last.level, |s| s.progress.level);
+            self.history.push(Sample {
+                at,
+                progress: Progress { level, ..last },
+            });
+        }
         self.phase = Phase::Finished;
         self.stop_pending = None;
         self.stopping = false;

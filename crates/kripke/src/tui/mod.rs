@@ -13,6 +13,7 @@ mod estimate;
 mod format;
 mod history;
 mod procfs;
+mod style;
 mod view;
 
 use std::io;
@@ -25,13 +26,15 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use kripke_cfg::Config;
-use kripke_check::{CheckError, Event, Options, Outcome, check};
+use kripke_check::{CheckError, Event, Options, Outcome, Progress, check};
 use kripke_eval::Model;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::run::Ended;
 use crate::transcript::Transcript;
 use app::{App, Ending};
+use style::Palette;
 
 /// How often the search reports to the view.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
@@ -61,7 +64,7 @@ impl View {
         let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
         Ok(Self {
             terminal: Some(terminal),
-            app: App::new(title, run_dir),
+            app: App::new(title, run_dir, Palette::from_env()),
             started: Instant::now(),
             disk_dir: None,
         })
@@ -124,15 +127,30 @@ impl View {
         (outcome, lines)
     }
 
-    /// Shows the result until a closing key, then gives the terminal back.
-    pub(crate) fn finish(mut self, summary: Vec<String>, log: String) {
+    /// Shows the result, with the outcome's counts in `last`, until a
+    /// closing key, then gives the terminal back.
+    pub(crate) fn finish(
+        mut self,
+        summary: Vec<String>,
+        log: String,
+        last: Option<Progress>,
+        ended: Ended,
+    ) {
         let Some(mut terminal) = self.terminal.take() else {
             return;
         };
         if let Some(dir) = &self.disk_dir {
             self.app.disk = procfs::disk_used(dir).ok();
         }
-        self.app.finish(Ending { summary, log });
+        self.app.finish(
+            Ending {
+                summary,
+                log,
+                ended,
+            },
+            last,
+            self.started.elapsed(),
+        );
         // An error drawing or reading keys ends the wait: the summary is
         // printed when the view closes either way.
         let _ = finish_loop(&mut terminal, &self.app, self.started);

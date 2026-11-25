@@ -7,7 +7,9 @@ use std::time::Duration;
 use kripke_check::{Event, Progress};
 
 use super::{App, Ending, Phase, STOP_CONFIRM};
+use crate::run::Ended;
 use crate::tui::estimate::Estimate;
+use crate::tui::style::Palette;
 
 fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
@@ -26,6 +28,7 @@ fn app() -> App {
     App::new(
         "Spec.tla, Spec.cfg, 1 worker".to_owned(),
         "states/x".to_owned(),
+        Palette::new(true),
     )
 }
 
@@ -120,13 +123,42 @@ fn finish____while_a_stop_key_waits____shows_the_result_and_forgets_the_key() {
     let ending = Ending {
         summary: vec!["Model checking completed. No error has been found.".to_owned()],
         log: "Full output: states/x/kripke.out".to_owned(),
+        ended: Ended::Passed,
     };
 
-    a.finish(ending.clone());
+    a.finish(ending.clone(), None, secs(11));
     let after = a.on_stop_key(secs(11));
 
     assert_eq!(a.phase, Phase::Finished);
     assert_eq!(a.ending, Some(ending));
     assert!(!after);
     assert_eq!(a.stop_pending, None);
+}
+
+#[test]
+fn finish____with_the_outcomes_counts____shows_them_at_the_last_reports_level() {
+    let mut a = app();
+    a.on_event(&progress(38, 1_000, 300), secs(1));
+    a.on_event(&progress(39, 1_700, 280), secs(2));
+    let ending = Ending {
+        summary: Vec::new(),
+        log: String::new(),
+        ended: Ended::Violated,
+    };
+
+    a.finish(
+        ending,
+        Some(Progress {
+            level: 40,
+            generated: 2_700,
+            distinct: 1_849,
+            left: 281,
+        }),
+        secs(3),
+    );
+
+    let latest = a.history.latest().unwrap();
+    assert_eq!(latest.progress.level, 39);
+    assert_eq!(latest.progress.distinct, 1_849);
+    assert_eq!(a.history.current(), Some((39, 149, secs(1))));
 }

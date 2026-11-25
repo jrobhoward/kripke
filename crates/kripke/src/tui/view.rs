@@ -5,24 +5,51 @@ use std::time::Duration;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style, Stylize};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Paragraph, Row, Sparkline, Table, Wrap};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph, Row, Sparkline, Table, Wrap};
 
 use super::app::{App, Ending, Phase};
 use super::estimate::Estimate;
 use super::format::{about, bytes, count, duration, rate};
-use super::history::Span;
+use super::history::Span as LevelSpan;
+use super::style::Palette;
 
-/// Draws the whole view, `now` after it started.
+/// Rows the States and Resources panes need while the search runs (six
+/// lines and the border), and once it has ended (pace and estimate gone).
+const MIDDLE_RUNNING: u16 = 8;
+const MIDDLE_FINISHED: u16 = 6;
+/// The fewest rows the Levels pane keeps while the search runs.
+const LEVELS_LEAST: u16 = 5;
+/// The most rows of TLC's messages, which give way first.
+const MESSAGES_MOST: u16 = 7;
+/// Rows a sparkline takes in the Levels pane, when it has room for it and
+/// two rows of the table.
+const SPARK_ROWS: u16 = 3;
+
+/// Draws the whole view, `now` after it started. While the search runs,
+/// TLC's messages fill the bottom; once it has ended, the result does.
 pub fn draw(frame: &mut Frame<'_>, app: &App, now: Duration) {
-    let [header, middle, levels, messages, footer] = Layout::vertical([
+    let area = frame.area();
+    let (middle_rows, levels_rows, bottom_rows) = match &app.ending {
+        None => (
+            MIDDLE_RUNNING,
+            Constraint::Min(LEVELS_LEAST),
+            Constraint::Max(MESSAGES_MOST),
+        ),
+        Some(ending) => (
+            MIDDLE_FINISHED,
+            Constraint::Fill(1),
+            Constraint::Length(ending_height(ending, area.width)),
+        ),
+    };
+    let [header, middle, levels, bottom, footer] = Layout::vertical([
         Constraint::Length(3),
-        Constraint::Length(8),
-        Constraint::Min(8),
-        Constraint::Length(7),
+        Constraint::Length(middle_rows),
+        levels_rows,
+        bottom_rows,
         Constraint::Length(1),
     ])
-    .areas(frame.area());
+    .areas(area);
     let [states, resources] =
         Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(middle);
 
@@ -30,77 +57,91 @@ pub fn draw(frame: &mut Frame<'_>, app: &App, now: Duration) {
     frame.render_widget(states_widget(app), states);
     frame.render_widget(resources_widget(app), resources);
     draw_levels(frame, app, levels);
-    frame.render_widget(messages_widget(app, messages.height), messages);
-    frame.render_widget(footer_widget(app), footer);
-    if let Some(ending) = &app.ending {
-        draw_ending(frame, ending);
+    match &app.ending {
+        None => frame.render_widget(messages_widget(app, bottom.height), bottom),
+        Some(ending) => frame.render_widget(ending_widget(ending, app.palette), bottom),
     }
+    frame.render_widget(footer_widget(app), footer);
 }
 
-/// The result, in a box over the middle of the view.
-fn draw_ending(frame: &mut Frame<'_>, ending: &Ending) {
+/// The result's lines: the verdict in bold, the counts, where the full
+/// output went.
+fn ending_lines(ending: &Ending, palette: Palette) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = ending
         .summary
         .iter()
         .map(|l| Line::from(l.clone()))
         .collect();
     if let Some(first) = lines.first_mut() {
-        *first = first.clone().bold();
+        *first = first
+            .clone()
+            .patch_style(palette.ended(ending.ended))
+            .bold();
     }
-    lines.push(Line::default());
     lines.push(Line::from(ending.log.clone()));
-    lines.push(Line::default());
-    lines.push(Line::from("q or Enter: close".dim()));
-    let area = frame.area();
-    let width = area.width.saturating_sub(4).min(100);
-    // Room for the lines once wrapped, and the border.
-    let wrapped: usize = lines
+    lines
+}
+
+/// Rows the result takes at `width`, its lines wrapped, with the border.
+fn ending_height(ending: &Ending, width: u16) -> u16 {
+    let inner = usize::from(width.saturating_sub(2).max(1));
+    let rows: usize = ending_lines(ending, Palette::new(false))
         .iter()
-        .map(|l| {
-            l.width()
-                .max(1)
-                .div_ceil(usize::from(width.saturating_sub(2).max(1)))
-        })
+        .map(|l| l.width().max(1).div_ceil(inner))
         .sum();
-    let height = u16::try_from(wrapped + 2)
-        .unwrap_or(u16::MAX)
-        .min(area.height);
-    let popup = Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
-        width,
-        height,
-    };
-    frame.render_widget(Clear, popup);
-    frame.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .block(Block::bordered().title(" Result ")),
-        popup,
-    );
+    u16::try_from(rows + 2).unwrap_or(u16::MAX)
+}
+
+fn ending_widget(ending: &Ending, palette: Palette) -> Paragraph<'static> {
+    Paragraph::new(ending_lines(ending, palette))
+        .wrap(Wrap { trim: false })
+        .block(
+            Block::bordered()
+                .title(" Result ")
+                .border_style(palette.ended(ending.ended)),
+        )
 }
 
 fn header_widget(app: &App, now: Duration) -> Paragraph<'static> {
-    let phase = match (app.stopping, app.phase) {
-        (true, _) => "stopping at the next batch".to_owned(),
-        (false, Phase::Starting) => "starting".to_owned(),
-        (false, Phase::Checkpointing) => "writing a checkpoint".to_owned(),
-        (false, Phase::Finished) => "finished".to_owned(),
-        (false, Phase::Searching) => app.history.current().map_or_else(
-            || "searching".to_owned(),
-            |(l, _, _)| format!("searching level {l}"),
+    let p = app.palette;
+    let (phase, style) = match (app.stopping, app.phase) {
+        (true, _) => ("stopping at the next batch".to_owned(), p.warn()),
+        (false, Phase::Starting) => ("starting".to_owned(), Style::default()),
+        (false, Phase::Checkpointing) => ("writing a checkpoint".to_owned(), p.warn()),
+        (false, Phase::Finished) => (
+            "finished".to_owned(),
+            app.ending
+                .as_ref()
+                .map_or_else(Style::default, |e| p.ended(e.ended)),
+        ),
+        (false, Phase::Searching) => (
+            app.history.current().map_or_else(
+                || "searching".to_owned(),
+                |(l, _, _)| format!("searching level {l}"),
+            ),
+            p.active(),
         ),
     };
     Paragraph::new(Line::from(vec![
         app.title.clone().bold(),
-        format!("  ·  {phase}  ·  running {}", duration(now)).into(),
+        "  ·  ".into(),
+        Span::styled(phase, style),
+        format!("  ·  running {}", duration(now)).into(),
     ]))
     .block(Block::bordered().title(format!(" kripke {} ", env!("CARGO_PKG_VERSION"))))
 }
 
 /// A label and its value, the labels in one column.
 fn field(label: &str, value: String) -> Line<'static> {
-    Line::from(vec![format!("{label:<11}").dim(), value.into()])
+    styled_field(label, value, Style::default())
+}
+
+/// A label and its value drawn in `style`.
+fn styled_field(label: &str, value: String, style: Style) -> Line<'static> {
+    Line::from(vec![
+        format!("{label:<11}").dim(),
+        Span::styled(value, style),
+    ])
 }
 
 fn states_widget(app: &App) -> Paragraph<'static> {
@@ -114,7 +155,7 @@ fn states_widget(app: &App) -> Paragraph<'static> {
     } else {
         lines.push(Line::from("no progress report yet".dim()));
     }
-    if let Some(pace) = app.history.pace() {
+    if let Some(pace) = app.history.pace().filter(|_| app.ending.is_none()) {
         lines.push(field(
             "pace",
             format!("{} distinct/min", rate(pace.distinct)),
@@ -133,22 +174,33 @@ fn resources_widget(app: &App) -> Paragraph<'static> {
                 format!("{} (peak {})", bytes(p.resident), bytes(p.peak))
             }),
         ),
-        field(
-            "free",
-            app.machine.map_or_else(unknown, |m| {
-                format!("{} of {}", bytes(m.available), bytes(m.total))
-            }),
+        app.machine.map_or_else(
+            || field("free", unknown()),
+            |m| {
+                styled_field(
+                    "free",
+                    format!("{} of {}", bytes(m.available), bytes(m.total)),
+                    app.palette.free(m),
+                )
+            },
         ),
         field(
             "disk",
             app.disk
                 .map_or_else(unknown, |d| format!("{} in {}", bytes(d), app.run_dir)),
         ),
-        Line::default(),
     ];
-    let (left, detail) = estimate_text(&app.estimate());
-    lines.push(field("time left", left));
-    lines.push(field("", detail).dim());
+    if app.ending.is_none() {
+        let estimate = app.estimate();
+        let (left, detail) = estimate_text(&estimate);
+        lines.push(Line::default());
+        lines.push(styled_field(
+            "time left",
+            left,
+            app.palette.estimate(&estimate),
+        ));
+        lines.push(field("", detail).dim());
+    }
     Paragraph::new(lines).block(Block::bordered().title(" Resources "))
 }
 
@@ -183,7 +235,7 @@ pub fn estimate_text(estimate: &Estimate) -> (String, String) {
     clippy::cast_sign_loss,
     reason = "an average of u64 counts, for a sparkline"
 )]
-pub fn per_level(spans: &[Span]) -> Vec<u64> {
+pub fn per_level(spans: &[LevelSpan]) -> Vec<u64> {
     spans
         .iter()
         .flat_map(|s| {
@@ -197,12 +249,24 @@ fn draw_levels(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let block = Block::bordered().title(" Levels: states found by each, newest first ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let [spark, table] = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(inner);
+    // The table's header and two rows come before the sparkline.
+    let spark_rows = if inner.height >= SPARK_ROWS + 3 {
+        SPARK_ROWS
+    } else {
+        0
+    };
+    let [spark, table] =
+        Layout::vertical([Constraint::Length(spark_rows), Constraint::Min(1)]).areas(inner);
 
     let spans = app.history.spans();
     let data = per_level(&spans);
     let shown = data.len().saturating_sub(usize::from(spark.width));
-    frame.render_widget(Sparkline::default().data(&data[shown..]), spark);
+    frame.render_widget(
+        Sparkline::default()
+            .data(&data[shown..])
+            .style(app.palette.active()),
+        spark,
+    );
 
     let mut rows = Vec::new();
     if let Some((level, found, took)) = app.history.current() {

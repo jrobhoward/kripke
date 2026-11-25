@@ -7,12 +7,39 @@ use std::time::Duration;
 use kripke_check::{Event, Progress};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::style::Color;
 
 use super::{draw, estimate_text, per_level};
+use crate::run::Ended;
 use crate::tui::app::{App, Ending};
 use crate::tui::estimate::Estimate;
 use crate::tui::history::Span;
 use crate::tui::procfs::Process;
+use crate::tui::style::Palette;
+
+/// The view drawn on a terminal of `width` by `height`, as its buffer.
+fn buffer(app: &App, width: u16, height: u16) -> Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|f| draw(f, app, Duration::from_secs(80)))
+        .unwrap();
+    terminal.backend().buffer().clone()
+}
+
+/// The foreground colour where `text` starts on screen.
+fn colour_of(buffer: &Buffer, text: &str) -> Option<Color> {
+    for y in 0..buffer.area.height {
+        let row: String = (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol().to_owned())
+            .collect();
+        if let Some(i) = row.find(text) {
+            let x = u16::try_from(row[..i].chars().count()).unwrap();
+            return Some(buffer[(x, y)].fg);
+        }
+    }
+    None
+}
 
 /// The view drawn on a terminal of `width` by `height`, as text.
 fn screen(app: &App, now: Duration, width: u16, height: u16) -> String {
@@ -33,6 +60,7 @@ fn running_app() -> App {
     let mut app = App::new(
         "DrFailover.tla, DrF_Off1.cfg, 16 workers".to_owned(),
         "states/24-11-24".to_owned(),
+        Palette::new(true),
     );
     app.on_event(&Event::InitialStates(3), Duration::ZERO);
     for (s, level, distinct, left) in [
@@ -142,43 +170,117 @@ fn per_level____span_of_several_levels____spreads_its_states() {
     assert_eq!(got, [5, 10, 10, 10]);
 }
 
-#[test]
-fn draw____finished____shows_the_result_over_the_view() {
+/// `running_app` once its search has ended with a violation, the last
+/// counts newer than the last report.
+fn finished_app() -> App {
     let mut app = running_app();
-    app.finish(Ending {
-        summary: vec![
-            "Error: Invariant NoFailback is violated.".to_owned(),
-            "The counterexample has 40 states.".to_owned(),
-            "2770378 states generated, 1849568 distinct states found, 281965 states left on queue."
-                .to_owned(),
-        ],
-        log: "Full output: states/24-11-24/kripke.out".to_owned(),
-    });
+    app.finish(
+        Ending {
+            summary: vec![
+                "Error: Invariant NoFailback is violated.".to_owned(),
+                "The counterexample has 40 states.".to_owned(),
+                "130000 states generated, 65000 distinct states found, 51000 states left on queue."
+                    .to_owned(),
+                "The depth of the complete state graph search is 5.".to_owned(),
+                "Finished in 01m 20s at (2026-11-25 02:04:27)".to_owned(),
+            ],
+            log: "Full output: states/24-11-24/kripke.out".to_owned(),
+            ended: Ended::Violated,
+        },
+        Some(Progress {
+            level: 5,
+            generated: 130_000,
+            distinct: 65_000,
+            left: 51_000,
+        }),
+        Duration::from_secs(80),
+    );
+    app
+}
 
-    let got = screen(&app, Duration::from_secs(80), 110, 36);
+#[test]
+fn draw____finished_on_80_by_24____shows_the_result_below_the_levels() {
+    let app = finished_app();
 
-    assert!(got.contains(" Result "), "{got}");
+    let got = screen(&app, Duration::from_secs(80), 80, 24);
+
+    let row = |text: &str| got.lines().position(|l| l.contains(text));
     assert!(
         got.contains("Error: Invariant NoFailback is violated."),
         "{got}"
     );
-    assert!(got.contains("The counterexample has 40 states."), "{got}");
     assert!(
         got.contains("Full output: states/24-11-24/kripke.out"),
         "{got}"
     );
+    assert!(got.contains("q or Enter: close the view"), "{got}");
     assert!(got.contains("finished"), "{got}");
+    // The final counts, not the last report's, and no pace or estimate.
+    assert!(got.contains("65,000"), "{got}");
+    assert!(!got.contains("generated/min"), "{got}");
+    assert!(!got.contains("time left"), "{got}");
+    // The levels table stays readable above the result.
+    assert!(row("4 (now)").unwrap() < row(" Result ").unwrap(), "{got}");
+    assert!(row("51,000           45s").is_some(), "{got}");
+}
+
+#[test]
+fn draw____running_on_80_by_24____keeps_five_rows_of_levels() {
+    let app = running_app();
+
+    let got = screen(&app, Duration::from_secs(80), 80, 24);
+
+    let row = |text: &str| got.lines().position(|l| l.contains(text)).unwrap();
+    assert!(row(" TLC's messages ") - row(" Levels") >= 5, "{got}");
+    assert!(
+        got.contains("Checkpointing of run states/24-11-24"),
+        "{got}"
+    );
 }
 
 #[test]
 fn draw____finished_on_a_tiny_terminal____does_not_panic() {
-    let mut app = running_app();
-    app.finish(Ending {
-        summary: vec!["Model checking completed. No error has been found.".to_owned(); 5],
-        log: "Full output: states/x/kripke.out".to_owned(),
-    });
+    let app = finished_app();
 
     let got = screen(&app, Duration::from_secs(80), 3, 2);
 
     assert_eq!(got.lines().count(), 2);
+}
+
+#[test]
+fn draw____violation____colours_the_verdict_and_border_red() {
+    let app = finished_app();
+
+    let got = buffer(&app, 80, 24);
+
+    assert_eq!(
+        colour_of(&got, "Error: Invariant NoFailback is violated."),
+        Some(Color::Red)
+    );
+    assert_eq!(colour_of(&got, "┌ Result"), Some(Color::Red));
+    assert_eq!(colour_of(&got, "finished"), Some(Color::Red));
+    assert_eq!(colour_of(&got, "65,000"), Some(Color::Reset));
+}
+
+#[test]
+fn draw____searching____colours_the_state_cyan() {
+    let app = running_app();
+
+    let got = buffer(&app, 110, 36);
+
+    assert_eq!(colour_of(&got, "searching level 4"), Some(Color::Cyan));
+    assert_eq!(
+        colour_of(&got, "no estimate: still growing"),
+        Some(Color::Yellow)
+    );
+}
+
+#[test]
+fn draw____without_colour____uses_no_colour_anywhere() {
+    let mut app = finished_app();
+    app.palette = Palette::new(false);
+
+    let got = buffer(&app, 80, 24);
+
+    assert!(got.content().iter().all(|c| c.fg == Color::Reset));
 }
