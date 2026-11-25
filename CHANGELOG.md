@@ -582,6 +582,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The initial predicate is evaluated on a thread with the workers' 64 MB
+  stack, so a recursive operator in it goes past 15,000 levels where it
+  aborted at about 2,500.
 - A string made during the search is in `STRING`, and a function over
   such strings that are names prints as a record, as TLC; a function over
   an infinite set passed on through parameters is applied lazily without
