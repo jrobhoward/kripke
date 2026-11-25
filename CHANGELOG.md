@@ -431,6 +431,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A function applied to an integer, string, boolean or model value
+  compares it with the keys without the general comparison, and one over
+  consecutive integers is indexed: about 3.5% faster on tlaplus/Examples'
+  `ElevatorSafetyMedium` on one worker (2026-11-25, a shared machine).
 - The fingerprint store's runs on disk are coded with Elias-Fano in
   blocks of 1,024 keys, a position sampled every 64 keys: 7.1 bytes a
   key against 9 on `PaxosCommit`'s runs, at the same speed. A checkpoint

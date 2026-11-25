@@ -296,6 +296,29 @@ pub(crate) struct Walk<'w, 'c, 'f, 'a, 'v, B> {
     f: &'w mut OnBinding<'c, 'f, 'a, 'v, B>,
 }
 
+/// The kind of a scalar value, for [`Model::select`]'s fast path: `None`
+/// for any other value.
+fn scalar_kind(v: &Value<'_>) -> Option<u8> {
+    match v {
+        Value::Int(_) => Some(0),
+        Value::Str(_) => Some(1),
+        Value::Bool(_) => Some(2),
+        Value::Model { typ, .. } => Some(3 + typ.unwrap_or(0)),
+        _ => None,
+    }
+}
+
+/// Two scalars of one kind equal.
+fn scalar_eq(a: &Value<'_>, b: &Value<'_>) -> bool {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Model { name: x, .. }, Value::Model { name: y, .. }) => x == y,
+        _ => false,
+    }
+}
+
 /// A thunk of `e` in `env`, its value not yet computed.
 pub(crate) fn thunk<'a, 'v>(e: &'a Expr, env: Env<'_, 'a, 'v>) -> Binding<'a, 'v> {
     Binding::Thunk(e, env.top)
@@ -1480,9 +1503,30 @@ impl Model {
                 .find(|(name, _)| *name == s)
                 .map(|(_, v)| *v)
                 .ok_or_else(missing),
+            // A domain of consecutive integers, indexed.
+            (Value::Fcn(fcn), Value::Int(i))
+                if let (Some(Value::Int(lo)), Some(Value::Int(hi))) =
+                    (fcn.domain.first(), fcn.domain.last())
+                    && i64::from(*hi) - i64::from(*lo) + 1 == fcn.domain.len() as i64 =>
+            {
+                usize::try_from(i64::from(i) - i64::from(*lo))
+                    .ok()
+                    .and_then(|k| fcn.values.get(k))
+                    .copied()
+                    .ok_or_else(missing)
+            }
+            // Each key against the argument: a scalar of the argument's
+            // kind compared as it is, any other through `tlc_eq` (an
+            // integer against a string is TLC's error).
             (Value::Fcn(fcn), _) => {
+                let kind = scalar_kind(arg);
                 for (k, v) in fcn.domain.iter().zip(fcn.values.iter()) {
-                    if tlc_eq(k, arg, arena).map_err(|e| EvalError::value(&e, loc))? {
+                    let equal = if kind.is_some() && scalar_kind(k) == kind {
+                        scalar_eq(k, arg)
+                    } else {
+                        tlc_eq(k, arg, arena).map_err(|e| EvalError::value(&e, loc))?
+                    };
+                    if equal {
                         return Ok(*v);
                     }
                 }
