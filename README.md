@@ -13,6 +13,8 @@ cargo build --release
 target/release/kripke -help
 ```
 
+For long runs, `scripts/pgo.sh` builds a binary from profiles of kripke's own runs on tlaplus/Examples and bulkhead, 10 to 12% faster on bulkhead's models (BASELINE.md, "Profile-guided optimization"); it needs both checkouts and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
+
 With `KRIPKE_TLC_JAR` naming `tla2tools.jar`, kripke reads modules through SANY, TLC's parser, which needs Java (`KRIPKE_JAVA` names another `java`); `-xml FILE` reads a SANY export instead. Without either, it reads them with its own front end (ROADMAP P1, in progress), which refuses by name what it does not read yet: subexpression names with arguments or selectors other than a number, `:` or a label (`A(x)!1`, `Op!<<`). `KRIPKE_TLA_LIBRARY` names directories of further modules, separated as in `PATH`, as TLC's `TLA-Library` does: the TLAPS library, or CommunityModules' `.tla` files unpacked.
 
 ## Command line

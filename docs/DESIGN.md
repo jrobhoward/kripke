@@ -10,7 +10,7 @@ Kripke is a TLA+ model checker in Rust for model checking on one machine. It rea
 2. **Faster.** Native code, compact values, fingerprints computed per variable, and parallel search that keeps scaling past the point where TLC stops (tla-mc measured TLC no faster at 192 workers than at 48).
 3. **Less memory and disk.** No garbage collector, compact state encodings in the queue, and a fingerprint store that holds more bits per byte than TLC's.
 4. **Long runs survive.** Checkpoints and `-recover`, without pausing the search for a minute each time (BASELINE.md).
-5. **Its own parser, eventually.** Phase 1 reads SANY's XML export; later kripke parses TLA+ itself, so Java is needed for neither.
+5. **Its own parser.** Kripke parses TLA+ itself (`kripke-syntax`), so Java is not needed; SANY's XML export, phase 1's input, stays as its oracle in tests (ROADMAP P3 makes the own front end the default).
 
 Non-goals:
 
@@ -149,7 +149,7 @@ Checked 2026-11-22 against TLC 2026.02.28 at one worker: `tests/specs`' three mo
 
 ### An interpreter first
 
-Evaluation walks the semantic tree. After E3 (BASELINE.md, "Evaluator") a one-worker run takes about TLC's time on `DrF_Vac_Leased` and less on `DrR_Vac_Failback`, and the profile is flat: no function of the evaluator takes more than about 8% of a run. Since E3b an environment is an index into one vector of frames per evaluation, kept in the arena of the state being evaluated: a frame is pushed where a name is bound and taken off when the expression it was bound for has been evaluated, and an action's frames, made when the next-state relation was split, are read in place below them. A thunk's kept value lives in its frame, so it lasts one state at most. A lookup walks 1.4 frames on average on `DrF_Vac_Leased` (BASELINE.md, "Evaluator frames and results"), so resolving parameters to slots would save little. Since E5 values are in arenas ("Values in arenas"); what is left is fingerprints and the queue's encoding, and dispatch over the tree (ROADMAP E3b); tla-mc and tlx get 2 to 4 times more by compiling a spec to native code, at the cost of a compiler at run time and a second evaluator to keep equivalent (ROADMAP E4).
+Evaluation walks the semantic tree. After E3 (BASELINE.md, "Evaluator") a one-worker run takes about TLC's time on `DrF_Vac_Leased` and less on `DrR_Vac_Failback`, and the profile is flat: no function of the evaluator takes more than about 8% of a run. Since E3b an environment is an index into one vector of frames per evaluation, kept in the arena of the state being evaluated: a frame is pushed where a name is bound and taken off when the expression it was bound for has been evaluated, and an action's frames, made when the next-state relation was split, are read in place below them. A thunk's kept value lives in its frame, so it lasts one state at most. A lookup walks 1.4 frames on average on `DrF_Vac_Leased` (BASELINE.md, "Evaluator frames and results"), so resolving parameters to slots would save little. Since E5 values are in arenas ("Values in arenas"); what is left is fingerprints and the queue's encoding, and dispatch over the tree (ROADMAP E3b); tla-mc and tlx get 2 to 4 times more by compiling a spec to native code, at the cost of a compiler at run time and a second evaluator to keep equivalent. Compiling specifications is not a goal (decided 2026-11-25): kripke stays an interpreter, made faster by evaluator work and the profile-guided build.
 
 ### Values in arenas
 

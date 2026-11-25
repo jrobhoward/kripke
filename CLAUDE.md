@@ -73,7 +73,7 @@ java -cp ~/tla/tla2tools.jar tla2sany.xml.XMLExporter -o -t Spec.tla > Spec.xml
 KRIPKE_TLC_JAR=~/tla/tla2tools.jar scripts/sany-fixtures.sh
 ```
 
-Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timing only.
+Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timing only. BASELINE timings of kripke use the binary `scripts/pgo.sh` builds (`target/pgo/use/release/kripke`).
 
 ## Repository layout
 
