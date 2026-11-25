@@ -63,6 +63,8 @@ export KRIPKE_CORPUS_BULKHEAD=~/git/tla/bulkhead KRIPKE_TLC_JAR=~/tla/tla2tools.
 cargo run -p kripke-oracle -- models --corpus corpus/bulkhead.toml
 cargo run -p kripke-oracle -- run --corpus corpus/bulkhead.toml --workers 1 --timeout 600 --filter L1_
 cargo run -p kripke-oracle -- compare --corpus corpus/bulkhead.toml --kripke target/release/kripke --run-missing
+# manyan as a second oracle (KRIPKE_MANYAN names its binary):
+cargo run -p kripke-oracle -- compare --corpus corpus/bulkhead.toml --reference tlc --candidate manyan --run-missing --filter L1_
 # tlaplus/Examples: kripke against the results its manifests record.
 export KRIPKE_CORPUS_EXAMPLES=~/git/tla/examples
 cargo run -p kripke-oracle -- compare --corpus corpus/examples.toml --reference manifest --run-missing

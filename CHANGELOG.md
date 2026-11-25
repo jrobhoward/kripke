@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-oracle` runs manyan as an oracle (`--oracle manyan`,
+  `--reference` or `--candidate manyan`; `--manyan` or `KRIPKE_MANYAN`
+  names the binary); on bulkhead's L1 configurations it gives TLC's
+  results (ROADMAP O2).
 - `-tui` with `-simulate`: the view shows the traces, the states checked
   and the traces' lengths, and no estimate of the time left.
 - A temporal formula in the specification beyond `Init`, `[][Next]_v`

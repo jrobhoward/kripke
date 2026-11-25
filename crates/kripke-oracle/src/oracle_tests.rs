@@ -51,6 +51,21 @@ fn invocation____kripke____takes_the_same_options() {
 }
 
 #[test]
+fn invocation____manyan____passes_only_the_options_it_takes() {
+    let oracle = Oracle::Manyan {
+        binary: PathBuf::from("/m/manyan"),
+    };
+
+    let got = oracle.invocation(&model(), 2, Path::new("/scratch/m3"));
+
+    assert_eq!(got.cwd, Path::new("/corpus/docs/tla"));
+    assert_eq!(
+        got.display(),
+        "/m/manyan -workers 2 -deadlock -config /corpus/docs/tla/L1_Crashes.cfg FailoverL1.tla"
+    );
+}
+
+#[test]
 fn niced____invocation____runs_under_nice() {
     let oracle = Oracle::Kripke {
         binary: PathBuf::from("/k/kripke"),

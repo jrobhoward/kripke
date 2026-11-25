@@ -69,6 +69,13 @@ pub enum Oracle {
         /// The binary.
         binary: PathBuf,
     },
+    /// A manyan binary (REFERENCES.md): TLC's messages, its own parser;
+    /// it takes `-workers`, `-deadlock` and `-config` alone, so the other
+    /// options a model gives are not passed.
+    Manyan {
+        /// The binary.
+        binary: PathBuf,
+    },
 }
 
 impl Oracle {
@@ -78,6 +85,7 @@ impl Oracle {
         match self {
             Self::Tlc { .. } => "tlc",
             Self::Kripke { .. } => "kripke",
+            Self::Manyan { .. } => "manyan",
         }
     }
 
@@ -90,7 +98,7 @@ impl Oracle {
     pub fn identity(&self) -> Result<String, OracleError> {
         match self {
             Self::Tlc { jar, .. } => hash::file(jar),
-            Self::Kripke { binary } => hash::file(binary),
+            Self::Kripke { binary } | Self::Manyan { binary } => hash::file(binary),
         }
     }
 
@@ -98,6 +106,30 @@ impl Oracle {
     /// files in `metadir`.
     #[must_use]
     pub fn invocation(&self, model: &Model, workers: usize, metadir: &Path) -> Invocation {
+        let cwd = model.spec.parent().map(Path::to_owned).unwrap_or_default();
+        if let Self::Manyan { binary } = self {
+            let mut args = vec![
+                OsString::from("-workers"),
+                OsString::from(workers.to_string()),
+            ];
+            if model.options.iter().any(|o| o == "-deadlock") {
+                args.push(OsString::from("-deadlock"));
+            }
+            args.extend([
+                OsString::from("-config"),
+                model.config.clone().into_os_string(),
+                model
+                    .spec
+                    .file_name()
+                    .map(OsString::from)
+                    .unwrap_or_default(),
+            ]);
+            return Invocation {
+                program: binary.clone().into_os_string(),
+                args,
+                cwd,
+            };
+        }
         let (program, mut args): (OsString, Vec<OsString>) = match self {
             Self::Tlc { java, jar, heap } => {
                 let mut args = vec![OsString::from("-XX:+UseParallelGC")];
@@ -108,7 +140,9 @@ impl Oracle {
                 args.push(jar.clone().into_os_string());
                 (java.clone().into_os_string(), args)
             }
-            Self::Kripke { binary } => (binary.clone().into_os_string(), Vec::new()),
+            Self::Kripke { binary } | Self::Manyan { binary } => {
+                (binary.clone().into_os_string(), Vec::new())
+            }
         };
         args.extend(
             [
@@ -130,7 +164,6 @@ impl Oracle {
                     .unwrap_or_default(),
             ]),
         );
-        let cwd = model.spec.parent().map(Path::to_owned).unwrap_or_default();
         Invocation { program, args, cwd }
     }
 }

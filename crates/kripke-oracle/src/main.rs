@@ -96,6 +96,9 @@ struct CheckerArgs {
     /// The kripke binary.
     #[arg(long, env = "KRIPKE_BIN", default_value = "target/release/kripke")]
     kripke: PathBuf,
+    /// The manyan binary (REFERENCES.md), a second oracle.
+    #[arg(long, env = "KRIPKE_MANYAN")]
+    manyan: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -115,6 +118,7 @@ struct SettingsArgs {
 enum Name {
     Tlc,
     Kripke,
+    Manyan,
     /// The results a corpus records, as a reference only.
     Manifest,
 }
@@ -139,6 +143,15 @@ impl CheckerArgs {
             Name::Kripke => Oracle::Kripke {
                 binary: absolute(&self.kripke)?,
             },
+            Name::Manyan => {
+                let binary = self
+                    .manyan
+                    .as_deref()
+                    .context("manyan needs --manyan or KRIPKE_MANYAN")?;
+                Oracle::Manyan {
+                    binary: absolute(binary)?,
+                }
+            }
             Name::Manifest => {
                 bail!("manifest names the results a corpus records: a reference, not a checker")
             }
