@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A temporal formula in the specification beyond `Init`, `[][Next]_v`
+  and fairness (`<>[][A]_v`, `[]<>P`) is, with the fairness, the
+  hypothesis the properties are checked under, as in TLC, where kripke
+  refused it; tlaplus/Examples' `MCCRDT` now gives the manifest's result.
 - `POSTCONDITION`, evaluated after a search (and liveness check) that
   found nothing, as TLC 2026.02.28: a false one is reported as
   `Error: Assumption <place> is false.` with the counts, exit 10; and

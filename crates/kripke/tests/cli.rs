@@ -997,3 +997,14 @@ fn kripke____postcondition____is_checked_after_the_search_as_tlc() {
     );
     assert!(!text.contains("No error has been found"), "{text}");
 }
+
+#[test]
+fn kripke____temporal_formula_in_the_specification____is_a_hypothesis_of_the_properties() {
+    let holds = kripke("Hypothesis", "Hypothesis", &[]);
+    let fails = kripke("Hypothesis", "HypothesisRecurs", &[]);
+
+    assert_eq!(holds.status.code(), Some(0), "{}", stdout(&holds));
+    let text = stdout(&fails);
+    assert_eq!(fails.status.code(), Some(13), "{text}");
+    assert!(text.contains("State 3: Stuttering"), "{text}");
+}
