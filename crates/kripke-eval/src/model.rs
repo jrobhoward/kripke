@@ -157,6 +157,9 @@ impl Model {
                     "UndirectedGraphs" => Some(true),
                     _ => None,
                 };
+                if module == "IOUtils" && name == "IOEnv" && def.params.is_empty() {
+                    return Some(StdOp::IoEnv);
+                }
                 if let Some(u) = undirected {
                     match (name, def.params.len(), u) {
                         ("AreConnectedIn", 3, _) => return Some(StdOp::AreConnectedIn(u)),

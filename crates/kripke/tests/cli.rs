@@ -1210,3 +1210,12 @@ fn kripke____random_subset____k_elements_or_all_as_tlc() {
         stdout(&four)
     );
 }
+
+#[test]
+fn kripke____ioenv____is_the_environment_as_tlc() {
+    let out = kripke("Environ", "Environ", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("1 distinct states found"), "{text}");
+}

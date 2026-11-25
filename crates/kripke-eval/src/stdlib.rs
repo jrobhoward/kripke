@@ -46,6 +46,8 @@ pub(crate) enum StdOp {
     RandomElement,
     /// `RandomSubset(k, S)` of module Randomization.
     RandomSubset,
+    /// `IOEnv` of the CommunityModules' IOUtils: the process's environment.
+    IoEnv,
     TlcSet,
     /// CommunityModules' `AreConnectedIn(m, n, G)`, of `UndirectedGraphs`
     /// when true.
@@ -280,6 +282,7 @@ pub(crate) fn apply<'v>(
         | StdOp::TlcSet
         | StdOp::RandomElement
         | StdOp::RandomSubset
+        | StdOp::IoEnv
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents

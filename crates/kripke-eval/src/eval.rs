@@ -1306,6 +1306,22 @@ impl Model {
                 let i = usize::try_from(h % items.len() as u64).unwrap_or(0);
                 Ok(items[i])
             }
+            // `IOEnv`: each environment variable's name to its value, both
+            // strings, as TLC's IOUtils gives them.
+            StdOp::IoEnv => {
+                let arena = env.arena();
+                let mut pairs = Pairs::new_in(arena);
+                for (name, value) in std::env::vars_os() {
+                    let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+                        continue;
+                    };
+                    pairs.push((
+                        Value::text(name, &self.symbols, arena),
+                        Value::text(value, &self.symbols, arena),
+                    ));
+                }
+                Value::function(pairs).map_err(|e| EvalError::value(&e, loc))
+            }
             // `RandomSubset(k, S)`: `k` elements of `S`, all of them when
             // it has no more, as TLC; drawn as `RandomElement` draws, a
             // partial shuffle from the draw.

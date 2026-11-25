@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `IOEnv` of the CommunityModules' IOUtils, natively as TLC: each
+  environment variable's name to its value. tlaplus/Examples'
+  `TestGraphs` now gives the manifest's result.
 - `RandomSubset(k, S)` of module Randomization: `k` elements of `S`
   (all of them when it has no more, as TLC), drawn from the set, `k` and
   the seed as `RandomElement` draws, so that every worker chooses alike.
