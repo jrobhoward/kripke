@@ -330,7 +330,7 @@ fn kripke____property_invariants_and_inits____are_checked_as_tlc_does() {
     assert_eq!(below.status.code(), Some(12), "{text}");
     assert!(
         text.contains(
-            "Error: Invariant line 27, col 28 to line 27, col 36 of module Live is violated."
+            "Error: Invariant line 30, col 28 to line 30, col 36 of module Live is violated."
         ),
         "{text}"
     );
@@ -345,12 +345,66 @@ fn kripke____property_invariants_and_inits____are_checked_as_tlc_does() {
 }
 
 #[test]
-fn kripke____leads_to____is_refused_until_the_tableau() {
+fn kripke____leads_to_under_fairness____passes() {
     let got = kripke("Live", "LiveLeads", &[]);
+
+    // TLC 2026.02.28: no error, 15 generated, 6 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("15 states generated, 6 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____leads_to_violated____prints_a_lasso() {
+    let unfair = kripke("Live", "LiveLeadsUnfair", &[]);
+    let flips = kripke("Live", "LiveFlips", &[]);
+
+    // TLC 2026.02.28 gives exit 13 for both; its lassos are others.
+    let text = stdout(&unfair);
+    assert_eq!(unfair.status.code(), Some(13), "{text}");
+    assert!(text.contains("State 3: Stuttering"), "{text}");
+    let text = stdout(&flips);
+    assert_eq!(flips.status.code(), Some(13), "{text}");
+    assert!(text.contains("Back to state 3: <Inc line 10"), "{text}");
+}
+
+#[test]
+fn kripke____settled_violation____is_reported_during_the_search_as_tlc_does() {
+    let got = kripke("Live", "LiveStays", &[]);
+
+    // TLC 2026.02.28: exit 12, 10 generated, 6 distinct, 2 left, and the
+    // same four states, the last without a lasso's end.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("Error: Temporal properties were violated."),
+        "{text}"
+    );
+    assert!(
+        text.contains("10 states generated, 6 distinct states found, 2 states left on queue."),
+        "{text}"
+    );
+    assert!(
+        text.contains("State 4: <Wrap line 11, col 9 to line 11, col 38 of module Live>"),
+        "{text}"
+    );
+    assert!(!text.contains("Back to state"), "{text}");
+    assert!(!text.contains("Stuttering"), "{text}");
+}
+
+#[test]
+fn kripke____action_inside_a_tableau____is_refused_as_tlc_does() {
+    let got = kripke("Live", "LiveWraps", &[]);
 
     let text = format!("{}{}", stdout(&got), String::from_utf8_lossy(&got.stderr));
     assert_ne!(got.status.code(), Some(0), "{text}");
-    assert!(text.contains("ROADMAP L2"), "{text}");
+    assert!(
+        text.contains("Temporal formulas containing actions must be of forms <>[]A or []<>A."),
+        "{text}"
+    );
 }
 
 #[test]

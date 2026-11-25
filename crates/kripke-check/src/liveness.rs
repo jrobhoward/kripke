@@ -1,4 +1,4 @@
-//! Liveness (ROADMAP L1; DESIGN.md, "Liveness").
+//! Liveness (ROADMAP L1 and L2; DESIGN.md, "Liveness").
 //!
 //! Each property `P` is checked by looking for a behavior that satisfies
 //! the specification's fairness and `~P`. Their conjunction, in negation
@@ -10,14 +10,17 @@
 //! - `AE c`: `[]<>c`, infinitely often;
 //! - `EA c`: `<>[]c`, from some point on.
 //!
+//! What is left of a disjunct (`<>(P /\ []~Q)` from `~(P ~> Q)`, among
+//! others) is checked with a [`Tableau`].
+//!
 //! A disjunct is satisfied by a lasso: a path from an initial state where
 //! every `I` holds, along steps where every `A` holds, to a cycle of steps
-//! where every `A` and every `EA` holds and every `AE` holds on some step.
+//! where every `A` and every `EA` holds and every `AE` holds on some step,
+//! all of it running along the tableau's nodes and keeping its promises.
 //! The search records the behaviour graph (each state's steps, a stuttering
 //! one included, with the conditions' values on each), and the check
-//! looks for such a cycle among the strongly connected components.
-//! Formulas needing a tableau (`~>`, and `[]` or `<>` over anything but
-//! a predicate, `[]<>` and `<>[]`) are refused (ROADMAP L2).
+//! looks for such a cycle among the strongly connected components of its
+//! product with the tableau.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -25,14 +28,19 @@ use kripke_eval::{EvalError, Live, Model, Pred};
 use kripke_value::{Bump, Value};
 
 use crate::fingerprint::Fingerprint;
+use crate::tableau::Tableau;
 use crate::tracelog::Place;
 
 /// The most disjuncts a property's normal form may have.
 const MAX_DISJUNCTS: usize = 4096;
 
+/// TLC's refusal of an action predicate elsewhere than `[]<>A` and
+/// `<>[]A` (`EC.TLC_LIVE_WRONG_FORMULA_FORMAT`).
+const ACTION_FORMAT: &str = "Temporal formulas containing actions must be of forms <>[]A or []<>A.";
+
 /// A boolean combination of predicates, by index; `true` is positive.
-#[derive(Debug, Clone)]
-enum Cond {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Cond {
     Pred(usize, bool),
     And(Vec<Cond>),
     Or(Vec<Cond>),
@@ -55,9 +63,20 @@ impl Cond {
     }
 }
 
-/// A formula in negation normal form.
-#[derive(Debug, Clone)]
-enum Nnf {
+impl Nnf {
+    /// Whether it has an action predicate.
+    fn reads_step(&self, preds: &[Pred<'_>]) -> bool {
+        match self {
+            Self::Pred(i, _) => preds.get(*i).is_some_and(|p| p.action),
+            Self::And(xs) | Self::Or(xs) => xs.iter().any(|x| x.reads_step(preds)),
+            Self::Always(x) | Self::Eventually(x) => x.reads_step(preds),
+        }
+    }
+}
+
+/// A formula in negation normal form; ordered, for the tableau's sets.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Nnf {
     Pred(usize, bool),
     And(Vec<Nnf>),
     Or(Vec<Nnf>),
@@ -85,22 +104,25 @@ impl Nnf {
     }
 }
 
-/// The kinds of condition, by index into [`Liveness::conds`].
+/// The kinds of condition, by index into [`Liveness::conds`], and the
+/// formulas for a tableau, by index into the formulas kept for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
     Init(usize),
     Always(usize),
     AlwaysEventually(usize),
     EventuallyAlways(usize),
+    Tableau(usize),
 }
 
 /// One disjunct of a property's normal form.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Disjunct {
     init: Vec<usize>,
     always: Vec<usize>,
     ae: Vec<usize>,
     ea: Vec<usize>,
+    tableau: Tableau,
 }
 
 /// A property to check, with its normal form.
@@ -122,6 +144,10 @@ pub(crate) struct Steps {
 pub(crate) struct Liveness<'a> {
     preds: Vec<Pred<'a>>,
     conds: Vec<Cond>,
+    /// Each condition's index, so that one is kept once.
+    interned: HashMap<Cond, usize>,
+    /// The formulas left to tableaux, by [`Item::Tableau`].
+    formulas: Vec<Nnf>,
     properties: Vec<Property>,
 }
 
@@ -153,6 +179,8 @@ impl<'a> Liveness<'a> {
         let mut out = Self {
             preds: Vec::new(),
             conds: Vec::new(),
+            interned: HashMap::new(),
+            formulas: Vec::new(),
             properties: Vec::new(),
         };
         let fair: Vec<Nnf> = fairness.iter().map(|f| out.nnf(f, false)).collect();
@@ -162,21 +190,13 @@ impl<'a> Liveness<'a> {
             let dnf = out
                 .dnf(&Nnf::And(parts))
                 .map_err(|why| format!("PROPERTY {name}: {why}"))?;
-            let disjuncts = dnf
-                .into_iter()
-                .map(|items| {
-                    let mut d = Disjunct::default();
-                    for item in items {
-                        match item {
-                            Item::Init(c) => d.init.push(c),
-                            Item::Always(c) => d.always.push(c),
-                            Item::AlwaysEventually(c) => d.ae.push(c),
-                            Item::EventuallyAlways(c) => d.ea.push(c),
-                        }
-                    }
-                    d
-                })
-                .collect();
+            let mut disjuncts = Vec::with_capacity(dnf.len());
+            for items in dnf {
+                disjuncts.push(
+                    out.disjunct(&items)
+                        .map_err(|why| format!("PROPERTY {name}: {why}"))?,
+                );
+            }
             out.properties.push(Property { name, disjuncts });
         }
         Ok(out)
@@ -208,9 +228,59 @@ impl<'a> Liveness<'a> {
         }
     }
 
-    fn cond(&mut self, n: &Nnf) -> usize {
-        self.conds.push(n.cond());
+    /// A disjunct of its items, its tableau built.
+    fn disjunct(&mut self, items: &[Item]) -> Result<Disjunct, String> {
+        let (mut init, mut always, mut ae, mut ea, mut left) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for item in items {
+            match *item {
+                Item::Init(c) => init.push(c),
+                Item::Always(c) => always.push(c),
+                Item::AlwaysEventually(c) => ae.push(c),
+                Item::EventuallyAlways(c) => ea.push(c),
+                Item::Tableau(f) => left.extend(self.formulas.get(f).cloned()),
+            }
+        }
+        let tableau = if left.is_empty() {
+            Tableau::trivial(self.intern(Cond::And(Vec::new())))
+        } else {
+            let action: Vec<bool> = self.preds.iter().map(|p| p.action).collect();
+            Tableau::new(
+                &left,
+                &|i| action.get(i).copied().unwrap_or(false),
+                &mut |c| self.intern(c),
+            )?
+        };
+        Ok(Disjunct {
+            init,
+            always,
+            ae,
+            ea,
+            tableau,
+        })
+    }
+
+    /// The index of condition `c`, kept once.
+    fn intern(&mut self, c: Cond) -> usize {
+        if let Some(&i) = self.interned.get(&c) {
+            return i;
+        }
+        self.conds.push(c.clone());
+        self.interned.insert(c, self.conds.len() - 1);
         self.conds.len() - 1
+    }
+
+    fn cond(&mut self, n: &Nnf) -> usize {
+        self.intern(n.cond())
+    }
+
+    /// `n` left to a tableau, which, as TLC's, takes no action predicate.
+    fn tableau_item(&mut self, n: &Nnf) -> Result<Vec<Vec<Item>>, String> {
+        if n.reads_step(&self.preds) {
+            return Err(ACTION_FORMAT.to_owned());
+        }
+        self.formulas.push(n.clone());
+        Ok(vec![vec![Item::Tableau(self.formulas.len() - 1)]])
     }
 
     /// The disjunctive normal form of `n`, each disjunct its items.
@@ -218,7 +288,7 @@ impl<'a> Liveness<'a> {
         if n.temporal_free() {
             let c = self.cond(n);
             if self.conds[c].reads_step(&self.preds) {
-                return Err("an action predicate outside [] and <>".to_owned());
+                return Err(ACTION_FORMAT.to_owned());
             }
             return Ok(vec![vec![Item::Init(c)]]);
         }
@@ -254,24 +324,26 @@ impl<'a> Liveness<'a> {
                 Nnf::Eventually(y) if y.temporal_free() => {
                     Ok(vec![vec![Item::AlwaysEventually(self.cond(y))]])
                 }
-                y if y.temporal_free() => Ok(vec![vec![Item::Always(self.cond(y))]]),
-                _ => Err(Self::tableau()),
+                y if y.temporal_free() => {
+                    if y.reads_step(&self.preds) {
+                        return Err(ACTION_FORMAT.to_owned());
+                    }
+                    Ok(vec![vec![Item::Always(self.cond(y))]])
+                }
+                _ => self.tableau_item(n),
             },
             Nnf::Eventually(x) => match &**x {
                 Nnf::Always(y) if y.temporal_free() => {
                     Ok(vec![vec![Item::EventuallyAlways(self.cond(y))]])
                 }
-                _ => Err(Self::tableau()),
+                _ => self.tableau_item(n),
             },
-            Nnf::Pred(..) => Err(Self::tableau()),
+            Nnf::Pred(..) => self.tableau_item(n),
         }
     }
 
-    fn tableau() -> String {
-        "~> and other temporal formulas that need a tableau (ROADMAP L2); kripke checks []<>, \
-         <>[], <> and [] of state and action predicates, and conjunctions and disjunctions of \
-         them"
-            .to_owned()
+    fn case(&self, property: usize, disjunct: usize) -> Option<&Disjunct> {
+        self.properties.get(property)?.disjuncts.get(disjunct)
     }
 
     fn words(&self) -> usize {
@@ -385,19 +457,123 @@ impl<'a> Liveness<'a> {
 pub(crate) struct Graph {
     steps: Vec<Option<Steps>>,
     initial: Vec<(Place, Box<[u64]>)>,
+    /// Each recorded state's place, by fingerprint, as far as the trace
+    /// log has been read (`read`), for the early check.
+    place_of: HashMap<Fingerprint, Place>,
+    read: Place,
+    /// TLC's early check, for each case with a tableau of its own.
+    early: Vec<Early>,
+    /// The behavior the early check found, as places.
+    pub(crate) prefix: Option<Vec<Place>>,
+}
+
+/// The product of the graph so far with one case's tableau, kept as the
+/// search goes, as TLC keeps it: a node reached that settles the case (its
+/// tableau steps to an accepting node) is a violation whatever follows, and
+/// TLC reports it at once, as a finite behavior (exit 12). TLC assumes any
+/// behavior so far can go on fairly, and so does this check: it ignores the
+/// case's fairness. A case with an always condition (in TLC's tableau, a
+/// `[]` that never settles) has none.
+#[derive(Debug)]
+struct Early {
+    property: usize,
+    disjunct: usize,
+    /// Each product node (state, tableau node) reached, and the one it was
+    /// reached from.
+    pred: HashMap<(usize, usize), Option<(usize, usize)>>,
+    /// Each state's tableau nodes reached, in the order reached.
+    at: HashMap<usize, Vec<usize>>,
 }
 
 impl Graph {
-    pub(crate) fn add_initial(&mut self, place: Place, bits: Box<[u64]>) {
+    /// An empty graph for `live`'s cases.
+    pub(crate) fn new(live: &Liveness<'_>) -> Self {
+        let mut early = Vec::new();
+        for (property, p) in live.properties.iter().enumerate() {
+            for (disjunct, d) in p.disjuncts.iter().enumerate() {
+                if !d.tableau.trivial && d.always.is_empty() {
+                    early.push(Early {
+                        property,
+                        disjunct,
+                        pred: HashMap::new(),
+                        at: HashMap::new(),
+                    });
+                }
+            }
+        }
+        Self {
+            early,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn add_initial(&mut self, place: Place, bits: Box<[u64]>, live: &Liveness<'_>) {
+        let s = usize::try_from(place).unwrap_or(usize::MAX);
+        for e in &mut self.early {
+            let Some(d) = live.case(e.property, e.disjunct) else {
+                continue;
+            };
+            if !d.init.iter().all(|&c| bit(&bits, c)) {
+                continue;
+            }
+            for &t in &d.tableau.initial {
+                let ok = d
+                    .tableau
+                    .nodes
+                    .get(t)
+                    .is_some_and(|n| bit(&bits, n.init_cond));
+                if ok && !e.pred.contains_key(&(s, t)) {
+                    e.pred.insert((s, t), None);
+                    e.at.entry(s).or_default().push(t);
+                }
+            }
+        }
         self.initial.push((place, bits));
     }
 
-    pub(crate) fn add_steps(&mut self, place: Place, steps: Steps) {
+    /// Records the steps of the state at `place`, expanded; with TLC's
+    /// early check, a violation found: the property, the behavior that
+    /// settles it kept as [`Graph::prefix`]. `log_len` and `fp_of` read the
+    /// trace log.
+    pub(crate) fn add_steps(
+        &mut self,
+        place: Place,
+        steps: Steps,
+        live: &Liveness<'_>,
+        log_len: Place,
+        fp_of: &dyn Fn(Place) -> Option<Fingerprint>,
+    ) -> Option<String> {
         let at = usize::try_from(place).unwrap_or(usize::MAX);
         if self.steps.len() <= at {
             self.steps.resize_with(at + 1, || None);
         }
         self.steps[at] = Some(steps);
+        if self.early.is_empty() {
+            return None;
+        }
+        while self.read < log_len {
+            if let Some(fp) = fp_of(self.read) {
+                self.place_of.entry(fp).or_insert(self.read);
+            }
+            self.read += 1;
+        }
+        let Self {
+            steps,
+            place_of,
+            early,
+            prefix,
+            ..
+        } = self;
+        for e in early.iter_mut() {
+            let Some(d) = live.case(e.property, e.disjunct) else {
+                continue;
+            };
+            if let Some(chain) = e.expand(at, &d.tableau, steps, place_of) {
+                *prefix = Some(chain);
+                return Some(live.properties.get(e.property)?.name.clone());
+            }
+        }
+        None
     }
 
     /// The first violation of a property, in their order: a lasso; `fps`
@@ -456,54 +632,79 @@ impl Graph {
         d: &Disjunct,
         edges: &[Vec<(usize, &[u64])>],
     ) -> Option<(Vec<Place>, Option<usize>)> {
-        let reach = self.reach(d, edges);
-        let cycle_ok = |bits: &[u64]| {
-            d.always.iter().all(|&c| bit(bits, c)) && d.ea.iter().all(|&c| bit(bits, c))
+        let product = Product {
+            edges,
+            tableau: &d.tableau,
+            k: d.tableau.nodes.len().max(1),
         };
-        for nodes in components(edges, &reach, &cycle_ok) {
+        let path_ok = |bits: &[u64]| d.always.iter().all(|&c| bit(bits, c));
+        let cycle_ok = |bits: &[u64]| path_ok(bits) && d.ea.iter().all(|&c| bit(bits, c));
+        let reach = self.reach(d, &product, &path_ok);
+        for nodes in components(&product, &reach, &cycle_ok) {
             // The component's own steps, by node.
             let local: HashMap<usize, usize> =
                 nodes.iter().enumerate().map(|(i, &v)| (v, i)).collect();
             let inner: Vec<Vec<(usize, &[u64])>> = nodes
                 .iter()
                 .map(|&v| {
-                    edges[v]
-                        .iter()
-                        .filter(|(w, bits)| local.contains_key(w) && cycle_ok(bits))
-                        .filter_map(|(w, bits)| Some((*local.get(w)?, *bits)))
+                    product
+                        .succ(v, &cycle_ok)
+                        .into_iter()
+                        .filter_map(|(w, bits)| Some((*local.get(&w)?, bits)))
                         .collect()
                 })
                 .collect();
-            if inner.iter().all(Vec::is_empty)
-                || !d.ae.iter().all(|&c| {
-                    inner
-                        .iter()
-                        .any(|out| out.iter().any(|(_, bits)| bit(bits, c)))
-                })
-            {
+            if inner.iter().all(Vec::is_empty) {
                 continue;
             }
-            // The path to the component's nearest node, then the cycle.
+            // What the cycle must pass through: a step meeting each
+            // always-eventually condition, a node keeping each promise.
+            let mut wants: Vec<Want<'_>> = Vec::new();
+            for &c in &d.ae {
+                wants.push(Want::Step(Box::new(move |bits: &[u64]| bit(bits, c))));
+            }
+            for keeps in &d.tableau.promises {
+                let nodes = &nodes;
+                let k = product.k;
+                wants.push(Want::Node(Box::new(move |v| {
+                    keeps.get(nodes[v] % k).copied().unwrap_or(false)
+                })));
+            }
+            if !wants.iter().all(|want| match want {
+                Want::Step(ok) => inner.iter().flatten().any(|(_, bits)| ok(bits)),
+                Want::Node(ok) => (0..inner.len()).any(ok),
+            }) {
+                continue;
+            }
+            // The path to the component's nearest node, then the cycle, as
+            // states: a step between two nodes of one state is stuttering,
+            // not a state of its own.
             let start = nodes[0];
-            let mut path = vec![start];
+            let mut chain = vec![start];
             let mut at = start;
             while let Some(p) = reach.pred[at] {
-                path.push(p);
+                chain.push(p);
                 at = p;
             }
-            path.reverse();
-            let back_index = path.len() - 1;
-            let cycle = cycle(&d.ae, &inner)?;
-            // Stuttering steps are not states of their own; a cycle of
-            // the start state alone is its stuttering.
-            let mut shown: Vec<usize> = Vec::new();
-            for i in cycle {
-                let v = nodes[i];
-                if shown.last().copied().unwrap_or(start) != v {
-                    shown.push(v);
+            chain.reverse();
+            let mut path: Vec<usize> = Vec::new();
+            for v in chain {
+                let s = product.state(v);
+                if path.last() != Some(&s) {
+                    path.push(s);
                 }
             }
-            if shown.last() == Some(&start) {
+            let back_index = path.len() - 1;
+            let start_state = product.state(start);
+            let cycle = cycle(&wants, &inner)?;
+            let mut shown: Vec<usize> = Vec::new();
+            for i in cycle {
+                let s = product.state(nodes[i]);
+                if shown.last().copied().unwrap_or(start_state) != s {
+                    shown.push(s);
+                }
+            }
+            if shown.last() == Some(&start_state) {
                 shown.pop();
             }
             let stutters = shown.is_empty();
@@ -514,34 +715,63 @@ impl Graph {
         None
     }
 
-    /// The states reachable from the initial states where every `I` of
-    /// `d` holds, along steps where every `A` does.
-    fn reach(&self, d: &Disjunct, edges: &[Vec<(usize, &[u64])>]) -> Reach {
-        let n = edges.len();
+    /// The product's nodes reachable from its initial ones (an initial
+    /// state where every `I` of `d` holds, at an initial node of its
+    /// tableau whose state predicates hold), along steps where `path_ok`.
+    fn reach(
+        &self,
+        d: &Disjunct,
+        product: &Product<'_, '_>,
+        path_ok: &dyn Fn(&[u64]) -> bool,
+    ) -> Reach {
+        let n = product.len();
         let mut reach = Reach {
             pred: vec![None; n],
             seen: vec![false; n],
             order: vec![usize::MAX; n],
         };
+        // Breadth first by states, a step between two tableau nodes of one
+        // state costing nothing (it is stuttering): the shortest behavior
+        // to each node, not the fewest product steps.
+        let mut dist = vec![usize::MAX; n];
         let mut reached = 0;
         let mut queue = VecDeque::new();
         for (p, bits) in &self.initial {
-            let Ok(v) = usize::try_from(*p) else {
+            let Ok(s) = usize::try_from(*p) else {
                 continue;
             };
-            if v < n && !reach.seen[v] && d.init.iter().all(|&c| bit(bits, c)) {
-                reach.seen[v] = true;
-                queue.push_back(v);
+            if s >= product.edges.len() || !d.init.iter().all(|&c| bit(bits, c)) {
+                continue;
+            }
+            for &t in &product.tableau.initial {
+                let cond = product.tableau.nodes.get(t).map(|n| n.init_cond);
+                let v = s * product.k + t;
+                if cond.is_some_and(|c| bit(bits, c)) && dist[v] == usize::MAX {
+                    dist[v] = 0;
+                    reach.seen[v] = true;
+                    queue.push_back(v);
+                }
             }
         }
+        let mut done = vec![false; n];
         while let Some(v) = queue.pop_front() {
+            if done[v] {
+                continue;
+            }
+            done[v] = true;
             reach.order[v] = reached;
             reached += 1;
-            for &(w, bits) in &edges[v] {
-                if !reach.seen[w] && d.always.iter().all(|&c| bit(bits, c)) {
+            for (w, _) in product.succ(v, path_ok) {
+                let cost = usize::from(product.state(w) != product.state(v));
+                if dist[v] + cost < dist[w] {
+                    dist[w] = dist[v] + cost;
                     reach.seen[w] = true;
                     reach.pred[w] = Some(v);
-                    queue.push_back(w);
+                    if cost == 0 {
+                        queue.push_front(w);
+                    } else {
+                        queue.push_back(w);
+                    }
                 }
             }
         }
@@ -549,7 +779,135 @@ impl Graph {
     }
 }
 
-/// What [`Graph::reach`] finds: each state's predecessor on a shortest
+impl Early {
+    /// Product nodes of state `s`, just expanded, taken along its steps
+    /// and on through states expanded before; a node that settles the
+    /// case: the states of the behavior to it.
+    fn expand(
+        &mut self,
+        s: usize,
+        tableau: &Tableau,
+        steps: &[Option<Steps>],
+        place_of: &HashMap<Fingerprint, Place>,
+    ) -> Option<Vec<Place>> {
+        let expanded = |v: usize| steps.get(v).is_some_and(Option::is_some);
+        // A node settles the case when its predicates hold of its state
+        // and it steps to an accepting node.
+        let settles = |v: usize, t: usize| {
+            let Some(node) = tableau.nodes.get(t) else {
+                return false;
+            };
+            let holds = steps
+                .get(v)
+                .and_then(Option::as_ref)
+                .and_then(|st| st.steps.first())
+                .is_some_and(|(_, bits)| bit(bits, node.init_cond));
+            holds
+                && node
+                    .next
+                    .iter()
+                    .any(|&m| tableau.nodes.get(m).is_some_and(|n| n.accepting))
+        };
+        let mut work: VecDeque<(usize, usize)> = VecDeque::new();
+        for &t in self.at.get(&s).map(Vec::as_slice).unwrap_or_default() {
+            if settles(s, t) {
+                return Some(self.chain((s, t)));
+            }
+            work.push_back((s, t));
+        }
+        while let Some((v, t)) = work.pop_front() {
+            let (Some(Some(out)), Some(node)) = (steps.get(v), tableau.nodes.get(t)) else {
+                continue;
+            };
+            // The stuttering step first, as TLC takes it.
+            let order = out
+                .steps
+                .iter()
+                .rev()
+                .take(1)
+                .chain(out.steps.iter().rev().skip(1).rev());
+            for (to, bits) in order {
+                if !bit(bits, node.cond) {
+                    continue;
+                }
+                let w = match to {
+                    None => v,
+                    Some(fp) => match place_of.get(fp).and_then(|p| usize::try_from(*p).ok()) {
+                        Some(w) => w,
+                        None => continue,
+                    },
+                };
+                for &m in &node.next {
+                    if self.pred.contains_key(&(w, m)) {
+                        continue;
+                    }
+                    self.pred.insert((w, m), Some((v, t)));
+                    self.at.entry(w).or_default().push(m);
+                    if expanded(w) {
+                        if settles(w, m) {
+                            return Some(self.chain((w, m)));
+                        }
+                        work.push_back((w, m));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The states of the way to product node `v`, a stuttering step not a
+    /// state of its own.
+    fn chain(&self, v: (usize, usize)) -> Vec<Place> {
+        let mut nodes = vec![v];
+        let mut at = v;
+        while let Some(Some(p)) = self.pred.get(&at) {
+            nodes.push(*p);
+            at = *p;
+        }
+        nodes.reverse();
+        let mut out: Vec<Place> = Vec::new();
+        for (s, _) in nodes {
+            let p = s as Place;
+            if out.last() != Some(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+}
+
+/// The product of the behaviour graph and a tableau: node `s * k + t` is
+/// state `s` at tableau node `t`, and it steps along a step of `s` whose
+/// conditions hold `t`'s predicates, to each of `t`'s successors.
+struct Product<'g, 'b> {
+    edges: &'g [Vec<(usize, &'b [u64])>],
+    tableau: &'g Tableau,
+    k: usize,
+}
+
+impl<'b> Product<'_, 'b> {
+    fn len(&self) -> usize {
+        self.edges.len().saturating_mul(self.k)
+    }
+
+    fn state(&self, v: usize) -> usize {
+        v / self.k
+    }
+
+    /// The steps of node `v` whose conditions meet `ok`.
+    fn succ(&self, v: usize, ok: &dyn Fn(&[u64]) -> bool) -> Vec<(usize, &'b [u64])> {
+        let (s, t) = (v / self.k, v % self.k);
+        let (Some(out), Some(node)) = (self.edges.get(s), self.tableau.nodes.get(t)) else {
+            return Vec::new();
+        };
+        out.iter()
+            .filter(|(_, bits)| bit(bits, node.cond) && ok(bits))
+            .flat_map(|&(w, bits)| node.next.iter().map(move |&m| (w * self.k + m, bits)))
+            .collect()
+    }
+}
+
+/// What [`Graph::reach`] finds: each node's predecessor on a shortest
 /// path, whether it is reached, and when, breadth first.
 struct Reach {
     pred: Vec<Option<usize>>,
@@ -557,19 +915,23 @@ struct Reach {
     order: Vec<usize>,
 }
 
-/// The strongly connected components of the reached states along steps
-/// where `cycle_ok` holds: the component nearest an initial state first,
+/// The strongly connected components of the reached nodes along steps
+/// where `cycle_ok` holds: the component nearest an initial node first,
 /// each its nodes, nearest first.
 fn components(
-    edges: &[Vec<(usize, &[u64])>],
+    product: &Product<'_, '_>,
     reach: &Reach,
     cycle_ok: &dyn Fn(&[u64]) -> bool,
 ) -> Vec<Vec<usize>> {
-    let comp = tarjan(edges.len(), |v| {
-        edges[v]
-            .iter()
-            .filter(|(w, bits)| reach.seen[v] && reach.seen[*w] && cycle_ok(bits))
-            .map(|(w, _)| *w)
+    let comp = tarjan(product.len(), |v| {
+        if !reach.seen[v] {
+            return Vec::new();
+        }
+        product
+            .succ(v, cycle_ok)
+            .into_iter()
+            .filter(|(w, _)| reach.seen[*w])
+            .map(|(w, _)| w)
             .collect()
     });
     let mut members: Vec<Vec<usize>> = Vec::new();
@@ -591,35 +953,54 @@ fn components(
     members
 }
 
+/// What a cycle must pass through: a step with these conditions, or a
+/// node (by its index in the component) of this kind.
+enum Want<'w> {
+    Step(StepTest<'w>),
+    Node(Box<dyn Fn(usize) -> bool + 'w>),
+}
+
+/// A test of a step's conditions.
+type StepTest<'w> = Box<dyn Fn(&[u64]) -> bool + 'w>;
+
 /// A cycle from node 0 of a strongly connected component back to it, at
-/// least one step, through a step meeting each condition of `ae`; `inner`
-/// gives each node's steps inside the component. Its nodes after the
-/// first, the last 0.
-fn cycle(ae: &[usize], inner: &[Vec<(usize, &[u64])>]) -> Option<Vec<usize>> {
+/// least one step, through each of `wants`; `inner` gives each node's
+/// steps inside the component. Its nodes after the first, the last 0.
+fn cycle(wants: &[Want<'_>], inner: &[Vec<(usize, &[u64])>]) -> Option<Vec<usize>> {
     let mut cycle: Vec<usize> = Vec::new();
     let mut cur = 0;
-    let met = |cycle: &[usize], c: usize| {
-        let mut from = 0;
-        cycle.iter().any(|&to| {
-            let hit = inner[from].iter().any(|(w, bits)| *w == to && bit(bits, c));
-            from = to;
-            hit
-        })
+    let met = |cycle: &[usize], want: &Want<'_>| match want {
+        Want::Node(ok) => ok(0) || cycle.iter().any(|&v| ok(v)),
+        Want::Step(ok) => {
+            let mut from = 0;
+            cycle.iter().any(|&to| {
+                let hit = inner[from].iter().any(|(w, bits)| *w == to && ok(bits));
+                from = to;
+                hit
+            })
+        }
     };
-    for &c in ae {
-        if met(&cycle, c) {
+    for want in wants {
+        if met(&cycle, want) {
             continue;
         }
-        let (a, b) = inner.iter().enumerate().find_map(|(v, out)| {
-            out.iter()
-                .find(|(_, bits)| bit(bits, c))
-                .map(|(w, _)| (v, *w))
-        })?;
-        if a != cur {
-            cycle.extend(way(inner, cur, a)?);
+        match want {
+            Want::Step(ok) => {
+                let (a, b) = inner.iter().enumerate().find_map(|(v, out)| {
+                    out.iter().find(|(_, bits)| ok(bits)).map(|(w, _)| (v, *w))
+                })?;
+                if a != cur {
+                    cycle.extend(way(inner, cur, a)?);
+                }
+                cycle.push(b);
+                cur = b;
+            }
+            Want::Node(ok) => {
+                let a = (0..inner.len()).find(|&v| ok(v))?;
+                cycle.extend(way(inner, cur, a)?);
+                cur = a;
+            }
         }
-        cycle.push(b);
-        cur = b;
     }
     if cur != 0 || cycle.is_empty() {
         cycle.extend(way(inner, cur, 0)?);

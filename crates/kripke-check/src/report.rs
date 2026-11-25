@@ -19,6 +19,8 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
         | Verdict::InvariantViolatedInitial(_)
         | Verdict::ActionPropertyViolated(_) => 12,
         Verdict::TemporalViolated(_) | Verdict::PropertyViolatedInitial(_) => 13,
+        // TLC records it as a behavior violating an invariant.
+        Verdict::TemporalPrefixViolated(_) => 12,
         Verdict::Error(_) => 75,
         // TLC's status for a run that did not finish.
         Verdict::Stopped | Verdict::Failed(_) => 255,
@@ -214,6 +216,13 @@ pub fn result_lines(
             }
             out.push(String::new());
             out.extend(liveness);
+        }
+        Verdict::TemporalPrefixViolated(_) => {
+            out.push("Error: Temporal properties were violated.".to_owned());
+            out.push(String::new());
+            out.push("Error: The following behavior constitutes a counter-example:".to_owned());
+            out.push(String::new());
+            trace_lines(model, outcome, &mut out);
         }
         Verdict::Deadlock => {
             out.push("Error: Deadlock reached.".to_owned());

@@ -22,6 +22,9 @@ Visits == []<>(x = 2)
 Moves  == []<><<Inc \/ Wrap>>_vars
 Settle == <>[](x = 2)
 Leads  == (x = 1) ~> (x = 2)
+FlipsAfter == (x = 2) ~> (y = 1)
+Stays  == [](x = 2 => [](x = 2))
+WrapsAt2 == [](x = 2 => <><<Wrap>>_vars)
 
 \* TLC's implied invariants and inits: checked as safety, not liveness.
 Below   == (x \in 0..2) /\ [](x < 2)

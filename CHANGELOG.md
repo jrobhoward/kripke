@@ -42,6 +42,16 @@ All notable changes are recorded here. The format follows
   taken and `-recover` is refused; with `SYMMETRY`, TLC's warning is
   printed. From bulkhead: `L1_Crashes`, `L1_Links` and spike S16's
   `Crashes` and `Links` give TLC's results.
+- Liveness with a tableau (ROADMAP L2): `~>`, and `[]` and `<>` over
+  temporal formulas (`[](P => []Q)`), checked as TLC checks them, with
+  the product of the behaviour graph and the tableau of what is left of
+  each case. A violation settled by a finite behavior whatever follows it
+  is reported during the search, as TLC reports it: a finite
+  counterexample, exit 12, with TLC's counts. An action predicate
+  anywhere but `[]<>A` and `<>[]A` is refused with TLC's message
+  (`Temporal formulas containing actions must be of forms <>[]A or
+  []<>A.`), a lone `[]A` among them. A counterexample's path is the
+  shortest in states.
 - TLC's lines around the liveness check: its last progress line and
   `Checking temporal properties for the complete state space ...`
   when the search ends, `Finished checking temporal properties in ...`

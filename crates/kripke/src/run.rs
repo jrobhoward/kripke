@@ -169,6 +169,7 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
         Verdict::InvariantViolated(n) => ("invariant_violated", Some(n.clone())),
         Verdict::ActionPropertyViolated(n) => ("action_property_violated", Some(n.clone())),
         Verdict::TemporalViolated(n) => ("temporal_violated", Some(n.clone())),
+        Verdict::TemporalPrefixViolated(n) => ("temporal_prefix_violated", Some(n.clone())),
         Verdict::Deadlock => ("deadlock", None),
         Verdict::Stopped => ("stopped", None),
         Verdict::Failed(m) => ("failed", Some(m.clone())),

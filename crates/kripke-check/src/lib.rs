@@ -16,6 +16,7 @@ mod liveness;
 mod queue;
 pub mod report;
 mod search;
+mod tableau;
 mod tracelog;
 
 pub use checkpoint::Checkpointing;

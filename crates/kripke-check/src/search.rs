@@ -104,6 +104,10 @@ pub enum Verdict {
     /// A liveness property violated by a behavior, the trace a lasso
     /// ([`Outcome::lasso`]).
     TemporalViolated(String),
+    /// A liveness property violated by a finite behavior whatever follows
+    /// it, found during the search, as TLC finds and reports it: the trace
+    /// that behavior.
+    TemporalPrefixViolated(String),
     /// A reachable state without successors.
     Deadlock,
     /// An evaluation error, with the trace to the state it happened in.
@@ -151,17 +155,6 @@ pub struct Outcome {
     pub liveness: Option<Duration>,
     /// The optimistic estimate of a fingerprint collision.
     pub collision: f64,
-}
-
-/// Into the behaviour graph, the steps of the states a batch expanded.
-fn graph_steps(graph: &mut Graph, batch: &Block, expanded: &mut [Expanded]) {
-    for (i, ex) in expanded.iter_mut().enumerate() {
-        if let Expanded::Successors(_, _, steps @ Some(_)) = ex
-            && let Some(steps) = steps.take()
-        {
-            graph.add_steps(batch.parent(i), *steps);
-        }
-    }
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -1057,6 +1050,33 @@ impl InOrder<'_, '_> {
                 break;
             }
         }
+        // The behaviour graph's steps of each state expanded, in TLC's
+        // order, with TLC's early liveness check: after the state's
+        // successors' invariants and its deadlock, before the states after
+        // it. A run that stops records no more.
+        let mut expanded = expanded;
+        let other = stop
+            .as_ref()
+            .map(|(i, _)| *i)
+            .into_iter()
+            .chain(match &early {
+                Some(Early::Failed(i, _) | Early::Deadlock(i) | Early::Admit(i, _)) => Some(*i),
+                _ => None,
+            })
+            .min()
+            .unwrap_or(usize::MAX);
+        if let Some((i, name)) = self.graph_steps(batch, &mut expanded, other) {
+            stop = Some((
+                i,
+                Stop {
+                    verdict: Verdict::TemporalPrefixViolated(name),
+                    at: None,
+                    then: None,
+                },
+            ));
+            counted = kept.iter().take_while(|k| k.i <= i).count();
+            skip = None;
+        }
         self.count(&kept[..counted], &expanded, skip, level);
         if stop.is_none() {
             match early {
@@ -1081,11 +1101,6 @@ impl InOrder<'_, '_> {
                 Some(Early::Property(_)) | None => {}
             }
         }
-        // A run that stops here checks no liveness.
-        let mut expanded = expanded;
-        if stop.is_none() {
-            graph_steps(self.graph, batch, &mut expanded);
-        }
         // The batch's successors, freed by the workers when they are not
         // busy with the next batch: one thread freeing them, and each
         // finished level, was more than a quarter of a 12-worker run of
@@ -1104,6 +1119,36 @@ impl InOrder<'_, '_> {
             }
             None => Ok(()),
         }
+    }
+
+    /// Into the behaviour graph, the steps of the batch's states before
+    /// `other` (the first to stop the run otherwise), with TLC's early
+    /// liveness check: the first state whose steps settle a violation, and
+    /// the property.
+    fn graph_steps(
+        &mut self,
+        batch: &Block,
+        expanded: &mut [Expanded],
+        other: usize,
+    ) -> Option<(usize, String)> {
+        let live = self.plan.live.as_ref()?;
+        let log = &*self.log;
+        for (i, ex) in expanded.iter_mut().enumerate().take(other) {
+            let Expanded::Successors(_, _, steps) = ex else {
+                continue;
+            };
+            let Some(steps) = steps.take() else {
+                continue;
+            };
+            let fp_of = |p: Place| log.get(p).map(|(fp, _)| fp);
+            if let Some(name) =
+                self.graph
+                    .add_steps(batch.parent(i), *steps, live, log.len(), &fp_of)
+            {
+                return Some((i, name));
+            }
+        }
+        None
     }
 
     /// Counts the kept successors as generated, the recorded ones as
@@ -1190,7 +1235,7 @@ impl Search<'_, '_, '_> {
                     let bits = live
                         .initial(self.model, state, arena)
                         .map_err(|e| Self::eval_error(e, recorded))?;
-                    self.graph.add_initial(place, bits);
+                    self.graph.add_initial(place, bits, live);
                 }
                 self.out.distinct += 1;
                 self.out.depth = 1;
@@ -1626,7 +1671,7 @@ pub fn check(
         seen: FpStore::new(options.fp_bits, dir.clone()),
         log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len(), &herd),
-        graph: Graph::default(),
+        graph: plan.live.as_ref().map_or_else(Graph::default, Graph::new),
         next: Level::new(options.batch),
         out: empty,
         writer: None,
@@ -1691,7 +1736,16 @@ pub fn check(
     };
     match search.run(options, recovered, events) {
         Err(stop) => {
-            search.out.trace = search.trace(stop.at, stop.then);
+            search.out.trace = match (&stop.verdict, search.graph.prefix.take()) {
+                (Verdict::TemporalPrefixViolated(_), Some(places)) => {
+                    let chain: Vec<Fingerprint> = places
+                        .iter()
+                        .filter_map(|&p| search.log.get(p).map(|(fp, _)| fp))
+                        .collect();
+                    search.steps_of(&chain)
+                }
+                _ => search.trace(stop.at, stop.then),
+            };
             search.out.verdict = stop.verdict;
         }
         Ok(()) => search.check_liveness(events),
