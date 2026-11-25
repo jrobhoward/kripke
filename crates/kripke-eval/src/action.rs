@@ -601,6 +601,20 @@ impl Model {
                         return walked;
                     }
                 }
+                // `Init <- MCInit` in the configuration: the replacement
+                // walked as an action, as TLC walks it.
+                (OpRef::Def(d), _)
+                    if let Some(crate::model::Override::Def(other)) =
+                        &self.overrides[d.index()] =>
+                {
+                    let def = self.spec.def(*other);
+                    let mark = env.mark();
+                    let walked = self
+                        .bind_args(&def.params, args, env, Self::ctx(mode, part), loc)
+                        .and_then(|inner| self.action(&def.body, inner, mode, part, k));
+                    env.end(mark);
+                    return walked;
+                }
                 (OpRef::Def(d), _) if self.expands(*d, args) => {
                     let def = self.spec.def(*d);
                     let mark = env.mark();

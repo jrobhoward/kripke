@@ -463,6 +463,19 @@ fn kripke____tlc_get_level____is_each_state_depth_as_in_tlc() {
 }
 
 #[test]
+fn kripke____replaced_initial_predicate____is_walked_as_an_action() {
+    let got = kripke("Reinit", "Reinit", &[]);
+
+    // TLC 2026.02.28: no error, 2 initial states, 14 generated, 12 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("14 states generated, 12 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

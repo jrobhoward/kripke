@@ -348,6 +348,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An action replaced in the configuration (`Init <- MCInit`) is walked
+  as the replacement, its assignments included; it was evaluated as a
+  value (`x is used before it has a value`). From tlaplus/Examples:
+  `EWD998ChanID_export` and `EWD998ChanID_shiviz` replace `Init`.
 - An empty interval contains nothing, whatever is tested: the domain of
   an empty function (`DOMAIN EmptyBag`, `<<>>`), which TLC keeps as the
   empty set, no longer fails on a record.
