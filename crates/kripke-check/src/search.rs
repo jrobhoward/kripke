@@ -144,6 +144,9 @@ pub enum Verdict {
     Failed(String),
 }
 
+/// TLC's buckets of the outdegree histogram ([`Outcome::outdegree`]).
+pub const OUTDEGREE_BUCKETS: usize = 32;
+
 /// One state of a counterexample and how it was reached.
 #[derive(Debug, Clone)]
 pub struct Step {
@@ -191,6 +194,10 @@ pub struct Outcome {
     pub goals: Vec<(String, Option<Vec<Step>>)>,
     /// What a simulation found besides TLC's counts.
     pub simulation: Option<Simulation>,
+    /// TLC's outdegree histogram: for each expanded state, how many of its
+    /// successors in the model were new, the last bucket also counting
+    /// more (TLC's workers keep 32 buckets).
+    pub outdegree: [u64; OUTDEGREE_BUCKETS],
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -1431,8 +1438,13 @@ impl InOrder<'_, '_> {
     /// distinct, and queues the recorded ones except `skip`.
     fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
         self.out.generated += kept.len() as u64;
+        // Each expanded state's new successors, TLC's outdegree sample.
+        let mut new = vec![0usize; expanded.len()];
         for (k, item) in kept.iter().enumerate() {
             let Some(idx) = item.recorded else { continue };
+            if let Some(n) = new.get_mut(item.i) {
+                *n += 1;
+            }
             self.out.distinct += 1;
             self.out.depth = self.out.depth.max(level + 1);
             // A recorded state was not seen before the batch, so phase 1
@@ -1442,6 +1454,9 @@ impl InOrder<'_, '_> {
             {
                 self.next.push(idx, row);
             }
+        }
+        for n in new {
+            self.out.outdegree[n.min(OUTDEGREE_BUCKETS - 1)] += 1;
         }
     }
 }
@@ -1749,6 +1764,7 @@ impl Search<'_, '_, '_> {
             distinct: self.out.distinct,
             depth: self.out.depth,
             seen_runs: self.seen.runs_record(),
+            outdegree: self.out.outdegree,
         };
         match writer.write(
             self.model,
@@ -1984,6 +2000,7 @@ pub fn check(
         reached: 0,
         goals: Vec::new(),
         simulation: None,
+        outdegree: [0; OUTDEGREE_BUCKETS],
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -2113,6 +2130,9 @@ pub fn check(
             search.out.distinct = r.distinct;
             search.out.depth = r.depth;
             search.out.reached = reached;
+            for (bucket, &n) in search.out.outdegree.iter_mut().zip(&r.outdegree) {
+                *bucket = n;
+            }
             // The behaviour graph so far, which a run with liveness
             // properties goes on with.
             if plan.live.is_some() {

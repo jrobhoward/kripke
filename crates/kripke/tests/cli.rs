@@ -1154,3 +1154,14 @@ fn kripke____false_assert____tlc_message_and_status() {
         "{text}"
     );
 }
+
+#[test]
+fn kripke____search_that_finds_nothing____prints_tlc_outdegree_line() {
+    let one = kripke("SimLive", "SimLiveHolds", &["-workers", "1"]);
+    let four = kripke("SimLive", "SimLiveHolds", &["-workers", "4"]);
+
+    let line = "The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 1 \
+                and the 95th percentile is 1).\n";
+    assert!(stdout(&one).contains(line), "{}", stdout(&one));
+    assert!(stdout(&four).contains(line), "{}", stdout(&four));
+}

@@ -73,6 +73,8 @@ pub(crate) struct Recovered<'h> {
     pub(crate) generated: u64,
     pub(crate) distinct: u64,
     pub(crate) depth: u64,
+    /// The outdegree histogram so far; empty from an older checkpoint.
+    pub(crate) outdegree: Vec<u64>,
     pub(crate) log: TraceLog,
     /// Each variable's values, as the queue's rows index them.
     pub(crate) values: Vec<Vec<Value<'h>>>,
@@ -95,6 +97,7 @@ pub(crate) struct At {
     pub(crate) distinct: u64,
     pub(crate) depth: u64,
     pub(crate) seen_runs: Vec<(String, u64)>,
+    pub(crate) outdegree: [u64; crate::search::OUTDEGREE_BUCKETS],
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -128,6 +131,10 @@ struct Manifest {
     /// the whole log.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     seen_runs: Vec<(String, u64)>,
+    /// TLC's outdegree histogram so far. Absent from an older checkpoint,
+    /// whose recovery starts it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outdegree: Vec<u64>,
 }
 
 fn hex(d: u128) -> String {
@@ -274,6 +281,7 @@ impl Writer {
             next: next_n,
             graph_digest: graph_file.as_ref().map(|(_, d)| d.clone()),
             seen_runs: at.seen_runs.clone(),
+            outdegree: at.outdegree.to_vec(),
             graph: graph_file.map(|(n, _)| n),
         };
         let manifest_path = dir.join(MANIFEST);
@@ -472,6 +480,7 @@ pub(crate) fn recover<'h>(
         generated: m.generated,
         distinct: m.distinct,
         depth: m.depth,
+        outdegree: m.outdegree,
         log,
         values,
         rest,

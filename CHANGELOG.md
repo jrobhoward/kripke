@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLC's line "The average outdegree of the complete state graph is ..."
+  after a search that finds nothing, from each expanded state's new
+  successors in the model, as one TLC worker counts them, at any number
+  of workers; a checkpoint keeps the counts.
 - A function over a set that cannot be listed, applied where it is
   written (`[n \in Nat |-> 2 * n][7]`) or as an operator's argument,
   passed on or not, as TLC applies it; only one named by a definition

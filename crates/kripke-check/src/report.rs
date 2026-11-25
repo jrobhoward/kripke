@@ -304,6 +304,11 @@ pub fn result_lines(
             "The depth of the complete state graph search is {}.",
             outcome.depth
         ));
+        if outcome.verdict == Verdict::Pass
+            && let Some(line) = outdegree_line(&outcome.outdegree)
+        {
+            out.push(line);
+        }
     }
     out.push(format!(
         "Finished in {} at ({})",
@@ -311,6 +316,42 @@ pub fn result_lines(
         timestamp(at)
     ));
     out
+}
+
+/// TLC's line of the outdegree histogram, after a search that found
+/// nothing: the least, the mean and the 95th percentile rounded as Java's
+/// `Math.round`, the most; `None` with no state expanded.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "counts far below 2^53, as TLC's doubles"
+)]
+fn outdegree_line(buckets: &[u64]) -> Option<String> {
+    let n: u64 = buckets.iter().sum();
+    if n == 0 {
+        return None;
+    }
+    let present = || buckets.iter().enumerate().filter(|(_, c)| **c > 0);
+    let min = present().next()?.0;
+    let max = present().next_back()?.0;
+    let sum: u64 = present().map(|(i, c)| i as u64 * c).sum();
+    let mean = (sum as f64 / n as f64 + 0.5).floor() as u64;
+    // TLC's percentile: the first value whose running count passes
+    // floor(n * 0.95).
+    let pos = (n as f64 * 0.95) as u64;
+    let mut running = 0;
+    let mut p95 = max;
+    for (i, c) in present() {
+        running += c;
+        if running > pos {
+            p95 = i;
+            break;
+        }
+    }
+    Some(format!(
+        "The average outdegree of the complete state graph is {mean} (minimum is {min}, the maximum {max} and the 95th percentile is {p95})."
+    ))
 }
 
 /// The end of a simulation, TLC's way: the violation and its trace if
