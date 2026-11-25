@@ -23,12 +23,13 @@ xxhash-rust = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, optional = true }
+signal-hook = { workspace = true, optional = true }
 
 [features]
 default = ["tui"]
 # The terminal interface (ROADMAP U1), shown only with `-tui`: without it
 # the output is TLC's either way. `--no-default-features` leaves it out.
-tui = ["dep:ratatui", "dep:rustix"]
+tui = ["dep:ratatui", "dep:rustix", "dep:signal-hook"]
 
 [dev-dependencies]
 proptest = { workspace = true }

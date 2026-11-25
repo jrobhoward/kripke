@@ -13,15 +13,17 @@ mod estimate;
 mod format;
 mod history;
 mod procfs;
+mod signals;
 mod style;
 mod view;
 
 use std::io;
 use std::panic;
 use std::path::PathBuf;
+use std::process;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -31,10 +33,11 @@ use kripke_eval::Model;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::run::Ended;
+use crate::run::{Ended, say};
 use crate::transcript::Transcript;
 use app::{App, Ending};
 use procfs::CpuMeter;
+use signals::Signals;
 use style::Palette;
 
 /// How often the search reports to the view.
@@ -53,6 +56,26 @@ pub(crate) struct View {
     started: Instant,
     disk_dir: Option<PathBuf>,
     cpu: CpuMeter,
+    signals: Signals,
+}
+
+/// Gives the terminal back and exits after a second signal: the search
+/// does not finish its batch, and the run's log is not written.
+fn forced_exit(hung_up: bool) -> ! {
+    restore();
+    if !hung_up {
+        say(
+            "kripke: a second signal ended the run at once; the search did not finish and its output was not written.",
+        );
+    }
+    process::exit(signals::FORCED_EXIT)
+}
+
+/// Gives the terminal back, ignoring a failure: there is nothing more to do
+/// about one, and after a hangup there is no terminal to say it on
+/// (`ratatui::restore` says it with `eprintln!`, which would panic).
+fn restore() {
+    let _ = ratatui::try_restore();
 }
 
 impl View {
@@ -60,10 +83,15 @@ impl View {
     ///
     /// # Errors
     ///
-    /// The terminal's, when it cannot be put in raw mode or switched to
-    /// its alternate screen; the terminal is restored first.
+    /// The system's, when the signal handlers cannot be installed; the
+    /// terminal's, when it cannot be put in raw mode or switched to its
+    /// alternate screen (it is restored first).
     pub(crate) fn open(title: String, run_dir: String) -> io::Result<Self> {
-        let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
+        let signals = Signals::install()?;
+        let terminal = ratatui::try_init().inspect_err(|_| {
+            restore();
+            signals.close();
+        })?;
         let mut app = App::new(title, run_dir, Palette::from_env());
         app.cores = thread::available_parallelism().map_or(1, usize::from);
         Ok(Self {
@@ -72,6 +100,7 @@ impl View {
             started: Instant::now(),
             disk_dir: None,
             cpu: CpuMeter::new(procfs::ticks_per_second()),
+            signals,
         })
     }
 
@@ -111,6 +140,7 @@ impl View {
                 stop: &stop,
                 disk_dir: self.disk_dir.as_ref(),
                 cpu: &mut self.cpu,
+                signals: &self.signals,
                 started: self.started,
             };
             let shown = match &mut self.terminal {
@@ -119,13 +149,13 @@ impl View {
             };
             if let Err(e) = shown {
                 self.terminal = None;
-                ratatui::restore();
-                println!(
-                    "Warning: the terminal view closed ({e}); the search goes on, and its output goes to the run's log."
-                );
-                while let Ok(event) = rx.recv() {
-                    ui.take(&event);
+                restore();
+                if !ui.signals.hung_up() {
+                    say(&format!(
+                        "Warning: the terminal view closed ({e}); the search goes on, and its output goes to the run's log."
+                    ));
                 }
+                ui.without_view(&rx);
             }
             // A panic in the search goes on as it would without the view.
             searching.join().unwrap_or_else(|p| panic::resume_unwind(p))
@@ -143,8 +173,16 @@ impl View {
         ended: Ended,
     ) {
         let Some(mut terminal) = self.terminal.take() else {
+            self.signals.close();
             return;
         };
+        // Hung up, there is no terminal to draw on; stopped by a signal,
+        // whoever sent it wants the run to end, not to wait for a key.
+        if self.signals.hung_up() || self.signals.stop_asked() {
+            restore();
+            self.signals.close();
+            return;
+        }
         if let Some(dir) = &self.disk_dir {
             self.app.disk = procfs::disk_used(dir).ok();
             self.app.filesystem = procfs::filesystem(dir);
@@ -160,16 +198,18 @@ impl View {
         );
         // An error drawing or reading keys ends the wait: the summary is
         // printed when the view closes either way.
-        let _ = finish_loop(&mut terminal, &self.app, self.started);
-        ratatui::restore();
+        let _ = finish_loop(&mut terminal, &self.app, self.started, &self.signals);
+        restore();
+        self.signals.close();
     }
 }
 
 impl Drop for View {
     fn drop(&mut self) {
         if self.terminal.take().is_some() {
-            ratatui::restore();
+            restore();
         }
+        self.signals.close();
     }
 }
 
@@ -181,10 +221,45 @@ struct Ui<'a> {
     stop: &'a AtomicBool,
     disk_dir: Option<&'a PathBuf>,
     cpu: &'a mut CpuMeter,
+    signals: &'a Signals,
     started: Instant,
 }
 
 impl Ui<'_> {
+    /// Acts on a signal: asks the search to stop, once. An error when the
+    /// terminal has hung up, which closes the view.
+    fn on_signals(&mut self) -> io::Result<()> {
+        if self.signals.forced() {
+            forced_exit(self.signals.hung_up());
+        }
+        if self.signals.stop_asked() && !self.app.stopping {
+            self.stop.store(true, Ordering::Relaxed);
+            self.app.on_signal();
+        }
+        if self.signals.hung_up() {
+            return Err(io::Error::other("the terminal hung up"));
+        }
+        Ok(())
+    }
+
+    /// Takes in the rest of the search's events with the view closed,
+    /// still stopping it on a signal.
+    fn without_view(&mut self, rx: &Receiver<Event>) {
+        loop {
+            match rx.recv_timeout(FRAME) {
+                Ok(event) => self.take(&event),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if self.signals.forced() {
+                forced_exit(self.signals.hung_up());
+            }
+            if self.signals.stop_asked() {
+                self.stop.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// Takes in one event: its line of TLC's, if any, and the view's state.
     fn take(&mut self, event: &Event) {
         let now = Instant::now();
@@ -257,6 +332,7 @@ fn view_loop(
 ) -> io::Result<()> {
     let mut sampled: Option<Instant> = None;
     while ui.drain(rx) {
+        ui.on_signals()?;
         if sampled.is_none_or(|t| t.elapsed() >= SAMPLE_EVERY) {
             ui.sample();
             sampled = Some(Instant::now());
@@ -269,10 +345,18 @@ fn view_loop(
     Ok(())
 }
 
-/// Draws the result until `q`, Enter, Esc or Ctrl-C.
-fn finish_loop(terminal: &mut DefaultTerminal, app: &App, started: Instant) -> io::Result<()> {
+/// Draws the result until `q`, Enter, Esc, Ctrl-C or a signal.
+fn finish_loop(
+    terminal: &mut DefaultTerminal,
+    app: &App,
+    started: Instant,
+    signals: &Signals,
+) -> io::Result<()> {
     let ended = started.elapsed();
     loop {
+        if signals.stop_asked() || signals.hung_up() {
+            return Ok(());
+        }
         terminal.draw(|frame| view::draw(frame, app, ended))?;
         if let Some(key) = next_key()?
             && (is_stop_key(&key) || matches!(key.code, KeyCode::Enter | KeyCode::Esc))

@@ -14,7 +14,9 @@ All notable changes are recorded here. The format follows
   the run takes and the space left on its filesystem, kripke's CPU use
   against the cores and the machine's load, and an estimate of the time
   left, fitted to the latest levels and shown as
-  an estimate. `q` twice stops the search at the next batch. When the
+  an estimate. `q` twice stops the search at the next batch, and so does
+  SIGTERM, SIGINT or SIGHUP, the view then closing at once (a second
+  signal gives the terminal back and exits with status 1). When the
   search ends the view shows the result (the verdict, the length of any
   counterexample, the counts) until a key closes it, and the same summary
   is printed; the run's whole output, the plain run's line for line, goes

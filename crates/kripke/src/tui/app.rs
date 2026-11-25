@@ -176,6 +176,16 @@ impl App {
         }
     }
 
+    /// A signal asked the search to stop.
+    pub fn on_signal(&mut self) {
+        if self.phase == Phase::Finished {
+            return;
+        }
+        self.stop_pending = None;
+        self.stopping = true;
+        self.on_message("Stopping: a signal asked the search to stop.".to_owned());
+    }
+
     /// Forgets a stop key not confirmed in time.
     pub fn tick(&mut self, at: Duration) {
         if self

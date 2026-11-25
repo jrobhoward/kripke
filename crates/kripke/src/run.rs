@@ -68,6 +68,12 @@ impl Ended {
     }
 }
 
+/// Prints a line, ignoring a failure: after the terminal view's terminal
+/// hangs up there is nowhere to print, and `println!` would panic.
+pub(crate) fn say(line: &str) {
+    let _ = writeln!(stdout(), "{line}");
+}
+
 /// Where TLC's messages go: stdout, and in a `-tui` run also the run's log.
 #[derive(Debug, Default)]
 struct Out {
@@ -464,7 +470,7 @@ fn print_end(view: Option<View>, mut out: Out, dir: &Path, recovered: bool, end:
             let place = format!("Full output: {}", path.display());
             view.finish(summary.clone(), place.clone(), last, ended);
             for line in summary.iter().chain([&place]) {
-                println!("{line}");
+                say(line);
             }
         }
         Err(e) => {
@@ -474,7 +480,7 @@ fn print_end(view: Option<View>, mut out: Out, dir: &Path, recovered: bool, end:
             );
             view.finish(summary, failed.clone(), last, ended);
             for line in during.iter().chain(lines).chain([&failed]) {
-                println!("{line}");
+                say(line);
             }
         }
     }
@@ -588,7 +594,12 @@ fn write_result(
         .map_err(|e| e.to_string())
         .and_then(|text| std::fs::write(path, text + "\n").map_err(|e| e.to_string()));
     if let Err(e) = written {
-        eprintln!("kripke: cannot write the result to {}: {e}", path.display());
+        // After a hangup there is no terminal, and eprintln! would panic.
+        let _ = writeln!(
+            io::stderr(),
+            "kripke: cannot write the result to {}: {e}",
+            path.display()
+        );
     }
 }
 

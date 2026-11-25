@@ -57,6 +57,9 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm",
 # crossterm. The terminal view's free disk space (statvfs) and clock ticks,
 # without unsafe code in kripke.
 rustix = { version = "1", default-features = false, features = ["std", "fs", "param"] }
+# Apache-2.0 OR MIT; already built for crossterm. SIGTERM, SIGINT and
+# SIGHUP while the terminal view holds the terminal.
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 
 kripke-cfg = { path = "crates/kripke-cfg" }
 kripke-check = { path = "crates/kripke-check" }

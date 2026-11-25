@@ -162,3 +162,18 @@ fn finish____with_the_outcomes_counts____shows_them_at_the_last_reports_level() 
     assert_eq!(latest.progress.distinct, 1_849);
     assert_eq!(a.history.current(), Some((39, 149, secs(1))));
 }
+
+#[test]
+fn on_signal____while_searching____stops_and_says_why() {
+    let mut a = app();
+    a.on_stop_key(secs(10));
+
+    a.on_signal();
+
+    assert!(a.stopping);
+    assert_eq!(a.stop_pending, None);
+    assert_eq!(
+        a.messages.back().map(String::as_str),
+        Some("Stopping: a signal asked the search to stop.")
+    );
+}
