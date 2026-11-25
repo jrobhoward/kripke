@@ -57,23 +57,11 @@ pub(crate) const MIN_BITS: u32 = 4;
 pub const FPMEM: f64 = 0.25;
 
 /// The bits of a table of 8-byte slots that takes at most `fraction` of
-/// physical memory (read from `/proc/meminfo`; 8 GB where it cannot be).
+/// `memory` bytes of physical memory, which the caller finds (8 GB when it
+/// gives none: 0).
 #[must_use]
-pub fn table_bits(fraction: f64) -> u32 {
-    let total = fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|l| l.strip_prefix("MemTotal:"))
-                .and_then(|rest| {
-                    rest.trim()
-                        .trim_end_matches("kB")
-                        .trim()
-                        .parse::<u64>()
-                        .ok()
-                })
-        })
-        .map_or(8u64 << 30, |kb| kb * 1024);
+pub fn table_bits(memory: u64, fraction: f64) -> u32 {
+    let total = if memory == 0 { 8u64 << 30 } else { memory };
     let bytes = (total as f64 * fraction.clamp(0.0, 1.0)) as u64;
     (bytes / 8).max(1).ilog2().clamp(MIN_BITS, 40)
 }

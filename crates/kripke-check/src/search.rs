@@ -79,7 +79,7 @@ impl Default for Options {
             stop: None,
             metadir: None,
             log_mem: LOG_MEM,
-            fp_bits: table_bits(FPMEM),
+            fp_bits: table_bits(0, FPMEM),
         }
     }
 }

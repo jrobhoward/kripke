@@ -361,7 +361,10 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         recover: args.recover.is_some(),
         checkpoint: checkpointing.clone(),
         metadir: Some(dir.clone()),
-        fp_bits: table_bits(args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6)),
+        fp_bits: table_bits(
+            physical_memory(),
+            args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6),
+        ),
         ..Options::default()
     };
     let mut view = open_view(&mut out, title(&spec, &cfg, workers), &dir);
@@ -706,3 +709,12 @@ fn string_order(spec: &Path, config: &kripke_cfg::Config, out: &mut Out) -> Vec<
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod run_tests;
+
+/// The machine's physical memory in bytes, through sysinfo (Linux, macOS,
+/// Windows); 0 when it cannot be read.
+fn physical_memory() -> u64 {
+    sysinfo::System::new().ok().map_or(0, |mut system| {
+        system.refresh_memory();
+        system.total_memory()
+    })
+}

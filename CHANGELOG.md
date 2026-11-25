@@ -408,6 +408,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `-fpmem`'s share of physical memory is of the memory the command finds
+  through sysinfo, so on macOS and Windows too, where `kripke-check` read
+  `/proc/meminfo` and assumed 8 GB without it; `table_bits` takes the
+  memory as an argument.
 - Under `-tui`, what a specification prints during the search (`Print`,
   `PrintT`) no longer draws over the view: its lines are among the
   view's messages and in `kripke.out`, in order with TLC's, as the plain

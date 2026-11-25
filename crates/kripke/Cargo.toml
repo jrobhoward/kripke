@@ -15,7 +15,7 @@ kripke-check = { workspace = true }
 kripke-eval = { workspace = true }
 kripke-sany = { workspace = true }
 mimalloc = { workspace = true }
-sysinfo = { workspace = true, optional = true }
+sysinfo = { workspace = true }
 ratatui = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -23,7 +23,7 @@ thiserror = { workspace = true }
 xxhash-rust = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-sysinfo = { workspace = true, optional = true, features = ["disk"] }
+sysinfo = { workspace = true, features = ["disk"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, optional = true }
@@ -33,7 +33,7 @@ signal-hook = { workspace = true, optional = true }
 default = ["tui"]
 # The terminal interface (ROADMAP U1), shown only with `-tui`: without it
 # the output is TLC's either way. `--no-default-features` leaves it out.
-tui = ["dep:ratatui", "dep:rustix", "dep:signal-hook", "dep:sysinfo"]
+tui = ["dep:ratatui", "dep:rustix", "dep:signal-hook"]
 
 [dev-dependencies]
 proptest = { workspace = true }
