@@ -1255,3 +1255,13 @@ fn kripke____property_initial_condition____not_checked_by_a_simulation_as_tlc() 
     assert_eq!(search.status.code(), Some(13), "{}", stdout(&search));
     assert_eq!(sim.status.code(), Some(0), "{}", stdout(&sim));
 }
+
+#[test]
+fn kripke____two_variables_of_one_quantifier____first_varies_fastest_as_tlc() {
+    let out = kripke("Odometer", "Odometer", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(12), "{text}");
+    assert!(text.contains("State 2: <Next"), "{text}");
+    assert!(text.contains("x = <<2, 1>>"), "{text}");
+}

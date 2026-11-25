@@ -124,7 +124,7 @@ impl Model {
             } => {
                 // Split only over a domain known without a state, as TLC.
                 if let [Arg::Expr(body)] = args.as_slice()
-                    && let Ok(envs) = self.bindings(bounds, env, Ctx::CONSTANT)
+                    && let Ok(envs) = self.bindings_first_fastest(bounds, env, Ctx::CONSTANT)
                 {
                     let at = body.loc.clone().or_else(|| loc.clone());
                     for inner in envs {
@@ -158,7 +158,8 @@ impl Model {
                             },
                         })
                         .collect();
-                    name = format!("{name}({})", shown.join(", "));
+                    // TLC's separator: a comma alone (`JugToJug("j2","j1")`).
+                    name = format!("{name}({})", shown.join(","));
                 }
                 return self.split_into(&def.body, inner, name, def.body.loc.clone(), out);
             }

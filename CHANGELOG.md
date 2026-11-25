@@ -606,6 +606,16 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An action's label joins its arguments with a comma alone, as TLC
+  (`JugToJug("j2","j1")`); the liveness check's line counts the
+  states of each branch, the distinct states times the branches, as TLC.
+- Several variables of one quantifier in an action or the initial
+  predicate (`\E n, m \in S`) are enumerated with the first varying
+  fastest, as TLC does, where kripke varied the last: the successors come
+  in TLC's order, and so do the states found first and the counterexample
+  reported (`Walk`'s deadlock; bulkhead's quantifiers have one variable
+  each, so its traces do not change). The counts were the same either
+  way.
 - TLC's output in five places: an action whose definition is a `LET` is
   split through it and located at its body (`<Bump(b) line 30, col 9 ...>`
   where kripke gave the `LET`'s place); no blank line after a liveness

@@ -1586,6 +1586,82 @@ impl Model {
         Ok(envs)
     }
 
+    /// Each binding of `bounds`' variables, the first varying fastest, as
+    /// TLC's `ContextEnumerator` gives an action's or the initial
+    /// predicate's `\E n, m \in S` (`<<2, 1>>` before `<<1, 2>>`); a tuple
+    /// pattern is one variable. Kept in the frames, as [`Model::bindings`].
+    pub(crate) fn bindings_first_fastest<'f, 'a, 'v>(
+        &'a self,
+        bounds: &'a [Bound],
+        env: Env<'f, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Vec<Env<'f, 'a, 'v>>, Fail> {
+        // Each variable, or tuple pattern, with its domain's elements.
+        let mut dims: Vec<(&'a Bound, Option<ParamId>, &'v [Value<'v>])> = Vec::new();
+        for b in bounds {
+            let Some(domain) = &b.domain else {
+                return Err(EvalError::unsupported(
+                    "an unbounded quantifier or CHOOSE",
+                    None,
+                ));
+            };
+            let set = self.eval(domain, env, ctx)?;
+            let items = elements(&set, env.arena())
+                .map_err(|e| EvalError::value(&e, domain.loc.as_ref()))?;
+            if b.tuple {
+                dims.push((b, None, items));
+            } else {
+                dims.extend(b.params.iter().map(|&p| (b, Some(p), items)));
+            }
+        }
+        let mut envs = Vec::new();
+        if dims.iter().any(|(_, _, items)| items.is_empty()) {
+            return Ok(envs);
+        }
+        let mut at = vec![0usize; dims.len()];
+        loop {
+            let mut inner = env;
+            for (&(b, param, items), &i) in dims.iter().zip(&at) {
+                let item = items[i];
+                match param {
+                    Some(p) => inner = inner.bind(p, Binding::Value(item)),
+                    None => {
+                        let loc = b.domain.as_ref().and_then(|d| d.loc.as_ref());
+                        let Value::Tuple(parts) = item else {
+                            return Err(EvalError::eval(
+                                "a tuple pattern over a set of non-tuples",
+                                loc,
+                            ));
+                        };
+                        if parts.len() != b.params.len() {
+                            return Err(EvalError::eval(
+                                "a tuple pattern of the wrong length",
+                                loc,
+                            ));
+                        }
+                        for (&p, &v) in b.params.iter().zip(parts.iter()) {
+                            inner = inner.bind(p, Binding::Value(v));
+                        }
+                    }
+                }
+            }
+            envs.push(inner);
+            // The odometer, its first wheel fastest.
+            let mut d = 0;
+            loop {
+                if d == dims.len() {
+                    return Ok(envs);
+                }
+                at[d] += 1;
+                if at[d] < dims[d].2.len() {
+                    break;
+                }
+                at[d] = 0;
+                d += 1;
+            }
+        }
+    }
+
     /// `[x \in S, y \in T |-> body]`, materialized.
     fn function<'a, 'v>(
         &'a self,

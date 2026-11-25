@@ -86,13 +86,16 @@ impl Transcript {
             } => Some(format!(
                 "Progress({depth}) at {at}: {generated} states generated, {distinct} distinct \
                  states found, 0 states left on queue.\nChecking {}temporal properties for the \
-                 complete state space with {distinct} total distinct states at ({at})",
+                 complete state space with {} total distinct states at ({at})",
                 // TLC names the branches when there are several.
                 if *branches > 1 {
                     format!("{branches} branches of ")
                 } else {
                     String::new()
                 },
+                // TLC counts each branch's states: the distinct states
+                // times the branches.
+                distinct.saturating_mul(*branches as u64),
                 at = report::timestamp(at)
             )),
             _ => None,

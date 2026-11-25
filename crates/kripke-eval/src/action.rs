@@ -707,7 +707,7 @@ impl Model {
     ) -> Result<(), Fail> {
         let mark = env.mark();
         let walked = self
-            .bindings(bounds, env, Self::ctx(mode, part))
+            .bindings_first_fastest(bounds, env, Self::ctx(mode, part))
             .and_then(|envs| {
                 if exists {
                     envs.into_iter()
