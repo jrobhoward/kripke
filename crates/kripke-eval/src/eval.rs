@@ -695,7 +695,15 @@ impl Model {
         'a: 'v,
     {
         let arena = env.arena();
+        // A filter of constants reads no state, so one being built (in
+        // `Init` or an action) does not stop it.
+        let constant = matches!(body, Arg::Expr(e) if e.level == Some(Level::Constant))
+            && bound
+                .domain
+                .as_ref()
+                .is_some_and(|d| d.level == Some(Level::Constant));
         let copy = |vars: Vars<'_, 'v>| match vars {
+            _ if constant => Some(None),
             Vars::Full(values) => Some(Some(&*arena.alloc_slice_copy(values))),
             Vars::Absent => Some(None),
             Vars::Partial(_) => None,

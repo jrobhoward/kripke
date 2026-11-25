@@ -565,6 +565,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A set filter of constants over an infinite set (`{n \in Nat : n > 0}`)
+  inside another set (`[S -> ...]`, `Seq`, `SUBSET`, `\X`, `\cup`) is
+  tested without being made in `Init` and in actions too, as in an
+  invariant and as in TLC, where kripke tried to list `Nat`.
 - A recursive operator that passes its operator argument on to itself
   (`G(Op, n - 1)` inside `G(Op(_, _), n)`) ran for ever past its second
   level: the argument is now bound to the operator it stands for.

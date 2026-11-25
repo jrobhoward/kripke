@@ -3,8 +3,9 @@
 \* made, and membership in a filter with a tuple pattern through a
 \* definition with arguments, tested without making the filter, and a
 \* function over Nat written as a value, applied without being made, by
-\* its name, in place, or passed to an operator and on to another.
-EXTENDS Naturals
+\* its name, in place, or passed to an operator and on to another; a
+\* filter over Nat inside other sets, tested in Init's state being built.
+EXTENDS Naturals, Sequences, TLC
 
 VARIABLE x
 
@@ -14,7 +15,9 @@ Double   == [n \in Nat |-> 2 * n]
 At(f, a) == f[a]
 Twice(g, a) == At(g, a) + At(g, a)
 
-Init == x = 0
+Init == /\ x = 0
+        /\ (1 :> 2) \in [{1} -> {n \in Nat : n > 0}]
+        /\ <<3>> \in Seq({n \in Nat : n > 2})
 Next == x' = (x + 1) % 4
 Spec == Init /\ [][Next]_x
 
