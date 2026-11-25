@@ -515,6 +515,30 @@ fn kripke____refinement_through_an_instance____is_divided_as_tlc_does() {
 }
 
 #[test]
+fn kripke____liveness_under_symmetry____finds_no_cycle_tlc_does_not() {
+    let got = kripke("LiveSym", "LiveSym", &[]);
+
+    // TLC 2026.02.28: its warning, 3 branches, no error, 4 generated, 1
+    // distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("Warning: Declaring symmetry during liveness checking is dangerous."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Implied-temporal checking--satisfiability problem has 3 branches."),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Finished computing initial states: 2 states generated, with 1 of them distinct at"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

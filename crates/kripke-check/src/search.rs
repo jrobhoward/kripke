@@ -581,7 +581,12 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             }
             _ => None,
         },
-        live,
+        // Under `SYMMETRY` or `VIEW` a state stands for others: a tableau's
+        // predicates are taken of each very successor, as TLC.
+        live: live.map(|mut l| {
+            l.actual_targets = !perms.is_empty() || config.view.is_some();
+            l
+        }),
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
     })
@@ -1373,14 +1378,20 @@ impl Search<'_, '_, '_> {
             let new = self.seen.insert(fp);
             if new {
                 recorded = Some(self.log.push(fp, ROOT).map_err(Self::failed)?);
-                if let (Some(live), Some(place)) = (&self.plan.live, recorded) {
-                    let bits = live
-                        .initial(self.model, state, arena)
-                        .map_err(|e| Self::eval_error(e, recorded))?;
-                    self.graph.add_initial(place, bits, live);
-                }
                 self.out.distinct += 1;
                 self.out.depth = 1;
+            }
+            // Each new initial state into the behaviour graph, as TLC adds
+            // them (not a duplicate under `SYMMETRY` or `VIEW`).
+            if let Some(live) = &self.plan.live
+                && new
+            {
+                let bits = live
+                    .initial(self.model, state, arena)
+                    .map_err(|e| Self::eval_error(e, recorded))?;
+                let log = &self.log;
+                self.graph
+                    .add_initial(fp, bits, live, log.len(), &|p| log.get(p).map(|(fp, _)| fp));
             }
             new
         } else {

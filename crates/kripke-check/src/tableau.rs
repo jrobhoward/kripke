@@ -25,10 +25,8 @@ pub(crate) const MAX_NODES: usize = 4096;
 pub(crate) struct Node {
     /// The nodes it may step to.
     pub(crate) next: Vec<usize>,
-    /// Its predicates, as a condition (by index) on a state and the step
-    /// leaving it.
-    pub(crate) cond: usize,
-    /// Its state predicates alone, as a condition on a state.
+    /// Its predicates (state predicates: a tableau takes no action, as
+    /// TLC's), as a condition on a state, by index.
     pub(crate) init_cond: usize,
     /// It holds nothing and steps only to itself: a behavior reaching it
     /// satisfies the formula whatever follows (TLC's `isAccepting`).
@@ -58,7 +56,6 @@ impl Tableau {
         Self {
             nodes: vec![Node {
                 next: vec![0],
-                cond: truth,
                 init_cond: truth,
                 accepting: true,
             }],
@@ -138,7 +135,6 @@ impl Tableau {
                         _ => None,
                     })
                     .collect();
-                let all = lits.iter().map(|&(i, p)| Cond::Pred(i, p)).collect();
                 let state = lits
                     .iter()
                     .filter(|(i, _)| !action(*i))
@@ -147,7 +143,6 @@ impl Tableau {
                 Node {
                     accepting: h.is_empty() && next == [id],
                     next,
-                    cond: intern(Cond::And(all)),
                     init_cond: intern(Cond::And(state)),
                 }
             })

@@ -84,6 +84,14 @@ All notable changes are recorded here. The format follows
   (`Temporal formulas containing actions must be of forms <>[]A or
   []<>A.`), a lone `[]A` among them. A counterexample's path is the
   shortest in states.
+- TLC's lines before the search, in TLC's order: its warning of liveness
+  properties under a specification without fairness, `Implied-temporal
+  checking--satisfiability problem has N branches.` (N the distinct
+  tableau formulas of the cases, as TLC counts), then the assumptions,
+  then `Computing initial states...`, which a false assumption no longer
+  precedes. Initial states with duplicates (under `SYMMETRY` or `VIEW`)
+  are counted as TLC counts them (`2 states generated, with 1 of them
+  distinct`).
 - TLC's lines around the liveness check: its last progress line and
   `Checking temporal properties for the complete state space ...`
   when the search ends, `Finished checking temporal properties in ...`
@@ -367,6 +375,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Liveness under `SYMMETRY` or `VIEW`: a tableau's predicates are tested
+  of each step's very successor as well as of the state a node leaves,
+  so that a state standing for its permutations no longer makes a fair
+  cycle TLC does not find (a false violation of `\A p \in P : (x = p) ~>
+  (x # p)`).
+- An assumption is named by the location of what it assumes, as TLC
+  names it, not of the whole `ASSUME`.
 - A disjunct of an action written in place (`\/ /\ Trans(t) /\ ...`) is
   labelled in a counterexample by its own location under the
   definition's name, as TLC labels it, not by the definition's.

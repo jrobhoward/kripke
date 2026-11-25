@@ -30,7 +30,10 @@ fn new____always____is_one_node_stepping_to_itself() {
 
     assert_eq!(t.nodes.len(), 1);
     assert_eq!(t.nodes[0].next, vec![0]);
-    assert_eq!(conds[t.nodes[0].cond], Cond::And(vec![Cond::Pred(0, true)]));
+    assert_eq!(
+        conds[t.nodes[0].init_cond],
+        Cond::And(vec![Cond::Pred(0, true)])
+    );
     assert!(t.promises.is_empty());
 }
 

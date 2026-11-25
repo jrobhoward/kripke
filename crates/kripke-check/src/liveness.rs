@@ -22,7 +22,7 @@
 //! looks for such a cycle among the strongly connected components of its
 //! product with the tableau.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use kripke_eval::{EvalError, Live, Model, Pred};
 use kripke_value::{Bump, Value};
@@ -135,11 +135,17 @@ struct Property {
 }
 
 /// What the search keeps of a state's steps: to each successor (`None`,
-/// the state itself, for the stuttering step), the conditions' values.
+/// the state itself, for the stuttering step), the conditions' values,
+/// and with `SYMMETRY` or `VIEW` the successor's own state conditions, of
+/// the very state rather than the one kept for its fingerprint.
 #[derive(Debug, Default)]
 pub(crate) struct Steps {
-    steps: Vec<(Option<Fingerprint>, Box<[u64]>)>,
+    steps: Vec<Step>,
 }
+
+/// One recorded step: its target (`None`, stuttering), its conditions,
+/// and the target's own state conditions when they are kept.
+type Step = (Option<Fingerprint>, Box<[u64]>, Option<Box<[u64]>>);
 
 /// The liveness properties of a run, their predicates and conditions.
 #[derive(Debug)]
@@ -150,6 +156,9 @@ pub(crate) struct Liveness<'a> {
     interned: HashMap<Cond, usize>,
     /// The formulas left to tableaux, by [`Item::Tableau`].
     formulas: Vec<Nnf>,
+    /// A successor's state conditions are taken of the successor itself,
+    /// not of the state its fingerprint stands for (`SYMMETRY`, `VIEW`).
+    pub(crate) actual_targets: bool,
     properties: Vec<Property>,
 }
 
@@ -183,6 +192,7 @@ impl<'a> Liveness<'a> {
             conds: Vec::new(),
             interned: HashMap::new(),
             formulas: Vec::new(),
+            actual_targets: false,
             properties: Vec::new(),
         };
         let fair: Vec<Nnf> = fairness.iter().map(|f| out.nnf(f, false)).collect();
@@ -441,10 +451,15 @@ impl<'a> Liveness<'a> {
         let mut steps = Vec::with_capacity(successors.len() + 1);
         for &(fp, t) in successors {
             let values = self.values(model, s, t, &state, arena)?;
-            steps.push((Some(fp), self.bits(&values)));
+            let target = if self.actual_targets {
+                Some(self.initial(model, t, arena)?)
+            } else {
+                None
+            };
+            steps.push((Some(fp), self.bits(&values), target));
         }
         let values = self.values(model, s, s, &state, arena)?;
-        steps.push((None, self.bits(&values)));
+        steps.push((None, self.bits(&values), None));
         Ok(Steps { steps })
     }
 
@@ -472,7 +487,8 @@ impl<'a> Liveness<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct Graph {
     steps: Vec<Option<Steps>>,
-    initial: Vec<(Place, Box<[u64]>)>,
+    /// Each initial state's fingerprint and conditions.
+    initial: Vec<(Fingerprint, Box<[u64]>)>,
     /// Each recorded state's place, by fingerprint, as far as the trace
     /// log has been read (`read`), for the early check.
     place_of: HashMap<Fingerprint, Place>,
@@ -499,6 +515,9 @@ struct Early {
     pred: HashMap<(usize, usize), Option<(usize, usize)>>,
     /// Each state's tableau nodes reached, in the order reached.
     at: HashMap<usize, Vec<usize>>,
+    /// Nodes of states not yet expanded whose predicates are still to be
+    /// tested of their state, which is known once it is.
+    unchecked: HashSet<(usize, usize)>,
 }
 
 impl Graph {
@@ -513,6 +532,7 @@ impl Graph {
                         disjunct,
                         pred: HashMap::new(),
                         at: HashMap::new(),
+                        unchecked: HashSet::new(),
                     });
                 }
             }
@@ -523,8 +543,24 @@ impl Graph {
         }
     }
 
-    pub(crate) fn add_initial(&mut self, place: Place, bits: Box<[u64]>, live: &Liveness<'_>) {
-        let s = usize::try_from(place).unwrap_or(usize::MAX);
+    /// Records an initial state, by fingerprint, and its conditions;
+    /// `log_len` and `fp_of` read the trace log.
+    pub(crate) fn add_initial(
+        &mut self,
+        fp: Fingerprint,
+        bits: Box<[u64]>,
+        live: &Liveness<'_>,
+        log_len: Place,
+        fp_of: &dyn Fn(Place) -> Option<Fingerprint>,
+    ) {
+        self.read_log(log_len, fp_of);
+        let Some(s) = self
+            .place_of
+            .get(&fp)
+            .and_then(|p| usize::try_from(*p).ok())
+        else {
+            return;
+        };
         for e in &mut self.early {
             let Some(d) = live.case(e.property, e.disjunct) else {
                 continue;
@@ -544,7 +580,17 @@ impl Graph {
                 }
             }
         }
-        self.initial.push((place, bits));
+        self.initial.push((fp, bits));
+    }
+
+    /// Each recorded state's place, as far as the trace log goes.
+    fn read_log(&mut self, log_len: Place, fp_of: &dyn Fn(Place) -> Option<Fingerprint>) {
+        while self.read < log_len {
+            if let Some(fp) = fp_of(self.read) {
+                self.place_of.entry(fp).or_insert(self.read);
+            }
+            self.read += 1;
+        }
     }
 
     /// Records the steps of the state at `place`, expanded; with TLC's
@@ -567,12 +613,7 @@ impl Graph {
         if self.early.is_empty() {
             return None;
         }
-        while self.read < log_len {
-            if let Some(fp) = fp_of(self.read) {
-                self.place_of.entry(fp).or_insert(self.read);
-            }
-            self.read += 1;
-        }
+        self.read_log(log_len, fp_of);
         let Self {
             steps,
             place_of,
@@ -607,7 +648,16 @@ impl Graph {
                 place_of.entry(fp).or_insert(p);
             }
         }
-        let edges: Vec<Vec<(usize, &[u64])>> = (0..places)
+        // A state's own state conditions: those of its first step, all of
+        // which share them.
+        let own = |w: usize| -> &[u64] {
+            self.steps
+                .get(w)
+                .and_then(Option::as_ref)
+                .and_then(|s| s.steps.first())
+                .map_or(&[], |(_, bits, _)| &bits[..])
+        };
+        let edges: Vec<Vec<Edge<'_>>> = (0..places)
             .map(|v| {
                 self.steps
                     .get(v)
@@ -615,21 +665,27 @@ impl Graph {
                     .map(|s| {
                         s.steps
                             .iter()
-                            .filter_map(|(to, bits)| {
+                            .filter_map(|(to, bits, target)| {
                                 let w = match to {
                                     None => v,
                                     Some(fp) => usize::try_from(*place_of.get(fp)?).ok()?,
                                 };
-                                Some((w, &bits[..]))
+                                let target = target.as_deref().unwrap_or_else(|| own(w));
+                                Some((w, &bits[..], target))
                             })
                             .collect()
                     })
                     .unwrap_or_default()
             })
             .collect();
+        let initial: Vec<(usize, &[u64])> = self
+            .initial
+            .iter()
+            .filter_map(|(fp, bits)| Some((usize::try_from(*place_of.get(fp)?).ok()?, &bits[..])))
+            .collect();
         for property in &live.properties {
             for d in &property.disjuncts {
-                if let Some((path, back)) = self.lasso(d, &edges) {
+                if let Some((path, back)) = Self::lasso(d, &edges, &initial) {
                     return Some(Lasso {
                         property: property.name.clone(),
                         path,
@@ -644,9 +700,9 @@ impl Graph {
     /// A lasso satisfying `d`: the path's places and where the cycle goes
     /// back to (`None`: the last state stutters).
     fn lasso(
-        &self,
         d: &Disjunct,
-        edges: &[Vec<(usize, &[u64])>],
+        edges: &[Vec<Edge<'_>>],
+        initial: &[(usize, &[u64])],
     ) -> Option<(Vec<Place>, Option<usize>)> {
         let product = Product {
             edges,
@@ -655,7 +711,7 @@ impl Graph {
         };
         let path_ok = |bits: &[u64]| d.always.iter().all(|&c| bit(bits, c));
         let cycle_ok = |bits: &[u64]| path_ok(bits) && d.ea.iter().all(|&c| bit(bits, c));
-        let reach = self.reach(d, &product, &path_ok);
+        let reach = Self::reach(d, &product, initial, &path_ok);
         for nodes in components(&product, &reach, &cycle_ok) {
             // The component's own steps, by node.
             let local: HashMap<usize, usize> =
@@ -735,9 +791,9 @@ impl Graph {
     /// state where every `I` of `d` holds, at an initial node of its
     /// tableau whose state predicates hold), along steps where `path_ok`.
     fn reach(
-        &self,
         d: &Disjunct,
         product: &Product<'_, '_>,
+        initial: &[(usize, &[u64])],
         path_ok: &dyn Fn(&[u64]) -> bool,
     ) -> Reach {
         let n = product.len();
@@ -752,10 +808,7 @@ impl Graph {
         let mut dist = vec![usize::MAX; n];
         let mut reached = 0;
         let mut queue = VecDeque::new();
-        for (p, bits) in &self.initial {
-            let Ok(s) = usize::try_from(*p) else {
-                continue;
-            };
+        for &(s, bits) in initial {
             if s >= product.edges.len() || !d.init.iter().all(|&c| bit(bits, c)) {
                 continue;
             }
@@ -807,26 +860,40 @@ impl Early {
         place_of: &HashMap<Fingerprint, Place>,
     ) -> Option<Vec<Place>> {
         let expanded = |v: usize| steps.get(v).is_some_and(Option::is_some);
-        // A node settles the case when its predicates hold of its state
-        // and it steps to an accepting node.
-        let settles = |v: usize, t: usize| {
-            let Some(node) = tableau.nodes.get(t) else {
-                return false;
-            };
-            let holds = steps
+        // A state's own state conditions, once it is expanded.
+        let own = |v: usize| {
+            steps
                 .get(v)
                 .and_then(Option::as_ref)
                 .and_then(|st| st.steps.first())
-                .is_some_and(|(_, bits)| bit(bits, node.init_cond));
-            holds
-                && node
-                    .next
+                .map(|(_, bits, _)| &bits[..])
+        };
+        let holds =
+            |bits: &[u64], t: usize| tableau.nodes.get(t).is_some_and(|n| bit(bits, n.init_cond));
+        // A node settles the case when it steps to an accepting node (its
+        // predicates hold of its state: it is made only then).
+        let settles = |t: usize| {
+            tableau.nodes.get(t).is_some_and(|node| {
+                node.next
                     .iter()
                     .any(|&m| tableau.nodes.get(m).is_some_and(|n| n.accepting))
+            })
         };
+        // The nodes of `s` made before it was expanded, their predicates
+        // now tested of it.
         let mut work: VecDeque<(usize, usize)> = VecDeque::new();
-        for &t in self.at.get(&s).map(Vec::as_slice).unwrap_or_default() {
-            if settles(s, t) {
+        let made: Vec<usize> = self.at.get(&s).cloned().unwrap_or_default();
+        let mut kept = Vec::with_capacity(made.len());
+        for t in made {
+            if self.unchecked.remove(&(s, t)) && !own(s).is_some_and(|b| holds(b, t)) {
+                self.pred.remove(&(s, t));
+                continue;
+            }
+            kept.push(t);
+        }
+        self.at.insert(s, kept.clone());
+        for t in kept {
+            if settles(t) {
                 return Some(self.chain((s, t)));
             }
             work.push_back((s, t));
@@ -842,8 +909,8 @@ impl Early {
                 .rev()
                 .take(1)
                 .chain(out.steps.iter().rev().skip(1).rev());
-            for (to, bits) in order {
-                if !bit(bits, node.cond) {
+            for (to, bits, target) in order {
+                if !holds(bits, t) {
                     continue;
                 }
                 let w = match to {
@@ -853,14 +920,24 @@ impl Early {
                         None => continue,
                     },
                 };
+                // The target's own conditions: given with the step, or the
+                // state's once it is expanded, or tested when it is.
+                let known = target.as_deref().or_else(|| own(w));
                 for &m in &node.next {
                     if self.pred.contains_key(&(w, m)) {
                         continue;
                     }
+                    if let Some(b) = known
+                        && !holds(b, m)
+                    {
+                        continue;
+                    }
                     self.pred.insert((w, m), Some((v, t)));
                     self.at.entry(w).or_default().push(m);
-                    if expanded(w) {
-                        if settles(w, m) {
+                    if known.is_none() {
+                        self.unchecked.insert((w, m));
+                    } else if expanded(w) {
+                        if settles(m) {
                             return Some(self.chain((w, m)));
                         }
                         work.push_back((w, m));
@@ -892,11 +969,19 @@ impl Early {
     }
 }
 
+/// A step of the graph: its target, its conditions, and the target's own
+/// state conditions.
+type Edge<'b> = (usize, &'b [u64], &'b [u64]);
+
 /// The product of the behaviour graph and a tableau: node `s * k + t` is
-/// state `s` at tableau node `t`, and it steps along a step of `s` whose
-/// conditions hold `t`'s predicates, to each of `t`'s successors.
+/// state `s` at tableau node `t`, and it steps along each step of `s`
+/// (when `t`'s predicates hold of `s`) to each successor of `t` whose
+/// predicates hold of the step's target, the very successor under
+/// `SYMMETRY` or `VIEW` (TLC's `tnode.isConsistent(s1)`). Without them
+/// the two tests are one; with them, both, as TLC finds the violations
+/// of a symmetric model it finds.
 struct Product<'g, 'b> {
-    edges: &'g [Vec<(usize, &'b [u64])>],
+    edges: &'g [Vec<Edge<'b>>],
     tableau: &'g Tableau,
     k: usize,
 }
@@ -916,9 +1001,15 @@ impl<'b> Product<'_, 'b> {
         let (Some(out), Some(node)) = (self.edges.get(s), self.tableau.nodes.get(t)) else {
             return Vec::new();
         };
+        let nodes = &self.tableau.nodes;
         out.iter()
-            .filter(|(_, bits)| bit(bits, node.cond) && ok(bits))
-            .flat_map(|&(w, bits)| node.next.iter().map(move |&m| (w * self.k + m, bits)))
+            .filter(|(_, bits, _)| bit(bits, node.init_cond) && ok(bits))
+            .flat_map(|&(w, bits, target)| {
+                node.next
+                    .iter()
+                    .filter(move |&&m| nodes.get(m).is_some_and(|n| bit(target, n.init_cond)))
+                    .map(move |&m| (w * self.k + m, bits))
+            })
             .collect()
     }
 }
