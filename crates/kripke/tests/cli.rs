@@ -109,6 +109,22 @@ fn kripke____symmetry____counts_orbits() {
 }
 
 #[test]
+fn kripke____symmetry_set_not_a_group____reduces_by_the_group_it_generates() {
+    let got = kripke("SymmetryUnion", "SymmetryUnion", &[]);
+
+    // TLC 2026.02.28: 4 initial states, 1 distinct; 8 generated, 1
+    // distinct, depth 1. With only the listed permutations some states
+    // stayed apart.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("8 states generated, 1 distinct states found"),
+        "{text}"
+    );
+    assert!(text.contains("The depth of the complete state graph search is 1."));
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

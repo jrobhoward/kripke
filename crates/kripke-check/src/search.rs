@@ -10,6 +10,7 @@
 //! rebuilt by running the actions again from an initial state, as TLC
 //! rebuilds its traces.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 use kripke_cfg::Config;
 use kripke_eval::{Action, EvalError, Model, State};
 use kripke_ir::{Arg, BuiltIn, Expr, OpRef};
-use kripke_value::{Bump, Herd, Value, elements};
+use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
 use thiserror::Error;
 
@@ -293,6 +294,8 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             }
             perms.push(map);
         }
+        perms = subgroup(&perms)
+            .map_err(|e| CheckError::Config(format!("SYMMETRY {}: {e}", name.text)))?;
     }
     Ok(Plan {
         init: behavior.init,
@@ -319,6 +322,67 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
     })
+}
+
+/// The group the permutations `generators` generate, as TLC's
+/// `MVPerm.permutationSubgroup` makes it: every composition of them, the
+/// identity included, each once. A `SYMMETRY` set need not be a group
+/// (`Permutations(Nodes) \cup Permutations(Values)` lacks the
+/// permutations that move both), and the least fingerprint is taken over
+/// the group.
+///
+/// # Errors
+///
+/// A message when a permutation maps a model value to something else.
+fn subgroup(
+    generators: &[Vec<(Symbol, Value<'static>)>],
+) -> Result<Vec<Vec<(Symbol, Value<'static>)>>, String> {
+    type Perm = BTreeMap<Symbol, Symbol>;
+    // Each image's value, to give the group's permutations back as values.
+    let mut values: BTreeMap<Symbol, Value<'static>> = BTreeMap::new();
+    let mut gens: Vec<Perm> = Vec::new();
+    for g in generators {
+        let mut perm = Perm::new();
+        for (from, to) in g {
+            let Value::Model { name, .. } = to else {
+                return Err("permutations must be of model values".to_owned());
+            };
+            values.insert(*name, *to);
+            if from != name {
+                perm.insert(*from, *name);
+            }
+        }
+        gens.push(perm);
+    }
+    let compose = |g: &Perm, p: &Perm| -> Perm {
+        let mut out = Perm::new();
+        for &s in g.keys().chain(p.keys()) {
+            let mid = p.get(&s).copied().unwrap_or(s);
+            let to = g.get(&mid).copied().unwrap_or(mid);
+            if to != s {
+                out.insert(s, to);
+            }
+        }
+        out
+    };
+    let mut group: BTreeSet<Perm> = BTreeSet::from([Perm::new()]);
+    let mut frontier: Vec<Perm> = vec![Perm::new()];
+    while let Some(p) = frontier.pop() {
+        for g in &gens {
+            let q = compose(g, &p);
+            if group.insert(q.clone()) {
+                frontier.push(q);
+            }
+        }
+    }
+    Ok(group
+        .into_iter()
+        .map(|p| {
+            p.into_iter()
+                .filter_map(|(from, to)| Some((from, *values.get(&to)?)))
+                .collect()
+        })
+        .collect())
 }
 
 /// Where the search stopped, for the counterexample: the recorded state

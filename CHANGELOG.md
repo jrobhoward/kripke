@@ -227,6 +227,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `SYMMETRY` reduces by the group its permutations generate, as TLC's
+  `MVPerm.permutationSubgroup` does, rather than by the permutations
+  listed: `Permutations(N) \cup Permutations(D)` lacked those moving
+  both, and `MCFlashWithMutex` from tlaplus/Examples found 2,429
+  distinct states at depth 36 where TLC finds 2,024 at depth 21 (now the
+  same). A single `Permutations(S)` is already a group, so bulkhead's
+  results do not change.
 - `\cup`, `\cap` and `\` with an infinite operand give a set kept as a
   description, as TLC's do, instead of an error: membership is decided
   without listing it (`N \in Nat \ {0}`), and an intersection or
