@@ -112,17 +112,31 @@ pub struct Stats {
     pub queue: u64,
     /// The depth reached (TLC's diameter).
     pub diameter: u64,
+    /// A simulation's traces.
+    pub traces: u64,
+    /// A simulation's mean trace length, rounded down, as TLC's
+    /// `levelmean`.
+    pub level_mean: u64,
+    /// The variance of its trace lengths, rounded down
+    /// (`levelvariance`).
+    pub level_variance: u64,
 }
 
-static STATS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static STATS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 static STARTED: RwLock<Option<Instant>> = RwLock::new(None);
 
 /// Sets the search's counts.
 pub fn set_stats(s: Stats) {
-    for (slot, v) in STATS
-        .iter()
-        .zip([s.initial, s.generated, s.distinct, s.queue, s.diameter])
-    {
+    for (slot, v) in STATS.iter().zip([
+        s.initial,
+        s.generated,
+        s.distinct,
+        s.queue,
+        s.diameter,
+        s.traces,
+        s.level_mean,
+        s.level_variance,
+    ]) {
         slot.store(v, Ordering::Relaxed);
     }
 }
@@ -136,6 +150,9 @@ pub(crate) fn stats() -> Stats {
         distinct: v(2),
         queue: v(3),
         diameter: v(4),
+        traces: v(5),
+        level_mean: v(6),
+        level_variance: v(7),
     }
 }
 

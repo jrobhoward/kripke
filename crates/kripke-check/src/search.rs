@@ -493,10 +493,6 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             config.view.is_some() && config.symmetry.is_some(),
             "VIEW with SYMMETRY",
         ),
-        (
-            !config.postconditions.is_empty() && options.simulate.is_some(),
-            "POSTCONDITION with -simulate",
-        ),
         (config.periodic.is_some(), "_PERIODIC"),
         (config.rl_reward.is_some(), "_RL_REWARD"),
         (!config.possible.is_empty(), "_POSSIBLE"),
@@ -1667,6 +1663,7 @@ impl Search<'_, '_, '_> {
                     distinct: self.out.distinct,
                     queue: (after + self.next.len()) as u64,
                     diameter: level,
+                    ..kripke_eval::Stats::default()
                 });
                 if last_report.elapsed() >= progress_every {
                     last_report = Instant::now();
@@ -2007,6 +2004,20 @@ pub fn check(
     }
     if let Some(sim) = &options.simulate {
         let mut out = simulate::simulate(model, &plan, options, sim, empty, events)?;
+        if let Some(s) = &out.simulation {
+            kripke_eval::set_stats(kripke_eval::Stats {
+                generated: out.generated,
+                traces: s.traces,
+                level_mean: s.lengths.0,
+                level_variance: s.lengths.1,
+                ..kripke_eval::Stats::default()
+            });
+        }
+        if out.verdict == Verdict::Pass
+            && let Some(verdict) = postconditions(model, &plan)
+        {
+            out.verdict = verdict;
+        }
         if let Some(alias) = plan.alias {
             show_alias(model, alias, &mut out.trace);
         }
@@ -2154,25 +2165,12 @@ pub fn check(
         distinct: search.out.distinct,
         queue: search.out.left,
         diameter: search.out.depth,
+        ..kripke_eval::Stats::default()
     });
-    if search.out.verdict == Verdict::Pass {
-        for (_, body) in &plan.postconditions {
-            let at = body
-                .loc
-                .as_ref()
-                .map_or_else(|| "?".to_owned(), ToString::to_string);
-            match model.constant(body, &Bump::new()) {
-                Ok(Value::Bool(true)) => {}
-                Ok(_) => {
-                    search.out.verdict = Verdict::PostconditionFalse(at);
-                    break;
-                }
-                Err(e) => {
-                    search.out.verdict = Verdict::PostconditionFailed(at, e.to_string());
-                    break;
-                }
-            }
-        }
+    if search.out.verdict == Verdict::Pass
+        && let Some(verdict) = postconditions(model, &plan)
+    {
+        search.out.verdict = verdict;
     }
     // Each goal's trace, to the first state in TLC's order where it holds.
     search.out.goals = plan
@@ -2192,6 +2190,24 @@ pub fn check(
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());
     Ok(search.out)
+}
+
+/// The first `POSTCONDITION` that is false or fails, as its verdict;
+/// evaluated after a search or simulation that found nothing, with
+/// `TLCGet("stats")` set to its final counts, as TLC.
+fn postconditions(model: &Model, plan: &Plan<'_>) -> Option<Verdict> {
+    for (_, body) in &plan.postconditions {
+        let at = body
+            .loc
+            .as_ref()
+            .map_or_else(|| "?".to_owned(), ToString::to_string);
+        match model.constant(body, &Bump::new()) {
+            Ok(Value::Bool(true)) => {}
+            Ok(_) => return Some(Verdict::PostconditionFalse(at)),
+            Err(e) => return Some(Verdict::PostconditionFailed(at, e.to_string())),
+        }
+    }
+    None
 }
 
 #[cfg(test)]

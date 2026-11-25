@@ -331,6 +331,26 @@ fn simulation_lines(
         out.push("Error: The behavior up to this point is:".to_owned());
         trace_lines(model, outcome, out);
     };
+    // A postcondition, after the traces: TLC prints the error and the
+    // progress, without the states generated or the seed.
+    let post = match &outcome.verdict {
+        Verdict::PostconditionFalse(at) => Some(vec![format!("Error: Assumption {at} is false.")]),
+        Verdict::PostconditionFailed(at, message) => Some(vec![
+            format!("Error: Evaluating assumption {at} failed."),
+            message.clone(),
+        ]),
+        _ => None,
+    };
+    if let Some(lines) = post {
+        out.extend(lines);
+        out.push(progress);
+        out.push(format!(
+            "Finished in {} at ({})",
+            elapsed(took),
+            timestamp(at)
+        ));
+        return out;
+    }
     let violated = match &outcome.verdict {
         Verdict::Pass | Verdict::GoalsReached => false,
         Verdict::InvariantViolated(name) => {

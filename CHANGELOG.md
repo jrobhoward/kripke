@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `POSTCONDITION` with `-simulate`: evaluated after the traces, as TLC,
+  with `TLCGet("stats")` a simulation's record (`traces`, `levelmean`,
+  `levelvariance`, `generated`; `distinct` -1); a false one prints TLC's
+  error and progress and exits 10. It was refused.
 - `kripke-oracle` runs manyan as an oracle (`--oracle manyan`,
   `--reference` or `--candidate manyan`; `--manyan` or `KRIPKE_MANYAN`
   names the binary); on bulkhead's L1 configurations it gives TLC's
@@ -533,6 +537,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `TLCGet("stats").worker` is 0, the number of the worker evaluating as
+  TLC gives it in a postcondition, where it was the number of workers.
 - `kripke-oracle` reads a property TLC names by its place ("Action
   property line 28, col 17 to line 28, col 29 of module M is violated"),
   and counts a violated action property, or a property false initially,

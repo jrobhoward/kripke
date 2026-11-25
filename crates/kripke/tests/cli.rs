@@ -1021,6 +1021,32 @@ fn kripke____fairness_of_next_under_a_constraint____enabled_takes_no_constraint_
 }
 
 #[test]
+fn kripke____postcondition_after_a_simulation____reads_its_stats_as_tlc() {
+    let sim = ["-simulate", "num=3", "-depth", "4", "-seed", "7"];
+
+    let holds = kripke("SimPost", "SimPost", &sim);
+    let fails = kripke("SimPost", "SimPostFalse", &sim);
+
+    let text = stdout(&holds);
+    assert_eq!(holds.status.code(), Some(0), "{text}");
+    assert!(text.contains("[ traces |-> 3,\n  worker |-> 0,"), "{text}");
+    assert!(
+        text.contains("  levelmean |-> 4,\n  levelvariance |-> 0 ]"),
+        "{text}"
+    );
+    let text = stdout(&fails);
+    assert_eq!(fails.status.code(), Some(10), "{text}");
+    assert!(
+        text.contains(
+            "Error: Assumption line 12, col 14 to line 12, col 39 of module SimPost is false.\n\
+             Progress: 13 states checked, 3 traces generated"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("Simulation using seed"), "{text}");
+}
+
+#[test]
 fn kripke____values_longer_than_a_line____are_broken_as_tlc_breaks_them() {
     let out = kripke("Wrap", "Wrap", &[]);
 

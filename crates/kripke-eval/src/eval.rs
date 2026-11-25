@@ -1690,19 +1690,38 @@ impl Model {
     fn tlc_stats<'v>(&self, arena: &'v Bump, loc: Option<&Loc>) -> Result<Value<'v>, Fail> {
         let st = crate::tlc::stats();
         let int = |n: u64| Value::Int(i32::try_from(n).unwrap_or(i32::MAX));
-        let wanted = [
-            ("queue", st.queue),
-            ("distinct", st.distinct),
-            ("initial", st.initial),
-            ("generated", st.generated),
-            ("diameter", st.diameter),
-            ("duration", crate::tlc::duration()),
-            ("worker", crate::tlc::run().workers),
-        ];
+        // `worker` is the number of the worker evaluating: kripke's
+        // results are one worker's, and TLC's postcondition is evaluated
+        // by none, so 0. A simulation's record has its own fields, those
+        // TLC does not count -1; its `behavior` and `actions` are not
+        // given.
+        let wanted: &[(&str, Value<'v>)] = if crate::tlc::run().simulate.is_some() {
+            &[
+                ("traces", int(st.traces)),
+                ("worker", int(0)),
+                ("duration", int(crate::tlc::duration())),
+                ("generated", int(st.generated)),
+                ("distinct", Value::Int(-1)),
+                ("retries", Value::Int(-1)),
+                ("distinctvalues", Value::Int(-1)),
+                ("levelmean", int(st.level_mean)),
+                ("levelvariance", int(st.level_variance)),
+            ]
+        } else {
+            &[
+                ("queue", int(st.queue)),
+                ("distinct", int(st.distinct)),
+                ("initial", int(st.initial)),
+                ("generated", int(st.generated)),
+                ("diameter", int(st.diameter)),
+                ("duration", int(crate::tlc::duration())),
+                ("worker", int(0)),
+            ]
+        };
         let mut fields = Fields::with_capacity_in(wanted.len(), arena);
-        for (name, n) in wanted {
+        for &(name, v) in wanted {
             if let Some(name) = self.symbols.get(name) {
-                fields.push((name, int(n)));
+                fields.push((name, v));
             }
         }
         Value::record(fields).map_err(|e| EvalError::value(&e, loc))
