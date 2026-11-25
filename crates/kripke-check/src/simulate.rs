@@ -97,6 +97,8 @@ struct Trace {
     fps: Vec<Fingerprint>,
     /// The action of each step.
     actions: Vec<usize>,
+    /// The successors generated, of every action tried at each step.
+    generated: u64,
     /// How it ended, when not at the depth or a deadlock unchecked.
     violation: Option<(Verdict, Vec<Step>)>,
     /// A temporal property's violation: how its cycle closes.
@@ -134,7 +136,7 @@ impl Counted {
             self.next += 1;
             self.traces += 1;
             let steps = t.actions.len() as u64;
-            self.checked += steps;
+            self.checked += t.generated;
             // TLC counts a trace's length once it is checked: not that of
             // a trace that ends in a violation.
             if t.violation.is_none() {
@@ -384,6 +386,12 @@ pub(super) fn simulate(
     Ok(out)
 }
 
+/// The primes TLC's `RandomGenerator.nextPrime` draws from, the first of
+/// its list: any prime above the number of actions visits each of them.
+const PRIMES: [usize; 8] = [
+    1_277_011, 1_277_021, 1_277_039, 1_277_041, 1_277_063, 1_277_069, 1_277_077, 1_277_083,
+];
+
 /// Trace `k`: from a random initial state, a random successor at each
 /// step, to `sim.depth` steps, a deadlock (when TLC would report one) or
 /// a violation.
@@ -401,6 +409,7 @@ fn run_trace(
     let mut trace = Trace {
         fps: Vec::new(),
         actions: Vec::new(),
+        generated: 0,
         violation: None,
         lasso: None,
     };
@@ -431,14 +440,53 @@ fn run_trace(
         }
     }
     let mut state: &[Value<'_>] = first;
+    let actions = plan.actions.len();
     for depth in 1..=sim.depth {
         set_level(depth - 1);
+        // TLC's choice: an action at random, and while it has no successor
+        // in the model the one a random prime further on; then one of its
+        // successors. Each successor of each action tried is counted and
+        // checked against the invariants and action properties, chosen or
+        // not, in the model or not, as TLC's `addElement`.
         let mut candidates: Vec<(usize, &[Value<'_>])> = Vec::new();
         let mut all: Vec<&[Value<'_>]> = Vec::new();
-        for (a, action) in plan.actions.iter().enumerate() {
-            let found = model.action_states(action, state, &arena, &mut |t| {
+        let mut tried = vec![false; actions];
+        let mut index = rng.below(actions.max(1));
+        let stride = PRIMES[rng.below(PRIMES.len())] % actions.max(1);
+        for _ in 0..actions {
+            tried[index] = true;
+            let mut bad: Option<(&[Value<'_>], Verdict)> = None;
+            let found = model.action_states(&plan.actions[index], state, &arena, &mut |t| {
+                // The first violation found is reported; the rest pass.
+                if bad.is_some() {
+                    return Ok(());
+                }
+                trace.generated += 1;
                 if plan.live.is_some() {
                     all.push(t);
+                }
+                set_level(depth);
+                if let Some(v) = invariants(model, plan, &arena, t) {
+                    let verdict = match v {
+                        Ok(name) => Verdict::InvariantViolated(name),
+                        Err(e) => Verdict::Error(e),
+                    };
+                    bad = Some((t, verdict));
+                    return Ok(());
+                }
+                set_level(depth - 1);
+                for (name, p) in &plan.properties {
+                    match p.holds_on_step(model, state, t, &arena) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            bad = Some((t, Verdict::ActionPropertyViolated(name.clone())));
+                            return Ok(());
+                        }
+                        Err(e) => {
+                            bad = Some((t, Verdict::Error(e)));
+                            return Ok(());
+                        }
+                    }
                 }
                 set_level(depth);
                 for c in &plan.constraints {
@@ -453,12 +501,34 @@ fn run_trace(
                         return Ok(());
                     }
                 }
-                candidates.push((a, t));
+                candidates.push((index, t));
                 Ok(())
             });
+            if let Some((t, verdict)) = bad {
+                path.push((Some(index), t));
+                trace.violation = Some(report(&path, verdict));
+                return trace;
+            }
             if let Err(e) = found {
                 trace.violation = Some(report(&path, Verdict::Error(e)));
                 return trace;
+            }
+            if !candidates.is_empty() {
+                break;
+            }
+            index = (index + stride) % actions;
+        }
+        // The liveness check's `ENABLED` takes every successor.
+        if plan.live.is_some() {
+            for (_, action) in plan.actions.iter().enumerate().filter(|&(a, _)| !tried[a]) {
+                let found = model.action_states(action, state, &arena, &mut |t| {
+                    all.push(t);
+                    Ok(())
+                });
+                if let Err(e) = found {
+                    trace.violation = Some(report(&path, Verdict::Error(e)));
+                    return trace;
+                }
             }
         }
         alls.push(all);
@@ -472,30 +542,7 @@ fn run_trace(
         let (a, t) = candidates[rng.below(candidates.len())];
         path.push((Some(a), t));
         trace.actions.push(a);
-        set_level(depth - 1);
-        for (name, p) in &plan.properties {
-            match p.holds_on_step(model, state, t, &arena) {
-                Ok(true) => {}
-                Ok(false) => {
-                    trace.violation =
-                        Some(report(&path, Verdict::ActionPropertyViolated(name.clone())));
-                    return trace;
-                }
-                Err(e) => {
-                    trace.violation = Some(report(&path, Verdict::Error(e)));
-                    return trace;
-                }
-            }
-        }
         set_level(depth);
-        if let Some(v) = invariants(model, plan, &arena, t) {
-            let verdict = match v {
-                Ok(name) => Verdict::InvariantViolated(name),
-                Err(e) => Verdict::Error(e),
-            };
-            trace.violation = Some(report(&path, verdict));
-            return trace;
-        }
         match fingerprint(model, plan, t, &arena) {
             Ok(fp) => trace.fps.push(fp),
             Err(e) => {

@@ -419,6 +419,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `-simulate` chooses each step as TLC does: an action at random (the
+  next by a random prime stride while one has no successor in the
+  model), then one of its successors; every successor of each action
+  tried is checked against the invariants and action properties and
+  counted among the states checked, chosen or not, as in TLC. kripke
+  chose among all successors and checked the chosen one only.
 - A value longer than 80 characters is broken over several lines as TLC
   breaks it (`tlc2.pprint`): in the states of a trace, `ALIAS` and
   `Print`/`PrintT`; `Print(out, val)` prints both arguments, two spaces
