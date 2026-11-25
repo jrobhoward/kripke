@@ -28,7 +28,7 @@ Where it stands (2026-11-24): 61 of the 129 bulkhead configurations had TLC reco
 
 Exit: every safety configuration in `bulkhead` that TLC finishes in under 10 minutes gives TLC's verdict, violated name, distinct states and depth, at 1 and at 12 workers; `L2_Crashes_Fixed1` timed against TLC on the idle 16-core machine (BASELINE.md).
 
-- **O1b TLC's records for the bulkhead corpus** (S, machine time; running). `kripke-oracle run --corpus corpus/bulkhead.toml --workers 1 --timeout 600`, then the same at `--workers 12` (started 2026-11-25), so phase 1's exit has TLC's results for every configuration under 10 minutes and a timeout record for the rest; then `kripke-oracle compare` at both worker counts, and any difference explained.
+- **O1b TLC's records for the bulkhead corpus** (S, machine time; running). `kripke-oracle run --corpus corpus/bulkhead.toml --workers 1 --timeout 600`, then the same at `--workers 12` (started 2026-11-25; it shared the machine that day with kripke's runs and comparisons, so a timeout record near the 10 minutes is not a finding, and the one-worker comparison with kripke was started beside it), so phase 1's exit has TLC's results for every configuration under 10 minutes and a timeout record for the rest; then `kripke-oracle compare` at both worker counts, and any difference explained.
 
 ## Phase 2: the examples corpus
 
