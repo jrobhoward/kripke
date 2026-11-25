@@ -60,26 +60,6 @@ pub fn duration(d: Duration) -> String {
     }
 }
 
-/// A large count in words: `950`, `12.3 thousand`, `4.1 million`, `5.8
-/// billion`.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "one decimal shown; exact to 2^53"
-)]
-pub fn about(n: u64) -> String {
-    const SCALES: [(f64, &str); 4] = [
-        (1e12, "trillion"),
-        (1e9, "billion"),
-        (1e6, "million"),
-        (1e3, "thousand"),
-    ];
-    let x = n as f64;
-    SCALES.iter().find(|(scale, _)| x >= *scale).map_or_else(
-        || n.to_string(),
-        |(scale, word)| format!("{:.1} {word}", x / scale),
-    )
-}
-
 #[cfg(test)]
 #[path = "format_tests.rs"]
 mod format_tests;

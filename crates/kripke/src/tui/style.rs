@@ -6,7 +6,6 @@ use std::env;
 
 use ratatui::style::{Color, Style};
 
-use super::estimate::Estimate;
 use super::system::{Filesystem, Machine};
 use crate::run::Ended;
 
@@ -117,15 +116,6 @@ impl Palette {
             self.warn()
         } else {
             Style::default()
-        }
-    }
-
-    /// How the estimate of the time left is shown.
-    pub fn estimate(self, estimate: &Estimate) -> Style {
-        match estimate {
-            Estimate::Unknown => Style::default(),
-            Estimate::Growing { .. } => self.warn(),
-            Estimate::Shrinking { .. } => self.good(),
         }
     }
 }

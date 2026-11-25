@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 
-use super::{about, bytes, count, duration, rate};
+use super::{bytes, count, duration, rate};
 
 #[test]
 fn count____below_a_thousand____has_no_separator() {
@@ -51,18 +51,6 @@ fn duration____each_scale____shows_its_units() {
     ];
 
     assert_eq!(got, ["42s", "4m 05s", "3h 05m 40s", "2d 03h 10m"]);
-}
-
-#[test]
-fn about____each_scale____uses_its_word() {
-    let got = [
-        about(950),
-        about(12_345),
-        about(4_100_000),
-        about(5_786_226_695),
-    ];
-
-    assert_eq!(got, ["950", "12.3 thousand", "4.1 million", "5.8 billion"]);
 }
 
 proptest! {

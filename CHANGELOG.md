@@ -455,6 +455,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `-tui` no longer shows an estimate of the time left: replayed on eight
+  finished runs it was 27% to 96% short or up to 909% over. The states
+  found per level, the pace and the queue show the progress and the work
+  known to remain.
 - An unknown name in a module read by kripke's own front end is reported
   with the place of the expression that uses it, as SANY reports it
   (`unknown name y (line 5, col 18 to line 5, col 18 of module Un)`).

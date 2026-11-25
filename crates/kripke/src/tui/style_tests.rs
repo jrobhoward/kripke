@@ -6,7 +6,6 @@ use ratatui::style::{Color, Style};
 
 use super::Palette;
 use crate::run::Ended;
-use crate::tui::estimate::Estimate;
 use crate::tui::system::{Filesystem, Machine};
 
 fn machine(available: u64) -> Machine {
@@ -76,24 +75,6 @@ fn free____machine_of_no_memory____is_plain() {
     });
 
     assert_eq!(got, Style::default());
-}
-
-#[test]
-fn estimate____growing_and_shrinking____warn_and_good() {
-    let p = Palette::new(true);
-
-    let got = [
-        p.estimate(&Estimate::Unknown).fg,
-        p.estimate(&Estimate::Growing { ratio: 1.2 }).fg,
-        p.estimate(&Estimate::Shrinking {
-            ratio: 0.8,
-            to_find: 1,
-            left: std::time::Duration::ZERO,
-        })
-        .fg,
-    ];
-
-    assert_eq!(got, [None, Some(Color::Yellow), Some(Color::Green)]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The terminal interface (ROADMAP U1), built with the `tui` feature and
-//! shown with `-tui`: the time running, whether the state space is still
-//! growing, memory and disk in use, an estimate of the time left, and the
-//! result once the search ends.
+//! shown with `-tui`: the time running, the states found per level, the
+//! pace and the queue, memory and disk in use, and the result once the
+//! search ends.
 //!
 //! The search runs on a thread of its own and sends its events here; this
 //! thread draws the view, reads the keys and samples memory and disk. TLC's
@@ -9,7 +9,6 @@
 //! run's log (`run`).
 
 mod app;
-mod estimate;
 mod format;
 mod history;
 mod signals;

@@ -9,8 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Row, Sparkline, Table, Wrap};
 
 use super::app::{App, Ending, Phase};
-use super::estimate::Estimate;
-use super::format::{about, bytes, count, duration, rate};
+use super::format::{bytes, count, duration, rate};
 use super::history::Span as LevelSpan;
 use super::style::Palette;
 
@@ -184,7 +183,7 @@ fn states_lines(app: &App) -> Vec<Line<'static>> {
     lines
 }
 
-/// Memory, disk and CPU, and while the search runs the time left.
+/// Memory, disk and CPU.
 fn resources_lines(app: &App) -> Vec<Line<'static>> {
     let p = app.palette;
     let unknown = || "not available".to_owned();
@@ -213,14 +212,6 @@ fn resources_lines(app: &App) -> Vec<Line<'static>> {
     }
     lines.push(disk_line(app));
     lines.push(cpu_line(app));
-    // No estimate of a simulation: it runs until stopped or `num`.
-    if app.ending.is_none() && app.simulation.is_none() {
-        let estimate = app.estimate();
-        let (left, detail) = estimate_text(&estimate);
-        lines.push(Line::default());
-        lines.push(styled_field("time left", left, p.estimate(&estimate)));
-        lines.push(field("", detail).dim());
-    }
     lines
 }
 
@@ -265,31 +256,6 @@ fn cpu_line(app: &App) -> Line<'static> {
         ));
     }
     Line::from(spans)
-}
-
-/// The time left and what it rests on, in words.
-pub fn estimate_text(estimate: &Estimate) -> (String, String) {
-    match *estimate {
-        Estimate::Unknown => (
-            "no estimate yet".to_owned(),
-            "needs three levels and a minute of pace".to_owned(),
-        ),
-        Estimate::Growing { ratio } => (
-            "no estimate: still growing".to_owned(),
-            format!("each level finds {ratio:.2} times the one before"),
-        ),
-        Estimate::Shrinking {
-            ratio,
-            to_find,
-            left,
-        } => (
-            format!("{} (an estimate)", duration(left)),
-            format!(
-                "about {} states to find; levels shrink to {ratio:.2} each",
-                about(to_find)
-            ),
-        ),
-    }
 }
 
 /// States found per level, a span of several levels spread evenly.

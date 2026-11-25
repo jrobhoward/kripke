@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use kripke_check::{Event, Progress, SimProgress};
 
-use super::estimate::{Estimate, estimate};
 use super::history::{History, Sample};
 use super::style::Palette;
 use super::system::{Filesystem, Machine, Process};
@@ -205,24 +204,6 @@ impl App {
         {
             self.stop_pending = None;
         }
-    }
-
-    /// The estimate of the time left from the reports so far.
-    pub fn estimate(&self) -> Estimate {
-        let (Some((level, found, _)), Some(latest), Some(pace)) = (
-            self.history.current(),
-            self.history.latest(),
-            self.history.pace(),
-        ) else {
-            return Estimate::Unknown;
-        };
-        estimate(
-            &self.history.spans(),
-            level,
-            found,
-            latest.progress.left,
-            pace.expanded,
-        )
     }
 }
 

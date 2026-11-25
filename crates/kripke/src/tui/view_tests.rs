@@ -10,10 +10,9 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 
-use super::{draw, estimate_text, per_level};
+use super::{draw, per_level};
 use crate::run::Ended;
 use crate::tui::app::{App, Ending};
-use crate::tui::estimate::Estimate;
 use crate::tui::history::Span;
 use crate::tui::style::Palette;
 use crate::tui::system::{Filesystem, Machine, Process};
@@ -113,7 +112,7 @@ fn draw____running_search____shows_counts_levels_and_memory() {
         got.contains("Checkpointing of run states/24-11-24"),
         "{got}"
     );
-    assert!(got.contains("no estimate: still growing"), "{got}");
+    assert!(!got.contains("time left"), "{got}");
 }
 
 #[test]
@@ -133,23 +132,6 @@ fn draw____stop_key_pressed____asks_for_a_second() {
     let got = screen(&app, Duration::from_secs(80), 110, 36);
 
     assert!(got.contains("Press q again to stop the search."), "{got}");
-}
-
-#[test]
-fn estimate_text____shrinking____gives_the_time_and_states_left() {
-    let estimate = Estimate::Shrinking {
-        ratio: 0.97,
-        to_find: 1_234_000_000,
-        left: Duration::from_secs(3 * 3600 + 58 * 60),
-    };
-
-    let (left, detail) = estimate_text(&estimate);
-
-    assert_eq!(left, "3h 58m 00s (an estimate)");
-    assert_eq!(
-        detail,
-        "about 1.2 billion states to find; levels shrink to 0.97 each"
-    );
 }
 
 #[test]
@@ -221,7 +203,7 @@ fn draw____finished_on_80_by_24____shows_the_result_below_the_levels() {
     );
     assert!(got.contains("q or Enter: close the view"), "{got}");
     assert!(got.contains("finished"), "{got}");
-    // The final counts, not the last report's, and no pace or estimate.
+    // The final counts, not the last report's, and no pace.
     assert!(got.contains("65,000"), "{got}");
     assert!(!got.contains("generated/min"), "{got}");
     assert!(!got.contains("time left"), "{got}");
@@ -275,10 +257,6 @@ fn draw____searching____colours_the_state_cyan() {
     let got = buffer(&app, 110, 36);
 
     assert_eq!(colour_of(&got, "searching level 4"), Some(Color::Cyan));
-    assert_eq!(
-        colour_of(&got, "no estimate: still growing"),
-        Some(Color::Yellow)
-    );
 }
 
 #[test]
