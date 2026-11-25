@@ -65,6 +65,7 @@ fn model(dir: &Path) -> Model {
         spec: dir.join("Spec.tla"),
         config: dir.join("M.cfg"),
         options: vec!["-deadlock".to_owned()],
+        expected: None,
     }
 }
 

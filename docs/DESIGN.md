@@ -161,6 +161,15 @@ Values live in three kinds of arena, by how long they last:
 
 Lifetimes say which arena a value may point into: a value in the search's arena outlives a worker's, so it may be used where a worker's value is expected, and the compiler rejects any value kept past its arena's reset. The arenas are references, not indices (handles) into vectors: an element is read as a slice, not looked up through the arena each time, and reading needs no borrow of an arena that evaluating may also be appending to. `bumpalo` and `bumpalo-herd` (both MIT OR Apache-2.0) hold the `unsafe` code, and kripke's crates keep `#![forbid(unsafe_code)]`. A one-worker run of `DrF_Vac_Leased` took 39.9 s instead of 54.2, 1.35 times manyan's, and 16 workers 3.63 s instead of 4.86; allocating and freeing went from about a fifth of the samples to about 3.5% (BASELINE.md, "Values in arenas").
 
+### Room for a distributed search
+
+Not planned: kripke checks on one machine. A later mode with one coordinating process and workers on other machines (states sent for expansion, the set of seen states split between them) is not ruled out, and what the design does now keeps it possible:
+
+- **Results do not depend on who expands a state.** The search is level by level, and phases 2 and 3 decide in TLC's order which successors are new; workers on other machines would change nothing a run reports.
+- **States travel as bytes.** A value's snapshot (`kripke_value::snapshot`) is self-contained given the symbol table, which every process builds alike from the same inputs, and a fingerprint is a pure function of the state.
+- **The set of seen states splits by fingerprint.** Its table and runs are indexed by a fingerprint's top bits, so each machine could own a range.
+- **What would change.** The queue's rows index each variable's table in one process, so states would cross machines as snapshots or with their tables' new values; a state's place in the trace log is 40 bits of one log, which would gain a machine's number. A change that makes either harder to undo says so in this file.
+
 ## Improvements beyond TLC
 
 Planned in the roadmap, each to be measured against TLC on the same machine:

@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-oracle` reads the tlaplus/Examples corpus (ROADMAP X1):
+  `corpus/examples.toml` with `format = "tlaplus-examples"` takes its
+  models from each specification's `manifest.json` (the 191
+  exhaustive-search models), each with the result and counts TLC
+  recorded there, and `compare --reference manifest` compares kripke
+  with those: the kind of result, distinct states and depth.
 - The workspace: crates `kripke` (the command), `kripke-ir`, `kripke-sany`,
   `kripke-cfg`, `kripke-value`, `kripke-eval`, `kripke-check` and
   `kripke-oracle`, each documented with its job and empty until its

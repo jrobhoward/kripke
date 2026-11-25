@@ -87,7 +87,7 @@ pub fn explore(
         .iter()
         .map(|n| body(model, &n.text))
         .collect();
-    // Only `[][A]_v` properties: liveness is phase 3's.
+    // Only `[][A]_v` properties: liveness is ROADMAP L1's.
     let properties: Vec<(&str, &Expr)> = config
         .properties
         .iter()

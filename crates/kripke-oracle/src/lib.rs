@@ -14,6 +14,7 @@
 pub mod cache;
 pub mod compare;
 mod error;
+pub mod examples;
 mod glob;
 mod hash;
 pub mod manifest;
@@ -25,6 +26,7 @@ pub mod tlc_output;
 pub use cache::{Cache, Record};
 pub use compare::{Comparison, Difference, compare};
 pub use error::OracleError;
+pub use examples::{Expected, ExpectedResult};
 pub use manifest::{Corpus, Model, load};
 pub use oracle::Oracle;
 pub use outcome::{Outcome, Verdict};

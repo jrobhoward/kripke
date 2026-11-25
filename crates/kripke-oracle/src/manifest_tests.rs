@@ -137,3 +137,45 @@ fn load____group_prefix____names_models_apart() {
     let ids: Vec<_> = got.models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["Live", "Safe1", "Safe2", "again.Safe1"]);
 }
+
+#[test]
+fn load____examples_format____reads_the_checkouts_manifests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let spec = tmp.path().join("specifications/Toy");
+    fs::create_dir_all(&spec).unwrap();
+    fs::write(
+        spec.join("manifest.json"),
+        r#"{"modules": [{"path": "specifications/Toy/Toy.tla", "features": [],
+            "models": [{"path": "specifications/Toy/Toy.cfg", "runtime": "00:00:01",
+                        "mode": "exhaustive search", "result": "deadlock failure"}]}]}"#,
+    )
+    .unwrap();
+    let manifest = tmp.path().join("examples.toml");
+    fs::write(
+        &manifest,
+        "name = \"ex\"\nroot_env = \"KRIPKE_CORPUS_EX_UNSET\"\nformat = \"tlaplus-examples\"\n",
+    )
+    .unwrap();
+
+    let got = load(&manifest, Some(tmp.path())).unwrap();
+
+    assert_eq!(got.models.len(), 1);
+    assert_eq!(got.models[0].id, "Toy.Toy");
+    assert!(got.models[0].expected.is_some());
+}
+
+#[test]
+fn load____examples_format_with_groups____is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    toy_corpus(tmp.path());
+    let manifest = tmp.path().join("toy.toml");
+    fs::write(
+        &manifest,
+        MANIFEST.replace("root_env", "format = \"tlaplus-examples\"\nroot_env"),
+    )
+    .unwrap();
+
+    let got = load(&manifest, Some(tmp.path()));
+
+    assert!(matches!(got, Err(OracleError::Manifest { .. })));
+}

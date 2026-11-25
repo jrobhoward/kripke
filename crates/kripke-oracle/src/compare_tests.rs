@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{Comparison, Field, compare};
+use super::{Comparison, Field, compare, compare_expected};
+use crate::examples::{Expected, ExpectedResult};
 use crate::outcome::{Outcome, Verdict};
 
 fn outcome(
@@ -138,4 +139,56 @@ fn compare____timeout_on_either_side____is_incomparable() {
 
     assert!(matches!(got.0, Comparison::Incomparable(ref why) if why.contains("candidate")));
     assert!(matches!(got.1, Comparison::Incomparable(ref why) if why.contains("reference")));
+}
+
+fn expected(result: ExpectedResult, distinct: Option<u64>) -> Expected {
+    Expected {
+        result,
+        distinct,
+        generated: distinct.map(|d| d * 3),
+        depth: distinct.map(|_| 5),
+    }
+}
+
+#[test]
+fn compare_expected____same_kind_of_result_and_counts____is_the_same() {
+    let tlc = expected(ExpectedResult::Pass, Some(10));
+    let ours = outcome(Verdict::Pass, 10, 5, None, 31);
+
+    let got = compare_expected(&tlc, &ours);
+
+    let (strict, notes) = fields(&got);
+    assert!(matches!(got, Comparison::Same { .. }));
+    assert!(strict.is_empty());
+    assert_eq!(notes, [Field::Generated]);
+}
+
+#[test]
+fn compare_expected____safety_failure____matches_any_violated_invariant() {
+    let tlc = expected(ExpectedResult::SafetyViolation, None);
+    let ours = outcome(violated(), 7, 3, Some(3), 9);
+
+    let got = compare_expected(&tlc, &ours);
+
+    assert!(matches!(got, Comparison::Same { .. }));
+}
+
+#[test]
+fn compare_expected____other_kind_or_count____differs() {
+    let tlc = expected(ExpectedResult::Pass, Some(10));
+
+    let kind = compare_expected(&tlc, &outcome(Verdict::Deadlock, 10, 5, None, 30));
+    let count = compare_expected(&tlc, &outcome(Verdict::Pass, 11, 5, None, 30));
+
+    assert_eq!(fields(&kind).0, [Field::Verdict]);
+    assert_eq!(fields(&count).0, [Field::Distinct]);
+}
+
+#[test]
+fn compare_expected____candidate_timed_out____is_not_compared() {
+    let tlc = expected(ExpectedResult::Pass, Some(10));
+
+    let got = compare_expected(&tlc, &Outcome::bare(Verdict::Timeout { seconds: 60 }));
+
+    assert!(matches!(got, Comparison::Incomparable(_)));
 }

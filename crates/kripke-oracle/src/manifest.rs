@@ -25,6 +25,10 @@
 //! name is that, after the group's `prefix` if it has one (`prefix =
 //! "s12."` for configurations whose names another directory also uses);
 //! a model name may appear once in a corpus.
+//!
+//! A manifest with `format = "tlaplus-examples"` and no groups takes its
+//! models from the checkout's own manifests instead ([`crate::examples`]),
+//! each with the result TLC recorded there.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -34,6 +38,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::error::OracleError;
+use crate::examples::{self, Expected};
 use crate::glob::matches;
 
 #[derive(Debug, Deserialize)]
@@ -41,6 +46,10 @@ use crate::glob::matches;
 pub(crate) struct ManifestFile {
     pub(crate) name: String,
     pub(crate) root_env: String,
+    /// `tlaplus-examples`: the models are those of the checkout's own
+    /// manifests.
+    #[serde(default)]
+    pub(crate) format: Option<String>,
     #[serde(rename = "group", default)]
     pub(crate) groups: Vec<GroupFile>,
 }
@@ -72,6 +81,8 @@ pub struct Model {
     pub config: PathBuf,
     /// TLC options besides `-workers`, `-config` and `-metadir`.
     pub options: Vec<String>,
+    /// What TLC found, where the corpus records it (`tlaplus-examples`).
+    pub expected: Option<Expected>,
 }
 
 /// A corpus with its models resolved against its root.
@@ -131,6 +142,26 @@ pub fn load(manifest: &Path, root: Option<&Path>) -> Result<Corpus, OracleError>
 
     let mut seen = BTreeSet::new();
     let mut models = Vec::new();
+    match file.format.as_deref() {
+        None => {}
+        Some("tlaplus-examples") if file.groups.is_empty() => {
+            for model in examples::models(&root)? {
+                if !seen.insert(model.id.clone()) {
+                    return Err(OracleError::DuplicateModel {
+                        corpus: file.name.clone(),
+                        model: model.id,
+                    });
+                }
+                models.push(model);
+            }
+        }
+        Some(other) => {
+            return Err(OracleError::Manifest {
+                path: manifest.to_owned(),
+                message: format!("format {other} (with groups, or unknown)"),
+            });
+        }
+    }
     for group in &file.groups {
         let dir = root.join(&group.dir);
         let spec = dir.join(&group.spec);
@@ -154,6 +185,7 @@ pub fn load(manifest: &Path, root: Option<&Path>) -> Result<Corpus, OracleError>
                 spec: spec.clone(),
                 config: dir.join(format!("{name}.cfg")),
                 options: group.options.clone(),
+                expected: None,
             });
         }
     }

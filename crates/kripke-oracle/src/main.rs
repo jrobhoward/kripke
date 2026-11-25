@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use kripke_oracle::compare::compare_expected;
 use kripke_oracle::run::{self, Settings};
 use kripke_oracle::{Cache, Comparison, Corpus, Model, Oracle, Record, compare, load};
 
@@ -50,7 +51,8 @@ enum Cmd {
         checkers: CheckerArgs,
         #[command(flatten)]
         settings: SettingsArgs,
-        /// The checker whose results are taken as right.
+        /// The checker whose results are taken as right, or `manifest`:
+        /// the results the corpus records (tlaplus/Examples).
         #[arg(long, value_enum, default_value_t = Name::Tlc)]
         reference: Name,
         /// The checker compared with it.
@@ -113,6 +115,8 @@ struct SettingsArgs {
 enum Name {
     Tlc,
     Kripke,
+    /// The results a corpus records, as a reference only.
+    Manifest,
 }
 
 impl CheckerArgs {
@@ -135,6 +139,9 @@ impl CheckerArgs {
             Name::Kripke => Oracle::Kripke {
                 binary: absolute(&self.kripke)?,
             },
+            Name::Manifest => {
+                bail!("manifest names the results a corpus records: a reference, not a checker")
+            }
         })
     }
 }
@@ -214,8 +221,14 @@ fn cmd_models(corpus: &CorpusArgs) -> Result<ExitCode> {
     println!("corpus {} at {}", corpus.name, corpus.root.display());
     for model in &models {
         let spec = model.spec.strip_prefix(&corpus.root).unwrap_or(&model.spec);
+        let expected = model.expected.as_ref().map_or_else(String::new, |e| {
+            let distinct = e
+                .distinct
+                .map_or_else(String::new, |d| format!(", {} distinct", grouped(d)));
+            format!("  [TLC: {}{distinct}]", e.result)
+        });
         println!(
-            "{:<34} {:<40} {}",
+            "{:<34} {:<40} {}{expected}",
             model.id,
             spec.display(),
             model.options.join(" ")
@@ -259,37 +272,67 @@ fn cmd_compare(
     run_missing: bool,
 ) -> Result<ExitCode> {
     let (corpus, models, cache) = corpus.load()?;
-    let reference = checkers.oracle(names.0)?;
+    // `None`: the corpus's recorded results are the reference.
+    let reference = match names.0 {
+        Name::Manifest => None,
+        name => Some(checkers.oracle(name)?),
+    };
     let candidate = checkers.oracle(names.1)?;
     let settings = settings.settings()?;
     let (mut same, mut different, mut incomparable, mut missing) = (0, 0, 0, 0);
 
     for model in &models {
-        let mut records = Vec::new();
-        for oracle in [&reference, &candidate] {
-            let record = if run_missing {
+        let fetch = |oracle: &Oracle| -> Result<Option<Record>> {
+            Ok(if run_missing {
                 Some(run::run(oracle, &corpus.name, model, settings, &cache, false)?.record)
             } else {
                 run::lookup(oracle, &corpus.name, model, settings, &cache)?
-            };
-            records.push(record);
-        }
-        let (Some(r), Some(c)) = (&records[0], &records[1]) else {
-            let absent: Vec<_> = [&reference, &candidate]
-                .iter()
-                .zip(&records)
-                .filter(|(_, rec)| rec.is_none())
-                .map(|(o, _)| o.name())
-                .collect();
-            println!(
-                "{:<34} missing: no record from {}",
-                model.id,
-                absent.join(" or ")
-            );
-            missing += 1;
-            continue;
+            })
         };
-        match compare(&r.outcome, &c.outcome, settings.workers) {
+        let c = fetch(&candidate)?;
+        let (comparison, verdict) = match &reference {
+            Some(oracle) => {
+                let r = fetch(oracle)?;
+                match (&r, &c) {
+                    (Some(r), Some(c)) => (
+                        compare(&r.outcome, &c.outcome, settings.workers),
+                        r.outcome.verdict.to_string(),
+                    ),
+                    _ => {
+                        let absent: Vec<_> = [(oracle, r.is_none()), (&candidate, c.is_none())]
+                            .iter()
+                            .filter(|(_, none)| *none)
+                            .map(|(o, _)| o.name())
+                            .collect();
+                        println!(
+                            "{:<34} missing: no record from {}",
+                            model.id,
+                            absent.join(" or ")
+                        );
+                        missing += 1;
+                        continue;
+                    }
+                }
+            }
+            None => match (&model.expected, &c) {
+                (Some(e), Some(c)) => (compare_expected(e, &c.outcome), e.result.to_string()),
+                (None, _) => {
+                    println!("{:<34} missing: no recorded result", model.id);
+                    missing += 1;
+                    continue;
+                }
+                (_, None) => {
+                    println!(
+                        "{:<34} missing: no record from {}",
+                        model.id,
+                        candidate.name()
+                    );
+                    missing += 1;
+                    continue;
+                }
+            },
+        };
+        match comparison {
             Comparison::Same { notes } => {
                 same += 1;
                 let notes: Vec<_> = notes.iter().map(ToString::to_string).collect();
@@ -298,7 +341,7 @@ fn cmd_compare(
                 } else {
                     format!("  (note: {})", notes.join("; "))
                 };
-                println!("{:<34} same: {}{suffix}", model.id, r.outcome.verdict);
+                println!("{:<34} same: {verdict}{suffix}", model.id);
             }
             Comparison::Different { differences, .. } => {
                 different += 1;
@@ -314,7 +357,9 @@ fn cmd_compare(
     println!(
         "{} against {}: {same} same, {different} different, {incomparable} not compared, {missing} missing",
         candidate.name(),
-        reference.name()
+        reference
+            .as_ref()
+            .map_or("the recorded results", Oracle::name)
     );
     Ok(if different > 0 {
         ExitCode::FAILURE

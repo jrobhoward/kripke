@@ -262,7 +262,7 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
         let b = body(model, name)?;
         let p = step_property(b).ok_or_else(|| {
             CheckError::Unsupported(format!(
-                "PROPERTY {}: temporal properties other than [][A]_v (liveness is ROADMAP phase 3)",
+                "PROPERTY {}: temporal properties other than [][A]_v (liveness is ROADMAP L1)",
                 name.text
             ))
         })?;

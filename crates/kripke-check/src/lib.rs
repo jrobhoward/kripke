@@ -3,9 +3,9 @@
 //! Breadth-first search over the reachable states ([`check`]), in TLC's
 //! order, with TLC's verdicts and counts and a counterexample rebuilt from
 //! a log of fingerprints and parents. Fingerprints are 128-bit
-//! ([`Fingerprinter`]), reduced by `SYMMETRY`. ROADMAP K2 adds workers,
-//! K3 a store on disk, K4 checkpoints, K5 simulation and phase 3
-//! liveness.
+//! ([`Fingerprinter`]), reduced by `SYMMETRY`, on several workers, with
+//! the set of seen states and the trace log on disk past memory, and
+//! checkpoints. ROADMAP K5 adds simulation and L1 liveness.
 
 #![forbid(unsafe_code)]
 

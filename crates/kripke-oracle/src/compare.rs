@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+use crate::examples::{Expected, ExpectedResult};
 use crate::outcome::{Outcome, Verdict};
 
 /// A field of an outcome that can differ.
@@ -140,6 +141,61 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
         target.extend(number(field, r, c));
     }
 
+    if differences.is_empty() {
+        Comparison::Same { notes }
+    } else {
+        Comparison::Different { differences, notes }
+    }
+}
+
+/// The kind of result `verdict` is, as a corpus's record names it;
+/// `None` for an error, a timeout or a failure.
+fn kind(verdict: &Verdict) -> Option<ExpectedResult> {
+    Some(match verdict {
+        Verdict::Pass => ExpectedResult::Pass,
+        Verdict::InvariantViolated { .. }
+        | Verdict::InvariantViolatedInitial { .. }
+        | Verdict::ActionPropertyViolated { .. }
+        | Verdict::PropertyViolatedInitial { .. } => ExpectedResult::SafetyViolation,
+        Verdict::Deadlock => ExpectedResult::Deadlock,
+        Verdict::AssumptionFalse => ExpectedResult::AssumptionFalse,
+        Verdict::TemporalViolated { .. } => ExpectedResult::LivenessViolation,
+        _ => return None,
+    })
+}
+
+/// Compares `candidate` with what a corpus records TLC found
+/// (`expected`): the kind of result, then distinct states and depth where
+/// the record gives them (complete searches), generated states as a note.
+#[must_use]
+pub fn compare_expected(expected: &Expected, candidate: &Outcome) -> Comparison {
+    if let Verdict::Timeout { seconds } = candidate.verdict {
+        return Comparison::Incomparable(format!("the candidate timed out after {seconds} s"));
+    }
+    let mut differences = Vec::new();
+    let mut notes = Vec::new();
+    if kind(&candidate.verdict) != Some(expected.result) {
+        differences.push(Difference {
+            field: Field::Verdict,
+            reference: expected.result.to_string(),
+            candidate: candidate.verdict.to_string(),
+        });
+    }
+    for (field, r, c) in [
+        (Field::Distinct, expected.distinct, candidate.distinct),
+        (Field::Depth, expected.depth, candidate.depth),
+    ] {
+        if r.is_some() {
+            differences.extend(number(field, r, c));
+        }
+    }
+    if expected.generated.is_some() {
+        notes.extend(number(
+            Field::Generated,
+            expected.generated,
+            candidate.generated,
+        ));
+    }
     if differences.is_empty() {
         Comparison::Same { notes }
     } else {

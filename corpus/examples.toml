@@ -1,0 +1,8 @@
+# The tlaplus/Examples corpus (docs/ROADMAP.md, "Corpora"): a checkout of
+# https://github.com/tlaplus/Examples, which KRIPKE_CORPUS_EXAMPLES names.
+# Nothing is copied. Its models, and the results TLC gave, are read from
+# each specification's manifest.json: the exhaustive searches only.
+
+name = "examples"
+root_env = "KRIPKE_CORPUS_EXAMPLES"
+format = "tlaplus-examples"

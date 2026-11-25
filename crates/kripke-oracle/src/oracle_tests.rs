@@ -13,6 +13,7 @@ fn model() -> Model {
         spec: PathBuf::from("/corpus/docs/tla/FailoverL1.tla"),
         config: PathBuf::from("/corpus/docs/tla/L1_Crashes.cfg"),
         options: vec!["-deadlock".to_owned()],
+        expected: None,
     }
 }
 
