@@ -9,7 +9,7 @@
 //! column (from 1, a character a column), since TLA+'s `/\` and `\/`
 //! lists are laid out by column.
 
-use thiserror::Error;
+pub use crate::error::LexError;
 
 /// A token's kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,40 +42,6 @@ pub struct Token {
     pub line: u32,
     /// Its column, from 1.
     pub col: u32,
-}
-
-/// Text that is not TLA+.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum LexError {
-    /// No `---- MODULE` line.
-    #[error("no module: no line of dashes followed by MODULE")]
-    NoModule,
-    /// A string not closed on its line.
-    #[error("line {line}, column {col}: a string not closed")]
-    String {
-        /// Where it starts.
-        line: u32,
-        /// Where it starts.
-        col: u32,
-    },
-    /// A comment `(*` not closed.
-    #[error("line {line}, column {col}: a comment not closed")]
-    Comment {
-        /// Where it starts.
-        line: u32,
-        /// Where it starts.
-        col: u32,
-    },
-    /// A character or a `\` word that is no token.
-    #[error("line {line}, column {col}: unexpected {text}")]
-    Unexpected {
-        /// What was found.
-        text: String,
-        /// Where.
-        line: u32,
-        /// Where.
-        col: u32,
-    },
 }
 
 /// TLA+'s reserved words, proofs' among them.
@@ -201,11 +167,12 @@ const BACKSLASH_WORDS: &[&str] = &[
 /// The symbolic operators and punctuation, longest first, so that the
 /// first that matches is the token.
 const SYMBOLS: &[&str] = &[
-    "(\\X)", "-+->", ">>_", "<=>", "...", "::=", "|->", "(+)", "(-)", "(.)", "(/)", "]_", "<<",
-    ">>", "/\\", "\\/", "=>", "=<", "<=", ">=", "/=", "~>", "[]", "<>", "->", "<-", "==", "::",
-    ":=", ":>", "<:", "@@", "..", "++", "--", "**", "//", "^^", "##", "$$", "??", "%%", "&&", "||",
-    "|-", "-|", "|=", "=|", "^+", "^*", "^#", "'", "!", "@", "#", "$", "%", "&", "*", "+", "-",
-    "/", ":", "<", "=", ">", "?", "^", "|", "~", "(", ")", "[", "]", "{", "}", ",", ".", "_", "\\",
+    "(\\X)", "-+->", "-.", ">>_", "<=>", "...", "::=", "|->", "(+)", "(-)", "(.)", "(/)", "]_",
+    "<<", ">>", "/\\", "\\/", "=>", "=<", "<=", ">=", "/=", "~>", "[]", "<>", "->", "<-", "==",
+    "::", ":=", ":>", "<:", "@@", "..", "++", "--", "**", "//", "^^", "##", "$$", "??", "%%", "&&",
+    "||", "|-", "-|", "|=", "=|", "^+", "^*", "^#", "'", "!", "@", "#", "$", "%", "&", "*", "+",
+    "-", "/", ":", "<", "=", ">", "?", "^", "|", "~", "(", ")", "[", "]", "{", "}", ",", ".", "_",
+    "\\",
 ];
 
 struct Lexer<'s> {
@@ -217,7 +184,8 @@ struct Lexer<'s> {
     _src: &'s str,
 }
 
-/// The tokens of the first module in `src` and the modules nested in it.
+/// The tokens of the modules in `src`, from the first `---- MODULE`:
+/// each module's, with those nested in it, then the next's.
 ///
 /// # Errors
 ///
@@ -317,7 +285,9 @@ impl Lexer<'_> {
                     }
                     self.push(Tok::End, line, col);
                     open = open.saturating_sub(1);
-                    if open == 0 {
+                    // The text after a module, to the next one, is not
+                    // TLA+; SANY reads the modules after the first too.
+                    if open == 0 && self.skip_to_module().is_err() {
                         return Ok(());
                     }
                 }

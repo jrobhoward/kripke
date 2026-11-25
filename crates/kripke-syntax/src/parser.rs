@@ -1,0 +1,1043 @@
+//! TLA+'s tokens into the syntax tree ([`crate::ast`]).
+//!
+//! Expressions are read by precedence. TLA+ gives each operator a range
+//! (`\cdot` is 5 to 14); the parser binds by its low end on the left and
+//! asks the right operand for more than its high end, which reads every
+//! expression SANY accepts, and some it refuses. A `/\` or `\/` that opens
+//! an expression starts a list laid out by column: a token at or left of
+//! the bullet's column ends the item, as in SANY; inside brackets the
+//! column does not count. Proofs, and `USE` and `HIDE`, are skipped: a
+//! theorem's text runs to the next token in column 1 that does not belong
+//! to a proof.
+
+use crate::ast::{Bound, Definition, Expr, Instance, Module, PathStep, Unit};
+use crate::error::ParseError;
+use crate::lexer::{Tok, Token, lex};
+
+type R<T> = Result<T, ParseError>;
+
+/// The first module in `src`, the modules inside it included.
+///
+/// # Errors
+///
+/// [`ParseError`] for text that is not a TLA+ module.
+pub fn parse(src: &str) -> R<Module> {
+    let tokens = lex(src)?;
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        fences: Vec::new(),
+    };
+    p.module()
+}
+
+/// Every module in `src`: the first, then those after it in the same
+/// file, which SANY reads as modules of their own.
+///
+/// # Errors
+///
+/// [`ParseError`] for text that is not TLA+ modules.
+pub fn parse_all(src: &str) -> R<Vec<Module>> {
+    let tokens = lex(src)?;
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        fences: Vec::new(),
+    };
+    let mut out = Vec::new();
+    while p.pos < p.tokens.len() {
+        out.push(p.module()?);
+    }
+    Ok(out)
+}
+
+/// The name SANY gives an operator written another way
+/// (`Operators.resolveSynonym`): `(+)` is `\oplus`, `<=` is `\leq`.
+#[must_use]
+pub fn canonical(name: &str) -> &str {
+    match name {
+        "(+)" => "\\oplus",
+        "(-)" => "\\ominus",
+        "(.)" => "\\odot",
+        "(/)" => "\\oslash",
+        "(\\X)" => "\\otimes",
+        "<=" | "=<" => "\\leq",
+        ">=" => "\\geq",
+        _ => name,
+    }
+}
+
+/// An infix operator's precedence range, and whether it may repeat
+/// (`a + b + c`).
+fn infix(op: &str) -> Option<(u8, u8)> {
+    Some(match op {
+        "=>" => (1, 1),
+        "-+->" | "<=>" | "\\equiv" | "~>" => (2, 2),
+        "/\\" | "\\land" | "\\/" | "\\lor" => (3, 3),
+        "/=" | "#" | "-|" | "::=" | ":=" | "<" | "=" | "=|" | ">" | "\\approx" | "\\asymp"
+        | "\\cong" | "\\doteq" | "\\geq" | ">=" | "\\gg" | "\\in" | "\\notin" | "\\leq" | "<="
+        | "=<" | "\\ll" | "\\prec" | "\\preceq" | "\\propto" | "\\sim" | "\\simeq"
+        | "\\sqsubset" | "\\sqsubseteq" | "\\sqsupset" | "\\sqsupseteq" | "\\subset"
+        | "\\subseteq" | "\\succ" | "\\succeq" | "\\supset" | "\\supseteq" | "|-" | "|=" => (5, 5),
+        "\\cdot" => (5, 14),
+        "@@" => (6, 6),
+        ":>" | "<:" => (7, 7),
+        "\\" | "\\cap" | "\\intersect" | "\\cup" | "\\union" => (8, 8),
+        "..." | ".." => (9, 9),
+        "##" | "$" | "$$" | "??" | "\\sqcap" | "\\sqcup" | "\\uplus" => (9, 13),
+        "\\wr" => (9, 14),
+        "(+)" | "\\oplus" | "+" | "++" => (10, 10),
+        "%" | "%%" | "|" | "||" => (10, 11),
+        "(-)" | "\\ominus" | "-" | "--" => (11, 11),
+        "&" | "&&" | "(.)" | "\\odot" | "(/)" | "\\oslash" | "(\\X)" | "\\otimes" | "*" | "**"
+        | "/" | "//" | "\\bigcirc" | "\\bullet" | "\\div" | "\\o" | "\\circ" | "\\star" => (13, 13),
+        "^" | "^^" => (14, 14),
+        _ => return None,
+    })
+}
+
+/// A prefix operator's precedence: its operand binds tighter.
+fn prefix(tok: &Tok) -> Option<(&'static str, u8)> {
+    Some(match tok {
+        Tok::Op(o @ ("~" | "\\lnot" | "\\neg" | "[]" | "<>"))
+        | Tok::Keyword(o @ ("ENABLED" | "UNCHANGED")) => (o, 4),
+        Tok::Keyword(o @ ("SUBSET" | "UNION")) => (o, 8),
+        Tok::Keyword(o @ "DOMAIN") => (o, 9),
+        Tok::Op(o @ "-") => (o, 12),
+        _ => return None,
+    })
+}
+
+fn is_postfix(op: &str) -> bool {
+    matches!(op, "'" | "^+" | "^*" | "^#")
+}
+
+/// Words that belong to a proof, which end no theorem.
+const PROOF_WORDS: &[&str] = &[
+    "PROOF", "BY", "OBVIOUS", "OMITTED", "QED", "DEF", "DEFS", "ONLY",
+];
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+    /// The columns of the `/\` and `\/` lists open, innermost last; 0
+    /// inside brackets.
+    fences: Vec<u32>,
+}
+
+impl Parser {
+    /// The token `k` ahead, unless the innermost list's column hides it.
+    fn tok(&self, k: usize) -> Option<&Tok> {
+        let t = self.tokens.get(self.pos + k)?;
+        let fence = self.fences.last().copied().unwrap_or(0);
+        (t.col > fence).then_some(&t.kind)
+    }
+
+    fn op(&self, k: usize, s: &str) -> bool {
+        matches!(self.tok(k), Some(Tok::Op(o)) if *o == s)
+    }
+
+    fn kw(&self, k: usize, s: &str) -> bool {
+        matches!(self.tok(k), Some(Tok::Keyword(w)) if *w == s)
+    }
+
+    fn ident_at(&self, k: usize) -> bool {
+        matches!(self.tok(k), Some(Tok::Ident(_)))
+    }
+
+    fn eat_op(&mut self, s: &str) -> bool {
+        let found = self.op(0, s);
+        if found {
+            self.pos += 1;
+        }
+        found
+    }
+
+    fn eat_kw(&mut self, s: &str) -> bool {
+        let found = self.kw(0, s);
+        if found {
+            self.pos += 1;
+        }
+        found
+    }
+
+    fn err<T>(&self, message: impl Into<String>) -> R<T> {
+        let at = self
+            .tokens
+            .get(self.pos)
+            .or_else(|| self.tokens.last())
+            .map_or((0, 0), |t| (t.line, t.col));
+        Err(ParseError::Syntax {
+            message: message.into(),
+            line: at.0,
+            col: at.1,
+        })
+    }
+
+    fn found(&self) -> String {
+        match self.tok(0) {
+            None => "the end of an item or of the module".to_owned(),
+            Some(t) => format!("{t:?}"),
+        }
+    }
+
+    fn expect_op(&mut self, s: &str) -> R<()> {
+        if self.eat_op(s) {
+            Ok(())
+        } else {
+            self.err(format!("expected {s}, found {}", self.found()))
+        }
+    }
+
+    fn expect_kw(&mut self, s: &str) -> R<()> {
+        if self.eat_kw(s) {
+            Ok(())
+        } else {
+            self.err(format!("expected {s}, found {}", self.found()))
+        }
+    }
+
+    fn ident(&mut self) -> R<String> {
+        match self.tok(0) {
+            Some(Tok::Ident(s)) => {
+                let s = s.clone();
+                self.pos += 1;
+                Ok(s)
+            }
+            _ => self.err(format!("expected a name, found {}", self.found())),
+        }
+    }
+
+    /// `f` with the lists' columns set aside, as inside brackets.
+    fn fenced<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.fences.push(0);
+        let r = f(self);
+        self.fences.pop();
+        r
+    }
+
+    // ---- Modules and units ----
+
+    fn module(&mut self) -> R<Module> {
+        if self.tok(0) != Some(&Tok::Dashes) {
+            return self.err("expected ---- MODULE");
+        }
+        self.pos += 1;
+        self.expect_kw("MODULE")?;
+        let name = self.ident()?;
+        if self.tok(0) != Some(&Tok::Dashes) {
+            return self.err("expected a line of dashes after the module's name");
+        }
+        self.pos += 1;
+        let mut extends = Vec::new();
+        if self.eat_kw("EXTENDS") {
+            loop {
+                extends.push(self.ident()?);
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+        }
+        let mut units = Vec::new();
+        loop {
+            match self.tok(0) {
+                Some(Tok::End) => {
+                    self.pos += 1;
+                    return Ok(Module {
+                        name,
+                        extends,
+                        units,
+                    });
+                }
+                None => return self.err("the module is not closed by ===="),
+                Some(_) => units.push(self.unit()?),
+            }
+        }
+    }
+
+    fn unit(&mut self) -> R<Unit> {
+        let Some(t) = self.tok(0).cloned() else {
+            return self.err("expected a definition or declaration");
+        };
+        match t {
+            Tok::Dashes if self.kw(1, "MODULE") => Ok(Unit::Module(self.module()?)),
+            Tok::Dashes => {
+                self.pos += 1;
+                Ok(Unit::Separator)
+            }
+            Tok::Keyword("CONSTANT" | "CONSTANTS") => {
+                self.pos += 1;
+                Ok(Unit::Constants(self.declarations()?))
+            }
+            Tok::Keyword("RECURSIVE") => {
+                self.pos += 1;
+                Ok(Unit::Recursive(self.declarations()?))
+            }
+            Tok::Keyword("VARIABLE" | "VARIABLES") => {
+                self.pos += 1;
+                let mut names = vec![self.ident()?];
+                while self.eat_op(",") {
+                    names.push(self.ident()?);
+                }
+                Ok(Unit::Variables(names))
+            }
+            Tok::Keyword("ASSUME" | "ASSUMPTION" | "AXIOM") => {
+                self.pos += 1;
+                let name = self.statement_name()?;
+                Ok(Unit::Assume(name, self.expr()?))
+            }
+            Tok::Keyword("THEOREM" | "LEMMA" | "PROPOSITION" | "COROLLARY") => {
+                self.pos += 1;
+                let name = self.statement_name()?;
+                // The statement, unless `ASSUME ... PROVE`, which is
+                // skipped with the proof.
+                let start = self.pos;
+                if self.kw(0, "ASSUME") || self.expr().is_err() {
+                    self.pos = start;
+                }
+                self.skip_proof();
+                Ok(Unit::Theorem(name))
+            }
+            Tok::Keyword("USE" | "HIDE") => {
+                self.pos += 1;
+                self.skip_proof();
+                Ok(Unit::Proof)
+            }
+            Tok::Keyword("LOCAL") => {
+                self.pos += 1;
+                if self.kw(0, "INSTANCE") {
+                    Ok(Unit::Instance(self.instance(None, true)?))
+                } else {
+                    self.definition_unit(true)
+                }
+            }
+            Tok::Keyword("INSTANCE") => Ok(Unit::Instance(self.instance(None, false)?)),
+            Tok::Step(_) => {
+                // A proof's step outside a theorem: skipped with it.
+                self.skip_proof();
+                Ok(Unit::Proof)
+            }
+            _ => self.definition_unit(false),
+        }
+    }
+
+    /// `Name ==` before an assumption's or a theorem's statement.
+    fn statement_name(&mut self) -> R<Option<String>> {
+        if self.ident_at(0) && self.op(1, "==") {
+            let name = self.ident()?;
+            self.pos += 1;
+            return Ok(Some(name));
+        }
+        Ok(None)
+    }
+
+    /// Past a theorem's statement and proof, or a `USE`: to the next token
+    /// in column 1 that does not belong to a proof.
+    fn skip_proof(&mut self) {
+        while let Some(t) = self.tokens.get(self.pos) {
+            let proof = match &t.kind {
+                Tok::Step(_) => true,
+                Tok::Keyword(w) => PROOF_WORDS.contains(w),
+                Tok::Dashes | Tok::End => return,
+                _ => false,
+            };
+            if t.col == 1 && !proof {
+                return;
+            }
+            self.pos += 1;
+        }
+    }
+
+    /// Names with their arities: `N`, `F(_, _)`, `_ ** _`, `-. _`.
+    fn declarations(&mut self) -> R<Vec<(String, usize)>> {
+        let mut out = Vec::new();
+        loop {
+            out.push(self.declaration()?);
+            if !self.eat_op(",") {
+                return Ok(out);
+            }
+        }
+    }
+
+    fn declaration(&mut self) -> R<(String, usize)> {
+        if self.eat_op("_") {
+            // `_ op _` or `_ op`.
+            let Some(Tok::Op(o)) = self.tok(0).cloned() else {
+                return self.err("expected an operator after _");
+            };
+            self.pos += 1;
+            if self.eat_op("_") {
+                return Ok((o.to_owned(), 2));
+            }
+            return Ok((o.to_owned(), 1));
+        }
+        if let Some(Tok::Op(o)) = self.tok(0).cloned() {
+            // `op _`, `-. _`.
+            self.pos += 1;
+            self.expect_op("_")?;
+            return Ok((o.to_owned(), 1));
+        }
+        let name = self.ident()?;
+        let mut arity = 0;
+        if self.eat_op("(") {
+            loop {
+                self.expect_op("_")?;
+                arity += 1;
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            self.expect_op(")")?;
+        }
+        Ok((name, arity))
+    }
+
+    /// A definition, or a named instance (`I == INSTANCE M`).
+    fn definition_unit(&mut self, local: bool) -> R<Unit> {
+        let start = self.pos;
+        let (name, params, function, line) = self.head()?;
+        if self.kw(0, "INSTANCE") {
+            if function.is_some() {
+                self.pos = start;
+                return self.err("a function cannot be an instance");
+            }
+            return Ok(Unit::Instance(self.instance(Some((name, params)), local)?));
+        }
+        let body = self.expr()?;
+        Ok(Unit::Definition(Definition {
+            name,
+            params,
+            function,
+            body,
+            local,
+            line,
+        }))
+    }
+
+    /// A definition's head, through `==`: its name, parameters, a
+    /// function's bounds, and its line.
+    #[allow(clippy::type_complexity)]
+    fn head(&mut self) -> R<(String, Vec<(String, usize)>, Option<Vec<Bound>>, u32)> {
+        let line = self.tokens.get(self.pos).map_or(0, |t| t.line);
+        let found = match (
+            self.tok(0).cloned(),
+            self.tok(1).cloned(),
+            self.tok(2).cloned(),
+        ) {
+            (Some(Tok::Ident(n)), Some(Tok::Op("==")), _) => {
+                self.pos += 2;
+                return Ok((n, Vec::new(), None, line));
+            }
+            (Some(Tok::Ident(n)), Some(Tok::Op("(")), _) => {
+                self.pos += 2;
+                let mut params = Vec::new();
+                loop {
+                    params.push(self.declaration()?);
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+                self.expect_op(")")?;
+                (n, params, None)
+            }
+            (Some(Tok::Ident(n)), Some(Tok::Op("[")), _) => {
+                self.pos += 2;
+                let bounds = self.fenced(Self::bounds)?;
+                self.expect_op("]")?;
+                (n, Vec::new(), Some(bounds))
+            }
+            (Some(Tok::Op(o)), Some(Tok::Ident(a)), _) => {
+                self.pos += 2;
+                (o.to_owned(), vec![(a, 0)], None)
+            }
+            (Some(Tok::Ident(a)), Some(Tok::Op(o)), Some(Tok::Ident(b))) => {
+                self.pos += 3;
+                (o.to_owned(), vec![(a, 0), (b, 0)], None)
+            }
+            (Some(Tok::Ident(a)), Some(Tok::Op(o)), Some(Tok::Op("=="))) if is_postfix(o) => {
+                self.pos += 2;
+                (o.to_owned(), vec![(a, 0)], None)
+            }
+            _ => return self.err(format!("expected a definition, found {}", self.found())),
+        };
+        self.expect_op("==")?;
+        Ok((canonical(&found.0).to_owned(), found.1, found.2, line))
+    }
+
+    /// `INSTANCE M WITH a <- e, ...`, the `INSTANCE` not yet read.
+    fn instance(
+        &mut self,
+        name: Option<(String, Vec<(String, usize)>)>,
+        local: bool,
+    ) -> R<Instance> {
+        self.expect_kw("INSTANCE")?;
+        let module = self.ident()?;
+        let mut substs = Vec::new();
+        if self.eat_kw("WITH") {
+            loop {
+                let what = match self.tok(0).cloned() {
+                    Some(Tok::Ident(s)) => s,
+                    Some(Tok::Op(o)) => o.to_owned(),
+                    _ => return self.err("expected what WITH substitutes"),
+                };
+                self.pos += 1;
+                self.expect_op("<-")?;
+                let by = self.argument()?;
+                substs.push((what, by));
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+        }
+        Ok(Instance {
+            name,
+            module,
+            substs,
+            local,
+        })
+    }
+
+    // ---- Expressions ----
+
+    fn expr(&mut self) -> R<Expr> {
+        self.expr_above(0)
+    }
+
+    /// An expression whose operators bind at `min` or tighter.
+    fn expr_above(&mut self, min: u8) -> R<Expr> {
+        let mut left = self.operand()?;
+        while let Some(Tok::Op(op)) = self.tok(0).cloned() {
+            if is_postfix(op) {
+                self.pos += 1;
+                left = Expr::Postfix(op, Box::new(left));
+                continue;
+            }
+            if op == "[" && min <= 16 {
+                self.pos += 1;
+                let args = self.list("]")?;
+                left = Expr::Apply(Box::new(left), args);
+                continue;
+            }
+            if op == "." && self.ident_at(1) {
+                self.pos += 1;
+                left = Expr::Field(Box::new(left), self.ident()?);
+                continue;
+            }
+            if matches!(op, "\\X" | "\\times") {
+                if min > 10 {
+                    break;
+                }
+                let mut sets = vec![left];
+                while self.eat_op("\\X") || self.eat_op("\\times") {
+                    sets.push(self.expr_above(14)?);
+                }
+                left = Expr::Times(sets);
+                continue;
+            }
+            let Some((lo, hi)) = infix(op) else {
+                break;
+            };
+            if lo < min {
+                break;
+            }
+            self.pos += 1;
+            let right = self.expr_above(hi + 1)?;
+            left = Expr::Infix(op, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    /// A prefix operator's application, a list of `/\` or `\/`, or a
+    /// primary expression.
+    fn operand(&mut self) -> R<Expr> {
+        let Some(t) = self.tok(0).cloned() else {
+            return self.err("expected an expression, found the end of an item");
+        };
+        if let Tok::Op(b @ ("/\\" | "\\/")) = t {
+            return self.junction(b);
+        }
+        if let Some((op, prec)) = prefix(&t) {
+            self.pos += 1;
+            let operand = self.expr_above(prec + 1)?;
+            return Ok(Expr::Prefix(op, Box::new(operand)));
+        }
+        self.primary()
+    }
+
+    fn junction(&mut self, bullet: &'static str) -> R<Expr> {
+        let col = self.tokens.get(self.pos).map_or(0, |t| t.col);
+        let mut items = Vec::new();
+        while self
+            .tokens
+            .get(self.pos)
+            .is_some_and(|t| t.col == col && t.kind == Tok::Op(bullet))
+        {
+            self.pos += 1;
+            self.fences.push(col);
+            let item = self.expr();
+            self.fences.pop();
+            items.push(item?);
+        }
+        Ok(Expr::Junction(bullet == "/\\", items))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn primary(&mut self) -> R<Expr> {
+        let Some(t) = self.tok(0).cloned() else {
+            return self.err("expected an expression");
+        };
+        match t {
+            Tok::Number(n) => {
+                self.pos += 1;
+                Ok(Expr::Num(n))
+            }
+            Tok::Str(s) => {
+                self.pos += 1;
+                Ok(Expr::Str(s))
+            }
+            Tok::Op("@") => {
+                self.pos += 1;
+                Ok(Expr::At)
+            }
+            Tok::Op("(") => {
+                self.pos += 1;
+                self.fenced(|p| {
+                    let e = p.expr()?;
+                    p.expect_op(")")?;
+                    Ok(e)
+                })
+            }
+            Tok::Op("{") => {
+                self.pos += 1;
+                self.fenced(Self::set)
+            }
+            Tok::Op("[") => {
+                self.pos += 1;
+                self.fenced(Self::bracket)
+            }
+            Tok::Op("<<") => {
+                self.pos += 1;
+                self.fenced(Self::tuple)
+            }
+            Tok::Keyword("IF") => {
+                self.pos += 1;
+                let c = self.expr()?;
+                self.expect_kw("THEN")?;
+                let a = self.expr()?;
+                self.expect_kw("ELSE")?;
+                let b = self.expr()?;
+                Ok(Expr::If(Box::new(c), Box::new(a), Box::new(b)))
+            }
+            Tok::Keyword("CASE") => {
+                self.pos += 1;
+                self.case()
+            }
+            Tok::Keyword("LET") => {
+                self.pos += 1;
+                self.let_in()
+            }
+            Tok::Keyword("CHOOSE") => {
+                self.pos += 1;
+                let mut bounds = self.bounds()?;
+                if bounds.len() != 1 {
+                    return self.err("CHOOSE binds one name or tuple");
+                }
+                let bound = bounds.remove(0);
+                self.expect_op(":")?;
+                let body = self.expr()?;
+                Ok(Expr::Choose(Box::new(bound), Box::new(body)))
+            }
+            Tok::Op(q @ ("\\A" | "\\E" | "\\AA" | "\\EE")) => {
+                self.pos += 1;
+                let bounds = self.bounds()?;
+                self.expect_op(":")?;
+                let body = self.expr()?;
+                Ok(Expr::Quant(q, bounds, Box::new(body)))
+            }
+            Tok::Keyword("LAMBDA") => {
+                self.pos += 1;
+                let mut names = vec![self.ident()?];
+                while self.eat_op(",") {
+                    names.push(self.ident()?);
+                }
+                self.expect_op(":")?;
+                let body = self.expr()?;
+                Ok(Expr::Lambda(names, Box::new(body)))
+            }
+            Tok::Keyword(f @ ("WF_" | "SF_")) => {
+                self.pos += 1;
+                let sub = self.subscript()?;
+                self.expect_op("(")?;
+                let action = self.fenced(|p| {
+                    let e = p.expr()?;
+                    p.expect_op(")")?;
+                    Ok(e)
+                })?;
+                Ok(Expr::Fairness(f == "SF_", Box::new(sub), Box::new(action)))
+            }
+            Tok::Ident(_) if self.op(1, "::") => {
+                let label = self.ident()?;
+                self.pos += 1;
+                let body = self.expr()?;
+                Ok(Expr::Label(label, Box::new(body)))
+            }
+            Tok::Ident(_) => self.name(),
+            _ => self.err(format!("expected an expression, found {}", self.found())),
+        }
+    }
+
+    /// A name, applied and qualified through instances: `I(x)!Op(y)`.
+    fn name(&mut self) -> R<Expr> {
+        let mut segments = Vec::new();
+        loop {
+            let name = match self.tok(0).cloned() {
+                Some(Tok::Ident(s)) => s,
+                // `Inv!2`: a subexpression by its place.
+                Some(Tok::Number(s)) if !segments.is_empty() => s,
+                Some(Tok::Op(o)) if !segments.is_empty() => o.to_owned(),
+                _ => return self.err(format!("expected a name, found {}", self.found())),
+            };
+            self.pos += 1;
+            let args = if self.eat_op("(") {
+                self.fenced(|p| p.items(")"))?
+            } else {
+                Vec::new()
+            };
+            segments.push((name, args));
+            if !self.eat_op("!") {
+                return Ok(Expr::Name(segments));
+            }
+        }
+    }
+
+    /// An operator's argument: an operator itself (`\cup`, `+`) or an
+    /// expression.
+    fn argument(&mut self) -> R<Expr> {
+        if let Some(Tok::Op(o)) = self.tok(0).cloned()
+            && (infix(o).is_some()
+                || matches!(o, "\\X" | "\\times")
+                || prefix(&Tok::Op(o)).is_some())
+            && (self.op(1, ",") || self.op(1, ")"))
+        {
+            self.pos += 1;
+            return Ok(Expr::OpArg(o));
+        }
+        self.expr()
+    }
+
+    /// Arguments up to `close`, which is read.
+    fn items(&mut self, close: &str) -> R<Vec<Expr>> {
+        let mut out = Vec::new();
+        if self.eat_op(close) {
+            return Ok(out);
+        }
+        loop {
+            out.push(self.argument()?);
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.expect_op(close)?;
+        Ok(out)
+    }
+
+    /// Expressions up to `close`, inside brackets.
+    fn list(&mut self, close: &str) -> R<Vec<Expr>> {
+        self.fenced(|p| p.items(close))
+    }
+
+    /// Bound names, each list with its set or none: `x, y \in S, z \in T`
+    /// or `<<a, b>> \in S` or `x, y`.
+    fn bounds(&mut self) -> R<Vec<Bound>> {
+        let mut out = Vec::new();
+        loop {
+            let (names, tuple) = if self.eat_op("<<") {
+                let mut names = vec![self.ident()?];
+                while self.eat_op(",") {
+                    names.push(self.ident()?);
+                }
+                self.expect_op(">>")?;
+                (names, true)
+            } else {
+                let mut names = vec![self.ident()?];
+                while self.op(0, ",") && self.ident_at(1) {
+                    self.pos += 1;
+                    names.push(self.ident()?);
+                }
+                (names, false)
+            };
+            let set = if self.eat_op("\\in") {
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            let more = set.is_some() && self.op(0, ",");
+            out.push(Bound { names, tuple, set });
+            if !more {
+                return Ok(out);
+            }
+            self.pos += 1;
+        }
+    }
+
+    /// Whether `x \in` or `<<x, y>> \in` is next.
+    fn bound_ahead(&self) -> bool {
+        if self.ident_at(0) {
+            return self.op(1, "\\in");
+        }
+        if !self.op(0, "<<") {
+            return false;
+        }
+        let mut k = 1;
+        loop {
+            if !self.ident_at(k) {
+                return false;
+            }
+            k += 1;
+            if self.op(k, ">>") {
+                return self.op(k + 1, "\\in");
+            }
+            if !self.op(k, ",") {
+                return false;
+            }
+            k += 1;
+        }
+    }
+
+    /// Whether a `|->` comes before the bracket open here closes.
+    fn maps_to_ahead(&self) -> bool {
+        let mut depth = 0usize;
+        let mut k = self.pos;
+        while let Some(t) = self.tokens.get(k) {
+            match &t.kind {
+                Tok::Op("(" | "[" | "{" | "<<") => depth += 1,
+                Tok::Op(")" | "]" | "}" | ">>" | "]_" | ">>_") => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Tok::Op("|->") if depth == 0 => return true,
+                Tok::End => return false,
+                _ => {}
+            }
+            k += 1;
+        }
+        false
+    }
+
+    /// After `{`.
+    fn set(&mut self) -> R<Expr> {
+        if self.eat_op("}") {
+            return Ok(Expr::SetEnum(Vec::new()));
+        }
+        let first = if self.bound_ahead() {
+            let mut bounds = self.bounds()?;
+            if bounds.len() == 1 && self.eat_op(":") {
+                let bound = bounds.remove(0);
+                let test = self.expr()?;
+                self.expect_op("}")?;
+                return Ok(Expr::SetFilter(Box::new(bound), Box::new(test)));
+            }
+            // `{x \in S}`: a set of one truth value; bounds read back.
+            let mut elems = Vec::new();
+            for b in bounds {
+                let names: Vec<Expr> = b
+                    .names
+                    .into_iter()
+                    .map(|n| Expr::Name(vec![(n, Vec::new())]))
+                    .collect();
+                let lhs = if b.tuple {
+                    Expr::Tuple(names)
+                } else {
+                    names
+                        .into_iter()
+                        .next()
+                        .unwrap_or(Expr::SetEnum(Vec::new()))
+                };
+                match b.set {
+                    Some(s) => elems.push(Expr::Infix("\\in", Box::new(lhs), Box::new(s))),
+                    None => elems.push(lhs),
+                }
+            }
+            if self.eat_op(",") {
+                elems.extend(self.items("}")?);
+            } else {
+                self.expect_op("}")?;
+            }
+            return Ok(Expr::SetEnum(elems));
+        } else {
+            self.expr()?
+        };
+        if self.eat_op(":") {
+            let bounds = self.bounds()?;
+            self.expect_op("}")?;
+            return Ok(Expr::SetMap(Box::new(first), bounds));
+        }
+        let mut elems = vec![first];
+        if self.eat_op(",") {
+            elems.extend(self.items("}")?);
+        } else {
+            self.expect_op("}")?;
+        }
+        Ok(Expr::SetEnum(elems))
+    }
+
+    /// After `[`.
+    fn bracket(&mut self) -> R<Expr> {
+        if self.ident_at(0) && (self.op(1, "|->") || self.op(1, ":")) {
+            let record = self.op(1, "|->");
+            let mut fields = Vec::new();
+            loop {
+                let name = self.ident()?;
+                self.pos += 1;
+                fields.push((name, self.expr()?));
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            self.expect_op("]")?;
+            return Ok(if record {
+                Expr::Record(fields)
+            } else {
+                Expr::RecordSet(fields)
+            });
+        }
+        if self.maps_to_ahead() {
+            let bounds = self.bounds()?;
+            self.expect_op("|->")?;
+            let body = self.expr()?;
+            self.expect_op("]")?;
+            return Ok(Expr::Function(bounds, Box::new(body)));
+        }
+        let e = self.expr()?;
+        if self.eat_op("->") {
+            let range = self.expr()?;
+            self.expect_op("]")?;
+            return Ok(Expr::FunctionSet(Box::new(e), Box::new(range)));
+        }
+        if self.eat_kw("EXCEPT") {
+            return self.except(e);
+        }
+        if self.eat_op("]_") {
+            let sub = self.subscript()?;
+            return Ok(Expr::Subscript(false, Box::new(e), Box::new(sub)));
+        }
+        self.err(format!("expected ]_, -> or EXCEPT, found {}", self.found()))
+    }
+
+    /// After `[f EXCEPT`.
+    fn except(&mut self, f: Expr) -> R<Expr> {
+        let mut changes = Vec::new();
+        loop {
+            self.expect_op("!")?;
+            let mut path = Vec::new();
+            loop {
+                if self.eat_op("[") {
+                    path.push(PathStep::Index(self.list("]")?));
+                } else if self.eat_op(".") {
+                    path.push(PathStep::Field(self.ident()?));
+                } else {
+                    break;
+                }
+            }
+            self.expect_op("=")?;
+            changes.push((path, self.expr()?));
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.expect_op("]")?;
+        Ok(Expr::Except(Box::new(f), changes))
+    }
+
+    /// After `<<`.
+    fn tuple(&mut self) -> R<Expr> {
+        if self.eat_op(">>") {
+            return Ok(Expr::Tuple(Vec::new()));
+        }
+        let mut elems = vec![self.expr()?];
+        while self.eat_op(",") {
+            elems.push(self.expr()?);
+        }
+        if self.eat_op(">>_") {
+            if elems.len() != 1 {
+                return self.err("<<A>>_v has one action");
+            }
+            let sub = self.subscript()?;
+            let action = elems.remove(0);
+            return Ok(Expr::Subscript(true, Box::new(action), Box::new(sub)));
+        }
+        self.expect_op(">>")?;
+        Ok(Expr::Tuple(elems))
+    }
+
+    /// The subscript of `[A]_v`, `<<A>>_v`, `WF_v(A)`: a name, a tuple or
+    /// a parenthesized expression.
+    fn subscript(&mut self) -> R<Expr> {
+        match self.tok(0).cloned() {
+            Some(Tok::Ident(n)) => {
+                self.pos += 1;
+                let mut segments = vec![(n, Vec::new())];
+                while self.op(0, "!") && self.ident_at(1) {
+                    self.pos += 1;
+                    segments.push((self.ident()?, Vec::new()));
+                }
+                Ok(Expr::Name(segments))
+            }
+            Some(Tok::Op("<<")) => {
+                self.pos += 1;
+                self.fenced(Self::tuple)
+            }
+            Some(Tok::Op("(")) => {
+                self.pos += 1;
+                self.fenced(|p| {
+                    let e = p.expr()?;
+                    p.expect_op(")")?;
+                    Ok(e)
+                })
+            }
+            _ => self.err(format!("expected a subscript, found {}", self.found())),
+        }
+    }
+
+    /// After `CASE`.
+    fn case(&mut self) -> R<Expr> {
+        let mut arms = Vec::new();
+        let mut other = None;
+        loop {
+            if self.eat_kw("OTHER") {
+                self.expect_op("->")?;
+                other = Some(Box::new(self.expr()?));
+                break;
+            }
+            let guard = self.expr()?;
+            self.expect_op("->")?;
+            let value = self.expr()?;
+            arms.push((guard, value));
+            if !self.eat_op("[]") {
+                break;
+            }
+        }
+        Ok(Expr::Case(arms, other))
+    }
+
+    /// After `LET`.
+    fn let_in(&mut self) -> R<Expr> {
+        let mut defs = Vec::new();
+        while !self.kw(0, "IN") {
+            if self.eat_kw("RECURSIVE") {
+                self.declarations()?;
+                continue;
+            }
+            defs.push(self.definition_unit(false)?);
+        }
+        self.expect_kw("IN")?;
+        let body = self.expr()?;
+        Ok(Expr::Let(defs, Box::new(body)))
+    }
+}
+
+#[cfg(test)]
+#[path = "parser_tests.rs"]
+mod parser_tests;

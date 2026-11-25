@@ -689,6 +689,8 @@ dependencies = [
 name = "kripke-syntax"
 version = "0.1.0"
 dependencies = [
+ "kripke-ir",
+ "kripke-sany",
  "thiserror",
 ]
 

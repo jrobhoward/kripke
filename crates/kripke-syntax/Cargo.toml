@@ -12,5 +12,9 @@ publish.workspace = true
 [dependencies]
 thiserror = { workspace = true }
 
+[dev-dependencies]
+kripke-ir = { workspace = true }
+kripke-sany = { workspace = true }
+
 [lints]
 workspace = true
