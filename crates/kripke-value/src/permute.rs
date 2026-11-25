@@ -65,6 +65,7 @@ pub fn permute<'v>(
                 LazySet::Cap(a, b) => {
                     LazySet::Cap(permute(&a, map, arena)?, permute(&b, map, arena)?)
                 }
+                LazySet::Union(s) => LazySet::Union(permute(&s, map, arena)?),
                 LazySet::Diff(a, b) => {
                     LazySet::Diff(permute(&a, map, arena)?, permute(&b, map, arena)?)
                 }

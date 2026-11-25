@@ -19,7 +19,9 @@ use std::cmp::Ordering;
 use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
-use kripke_ir::{Arg, Bound, BuiltIn, DefId, Expr, ExprKind, Level, Loc, OpRef, ParamId};
+use kripke_ir::{
+    Arg, Bound, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, Loc, OpRef, ParamId, Subst,
+};
 use kripke_value::{
     BOOLEAN, Bump, Fields, LazySet, Pairs, Symbol, Value, ValueError, Values, cardinality,
     contains, elements, tlc_eq, try_sort,
@@ -53,6 +55,9 @@ pub(crate) enum Key {
     Let(DefId),
     /// The value `@` stands for.
     At,
+    /// An instantiated module's constant or variable, under an
+    /// `INSTANCE`'s substitution.
+    Decl(DeclId),
 }
 
 /// A binding and the frame below it (its index plus one, 0 for none):
@@ -367,7 +372,12 @@ impl Model {
             ExprKind::At { .. } => env
                 .lookup_at()
                 .ok_or_else(|| EvalError::eval("@ outside an EXCEPT", loc)),
-            ExprKind::SubstIn { .. } => Err(EvalError::unsupported("INSTANCE substitutions", loc)),
+            ExprKind::SubstIn { substs, body } => {
+                let mark = env.mark();
+                let value = self.eval(body, Self::substitute(substs, env), ctx);
+                env.end(mark);
+                value
+            }
             ExprKind::Apply { op, args, bounds } => self.apply(*op, args, bounds, e, env, ctx),
         }
     }
@@ -514,6 +524,40 @@ impl Model {
         Ok(out)
     }
 
+    /// `env` with an `INSTANCE`'s substitutions bound: each target to its
+    /// expression in `env` (where the instance is), or to its operator.
+    /// They hold wherever the instantiated module's definitions reach
+    /// the targets from the body evaluated under them, as TLC binds them
+    /// in its context.
+    pub(crate) fn substitute<'f, 'a, 'v>(
+        substs: &'a [Subst],
+        env: Env<'f, 'a, 'v>,
+    ) -> Env<'f, 'a, 'v> {
+        let mut out = env;
+        for s in substs {
+            let binding = match &s.with {
+                Arg::Expr(e) => thunk(e, env),
+                Arg::Op { op, .. } => Binding::Op(*op),
+            };
+            out = out.push(Key::Decl(s.target), binding);
+        }
+        out
+    }
+
+    /// The binding of an instantiated module's constant or variable under
+    /// the substitutions in scope, if it has one.
+    pub(crate) fn substitution<'a, 'v>(
+        &self,
+        d: DeclId,
+        env: Env<'_, 'a, 'v>,
+    ) -> Option<(usize, Binding<'a, 'v>)> {
+        if self.substituted.get(d.index()).copied().unwrap_or(false) {
+            env.lookup(Key::Decl(d))
+        } else {
+            None
+        }
+    }
+
     /// The body of a definition to evaluate in place of an application,
     /// unless it is a standard operator or overridden.
     pub(crate) fn plain_def(&self, d: DefId) -> bool {
@@ -534,6 +578,20 @@ impl Model {
             OpRef::BuiltIn(b) => self.builtin(b, args, bounds, e, env, ctx),
             OpRef::Decl(d) => {
                 let decl = self.spec.decl(d);
+                match self.substitution(d, env) {
+                    Some((frame, Binding::Thunk(body, captured))) if args.is_empty() => {
+                        return self.force(body, env.at(captured), frame, ctx);
+                    }
+                    Some((_, Binding::Value(v))) if args.is_empty() => return Ok(v),
+                    Some((_, Binding::Op(op))) => return self.apply_op(op, args, env, ctx, loc),
+                    Some(_) => {
+                        return Err(EvalError::eval(
+                            format!("the substitution for {} applied to arguments", decl.name),
+                            loc,
+                        ));
+                    }
+                    None => {}
+                }
                 if let Some(slot) = self.slots[d.index()] {
                     return self.variable(slot, &decl.name, ctx, loc);
                 }
@@ -1370,6 +1428,15 @@ impl Model {
             }
             BuiltIn::Union => {
                 let s = value(0)?;
+                // A set of it infinite: a description, as TLC's
+                // `UnionValue`, whose membership is decided set by set.
+                if self
+                    .elements_of(&s, loc, arena)?
+                    .iter()
+                    .any(|x| matches!(cardinality(x), Err(ValueError::Infinite(_))))
+                {
+                    return Ok(Value::lazy(LazySet::Union(s), arena));
+                }
                 let mut out = Values::new_in(arena);
                 for inner in self.elements_of(&s, loc, arena)? {
                     out.extend_from_slice(self.elements_of(inner, loc, arena)?);

@@ -125,6 +125,33 @@ fn kripke____symmetry_set_not_a_group____reduces_by_the_group_it_generates() {
 }
 
 #[test]
+fn kripke____instance_with_substitutions____walks_the_substituted_variables() {
+    let got = kripke("Instance", "Instance", &[]);
+
+    // TLC 2026.02.28: w takes 0, 1, 2 through the instance's v, then no
+    // step is enabled; the instance's ASSUME Cap > 5 (Cap is 2) is not
+    // checked.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(11), "{text}");
+    assert!(text.contains("Error: Deadlock reached."), "{text}");
+    assert!(text.contains("3 states generated, 3 distinct states found"));
+}
+
+#[test]
+fn kripke____module_scoped_entries____override_that_modules_definitions() {
+    let got = kripke("Scoped", "Scoped", &[]);
+
+    // TLC 2026.02.28: Small is {0, 1, 2} under ScopedLib's Nat <- Upto4,
+    // and None a model value; 17 generated, 4 distinct, depth 2.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("17 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

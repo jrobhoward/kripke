@@ -385,6 +385,30 @@ fn subgroup(
         .collect())
 }
 
+/// The root module and the modules it extends, directly or not: those
+/// whose assumptions TLC checks. A module only instantiated is not one
+/// (its assumptions are about its own parameters, not the substitutes).
+fn extended(spec: &kripke_ir::Spec) -> Vec<&kripke_ir::Module> {
+    let mut out: Vec<&kripke_ir::Module> = Vec::new();
+    let mut todo = vec![spec.root_module()];
+    while let Some(m) = todo.pop() {
+        if out.iter().any(|seen| std::ptr::eq(*seen, m)) {
+            continue;
+        }
+        out.push(m);
+        todo.extend(
+            m.extends
+                .iter()
+                .filter_map(|name| spec.modules.iter().find(|x| &x.name == name)),
+        );
+    }
+    // In the export's order, as before.
+    spec.modules
+        .iter()
+        .filter(|m| out.iter().any(|seen| std::ptr::eq(*seen, *m)))
+        .collect()
+}
+
 /// Where the search stopped, for the counterexample: the recorded state
 /// to trace back from, and a last state not in the log.
 struct Stop {
@@ -1230,7 +1254,7 @@ pub fn check(
         trace: Vec::new(),
         collision: 0.0,
     };
-    for module in &model.spec().modules {
+    for module in extended(model.spec()) {
         for assume in &module.assumes {
             let verdict = match model.constant(&assume.body, &Bump::new()) {
                 Ok(Value::Bool(true)) => continue,

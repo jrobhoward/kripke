@@ -71,6 +71,8 @@ pub enum LazySet<'v> {
     Cap(Value<'v>, Value<'v>),
     /// `S \ T`, kept as a description when either is infinite.
     Diff(Value<'v>, Value<'v>),
+    /// `UNION S`, kept as a description when a set of `S` is infinite.
+    Union(Value<'v>),
 }
 
 /// A TLA+ value as TLC computes it, its parts in an arena that lives for
@@ -378,6 +380,7 @@ impl<'v> Value<'v> {
                 LazySet::Cup(a, b) => LazySet::Cup(a.copied(to, None), b.copied(to, None)),
                 LazySet::Cap(a, b) => LazySet::Cap(a.copied(to, None), b.copied(to, None)),
                 LazySet::Diff(a, b) => LazySet::Diff(a.copied(to, None), b.copied(to, None)),
+                LazySet::Union(s) => LazySet::Union(s.copied(to, None)),
             })),
         }
     }

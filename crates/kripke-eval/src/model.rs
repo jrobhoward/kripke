@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
-use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, OpRef, Spec};
+use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, ModuleId, OpRef, Spec};
 use kripke_value::{Bump, Herd, Symbol, Symbols, Value, Values};
 
 use crate::error::EvalError;
@@ -68,6 +68,9 @@ pub struct Model {
     /// The definitions of a `LET` (not of a module), which may be bound
     /// in an environment where the `LET` is entered.
     pub(crate) let_defs: Vec<bool>,
+    /// The constants and variables some `INSTANCE` substitutes, by
+    /// [`DeclId`]: a reference to one looks for its substitution first.
+    pub(crate) substituted: Vec<bool>,
     /// The arena of the values that outlive an evaluation: the
     /// configuration's, definitions computed once, the bound values of
     /// split actions, and the states [`Model::keep`] keeps. Made for the
@@ -136,14 +139,39 @@ impl Model {
             slots[v.index()] = Some(slot);
         }
         let cache = (0..spec.defs.len()).map(|_| OnceLock::new()).collect();
+        // The constants and variables an `INSTANCE` substitutes, and the
+        // modules they are visible in: those modules' definitions mean
+        // something else under each instance, so none is computed once.
+        let mut substituted = vec![false; spec.decls.len()];
+        for module in &spec.modules {
+            for instance in &module.instances {
+                for s in &instance.substs {
+                    substituted[s.target.index()] = true;
+                }
+            }
+        }
+        let instantiated: Vec<bool> = spec
+            .modules
+            .iter()
+            .map(|m| {
+                m.constants
+                    .iter()
+                    .chain(&m.variables)
+                    .any(|d| substituted[d.index()])
+            })
+            .collect();
         let mut precomputed = vec![false; spec.defs.len()];
         let mut let_defs = vec![true; spec.defs.len()];
         for module in &spec.modules {
             for &d in &module.defs {
                 let_defs[d.index()] = false;
                 let def = spec.def(d);
-                precomputed[d.index()] =
-                    def.params.is_empty() && def.level == Some(Level::Constant);
+                precomputed[d.index()] = def.params.is_empty()
+                    && def.level == Some(Level::Constant)
+                    && !instantiated
+                        .get(def.module.index())
+                        .copied()
+                        .unwrap_or(false);
             }
         }
 
@@ -156,6 +184,7 @@ impl Model {
             slots,
             cache,
             precomputed,
+            substituted,
             let_defs,
             herd: Box::leak(Box::new(Herd::new())),
             symbols,
@@ -172,23 +201,38 @@ impl Model {
                 ConstantEntry::Value { name, module, .. }
                 | ConstantEntry::Replace { name, module, .. } => (name, module),
             };
-            if module.is_some() || name.text.contains('!') {
+            if name.text.contains('!') {
                 return Err(*EvalError::unsupported(
                     format!(
-                        "configuration entry {} for another module or an instance (line {})",
+                        "configuration entry {} for an instance (line {})",
                         name.text, name.pos.line
                     ),
                     None,
                 ));
             }
+            // `c = [M] v` and `c <- [M] d` are about `c` as module `M` sees
+            // it (its own copy of a module it instantiates locally, say),
+            // the others about the root module's.
+            let target = match module {
+                None => root,
+                Some(m) => (0..self.spec.modules.len())
+                    .map(ModuleId::new)
+                    .find(|&id| self.spec.module(id).name == m.text)
+                    .ok_or_else(|| {
+                        EvalError::Config(format!(
+                            "line {}: [{}]: no module {}",
+                            m.pos.line, m.text, m.text
+                        ))
+                    })?,
+            };
             let constant = self
                 .spec
-                .root_module()
+                .module(target)
                 .constants
                 .iter()
                 .copied()
                 .find(|&c| self.spec.decl(c).name == name.text);
-            let definition = self.spec.find_def(root, &name.text);
+            let definition = self.spec.find_def(target, &name.text);
             let binding = match entry {
                 ConstantEntry::Value { args, value, .. } => {
                     if !args.is_empty() {
@@ -203,12 +247,17 @@ impl Model {
                     ConstBinding::Value(self.cfg_value(value, name)?)
                 }
                 ConstantEntry::Replace { with, .. } => {
-                    let d = self.spec.find_def(root, &with.text).ok_or_else(|| {
-                        EvalError::Config(format!(
-                            "line {}: {} <- {}: no definition {}",
-                            with.pos.line, name.text, with.text, with.text
-                        ))
-                    })?;
+                    // The replacement is the root module's, or else M's.
+                    let d = self
+                        .spec
+                        .find_def(root, &with.text)
+                        .or_else(|| self.spec.find_def(target, &with.text))
+                        .ok_or_else(|| {
+                            EvalError::Config(format!(
+                                "line {}: {} <- {}: no definition {}",
+                                with.pos.line, name.text, with.text, with.text
+                            ))
+                        })?;
                     ConstBinding::Def(d)
                 }
             };

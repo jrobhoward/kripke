@@ -107,6 +107,7 @@ impl Display for Shown<'_> {
                 LazySet::Cup(a, b) => write!(f, "({} \\cup {})", a.show(s), b.show(s)),
                 LazySet::Cap(a, b) => write!(f, "({} \\cap {})", a.show(s), b.show(s)),
                 LazySet::Diff(a, b) => write!(f, "({} \\ {})", a.show(s), b.show(s)),
+                LazySet::Union(set) => write!(f, "UNION {}", set.show(s)),
             },
         }
     }

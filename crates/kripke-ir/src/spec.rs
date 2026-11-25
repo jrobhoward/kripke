@@ -198,7 +198,12 @@ impl Spec {
     /// The standard module a definition belongs to, if it belongs to one.
     #[must_use]
     pub fn standard_module(&self, def: DefId) -> Option<&'static str> {
-        let name = self.module(self.def(def).module).name.as_str();
-        STANDARD_MODULES.iter().copied().find(|m| *m == name)
+        let standard = |name: &str| STANDARD_MODULES.iter().copied().find(|m| *m == name);
+        let d = self.def(def);
+        // A module that instantiates a standard one locally lists its own
+        // copies of the definitions (`LOCAL INSTANCE Naturals`), located
+        // where it instantiates them, their bodies in the standard module.
+        standard(&self.module(d.module).name)
+            .or_else(|| d.body.loc.as_ref().and_then(|l| standard(&l.module)))
     }
 }

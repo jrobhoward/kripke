@@ -36,6 +36,7 @@ const PRODUCT: u8 = 17;
 const CUP: u8 = 18;
 const CAP: u8 = 19;
 const DIFF: u8 = 20;
+const UNION: u8 = 21;
 
 /// Appends `n` as LEB128.
 pub fn write_len(n: usize, out: &mut Vec<u8>) {
@@ -156,6 +157,10 @@ pub fn write(value: &Value<'_>, out: &mut Vec<u8>) {
                 write(a, out);
                 write(b, out);
             }
+            LazySet::Union(set) => {
+                out.push(UNION);
+                write(set, out);
+            }
         },
     }
 }
@@ -231,6 +236,7 @@ pub fn read<'t, A: Arena<'t>>(
         }
         RECORDS => lazy(LazySet::Records(to.fields(&fields_in(input, symbols, to)?))),
         PRODUCT => lazy(LazySet::Product(to.values(&items(input, symbols, to)?))),
+        UNION => lazy(LazySet::Union(read(input, symbols, to)?)),
         tag @ (CUP | CAP | DIFF) => {
             let a = read(input, symbols, to)?;
             let b = read(input, symbols, to)?;

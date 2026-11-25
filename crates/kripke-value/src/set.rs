@@ -63,7 +63,7 @@ fn lazy_cardinality(lazy: &LazySet<'_>) -> Result<u64, ValueError> {
             .iter()
             .try_fold(1u64, |acc, s| too_large(acc.checked_mul(size_of(s)?))),
         // Listed to be counted, where they can be (`enumerate`).
-        LazySet::Cup(..) | LazySet::Cap(..) | LazySet::Diff(..) => {
+        LazySet::Cup(..) | LazySet::Cap(..) | LazySet::Diff(..) | LazySet::Union(_) => {
             let arena = Bump::new();
             Ok(enumerate(lazy, &arena)?.len() as u64)
         }
@@ -200,6 +200,14 @@ fn enumerate<'v>(lazy: &LazySet<'v>, arena: &'v Bump) -> Result<&'v [Value<'v>],
             }
             filtered(&a, &b, false, &mut out, arena)?;
         }
+        LazySet::Union(sets) => {
+            for s in elements(&sets, arena)? {
+                if infinite(s) {
+                    return Err(ValueError::Infinite("a union of an infinite set"));
+                }
+                out.extend_from_slice(elements(s, arena)?);
+            }
+        }
     }
     let n = normalize(&mut out, arena)?;
     out.truncate(n);
@@ -243,8 +251,17 @@ pub fn contains<'v>(
     element: &Value<'v>,
     arena: &'v Bump,
 ) -> Result<bool, ValueError> {
+    // An untyped model value is in no set of other values (TLC's
+    // comparison is false, not an error); the operations on sets decide
+    // from their operands, which may hold it (`Int \cup {NULL}`).
     if let Value::Model { typ: None, .. } = element
-        && !matches!(set, Value::Set(_))
+        && !matches!(
+            set,
+            Value::Set(_)
+                | Value::Lazy(
+                    LazySet::Cup(..) | LazySet::Cap(..) | LazySet::Diff(..) | LazySet::Union(_)
+                )
+        )
     {
         return Ok(false);
     }
@@ -333,6 +350,14 @@ fn lazy_contains<'v>(
             Ok(true)
         }
         LazySet::Cup(a, b) => Ok(contains(a, element, arena)? || contains(b, element, arena)?),
+        LazySet::Union(sets) => {
+            for s in elements(sets, arena)? {
+                if contains(s, element, arena)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
         LazySet::Cap(a, b) => Ok(contains(a, element, arena)? && contains(b, element, arena)?),
         LazySet::Diff(a, b) => Ok(contains(a, element, arena)? && !contains(b, element, arena)?),
         LazySet::Product(sets) => {

@@ -8,6 +8,22 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Configuration entries scoped to a module, `c = [M] v` and
+  `c <- [M] d` (ROADMAP E2): `c` as module `M` sees it, its own copy of a
+  module it instantiates locally say, is given the value or replaced by
+  the root module's `d`, as in TLC. From tlaplus/Examples:
+  `MCLeastCircularSubstringSmall` gives the manifest's 8,554 distinct
+  states.
+- `INSTANCE ... WITH` (ROADMAP E2): an instance's definitions are
+  evaluated, and walked for successors, with its substitutions, explicit
+  and by name, holding wherever its definitions reach the substituted
+  constants and variables, as TLC binds them in its context; `x' = e`
+  inside an instance assigns the variable `x` stands for. Constant-level
+  definitions of an instantiated module are not computed once. Only the
+  root module's assumptions and those of the modules it extends are
+  checked, as in TLC, not an instantiated module's. `UNION` of a set
+  holding an infinite set is kept as a description, as TLC's
+  `UnionValue`.
 - `KRIPKE_TLA_LIBRARY` names directories where SANY looks for modules
   after the specification's own, as TLC's `TLA-Library` (the TLAPS
   library, CommunityModules' `.tla` files): `MCBakery` from
@@ -227,6 +243,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Standard operators copied into a user module by `LOCAL INSTANCE`
+  (`LOCAL INSTANCE Naturals` in a module of the specification) are
+  evaluated natively, as the standard modules' own copies were, rather
+  than by their placeholder bodies.
+- An untyped model value's membership in `S \cup T`, `S \cap T`, `S \ T`
+  and `UNION S` is decided from the operands, which may hold it, rather
+  than taken to be false.
 - `SYMMETRY` reduces by the group its permutations generate, as TLC's
   `MVPerm.permutationSubgroup` does, rather than by the permutations
   listed: `Permutations(N) \cup Permutations(D)` lacked those moving

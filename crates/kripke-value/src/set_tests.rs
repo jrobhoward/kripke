@@ -276,3 +276,22 @@ fn elements____intersection_with_a_finite_set____lists_it_filtered() {
     assert!(contains(&union, &int(-7), arena()).unwrap());
     assert!(elements(&union, arena()).is_err());
 }
+
+#[test]
+fn contains____union_of_an_infinite_set____decides_set_by_set() {
+    let mut symbols = Symbols::new();
+    let null = Value::model(&mut symbols, "NULL");
+    let with_null = vlazy(LazySet::Cup(vlazy(LazySet::Int), set(vec![null])));
+    // One set of sets: building one of two would compare an infinite set,
+    // which TLC refuses too.
+    let union = vlazy(LazySet::Union(set(vec![with_null])));
+
+    let got = (
+        contains(&union, &int(-4), arena()).unwrap(),
+        contains(&union, &null, arena()).unwrap(),
+        contains(&vlazy(LazySet::Int), &null, arena()).unwrap(),
+    );
+
+    assert_eq!(got, (true, true, false));
+    assert!(elements(&union, arena()).is_err());
+}

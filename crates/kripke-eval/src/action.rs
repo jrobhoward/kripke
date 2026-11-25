@@ -288,8 +288,14 @@ impl Model {
     }
 
     /// The variable an assignment's left side names: `x` in the initial
-    /// predicate, `x'` in the next-state action.
-    fn target(&self, lhs: &Arg, mode: Mode<'_, '_>) -> Option<usize> {
+    /// predicate, `x'` in the next-state action; an instantiated module's
+    /// variable names what its substitution names.
+    fn target<'a>(
+        &'a self,
+        lhs: &'a Arg,
+        mode: Mode<'_, '_>,
+        env: Env<'_, 'a, '_>,
+    ) -> Option<usize> {
         let Arg::Expr(lhs) = lhs else { return None };
         let var = match mode {
             Mode::Init => lhs,
@@ -298,8 +304,19 @@ impl Model {
                 _ => return None,
             },
         };
+        self.variable_slot(var, env)
+    }
+
+    /// The state variable `var` is, following substitutions: a variable of
+    /// the root module, or an instantiated module's variable substituted
+    /// by one.
+    fn variable_slot<'a>(&'a self, var: &'a Expr, env: Env<'_, 'a, '_>) -> Option<usize> {
         match var.as_apply()? {
-            (OpRef::Decl(d), [], _) => self.slots[d.index()],
+            (OpRef::Decl(d), [], _) => match self.substitution(d, env) {
+                Some((_, Binding::Thunk(e, captured))) => self.variable_slot(e, env.at(captured)),
+                Some(_) => None,
+                None => self.slots[d.index()],
+            },
             _ => None,
         }
     }
@@ -310,6 +327,28 @@ impl Model {
     /// `\E`s branch as an action's do.
     fn expands(&self, d: kripke_ir::DefId, args: &[Arg]) -> bool {
         self.plain_def(d) && !(args.is_empty() && self.precomputed[d.index()])
+    }
+
+    /// A `LET` or an instance's substitutions: the body walked with the
+    /// definitions or substitutions bound.
+    fn scoped<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        mode: Mode<'_, 'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
+    ) -> Result<(), Fail> {
+        // Taken before the bindings, so that they are taken off after.
+        let mark = env.mark();
+        let (inner, body) = match &e.kind {
+            ExprKind::SubstIn { substs, body } => (Self::substitute(substs, env), body),
+            ExprKind::Let { defs, body } => (self.bind_lets(defs, env), body),
+            _ => return self.action(e, env, mode, part, k),
+        };
+        let walked = self.action(body, inner, mode, part, k);
+        env.end(mark);
+        walked
     }
 
     #[allow(clippy::too_many_lines)]
@@ -324,11 +363,8 @@ impl Model {
         let loc = e.loc.as_ref();
         match &e.kind {
             ExprKind::Label { body, .. } => return self.action(body, env, mode, part, k),
-            ExprKind::Let { defs, body } => {
-                let mark = env.mark();
-                let walked = self.action(body, self.bind_lets(defs, env), mode, part, k);
-                env.end(mark);
-                return walked;
+            ExprKind::SubstIn { .. } | ExprKind::Let { .. } => {
+                return self.scoped(e, env, mode, part, k);
             }
             ExprKind::Apply { op, args, bounds } => match (op, args.as_slice()) {
                 (OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), _) => {
@@ -398,7 +434,7 @@ impl Model {
                     return self.case(args, env, mode, part, k, loc);
                 }
                 (OpRef::BuiltIn(BuiltIn::Eq), [lhs, Arg::Expr(rhs)]) => {
-                    if let Some(slot) = self.target(lhs, mode)
+                    if let Some(slot) = self.target(lhs, mode, env)
                         && part[slot].is_none()
                     {
                         let v = self.eval(rhs, env, Self::ctx(mode, part))?;
@@ -406,7 +442,7 @@ impl Model {
                     }
                 }
                 (OpRef::BuiltIn(BuiltIn::In), [lhs, Arg::Expr(set)]) => {
-                    if let Some(slot) = self.target(lhs, mode)
+                    if let Some(slot) = self.target(lhs, mode, env)
                         && part[slot].is_none()
                     {
                         let set = self.eval(set, env, Self::ctx(mode, part))?;
@@ -542,6 +578,17 @@ impl Model {
         out: &mut BumpVec<'_, usize>,
     ) -> Result<(), Fail> {
         match e.as_apply() {
+            Some((OpRef::Decl(d), [], _)) if self.substitution(d, env).is_some() => {
+                match self.substitution(d, env) {
+                    Some((_, Binding::Thunk(body, captured))) => {
+                        self.unchanged_slots(body, env.at(captured), out)
+                    }
+                    _ => Err(EvalError::unsupported(
+                        "UNCHANGED of a substituted operator",
+                        e.loc.as_ref(),
+                    )),
+                }
+            }
             Some((OpRef::Decl(d), [], _)) if self.slots[d.index()].is_some() => {
                 out.extend(self.slots[d.index()]);
                 Ok(())
