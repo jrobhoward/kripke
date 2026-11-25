@@ -10,6 +10,7 @@ use kripke_value::Value;
 
 thread_local! {
     static LEVEL: Cell<u64> = const { Cell::new(0) };
+    static ENABLED: Cell<bool> = const { Cell::new(false) };
     static REGISTERS: RefCell<HashMap<i32, Value<'static>>> = RefCell::new(HashMap::new());
 }
 
@@ -36,4 +37,15 @@ pub(crate) fn set_register(i: i32, v: Value<'static>) {
     REGISTERS.with(|r| {
         r.borrow_mut().insert(i, v);
     });
+}
+
+/// Whether this thread is walking an action for `ENABLED`, and sets it;
+/// the previous setting.
+pub(crate) fn set_enabled(on: bool) -> bool {
+    ENABLED.with(|e| e.replace(on))
+}
+
+/// Whether this thread is walking an action for `ENABLED`.
+pub(crate) fn in_enabled() -> bool {
+    ENABLED.with(Cell::get)
 }

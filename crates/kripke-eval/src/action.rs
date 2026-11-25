@@ -231,17 +231,26 @@ impl Model {
         env: Env<'_, 'a, 'v>,
         cur: &[Value<'v>],
     ) -> Result<bool, Fail> {
-        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), env.arena());
+        let mut part = self.enabled_partial(env.arena());
+        let before = crate::tlc::set_enabled(true);
         let mark = env.mark();
         let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |_| {
             Err(EvalError::found())
         });
+        crate::tlc::set_enabled(before);
         env.end(mark);
         match walked {
             Ok(()) => Ok(false),
             Err(e) if EvalError::is_found(&e) => Ok(true),
             Err(e) => Err(e),
         }
+    }
+
+    /// A next state given in part for an `ENABLED` walk: the state's
+    /// variables, then a slot for each substituted instance variable.
+    fn enabled_partial<'v>(&self, arena: &'v Bump) -> Partial<'v> {
+        let n = self.variables.len() + self.ghosts.iter().flatten().count();
+        Partial::from_iter_in((0..n).map(|_| None), arena)
     }
 
     /// `ENABLED <<e>>_vars` in state `cur`: whether `e` has a successor
@@ -254,7 +263,8 @@ impl Model {
         env: Env<'_, 'a, 'v>,
         cur: &[Value<'v>],
     ) -> Result<bool, Fail> {
-        let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), env.arena());
+        let mut part = self.enabled_partial(env.arena());
+        let before = crate::tlc::set_enabled(true);
         let mark = env.mark();
         let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |p| {
             let ctx = Ctx {
@@ -269,6 +279,7 @@ impl Model {
                 Err(e) => Err(e),
             }
         });
+        crate::tlc::set_enabled(before);
         env.end(mark);
         match walked {
             Ok(()) => Ok(false),
@@ -432,11 +443,30 @@ impl Model {
     fn variable_slot<'a>(&'a self, var: &'a Expr, env: Env<'_, 'a, '_>) -> Option<usize> {
         match var.as_apply()? {
             (OpRef::Decl(d), [], _) => match self.substitution(d, env) {
-                Some((_, Binding::Thunk(e, captured))) => self.variable_slot(e, env.at(captured)),
-                Some(_) => None,
+                // Substituted by an expression that is no variable: in an
+                // `ENABLED` walk, the variable's own slot, as TLC.
+                Some((_, Binding::Thunk(e, captured))) => self
+                    .variable_slot(e, env.at(captured))
+                    .or_else(|| self.ghost(d)),
+                Some(_) => self.ghost(d),
                 None => self.slots[d.index()],
             },
+            // A parameter passed a variable by name: `q' = ...` in
+            // `Lose(q)` applied to `msgQ`, as TLC's `getVar` follows it.
+            (OpRef::Param(p), [], _) => match env.lookup_binding(p) {
+                Some(Binding::Thunk(e, captured)) => self.variable_slot(e, env.at(captured)),
+                _ => None,
+            },
             _ => None,
+        }
+    }
+
+    /// The slot of substituted instance variable `d` in an `ENABLED` walk.
+    pub(crate) fn ghost(&self, d: kripke_ir::DeclId) -> Option<usize> {
+        if crate::tlc::in_enabled() {
+            self.ghosts.get(d.index()).copied().flatten()
+        } else {
+            None
         }
     }
 
@@ -720,18 +750,36 @@ impl Model {
     }
 
     /// The variables of `UNCHANGED e`: a variable, a tuple of them, or a
-    /// definition of either.
+    /// definition of either; in an `ENABLED` walk, a substituted instance
+    /// variable's slot too, its current value into `ghosts` (TLC's
+    /// `processUnchangedImplVar`, the variable found with its cutoff).
     fn unchanged_slots<'a, 'v>(
         &'a self,
         e: &'a Expr,
         env: Env<'_, 'a, 'v>,
+        cur: &[Value<'v>],
         out: &mut BumpVec<'_, usize>,
+        ghosts: &mut Vec<(usize, Value<'v>)>,
     ) -> Result<(), Fail> {
         match e.as_apply() {
+            Some((OpRef::Decl(d), [], _))
+                if let Some(g) = self.ghost(d)
+                    && self.substitution(d, env).is_some()
+                    && self.variable_slot(e, env) == Some(g) =>
+            {
+                let ctx = Ctx {
+                    cur: Vars::Full(cur),
+                    next: Vars::Absent,
+                    primed: false,
+                };
+                ghosts.push((g, self.eval(e, env, ctx)?));
+                out.push(g);
+                Ok(())
+            }
             Some((OpRef::Decl(d), [], _)) if self.substitution(d, env).is_some() => {
                 match self.substitution(d, env) {
                     Some((_, Binding::Thunk(body, captured))) => {
-                        self.unchanged_slots(body, env.at(captured), out)
+                        self.unchanged_slots(body, env.at(captured), cur, out, ghosts)
                     }
                     _ => Err(EvalError::unsupported(
                         "UNCHANGED of a substituted operator",
@@ -751,16 +799,16 @@ impl Model {
                             e.loc.as_ref(),
                         ));
                     };
-                    self.unchanged_slots(item, env, out)?;
+                    self.unchanged_slots(item, env, cur, out, ghosts)?;
                 }
                 Ok(())
             }
             Some((OpRef::Def(d), [], _)) if self.plain_def(d) => {
-                self.unchanged_slots(&self.spec.def(d).body, env, out)
+                self.unchanged_slots(&self.spec.def(d).body, env, cur, out, ghosts)
             }
             Some((OpRef::Param(p), [], _)) => match env.lookup_binding(p) {
                 Some(Binding::Thunk(body, captured)) => {
-                    self.unchanged_slots(body, env.at(captured), out)
+                    self.unchanged_slots(body, env.at(captured), cur, out, ghosts)
                 }
                 _ => Err(EvalError::unsupported(
                     "UNCHANGED of a parameter",
@@ -788,20 +836,28 @@ impl Model {
     ) -> Result<(), Fail> {
         let list = &env.frames.slots;
         let start = list.borrow().len();
-        let found = self.unchanged_slots(vars, env, &mut list.borrow_mut());
+        let mut ghosts = Vec::new();
+        let found = self.unchanged_slots(vars, env, cur, &mut list.borrow_mut(), &mut ghosts);
         let end = list.borrow().len();
         let mut result = found.map(|()| true);
         for i in start..end {
             let Ok(true) = result else { break };
             let slot = list.borrow()[i];
+            // A state variable's current value, or a substituted one's.
+            let Some(now) = cur
+                .get(slot)
+                .copied()
+                .or_else(|| ghosts.iter().find(|(g, _)| *g == slot).map(|&(_, v)| v))
+            else {
+                break;
+            };
             match &part[slot] {
                 None => {
-                    part[slot] = Some(cur[slot]);
+                    part[slot] = Some(now);
                     list.borrow_mut().push(slot);
                 }
                 Some(v) => {
-                    result =
-                        tlc_eq(v, &cur[slot], env.arena()).map_err(|e| EvalError::value(&e, None));
+                    result = tlc_eq(v, &now, env.arena()).map_err(|e| EvalError::value(&e, None));
                 }
             }
         }

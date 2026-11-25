@@ -71,6 +71,11 @@ pub struct Model {
     /// The constants and variables some `INSTANCE` substitutes, by
     /// [`DeclId`]: a reference to one looks for its substitution first.
     pub(crate) substituted: Vec<bool>,
+    /// For an `ENABLED` walk, a slot after the state's variables for each
+    /// instantiated module's variable an `INSTANCE` substitutes: TLC's
+    /// `enabled` takes `x' = e` as an assignment to such a variable
+    /// (`getPrimedVar` with its cutoff), not to what it stands for.
+    pub(crate) ghosts: Vec<Option<usize>>,
     /// The arena of the values that outlive an evaluation: the
     /// configuration's, definitions computed once, the bound values of
     /// split actions, and the states [`Model::keep`] keeps. Made for the
@@ -191,6 +196,19 @@ impl Model {
             slots,
             cache,
             precomputed,
+            ghosts: {
+                let mut next = root.variables.len();
+                spec.decls
+                    .iter()
+                    .enumerate()
+                    .map(|(i, decl)| {
+                        (substituted[i] && decl.kind == kripke_ir::DeclKind::Variable).then(|| {
+                            next += 1;
+                            next - 1
+                        })
+                    })
+                    .collect()
+            },
             substituted,
             let_defs,
             herd: Box::leak(Box::new(Herd::new())),

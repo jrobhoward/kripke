@@ -97,6 +97,14 @@ All notable changes are recorded here. The format follows
   when the search ends, `Finished checking temporal properties in ...`
   after the verdict or the counterexample. `-tui` shows the check as a
   phase of its own, `checking liveness`.
+- `ENABLED` of an instance's action that assigns a variable the
+  `INSTANCE` substitutes with an expression (`terminationDetected' =
+  TRUE` under `terminationDetected <- ...`), as TLC: the assignment, and
+  `UNCHANGED` of such a variable, are to the substituted variable itself,
+  not evaluated through what it stands for. And a theorem's or
+  assumption's statement as an expression (`QuorumNonEmpty!:`, SANY's
+  `$Nop`). From tlaplus/Examples: `EWD840`, `EWD998ChanID`,
+  `MCParReach`, `MCVoting` and `MCPaxos` give TLC's results.
 - A property reached through an instance (`Refines == A!Spec`, a
   refinement) is divided as TLC divides it, under the instance's
   substitutions: its initial predicate, invariants and `[][Next]_v`
@@ -375,6 +383,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A variable passed to an operator by name and assigned through its
+  parameter under a prime (`q' = Tail(q)` in `Lose(msgQ)`) is an
+  assignment, as TLC's `getVar` follows the parameter; it was evaluated
+  (`msgQ' is used before it has a value`). From tlaplus/Examples:
+  `MCAlternatingBit` gives the manifest's 240 distinct states.
 - Liveness under `SYMMETRY` or `VIEW`: a tableau's predicates are tested
   of each step's very successor as well as of the state a node leaves,
   so that a state standing for its permutations no longer makes a fair

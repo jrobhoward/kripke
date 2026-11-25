@@ -539,6 +539,32 @@ fn kripke____liveness_under_symmetry____finds_no_cycle_tlc_does_not() {
 }
 
 #[test]
+fn kripke____variable_assigned_through_a_parameter____is_an_assignment() {
+    let got = kripke("Passed", "Passed", &[]);
+
+    // TLC 2026.02.28: no error, 11 generated, 8 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("11 states generated, 8 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____enabled_of_a_substituted_variable____assigns_it_as_tlc_does() {
+    let got = kripke("Detect", "Detect", &[]);
+
+    // TLC 2026.02.28: one branch, no error, 5 generated, 3 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("5 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

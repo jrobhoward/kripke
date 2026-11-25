@@ -746,6 +746,15 @@ impl Model {
             OpRef::BuiltIn(b) => self.builtin(b, args, bounds, e, env, ctx),
             OpRef::Decl(d) => {
                 let decl = self.spec.decl(d);
+                // In an `ENABLED` walk, a substituted variable's next value
+                // is its own once assigned, as TLC.
+                if ctx.primed
+                    && let Some(g) = self.ghost(d)
+                    && let Vars::Partial(next) = ctx.next
+                    && let Some(Some(v)) = next.get(g)
+                {
+                    return Ok(*v);
+                }
                 match self.substitution(d, env) {
                     Some((frame, Binding::Thunk(body, captured))) if args.is_empty() => {
                         return self.force(body, env.at(captured), frame, ctx);
@@ -1613,6 +1622,9 @@ impl Model {
                 Ok(Value::FALSE)
             }
             BuiltIn::Implies => Ok(Value::Bool(!boolean(0)? || boolean(1)?)),
+            // SANY's wrapper around a theorem's or assumption's statement
+            // used as an expression (`QuorumNonEmpty!:`): its operand.
+            BuiltIn::Nop => value(0),
             BuiltIn::Eq => vexp(tlc_eq(&value(0)?, &value(1)?, arena)),
             BuiltIn::Neq => vexp(tlc_eq(&value(0)?, &value(1)?, arena).map(|x| !x)),
             BuiltIn::In | BuiltIn::NotIn => {
