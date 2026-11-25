@@ -267,7 +267,7 @@ fn tui____violation_on_a_terminal____logs_the_plain_output_and_prints_a_summary(
 }
 
 #[test]
-fn tui____sigterm_midway____stops_writes_the_log_and_gives_the_terminal_back() {
+fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the_terminal_back() {
     if !have_script() {
         return;
     }
@@ -291,6 +291,7 @@ fn tui____sigterm_midway____stops_writes_the_log_and_gives_the_terminal_back() {
     );
     // Let the search start before stopping it.
     thread::sleep(Duration::from_millis(1500));
+    let midway = fs::read_to_string(Path::new(&meta).join("kripke.out")).unwrap();
     let pid = kripke_pid(&meta).expect("kripke's process");
     let killed = Command::new("kill")
         .args(["-TERM", &pid.to_string()])
@@ -311,4 +312,8 @@ fn tui____sigterm_midway____stops_writes_the_log_and_gives_the_terminal_back() {
         log.contains("The search was stopped before it finished."),
         "{log}"
     );
+    // Written as the run went: its start was there before it ended.
+    assert!(midway.contains("Computing initial states..."), "{midway}");
+    assert!(!midway.contains("The search was stopped"), "{midway}");
+    assert!(log.starts_with(&midway), "{midway}\n---\n{log}");
 }

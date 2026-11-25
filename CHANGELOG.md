@@ -20,7 +20,8 @@ All notable changes are recorded here. The format follows
   search ends the view shows the result (the verdict, the length of any
   counterexample, the counts) until a key closes it, and the same summary
   is printed; the run's whole output, the plain run's line for line, goes
-  to `kripke.out` in the run's directory (appended to on `-recover`).
+  to `kripke.out` in the run's directory as the run goes, so a run killed
+  midway keeps it up to then (appended to on `-recover`).
   Without a terminal `-tui` prints TLC's messages as usual. Built with
   the `tui` cargo feature (ratatui, MIT), on by default;
   `--no-default-features` leaves it out.

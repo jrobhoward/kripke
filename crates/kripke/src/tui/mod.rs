@@ -105,14 +105,15 @@ impl View {
     }
 
     /// Runs the search with the view, and returns its result and TLC's
-    /// messages during it. A failure of the terminal closes the view, says
-    /// so, and the search goes on.
+    /// messages during it, each also given to `log` as it comes. A failure
+    /// of the terminal closes the view, says so, and the search goes on.
     pub(crate) fn search(
         &mut self,
         model: &Model,
         config: &Config,
         options: Options,
         transcript: &mut Transcript,
+        log: &mut dyn FnMut(&str),
     ) -> (Result<Outcome, CheckError>, Vec<String>) {
         let stop = Arc::new(AtomicBool::new(false));
         let options = Options {
@@ -137,6 +138,7 @@ impl View {
                 app: &mut self.app,
                 transcript,
                 lines: &mut lines,
+                log,
                 stop: &stop,
                 disk_dir: self.disk_dir.as_ref(),
                 cpu: &mut self.cpu,
@@ -218,6 +220,7 @@ struct Ui<'a> {
     app: &'a mut App,
     transcript: &'a mut Transcript,
     lines: &'a mut Vec<String>,
+    log: &'a mut dyn FnMut(&str),
     stop: &'a AtomicBool,
     disk_dir: Option<&'a PathBuf>,
     cpu: &'a mut CpuMeter,
@@ -264,6 +267,7 @@ impl Ui<'_> {
     fn take(&mut self, event: &Event) {
         let now = Instant::now();
         if let Some(line) = self.transcript.line(event, now, SystemTime::now()) {
+            (self.log)(&line);
             self.app.on_message(line.clone());
             self.lines.push(line);
         }

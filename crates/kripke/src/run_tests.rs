@@ -6,7 +6,7 @@ use std::fs;
 
 use kripke_check::Verdict;
 
-use super::{LOG_FILE, summary, write_log};
+use super::{LOG_FILE, Log, summary};
 
 fn lines(text: &str) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
@@ -77,30 +77,60 @@ Finished in 00s at (2026-11-25 01:54:32)",
     assert_eq!(got, result);
 }
 
+fn write_all(log: &mut Log, text: &str) {
+    for line in text.lines() {
+        log.write(line);
+    }
+}
+
 #[test]
-fn write_log____new_run____makes_the_directory_and_replaces_an_old_log() {
+fn log____new_run____makes_the_directory_and_replaces_an_old_log() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("states").join("24-11-25");
-    write_log(&dir, &lines("old run"), false).unwrap();
+    write_all(&mut Log::open(&dir, false), "old run");
 
-    let path = write_log(&dir, &lines("kripke 0.1.0\nFinished"), false).unwrap();
+    let mut log = Log::open(&dir, false);
+    write_all(&mut log, "kripke 0.1.0\nFinished");
 
-    assert_eq!(path, dir.join(LOG_FILE));
+    assert_eq!(log.written().unwrap(), dir.join(LOG_FILE));
     assert_eq!(
-        fs::read_to_string(&path).unwrap(),
+        fs::read_to_string(dir.join(LOG_FILE)).unwrap(),
         "kripke 0.1.0\nFinished\n"
     );
 }
 
 #[test]
-fn write_log____recovered_run____goes_on_after_the_old_log() {
+fn log____recovered_run____goes_on_after_the_old_log() {
     let dir = tempfile::tempdir().unwrap();
-    write_log(dir.path(), &lines("before the kill"), true).unwrap();
+    write_all(&mut Log::open(dir.path(), true), "before the kill");
 
-    let path = write_log(dir.path(), &lines("after recovery"), true).unwrap();
+    write_all(&mut Log::open(dir.path(), true), "after recovery");
 
     assert_eq!(
-        fs::read_to_string(path).unwrap(),
+        fs::read_to_string(dir.path().join(LOG_FILE)).unwrap(),
         "before the kill\nafter recovery\n"
     );
+}
+
+#[test]
+fn log____each_line____is_in_the_file_before_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = Log::open(dir.path(), false);
+
+    log.write("Starting...");
+    let midway = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+
+    assert_eq!(midway, "Starting...\n");
+}
+
+#[test]
+fn log____directory_that_cannot_be_made____keeps_the_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    fs::write(&file, "").unwrap();
+    let mut log = Log::open(&file.join("states"), false);
+
+    log.write("lost");
+
+    assert!(log.written().is_err());
 }

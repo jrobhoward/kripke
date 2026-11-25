@@ -2,7 +2,7 @@
 //! messages, write the JSON result, and give TLC's exit status.
 
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, IsTerminal, Write, stdout};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -116,6 +116,7 @@ mod no_view {
             _config: &Config,
             _options: Options,
             _transcript: &mut Transcript,
+            _log: &mut dyn FnMut(&str),
         ) -> (Result<Outcome, CheckError>, Vec<String>) {
             match *self {}
         }
@@ -358,12 +359,23 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         ..Options::default()
     };
     let mut view = open_view(&mut out, title(&spec, &cfg, workers), &dir);
-    let (searched, during) = match &mut view {
-        Some(v) => {
-            let mut transcript = Transcript::new(run_dir, TLC_PROGRESS_EVERY, Instant::now());
-            v.search(&model, &config, options, &mut transcript)
+    // The view's log, written as the run goes: what came before the view
+    // first.
+    let mut log = view.as_ref().map(|_| {
+        let mut log = Log::open(&dir, args.recover.is_some());
+        for line in out.log.iter().flatten() {
+            log.write(line);
         }
-        None => (search(&model, &config, &options, run_dir), Vec::new()),
+        log
+    });
+    let (searched, during) = match (&mut view, &mut log) {
+        (Some(v), Some(log)) => {
+            let mut transcript = Transcript::new(run_dir, TLC_PROGRESS_EVERY, Instant::now());
+            v.search(&model, &config, options, &mut transcript, &mut |line| {
+                log.write(line);
+            })
+        }
+        _ => (search(&model, &config, &options, run_dir), Vec::new()),
     };
     let took = start.elapsed();
 
@@ -398,7 +410,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             .as_ref()
             .map_or(Ended::Failed, |o| Ended::of(&o.verdict)),
     };
-    print_end(view, out, &dir, args.recover.is_some(), end);
+    print_end(view, log, end);
     if let (Some(path), Some(outcome)) = (&args.result, &outcome) {
         write_result(
             path,
@@ -448,7 +460,7 @@ fn open_view(out: &mut Out, title: String, dir: &Path) -> Option<View> {
 /// and the run's whole output, the messages `during` the search included,
 /// written to the log in `dir` (all of it printed when the log cannot be
 /// written).
-fn print_end(view: Option<View>, mut out: Out, dir: &Path, recovered: bool, end: End<'_>) {
+fn print_end(view: Option<View>, log: Option<Log>, end: End<'_>) {
     let End {
         during,
         lines,
@@ -456,16 +468,16 @@ fn print_end(view: Option<View>, mut out: Out, dir: &Path, recovered: bool, end:
         last,
         ended,
     } = end;
-    let Some(view) = view else {
+    let (Some(view), Some(mut log)) = (view, log) else {
         for line in lines {
             println!("{line}");
         }
         return;
     };
-    let mut log = out.log.take().unwrap_or_default();
-    log.extend(during.iter().cloned());
-    log.extend(lines.iter().cloned());
-    match write_log(dir, &log, recovered) {
+    for line in lines {
+        log.write(line);
+    }
+    match log.written() {
         Ok(path) => {
             let place = format!("Full output: {}", path.display());
             view.finish(summary.clone(), place.clone(), last, ended);
@@ -473,10 +485,10 @@ fn print_end(view: Option<View>, mut out: Out, dir: &Path, recovered: bool, end:
                 say(line);
             }
         }
-        Err(e) => {
+        Err((path, e)) => {
             let failed = format!(
                 "Warning: the output could not be written to {}: {e}",
-                dir.join(LOG_FILE).display()
+                path.display()
             );
             view.finish(summary, failed.clone(), last, ended);
             for line in during.iter().chain(lines).chain([&failed]) {
@@ -525,22 +537,61 @@ fn summary(lines: &[String], verdict: &Verdict, n: usize) -> Vec<String> {
     out
 }
 
-/// Writes a run's output to [`LOG_FILE`] in `dir`, made if missing, after
-/// what is there with `append` (a recovered run's log goes on), in place of
-/// it otherwise.
-fn write_log(dir: &Path, lines: &[String], append: bool) -> io::Result<PathBuf> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(LOG_FILE);
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .append(append)
-        .truncate(!append)
-        .open(&path)?;
-    let mut text = lines.join("\n");
-    text.push('\n');
-    file.write_all(text.as_bytes())?;
-    Ok(path)
+/// A `-tui` run's output in [`LOG_FILE`] in its directory, written a line
+/// at a time as the run goes, so that a run killed midway keeps its output
+/// up to then. A failure to open or write it stops the writing and is kept,
+/// for the end of the run to say and print the output instead.
+#[derive(Debug)]
+struct Log {
+    path: PathBuf,
+    file: Option<File>,
+    error: Option<io::Error>,
+}
+
+impl Log {
+    /// The log in `dir`, made if missing: after what is there with
+    /// `append` (a recovered run's log goes on), in place of it otherwise.
+    fn open(dir: &Path, append: bool) -> Self {
+        let path = dir.join(LOG_FILE);
+        let opened = fs::create_dir_all(dir).and_then(|()| {
+            OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(append)
+                .truncate(!append)
+                .open(&path)
+        });
+        match opened {
+            Ok(file) => Self {
+                path,
+                file: Some(file),
+                error: None,
+            },
+            Err(e) => Self {
+                path,
+                file: None,
+                error: Some(e),
+            },
+        }
+    }
+
+    /// Appends a line, at once.
+    fn write(&mut self, line: &str) {
+        if let Some(file) = &mut self.file
+            && let Err(e) = writeln!(file, "{line}")
+        {
+            self.file = None;
+            self.error = Some(e);
+        }
+    }
+
+    /// Where the log is, or where it is not and why.
+    fn written(&self) -> Result<&Path, (&Path, &io::Error)> {
+        match &self.error {
+            None => Ok(&self.path),
+            Some(e) => Err((&self.path, e)),
+        }
+    }
 }
 
 /// The terminal view's title: the specification, the configuration and the
