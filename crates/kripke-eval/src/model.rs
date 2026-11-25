@@ -125,11 +125,16 @@ impl Model {
         // Every literal is interned by now; this only looks them up.
         let literals = spec.strings.iter().map(|t| symbols.intern(t)).collect();
 
+        // A standard operator kripke does not implement itself is refused,
+        // except Bags': TLC implements them in Java as their TLA+
+        // definitions say, so their definitions are evaluated.
         let std_ops = (0..spec.defs.len())
             .map(|i| {
                 let id = DefId::new(i);
-                spec.standard_module(id)
-                    .map(|_| StdOp::from_name(&spec.def(id).name, spec.def(id).params.len()))
+                spec.standard_module(id).and_then(|module| {
+                    let op = StdOp::from_name(&spec.def(id).name, spec.def(id).params.len());
+                    (!(module == "Bags" && matches!(op, StdOp::Unsupported))).then_some(op)
+                })
             })
             .collect();
         let root = spec.root_module();

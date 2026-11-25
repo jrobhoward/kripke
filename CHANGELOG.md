@@ -52,6 +52,9 @@ All notable changes are recorded here. The format follows
   (`ReduceSet(\intersect, S, base)`): the set operators, equality,
   membership and the boolean operators. From tlaplus/Examples:
   `MCKVsnap` passes, as in the manifest.
+- Bags: its operators are evaluated by their definitions in `Bags.tla`,
+  which TLC's Java versions follow. From tlaplus/Examples: `EWD998PCal`
+  gives the manifest's 321,370 distinct states.
 - Liveness with a tableau (ROADMAP L2): `~>`, and `[]` and `<>` over
   temporal formulas (`[](P => []Q)`), checked as TLC checks them, with
   the product of the behaviour graph and the tableau of what is left of
@@ -338,6 +341,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An empty interval contains nothing, whatever is tested: the domain of
+  an empty function (`DOMAIN EmptyBag`, `<<>>`), which TLC keeps as the
+  empty set, no longer fails on a record.
 - A state of one variable is shown as TLC shows it, `x = 1`, without
   `/\`.
 - A root module's override (`Op <- Other`) no longer holds for the copies

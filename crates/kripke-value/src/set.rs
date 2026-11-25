@@ -276,6 +276,9 @@ pub fn contains<'v>(
         }
         Value::Interval(lo, hi) => match element {
             Value::Int(n) => Ok(lo <= n && n <= hi),
+            // An empty interval is also the domain of an empty function
+            // (`DOMAIN EmptyBag`), which TLC keeps as the empty set.
+            _ if lo > hi => Ok(false),
             other => Err(ValueError::Incomparable {
                 left: "integer",
                 right: other.kind(),

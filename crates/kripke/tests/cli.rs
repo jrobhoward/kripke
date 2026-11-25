@@ -435,6 +435,19 @@ fn kripke____built_in_operator_as_an_argument____is_applied() {
 }
 
 #[test]
+fn kripke____bags____are_evaluated_by_their_definitions() {
+    let got = kripke("Bagged", "Bagged", &[]);
+
+    // TLC 2026.02.28: no error, 4 generated, 4 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("4 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
