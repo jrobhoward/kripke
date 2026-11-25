@@ -578,6 +578,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An unbounded `CHOOSE` evaluated (`CHOOSE v : v \notin Val` with no
+  model value for it in the configuration) is an evaluation error with
+  TLC's advice, as in TLC, where kripke called it unsupported.
 - A false `Assert` prints TLC's message, its second argument on the next
   line as TLC prints values, and exits with TLC's status 14, where kripke
   gave an evaluation error (75).

@@ -2510,6 +2510,14 @@ impl Model {
                 };
                 Value::Bool(self.enabled(arg_expr(a)?, env, cur)?)
             }
+            // As TLC: an error of the specification, not a refusal.
+            BuiltIn::UnboundedChoose => {
+                return Err(EvalError::eval(
+                    "attempted to evaluate an unbounded CHOOSE; make sure that the expression \
+                     is of form CHOOSE x \\in S: P(x)",
+                    loc,
+                ));
+            }
             other => {
                 return Err(EvalError::unsupported(
                     format!(
