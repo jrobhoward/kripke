@@ -22,8 +22,11 @@ All notable changes are recorded here. The format follows
   counterexample, the counts) until a key closes it, and the same summary
   is printed; the run's whole output, the plain run's line for line, goes
   to `kripke.out` in the run's directory as the run goes, so a run killed
-  midway keeps it up to then (appended to on `-recover`).
-  Without a terminal `-tui` prints TLC's messages as usual. Built with
+  midway keeps it up to then (appended to on `-recover`). The terminal's
+  own colours mark the result (green, red, yellow), the search's state,
+  levels still growing, and memory, disk or load running short;
+  `NO_COLOR` set to anything turns them off. Without a terminal `-tui`
+  prints TLC's messages as usual. Built with
   the `tui` cargo feature (ratatui, MIT), on by default;
   `--no-default-features` leaves it out.
 - Named theorems and lemmas applied as operators (`LEMMA L == e` used as

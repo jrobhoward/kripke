@@ -40,7 +40,8 @@ Options of kripke's own:
                       -metadir); needs a terminal
 
 Environment: KRIPKE_TLC_JAR names tla2tools.jar (for SANY); KRIPKE_JAVA
-the java to run it with (default: java).
+the java to run it with (default: java); NO_COLOR, set to anything, draws
+-tui without colours.
   -help               this text
   -version            the version
 ";
