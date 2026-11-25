@@ -15,6 +15,10 @@ use crate::stdlib::StdOp;
 /// order.
 pub type State = &'static [Value<'static>];
 
+/// A configuration's `c <- d` with `d` a declared constant: `c` as a
+/// constant or a definition, `d`, and the two names as written.
+type ByConstant<'c> = (Option<DeclId>, Option<DefId>, DeclId, &'c Name, &'c Name);
+
 /// What a constant is bound to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ConstBinding {
@@ -248,6 +252,9 @@ impl Model {
 
     fn bind(&mut self, config: &Config) -> Result<(), EvalError> {
         let root = self.spec.root;
+        // `c <- d` with `d` a declared constant (`Leader <- L` beside
+        // `L = L`): `c` takes `d`'s binding once every entry is read.
+        let mut by_constant: Vec<ByConstant<'_>> = Vec::new();
         for entry in &config.constants {
             let (name, module) = match entry {
                 ConstantEntry::Value { name, module, .. }
@@ -299,17 +306,30 @@ impl Model {
                     ConstBinding::Value(self.cfg_value(value, name)?)
                 }
                 ConstantEntry::Replace { with, .. } => {
-                    // The replacement is the root module's, or else M's.
+                    // The replacement is the root module's, or else M's: a
+                    // definition, or a declared constant.
                     let d = self
                         .spec
                         .find_def(root, &with.text)
-                        .or_else(|| self.spec.find_def(target, &with.text))
-                        .ok_or_else(|| {
-                            EvalError::Config(format!(
+                        .or_else(|| self.spec.find_def(target, &with.text));
+                    let Some(d) = d else {
+                        let source = [root, target].into_iter().find_map(|m| {
+                            self.spec
+                                .module(m)
+                                .constants
+                                .iter()
+                                .copied()
+                                .find(|&c| self.spec.decl(c).name == with.text)
+                        });
+                        let Some(source) = source else {
+                            return Err(EvalError::Config(format!(
                                 "line {}: {} <- {}: no definition {}",
                                 with.pos.line, name.text, with.text, with.text
-                            ))
-                        })?;
+                            )));
+                        };
+                        by_constant.push((constant, definition, source, name, with));
+                        continue;
+                    };
                     ConstBinding::Def(d)
                 }
             };
@@ -342,6 +362,29 @@ impl Model {
                             name.pos.line, name.text
                         )));
                     }
+                }
+            }
+        }
+        for (constant, definition, source, name, with) in by_constant {
+            let Some(binding) = self.constants[source.index()] else {
+                return Err(EvalError::Config(format!(
+                    "line {}: the constant {} is not assigned a value by the configuration",
+                    with.pos.line, with.text
+                )));
+            };
+            match (constant, definition) {
+                (Some(c), _) => self.constants[c.index()] = Some(binding),
+                (None, Some(d)) => {
+                    self.overrides[d.index()] = Some(match binding {
+                        ConstBinding::Value(v) => Override::Value(v),
+                        ConstBinding::Def(other) => Override::Def(other),
+                    });
+                }
+                (None, None) => {
+                    return Err(EvalError::Config(format!(
+                        "line {}: In the configuration file, the identifier {} does not appear in the specification.",
+                        name.pos.line, name.text
+                    )));
                 }
             }
         }

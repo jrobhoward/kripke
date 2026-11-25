@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A configuration's `c <- d` with `d` a declared constant (`Leader <- L`
+  beside `L = L`) binds `c` to `d`'s value, as TLC; kripke looked for a
+  definition `d` only. tlaplus/Examples' `EWD687a_anim` simulation now
+  gives the manifest's result.
 - TLC's line "The average outdegree of the complete state graph is ..."
   after a search that finds nothing, from each expanded state's new
   successors in the model, as one TLC worker counts them, at any number

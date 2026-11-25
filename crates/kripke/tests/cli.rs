@@ -1183,3 +1183,12 @@ fn kripke____recursion_too_deep____is_an_error_not_an_abort() {
     assert_eq!(out.status.code(), Some(75), "{text}");
     assert!(text.contains("operators applied more than "), "{text}");
 }
+
+#[test]
+fn kripke____constant_replaced_by_a_constant____takes_its_value_as_tlc() {
+    let out = kripke("ByConstant", "ByConstant", &[]);
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("1 distinct states found"), "{text}");
+}
