@@ -84,6 +84,12 @@ All notable changes are recorded here. The format follows
   (`Temporal formulas containing actions must be of forms <>[]A or
   []<>A.`), a lone `[]A` among them. A counterexample's path is the
   shortest in states.
+- Strong fairness is checked as a Streett condition on each component
+  (an `SF` kept by a step of its action, or by its action staying
+  disabled; a component cut to the steps that keep it disabled
+  otherwise, and split again), not doubled into the cases. From
+  tlaplus/Examples: `ElevatorLivenessLarge` (50,653 states, 10 `SF`s)
+  passes in 6.6 s, `ElevatorLivenessMedium` in 1.5 s.
 - Liveness at scale: cases that share a tableau and their initial and
   always conditions share a product and its components, each case
   looking only within them (TLC's grouping), one tableau is built for

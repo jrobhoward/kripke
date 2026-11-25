@@ -565,6 +565,16 @@ fn kripke____enabled_of_a_substituted_variable____assigns_it_as_tlc_does() {
 }
 
 #[test]
+fn kripke____strong_fairness_violated____prints_a_lasso() {
+    let got = kripke("Live", "LiveStrongSettle", &[]);
+
+    // TLC 2026.02.28: violated, exit 13.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(13), "{text}");
+    assert!(text.contains("Back to state"), "{text}");
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

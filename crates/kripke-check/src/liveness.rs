@@ -135,6 +135,11 @@ struct Disjunct {
     tableau: Tableau,
     /// What is left to the tableau, for TLC's count of branches.
     tf: Option<Nnf>,
+    /// The specification's strong fairness, each `SF_v(A)` a pair of
+    /// conditions (`~ENABLED <<A>>_v` eventually always, or `<<A>>_v`
+    /// always eventually), kept out of the normal form, which each would
+    /// double, and checked on each component as a Streett condition.
+    strong: Vec<(usize, usize)>,
 }
 
 /// A property to check, with its normal form.
@@ -169,6 +174,8 @@ pub(crate) struct Liveness<'a> {
     tableaux: HashMap<Nnf, Tableau>,
     /// The formulas left to tableaux, by [`Item::Tableau`].
     formulas: Vec<Nnf>,
+    /// The specification's strong fairness as pairs ([`Disjunct::strong`]).
+    strong: Vec<(usize, usize)>,
     /// A successor's state conditions are taken of the successor itself,
     /// not of the state its fingerprint stands for (`SYMMETRY`, `VIEW`).
     pub(crate) actual_targets: bool,
@@ -206,10 +213,36 @@ impl<'a> Liveness<'a> {
             interned: HashMap::new(),
             tableaux: HashMap::new(),
             formulas: Vec::new(),
+            strong: Vec::new(),
             actual_targets: false,
             properties: Vec::new(),
         };
-        let fair: Vec<Nnf> = fairness.iter().map(|f| out.nnf(f, false)).collect();
+        // Strong fairness as pairs; the rest of the fairness into the
+        // normal form.
+        let mut fair: Vec<Nnf> = Vec::new();
+        let mut strong: Vec<(usize, usize)> = Vec::new();
+        let mut todo: Vec<Nnf> = fairness.iter().map(|f| out.nnf(f, false)).collect();
+        while let Some(f) = todo.pop() {
+            match f {
+                Nnf::And(xs) => todo.extend(xs),
+                Nnf::Or(xs) => match xs.as_slice() {
+                    [Nnf::Eventually(e), Nnf::Always(a)]
+                        if matches!((&**e, &**a), (Nnf::Always(x), Nnf::Eventually(y))
+                            if x.temporal_free() && y.temporal_free()) =>
+                    {
+                        if let (Nnf::Always(x), Nnf::Eventually(y)) = (&**e, &**a) {
+                            let pair = (out.cond(x), out.cond(y));
+                            if !strong.contains(&pair) {
+                                strong.push(pair);
+                            }
+                        }
+                    }
+                    _ => fair.push(Nnf::Or(xs)),
+                },
+                other => fair.push(other),
+            }
+        }
+        out.strong = strong;
         for (name, p) in properties {
             let mut parts = fair.clone();
             parts.push(out.nnf(&p, true));
@@ -292,6 +325,7 @@ impl<'a> Liveness<'a> {
             ea,
             tableau,
             tf,
+            strong: self.strong.clone(),
         })
     }
 
@@ -764,7 +798,7 @@ impl Graph {
                     within(&product, comp, &reach, &cycle_ok)
                 };
                 for nodes in parts {
-                    if let Some(found) = Self::accept(d, &product, &reach, &nodes, &cycle_ok) {
+                    if let Some(found) = Self::streett(d, &product, &reach, nodes, &cycle_ok) {
                         return Some(found);
                     }
                 }
@@ -773,16 +807,76 @@ impl Graph {
         None
     }
 
+    /// A lasso of case `d` through strongly connected `nodes` under its
+    /// strong fairness, by the Streett check: a pair is kept in a
+    /// component with a step of its action, or whose steps all keep its
+    /// action disabled; a component where a pair is neither is cut to the
+    /// steps that keep it disabled and split again.
+    fn streett(
+        d: &Disjunct,
+        product: &Product<'_, '_>,
+        reach: &Reach,
+        nodes: Vec<usize>,
+        cycle_ok: &dyn Fn(&[u64]) -> bool,
+    ) -> Option<(Vec<Place>, Option<usize>)> {
+        let mut work: Vec<(Vec<usize>, Vec<usize>)> = vec![(nodes, Vec::new())];
+        while let Some((nodes, cut)) = work.pop() {
+            let ok = |bits: &[u64]| cycle_ok(bits) && cut.iter().all(|&c| bit(bits, c));
+            let set: HashSet<usize> = nodes.iter().copied().collect();
+            let steps: Vec<&[u64]> = nodes
+                .iter()
+                .flat_map(|&v| product.succ(v, &ok))
+                .filter(|(w, _)| set.contains(w))
+                .map(|(_, bits)| bits)
+                .collect();
+            if steps.is_empty() {
+                continue;
+            }
+            // Pairs neither taken nor kept disabled here.
+            let broken: Vec<usize> = d
+                .strong
+                .iter()
+                .filter(|&&(off, act)| {
+                    !steps.iter().any(|b| bit(b, act)) && !steps.iter().all(|b| bit(b, off))
+                })
+                .map(|&(off, _)| off)
+                .collect();
+            if broken.is_empty() {
+                // The pairs taken here, the cycle through a step of each.
+                let taken: Vec<usize> = d
+                    .strong
+                    .iter()
+                    .filter(|&&(off, act)| {
+                        steps.iter().any(|b| bit(b, act)) && !steps.iter().all(|b| bit(b, off))
+                    })
+                    .map(|&(_, act)| act)
+                    .collect();
+                if let Some(found) = Self::accept(d, product, reach, &nodes, &ok, &taken) {
+                    return Some(found);
+                }
+                continue;
+            }
+            let mut tighter = cut.clone();
+            tighter.extend(broken);
+            let ok2 = |bits: &[u64]| cycle_ok(bits) && tighter.iter().all(|&c| bit(bits, c));
+            for sub in within(product, &nodes, reach, &ok2).into_iter().rev() {
+                work.push((sub, tighter.clone()));
+            }
+        }
+        None
+    }
+
     /// The lasso of case `d` through strongly connected `nodes` (nearest
     /// an initial node first), if they make one: a step inside, a step
-    /// meeting each always-eventually condition, a node keeping each
-    /// promise.
+    /// meeting each always-eventually condition and each of `taken`, a
+    /// node keeping each promise.
     fn accept(
         d: &Disjunct,
         product: &Product<'_, '_>,
         reach: &Reach,
         nodes: &[usize],
         cycle_ok: &dyn Fn(&[u64]) -> bool,
+        taken: &[usize],
     ) -> Option<(Vec<Place>, Option<usize>)> {
         // The component's own steps, by node.
         let local: HashMap<usize, usize> = nodes.iter().enumerate().map(|(i, &v)| (v, i)).collect();
@@ -802,7 +896,7 @@ impl Graph {
         // What the cycle must pass through: a step meeting each
         // always-eventually condition, a node keeping each promise.
         let mut wants: Vec<Want<'_>> = Vec::new();
-        for &c in &d.ae {
+        for &c in d.ae.iter().chain(taken) {
             wants.push(Want::Step(Box::new(move |bits: &[u64]| bit(bits, c))));
         }
         for keeps in &d.tableau.promises {
