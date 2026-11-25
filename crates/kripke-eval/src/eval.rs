@@ -1364,6 +1364,21 @@ impl Model {
                         crate::tlc::set_register(i, self.keep_value(&value));
                         Ok(Value::TRUE)
                     }
+                    // `TLCSet("exit", b)`: with `b` true, the search stops
+                    // after the state being expanded.
+                    Value::Str(s) if self.symbols.text(s) == "exit" => {
+                        match self.arg_value(v, env, ctx)? {
+                            Value::Bool(true) => crate::tlc::request_exit(),
+                            Value::Bool(false) => {}
+                            other => {
+                                return Err(fail(format!(
+                                    "TLCSet(\"exit\", ...) of {}, not a boolean",
+                                    other.show(&self.symbols)
+                                )));
+                            }
+                        }
+                        Ok(Value::TRUE)
+                    }
                     other => Err(EvalError::unsupported(
                         format!("TLCSet({}, ...)", other.show(&self.symbols)),
                         loc,

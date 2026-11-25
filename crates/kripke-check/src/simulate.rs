@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use kripke_eval::{EvalError, Model, State, set_level};
+use kripke_eval::{EvalError, Model, State, exit_requested, set_level, take_exit};
 use kripke_ir::{ExprKind, OpRef};
 use kripke_value::{Bump, Value};
 
@@ -103,6 +103,8 @@ struct Trace {
     violation: Option<(Verdict, Vec<Step>)>,
     /// A temporal property's violation: how its cycle closes.
     lasso: Option<LassoEnd>,
+    /// It evaluated `TLCSet("exit", TRUE)`: the last trace counted.
+    exit: bool,
 }
 
 /// The results counted so far, in the order of the traces' numbers.
@@ -124,12 +126,14 @@ struct Counted {
     /// The violation counted, which ends the counting.
     violation: Option<(Verdict, Vec<Step>)>,
     lasso: Option<LassoEnd>,
+    /// A trace counted set `TLCSet("exit", TRUE)`.
+    exited: bool,
 }
 
 impl Counted {
     fn take(&mut self, k: u64, trace: Trace) {
         self.waiting.insert(k, trace);
-        while self.violation.is_none() {
+        while self.violation.is_none() && !self.exited {
             let Some(t) = self.waiting.remove(&self.next) else {
                 break;
             };
@@ -139,7 +143,7 @@ impl Counted {
             self.checked += t.generated;
             // TLC counts a trace's length once it is checked: not that of
             // a trace that ends in a violation.
-            if t.violation.is_none() {
+            if t.violation.is_none() && !t.exit {
                 self.lengths_counted += 1;
                 self.sum += u128::from(steps);
                 self.squares += u128::from(steps) * u128::from(steps);
@@ -152,6 +156,7 @@ impl Counted {
             }
             self.violation = t.violation;
             self.lasso = t.lasso;
+            self.exited = t.exit;
         }
     }
 
@@ -254,15 +259,9 @@ pub(super) fn simulate(
                 return Ok(out);
             }
         }
-        let violated = invariants(model, plan, &arena, s).or_else(|| {
-            plan.implied_inits
-                .iter()
-                .find_map(|(name, p)| match p.holds(model, s, &arena) {
-                    Ok(true) => None,
-                    Ok(false) => Some(Ok(name.clone())),
-                    Err(e) => Some(Err(e)),
-                })
-        });
+        // The invariants; not the properties' initial conditions, which
+        // TLC's simulation does not check (an exhaustive search does).
+        let violated = invariants(model, plan, &arena, s);
         if let Some(v) = violated {
             out.trace = vec![Step {
                 label: label.clone(),
@@ -318,26 +317,34 @@ pub(super) fn simulate(
 
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let k = next.fetch_add(1, Ordering::Relaxed);
-                    if k >= limit || k > lowest_violation.load(Ordering::Relaxed) {
-                        break;
+            // The search's workers' stack, for deep recursion.
+            let spawned = std::thread::Builder::new()
+                .stack_size(super::WORKER_STACK)
+                .spawn_scoped(scope, || {
+                    loop {
+                        let k = next.fetch_add(1, Ordering::Relaxed);
+                        if k >= limit || k > lowest_violation.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        if stop.load(Ordering::Relaxed) {
+                            stopped.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let trace = run_trace(model, plan, sim, &inits, &label, k);
+                        // A violation, or `TLCSet("exit", TRUE)`, ends the
+                        // traces after it.
+                        if trace.violation.is_some() || trace.exit {
+                            lowest_violation.fetch_min(k, Ordering::Relaxed);
+                        }
+                        if let Ok(mut c) = counted.lock() {
+                            c.take(k, trace);
+                        }
                     }
-                    if stop.load(Ordering::Relaxed) {
-                        stopped.store(true, Ordering::Relaxed);
-                        break;
-                    }
-                    let trace = run_trace(model, plan, sim, &inits, &label, k);
-                    if trace.violation.is_some() {
-                        lowest_violation.fetch_min(k, Ordering::Relaxed);
-                    }
-                    if let Ok(mut c) = counted.lock() {
-                        c.take(k, trace);
-                    }
-                }
+                    finished.fetch_add(1, Ordering::Relaxed);
+                });
+            if spawned.is_err() {
                 finished.fetch_add(1, Ordering::Relaxed);
-            });
+            }
         }
         // Progress, TLC's way, while the workers run.
         let every = options.progress_every;
@@ -392,10 +399,26 @@ const PRIMES: [usize; 8] = [
     1_277_011, 1_277_021, 1_277_039, 1_277_041, 1_277_063, 1_277_069, 1_277_077, 1_277_083,
 ];
 
+/// Trace `k` ([`run_one`]), and whether it set `TLCSet("exit", TRUE)`.
+fn run_trace(
+    model: &Model,
+    plan: &Plan<'_>,
+    sim: &Simulate,
+    inits: &[State],
+    label: &str,
+    k: u64,
+) -> Trace {
+    // Cleared: an exit set before this trace is not its own.
+    let _ = take_exit();
+    let mut trace = run_one(model, plan, sim, inits, label, k);
+    trace.exit = take_exit();
+    trace
+}
+
 /// Trace `k`: from a random initial state, a random successor at each
 /// step, to `sim.depth` steps, a deadlock (when TLC would report one) or
 /// a violation.
-fn run_trace(
+fn run_one(
     model: &Model,
     plan: &Plan<'_>,
     sim: &Simulate,
@@ -412,6 +435,7 @@ fn run_trace(
         generated: 0,
         violation: None,
         lasso: None,
+        exit: false,
     };
     // Each expanded state's successors by the next-state action, before
     // constraints, for `ENABLED` in the liveness check.
@@ -549,6 +573,11 @@ fn run_trace(
                 trace.violation = Some(report(&path, Verdict::Error(e)));
                 return trace;
             }
+        }
+        // `TLCSet("exit", TRUE)` in this step: the trace, and the
+        // simulation, end here, as TLC's.
+        if exit_requested() {
+            return trace;
         }
         state = t;
     }

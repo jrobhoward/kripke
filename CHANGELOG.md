@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `TLCSet("exit", TRUE)`: an exhaustive search ends after the state whose
+  expansion set it (the first in TLC's order, at any number of workers),
+  with no error and states left on the queue; a simulation ends after
+  the step that set it, its trace not counted in the mean length, as TLC.
 - `IOEnv` of the CommunityModules' IOUtils, natively as TLC: each
   environment variable's name to its value. tlaplus/Examples'
   `TestGraphs` now gives the manifest's result.
@@ -597,6 +601,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A simulation does not check the properties' initial conditions, as
+  TLC's does not (an exhaustive search does); tlaplus/Examples'
+  `SmokeEWD998` now succeeds as its manifest records. Simulation workers
+  get the search's 64 MB stacks.
 - An operator argument whose evaluation fails is an error only if the
   operator's body uses it, as TLC passes arguments by name
   (`Pick(1, 1 \div 0)` with `Pick(a, b) == IF TRUE THEN a ELSE b` is 1).

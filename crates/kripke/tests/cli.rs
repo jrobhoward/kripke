@@ -1219,3 +1219,39 @@ fn kripke____ioenv____is_the_environment_as_tlc() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("1 distinct states found"), "{text}");
 }
+
+#[test]
+fn kripke____tlcset_exit____ends_the_run_with_no_error_as_tlc() {
+    let search = kripke("Exits", "Exits", &["-workers", "4"]);
+    let sim = kripke(
+        "Exits",
+        "Exits",
+        &["-simulate", "num=50", "-depth", "20", "-seed", "1"],
+    );
+
+    let text = stdout(&search);
+    assert_eq!(search.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("7 states generated, 7 distinct states found, 1 states left on queue."),
+        "{text}"
+    );
+    let text = stdout(&sim);
+    assert_eq!(sim.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("Progress: 7 states checked, 1 traces generated"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____property_initial_condition____not_checked_by_a_simulation_as_tlc() {
+    let search = kripke("SimInitial", "SimInitial", &[]);
+    let sim = kripke(
+        "SimInitial",
+        "SimInitial",
+        &["-simulate", "num=10", "-depth", "5"],
+    );
+
+    assert_eq!(search.status.code(), Some(13), "{}", stdout(&search));
+    assert_eq!(sim.status.code(), Some(0), "{}", stdout(&sim));
+}

@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{Action, EvalError, Live, Model, Pred, State, Stats, set_level, set_stats};
+use kripke_eval::{
+    Action, EvalError, Live, Model, Pred, State, Stats, set_level, set_stats, take_exit,
+};
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
@@ -848,7 +850,7 @@ struct Stop {
 }
 
 /// Each worker's stack.
-const WORKER_STACK: usize = 64 << 20;
+pub(crate) const WORKER_STACK: usize = 64 << 20;
 
 /// How many frontier states each batch takes by default: enough that the
 /// workers seldom wait at a batch's end (16,384 rather than 4,096 took a
@@ -972,6 +974,48 @@ enum Early {
     Admit(usize, EvalError),
     /// The kept successor at this place violates a property.
     Property(usize),
+    /// Frontier state `i`'s expansion set `TLCSet("exit", TRUE)`.
+    Exit(usize),
+}
+
+/// The first frontier state whose steps the behaviour graph does not
+/// take: the one a stop is at, or an early stop's (after the state that
+/// set the exit, which has its steps).
+fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
+    stop.into_iter()
+        .chain(match early {
+            Some(Early::Failed(i, _) | Early::Deadlock(i) | Early::Admit(i, _)) => Some(*i),
+            Some(Early::Exit(i)) => Some(i + 1),
+            _ => None,
+        })
+        .min()
+        .unwrap_or(usize::MAX)
+}
+
+/// What stops phase 2 after the kept successors, as a stop at frontier
+/// state `i`; `None` for a property, which the kept ones stop at.
+fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
+    let at = |i: usize| Some(batch.parent(i));
+    Some(match early {
+        Early::Failed(i, e) | Early::Admit(i, e) => (i, Search::eval_error(e, at(i))),
+        Early::Deadlock(i) => (
+            i,
+            Stop {
+                verdict: Verdict::Deadlock,
+                at: at(i),
+                then: None,
+            },
+        ),
+        Early::Exit(i) => (
+            i,
+            Stop {
+                verdict: Verdict::Pass,
+                at: None,
+                then: None,
+            },
+        ),
+        Early::Property(_) => return None,
+    })
 }
 
 fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
@@ -1166,6 +1210,8 @@ where
 /// many runs of seen states there were when it looked.
 struct Ahead {
     expanded: Vec<Expanded>,
+    /// Each state whose expansion evaluated `TLCSet("exit", TRUE)`.
+    exits: Vec<bool>,
     runs: usize,
 }
 
@@ -1180,17 +1226,24 @@ fn phase1(
     level: u64,
 ) -> Ahead {
     let runs = seen.runs_len();
-    let expanded = pool.install(|| {
+    let (expanded, exits) = pool.install(|| {
         (0..batch.len())
             .into_par_iter()
             .map_init(Bump::new, |arena, i| {
                 // A state's values are freed together when it is done.
                 arena.reset();
-                expand(model, plan, arena, seen, tables, batch.row(i), level)
+                // Cleared: an exit set before this state is not its own.
+                let _ = take_exit();
+                let ex = expand(model, plan, arena, seen, tables, batch.row(i), level);
+                (ex, take_exit())
             })
-            .collect()
+            .unzip()
     });
-    Ahead { expanded, runs }
+    Ahead {
+        expanded,
+        exits,
+        runs,
+    }
 }
 
 /// What phases 2 and 3 write, in TLC's order, beside the next batch's
@@ -1232,7 +1285,11 @@ impl InOrder<'_, '_> {
         pool: Option<&rayon::ThreadPool>,
     ) -> Result<(), Stop> {
         let (plan, seen) = (self.plan, self.seen);
-        let Ahead { expanded, runs } = done;
+        let Ahead {
+            expanded,
+            exits,
+            runs,
+        } = done;
 
         let mut kept: Vec<Kept> = Vec::new();
         let mut early = None;
@@ -1277,6 +1334,12 @@ impl InOrder<'_, '_> {
                     early = Some(Early::Property(kept.len() - 1));
                     break 'states;
                 }
+            }
+            // `TLCSet("exit", TRUE)` in this state's expansion: it is done,
+            // and the search stops.
+            if exits.get(i).copied().unwrap_or(false) {
+                early = Some(Early::Exit(i));
+                break;
             }
         }
 
@@ -1340,16 +1403,7 @@ impl InOrder<'_, '_> {
         // successors' invariants and its deadlock, before the states after
         // it. A run that stops records no more.
         let mut expanded = expanded;
-        let other = stop
-            .as_ref()
-            .map(|(i, _)| *i)
-            .into_iter()
-            .chain(match &early {
-                Some(Early::Failed(i, _) | Early::Deadlock(i) | Early::Admit(i, _)) => Some(*i),
-                _ => None,
-            })
-            .min()
-            .unwrap_or(usize::MAX);
+        let other = graph_cut(stop.as_ref().map(|(i, _)| *i), early.as_ref());
         if let Some((i, name)) = self.graph_steps(batch, &mut expanded, other) {
             stop = Some((
                 i,
@@ -1364,27 +1418,11 @@ impl InOrder<'_, '_> {
         }
         self.count(&kept[..counted], &expanded, skip, level);
         if stop.is_none() {
-            match early {
-                Some(Early::Failed(i, e)) => {
-                    stop = Some((i, Search::eval_error(e, Some(batch.parent(i)))))
-                }
-                Some(Early::Deadlock(i)) => {
-                    stop = Some((
-                        i,
-                        Stop {
-                            verdict: Verdict::Deadlock,
-                            at: Some(batch.parent(i)),
-                            then: None,
-                        },
-                    ));
-                }
-                Some(Early::Admit(i, e)) => {
-                    // The successor that failed to be admitted was generated.
-                    self.out.generated += 1;
-                    stop = Some((i, Search::eval_error(e, Some(batch.parent(i)))));
-                }
-                Some(Early::Property(_)) | None => {}
+            // The successor that failed to be admitted was generated.
+            if let Some(Early::Admit(..)) = early {
+                self.out.generated += 1;
             }
+            stop = early.and_then(|e| early_stop(e, batch));
         }
         // The batch's successors, freed by the workers when they are not
         // busy with the next batch: one thread freeing them, and each

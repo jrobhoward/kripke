@@ -25,4 +25,4 @@ pub use error::EvalError;
 pub use model::{Behavior, Model, State, config_texts};
 pub use split::Action;
 pub use temporal::{Live, OfNext, Pred};
-pub use tlc::{Run, Stats, set_level, set_run, set_stats};
+pub use tlc::{Run, Stats, exit_requested, set_level, set_run, set_stats, take_exit};

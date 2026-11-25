@@ -14,6 +14,7 @@ use kripke_value::Value;
 thread_local! {
     static LEVEL: Cell<u64> = const { Cell::new(0) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
+    static EXIT: Cell<bool> = const { Cell::new(false) };
     static REGISTERS: RefCell<HashMap<i32, Value<'static>>> = RefCell::new(HashMap::new());
 }
 
@@ -23,6 +24,25 @@ thread_local! {
 /// checked in an invariant.
 pub fn set_level(level: u64) {
     LEVEL.with(|l| l.set(level));
+}
+
+/// Whether `TLCSet("exit", TRUE)` was evaluated on this thread since the
+/// last call, which clears it: the search stops after the state whose
+/// expansion set it, as TLC's.
+#[must_use]
+pub fn take_exit() -> bool {
+    EXIT.with(|e| e.replace(false))
+}
+
+/// Whether `TLCSet("exit", TRUE)` was evaluated on this thread since
+/// [`take_exit`] last cleared it, leaving it set.
+#[must_use]
+pub fn exit_requested() -> bool {
+    EXIT.with(Cell::get)
+}
+
+pub(crate) fn request_exit() {
+    EXIT.with(|e| e.set(true));
 }
 
 /// `TLCGet("level")`.
