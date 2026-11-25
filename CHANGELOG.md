@@ -57,7 +57,8 @@ All notable changes are recorded here. The format follows
   (`[Jug -> {n \in Nat : n > 0}]`). Membership in any filter is tested
   for the one element, the filter seen through definitions, their
   arguments and `LET`s, a tuple pattern's included
-  (`<<s, t>> \in TC1(R)`). From tlaplus/Examples: `MCDieHarder` gives
+  (`<<s, t>> \in TC1(R)`), except a definition computed once
+  (`SortedSeqs`), whose kept value is tested. From tlaplus/Examples: `MCDieHarder` gives
   the manifest's result, TLC's counterexample and counts.
 - A recursive function of several variables (`CR[n \in Nat, v \in S]`)
   is applied without being made, as one of one variable was, and so is a

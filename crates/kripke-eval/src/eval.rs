@@ -727,7 +727,12 @@ impl Model {
                     ..
                 } if self.plain_def(*d) => {
                     let def = self.spec.def(*d);
-                    if def.recursive || def.params.len() != args.len() {
+                    // A definition computed once (`SortedSeqs`) is kept: its
+                    // value is tested, not its filter's domain made again.
+                    if def.recursive
+                        || def.params.len() != args.len()
+                        || (args.is_empty() && self.precomputed[d.index()])
+                    {
                         return Ok(None);
                     }
                     env = self.bind_args(&def.params, args, env, ctx, e.loc.as_ref())?;
@@ -1488,6 +1493,10 @@ impl Model {
         // as TLC's `FcnLambdaValue`, when a domain cannot be listed; over
         // ones that can, made (and kept) as before.
         if b == BuiltIn::FcnConstructor {
+            // Made and kept already: applied as kept.
+            if self.cache[d.index()].get().is_some() {
+                return Ok(None);
+            }
             let mut listable = true;
             for bound in bounds {
                 let Some(domain) = &bound.domain else {
