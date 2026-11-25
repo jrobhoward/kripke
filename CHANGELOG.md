@@ -12,11 +12,14 @@ All notable changes are recorded here. The format follows
   progress lines: the time running, the counts and their pace a minute,
   states found and the queue level by level, memory and disk in use, and
   an estimate of the time left, fitted to the latest levels and shown as
-  an estimate. `q` twice stops the search at the next batch. TLC's
-  messages are printed when the view closes, so the output once the run
-  ends is the plain run's; without a terminal `-tui` prints them as
-  usual. Built with the `tui` cargo feature (ratatui, MIT), on by
-  default; `--no-default-features` leaves it out.
+  an estimate. `q` twice stops the search at the next batch. When the
+  search ends the view shows the result (the verdict, the length of any
+  counterexample, the counts) until a key closes it, and the same summary
+  is printed; the run's whole output, the plain run's line for line, goes
+  to `kripke.out` in the run's directory (appended to on `-recover`).
+  Without a terminal `-tui` prints TLC's messages as usual. Built with
+  the `tui` cargo feature (ratatui, MIT), on by default;
+  `--no-default-features` leaves it out.
 - `VIEW` (ROADMAP E2): a state's fingerprint is that of the view's
   value, as TLC's, so states with one view are one state (refused with
   `SYMMETRY` for now). From tlaplus/Examples: `MCNanoSmall` and

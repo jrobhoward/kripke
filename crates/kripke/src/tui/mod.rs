@@ -1,12 +1,12 @@
 //! The terminal interface (ROADMAP U1), built with the `tui` feature and
 //! shown with `-tui`: the time running, whether the state space is still
-//! growing, memory and disk in use, and an estimate of the time left.
+//! growing, memory and disk in use, an estimate of the time left, and the
+//! result once the search ends.
 //!
 //! The search runs on a thread of its own and sends its events here; this
 //! thread draws the view, reads the keys and samples memory and disk. TLC's
-//! messages are kept, a progress line a minute as TLC prints them, and
-//! printed when the view closes, so the output once the run ends is the
-//! one the plain run would give.
+//! messages are kept, a progress line a minute as TLC prints them, for the
+//! run's log (`run`).
 
 mod app;
 mod estimate;
@@ -28,10 +28,10 @@ use kripke_cfg::Config;
 use kripke_check::{CheckError, Event, Options, Outcome, check};
 use kripke_eval::Model;
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::transcript::Transcript;
-use app::App;
+use app::{App, Ending};
 
 /// How often the search reports to the view.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
@@ -39,76 +39,113 @@ const REPORT_EVERY: Duration = Duration::from_secs(1);
 const FRAME: Duration = Duration::from_millis(250);
 /// How often memory and disk are read.
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
-/// TLC's time between progress lines.
-const PROGRESS_LINE_EVERY: Duration = Duration::from_secs(60);
 
-/// Runs the search with the terminal view, then prints TLC's messages
-/// from the search.
-///
-/// # Errors
-///
-/// The search's error. A failure of the terminal closes the view and the
-/// search goes on, printing TLC's messages.
-pub(crate) fn search(
-    model: &Model,
-    config: &Config,
-    options: Options,
-    run_dir: String,
-    title: String,
-) -> Result<Outcome, CheckError> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let options = Options {
-        progress_every: REPORT_EVERY,
-        stop: Some(Arc::clone(&stop)),
-        ..options
-    };
-    let started = Instant::now();
-    let mut transcript = Transcript::new(run_dir.clone(), PROGRESS_LINE_EVERY, started);
-    let mut app = App::new(title, run_dir);
-    let disk_dir = options.metadir.clone();
-    let (tx, rx) = mpsc::channel::<Event>();
+/// The terminal view, open from [`View::open`] until [`View::finish`] or
+/// until dropped; either gives the terminal back as it was.
+#[derive(Debug)]
+pub(crate) struct View {
+    terminal: Option<DefaultTerminal>,
+    app: App,
+    started: Instant,
+    disk_dir: Option<PathBuf>,
+}
 
-    thread::scope(|scope| {
-        let searching = scope.spawn(move || {
-            let mut events = |event: Event| {
-                // The view gone, events have nowhere to go; the search
-                // goes on regardless.
-                let _ = tx.send(event);
-            };
-            check(model, config, &options, &mut events)
-        });
+impl View {
+    /// Takes over the terminal for the run in `run_dir`.
+    ///
+    /// # Errors
+    ///
+    /// The terminal's, when it cannot be put in raw mode or switched to
+    /// its alternate screen; the terminal is restored first.
+    pub(crate) fn open(title: String, run_dir: String) -> io::Result<Self> {
+        let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
+        Ok(Self {
+            terminal: Some(terminal),
+            app: App::new(title, run_dir),
+            started: Instant::now(),
+            disk_dir: None,
+        })
+    }
 
+    /// Runs the search with the view, and returns its result and TLC's
+    /// messages during it. A failure of the terminal closes the view, says
+    /// so, and the search goes on.
+    pub(crate) fn search(
+        &mut self,
+        model: &Model,
+        config: &Config,
+        options: Options,
+        transcript: &mut Transcript,
+    ) -> (Result<Outcome, CheckError>, Vec<String>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let options = Options {
+            progress_every: REPORT_EVERY,
+            stop: Some(Arc::clone(&stop)),
+            ..options
+        };
+        self.disk_dir.clone_from(&options.metadir);
+        let (tx, rx) = mpsc::channel::<Event>();
         let mut lines = Vec::new();
-        let shown = ratatui::try_init().and_then(|mut terminal| {
-            let looped = view_loop(
-                &mut terminal,
-                &rx,
-                &mut Ui {
-                    app: &mut app,
-                    transcript: &mut transcript,
-                    lines: &mut lines,
-                    stop: &stop,
-                    disk_dir: disk_dir.as_ref(),
-                    started,
-                },
-            );
-            ratatui::restore();
-            looped
-        });
-        for line in &lines {
-            println!("{line}");
-        }
-        if let Err(e) = shown {
-            println!("Warning: the terminal view closed ({e}); printing TLC's messages instead.");
-            for event in &rx {
-                if let Some(line) = transcript.line(&event, Instant::now(), SystemTime::now()) {
-                    println!("{line}");
+
+        let outcome = thread::scope(|scope| {
+            let searching = scope.spawn(move || {
+                let mut events = |event: Event| {
+                    // The view gone, events have nowhere to go; the search
+                    // goes on regardless.
+                    let _ = tx.send(event);
+                };
+                check(model, config, &options, &mut events)
+            });
+            let mut ui = Ui {
+                app: &mut self.app,
+                transcript,
+                lines: &mut lines,
+                stop: &stop,
+                disk_dir: self.disk_dir.as_ref(),
+                started: self.started,
+            };
+            let shown = match &mut self.terminal {
+                Some(terminal) => view_loop(terminal, &rx, &mut ui),
+                None => Ok(()),
+            };
+            if let Err(e) = shown {
+                self.terminal = None;
+                ratatui::restore();
+                println!(
+                    "Warning: the terminal view closed ({e}); the search goes on, and its output goes to the run's log."
+                );
+                while let Ok(event) = rx.recv() {
+                    ui.take(&event);
                 }
             }
+            // A panic in the search goes on as it would without the view.
+            searching.join().unwrap_or_else(|p| panic::resume_unwind(p))
+        });
+        (outcome, lines)
+    }
+
+    /// Shows the result until a closing key, then gives the terminal back.
+    pub(crate) fn finish(mut self, summary: Vec<String>, log: String) {
+        let Some(mut terminal) = self.terminal.take() else {
+            return;
+        };
+        if let Some(dir) = &self.disk_dir {
+            self.app.disk = procfs::disk_used(dir).ok();
         }
-        // A panic in the search goes on as it would without the view.
-        searching.join().unwrap_or_else(|p| panic::resume_unwind(p))
-    })
+        self.app.finish(Ending { summary, log });
+        // An error drawing or reading keys ends the wait: the summary is
+        // printed when the view closes either way.
+        let _ = finish_loop(&mut terminal, &self.app, self.started);
+        ratatui::restore();
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        if self.terminal.take().is_some() {
+            ratatui::restore();
+        }
+    }
 }
 
 /// What the view loop updates.
@@ -122,18 +159,21 @@ struct Ui<'a> {
 }
 
 impl Ui<'_> {
+    /// Takes in one event: its line of TLC's, if any, and the view's state.
+    fn take(&mut self, event: &Event) {
+        let now = Instant::now();
+        if let Some(line) = self.transcript.line(event, now, SystemTime::now()) {
+            self.app.on_message(line.clone());
+            self.lines.push(line);
+        }
+        self.app.on_event(event, now - self.started);
+    }
+
     /// Takes in the events waiting; false once the search has ended.
     fn drain(&mut self, rx: &Receiver<Event>) -> bool {
         loop {
             match rx.try_recv() {
-                Ok(event) => {
-                    let now = Instant::now();
-                    if let Some(line) = self.transcript.line(&event, now, SystemTime::now()) {
-                        self.app.on_message(line.clone());
-                        self.lines.push(line);
-                    }
-                    self.app.on_event(&event, now - self.started);
-                }
+                Ok(event) => self.take(&event),
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -148,22 +188,31 @@ impl Ui<'_> {
 
     /// Reads a key if one comes within [`FRAME`].
     fn key(&mut self) -> io::Result<()> {
-        if !event::poll(FRAME)? {
-            return Ok(());
-        }
-        if let event::Event::Key(key) = event::read()?
-            && key.kind == KeyEventKind::Press
+        if let Some(key) = next_key()?
+            && is_stop_key(&key)
+            && self.app.on_stop_key(self.started.elapsed())
         {
-            let ctrl_c =
-                key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
-            if (key.code == KeyCode::Char('q') || ctrl_c)
-                && self.app.on_stop_key(self.started.elapsed())
-            {
-                self.stop.store(true, Ordering::Relaxed);
-            }
+            self.stop.store(true, Ordering::Relaxed);
         }
         Ok(())
     }
+}
+
+/// A key pressed within [`FRAME`], if any.
+fn next_key() -> io::Result<Option<KeyEvent>> {
+    if !event::poll(FRAME)? {
+        return Ok(None);
+    }
+    Ok(match event::read()? {
+        event::Event::Key(key) if key.kind == KeyEventKind::Press => Some(key),
+        _ => None,
+    })
+}
+
+/// `q` or Ctrl-C.
+fn is_stop_key(key: &KeyEvent) -> bool {
+    key.code == KeyCode::Char('q')
+        || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
 }
 
 /// Draws the view until the search ends.
@@ -184,4 +233,17 @@ fn view_loop(
         ui.key()?;
     }
     Ok(())
+}
+
+/// Draws the result until `q`, Enter, Esc or Ctrl-C.
+fn finish_loop(terminal: &mut DefaultTerminal, app: &App, started: Instant) -> io::Result<()> {
+    let ended = started.elapsed();
+    loop {
+        terminal.draw(|frame| view::draw(frame, app, ended))?;
+        if let Some(key) = next_key()?
+            && (is_stop_key(&key) || matches!(key.code, KeyCode::Enter | KeyCode::Esc))
+        {
+            return Ok(());
+        }
+    }
 }

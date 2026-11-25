@@ -29,6 +29,17 @@ pub enum Phase {
     Searching,
     /// Writing a checkpoint.
     Checkpointing,
+    /// The search has ended; the view shows its result.
+    Finished,
+}
+
+/// The run's result, shown once the search has ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ending {
+    /// The verdict and the counts, in TLC's words.
+    pub summary: Vec<String>,
+    /// Where the full output went, or why it could not be written.
+    pub log: String,
 }
 
 /// The view's state.
@@ -54,6 +65,8 @@ pub struct App {
     pub stop_pending: Option<Duration>,
     /// Whether the search has been asked to stop.
     pub stopping: bool,
+    /// The result, once the search has ended.
+    pub ending: Option<Ending>,
 }
 
 impl App {
@@ -70,11 +83,23 @@ impl App {
             run_dir,
             stop_pending: None,
             stopping: false,
+            ending: None,
         }
+    }
+
+    /// The search has ended with `ending`.
+    pub fn finish(&mut self, ending: Ending) {
+        self.phase = Phase::Finished;
+        self.stop_pending = None;
+        self.stopping = false;
+        self.ending = Some(ending);
     }
 
     /// Takes in an event of the search, at `at`.
     pub fn on_event(&mut self, event: &Event, at: Duration) {
+        if self.phase == Phase::Finished {
+            return;
+        }
         match event {
             Event::InitialStates(_) | Event::Recovered { .. } => self.phase = Phase::Searching,
             Event::Progress(progress) => {
@@ -102,7 +127,7 @@ impl App {
     /// A stop key at `at`: the first asks for a second within
     /// [`STOP_CONFIRM`]; the second returns true, to stop the search.
     pub fn on_stop_key(&mut self, at: Duration) -> bool {
-        if self.stopping {
+        if self.stopping || self.phase == Phase::Finished {
             return false;
         }
         match self.stop_pending {

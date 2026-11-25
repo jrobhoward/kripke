@@ -2,6 +2,8 @@
 //! messages, write the JSON result, and give TLC's exit status.
 
 use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::{self, IsTerminal, Write, stdout};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -17,7 +19,11 @@ use serde::Serialize;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
 use crate::cli::{CheckArgs, Mode, Workers};
-use crate::transcript::Transcript;
+use crate::transcript::{TLC_PROGRESS_EVERY, Transcript};
+#[cfg(feature = "tui")]
+use crate::tui::View;
+#[cfg(not(feature = "tui"))]
+use no_view::View;
 
 /// TLC's exit status for a specification that does not parse.
 const EXIT_SPEC_PARSE: u8 = 150;
@@ -29,6 +35,60 @@ const EXIT_EVAL: u8 = 75;
 const EXIT_SYSTEM: u8 = 255;
 /// TLC's default time between checkpoints, in minutes.
 const CHECKPOINT_MINUTES: u32 = 30;
+/// The file in the run's directory where a `-tui` run's output goes.
+const LOG_FILE: &str = "kripke.out";
+
+/// Where TLC's messages go: stdout, and in a `-tui` run also the run's log.
+#[derive(Debug, Default)]
+struct Out {
+    log: Option<Vec<String>>,
+}
+
+impl Out {
+    fn line(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        println!("{line}");
+        if let Some(log) = &mut self.log {
+            log.push(line);
+        }
+    }
+}
+
+/// The terminal view's place in a build without it: never made.
+#[cfg(not(feature = "tui"))]
+mod no_view {
+    use std::io;
+
+    use kripke_cfg::Config;
+    use kripke_check::{CheckError, Options, Outcome};
+    use kripke_eval::Model;
+
+    use crate::transcript::Transcript;
+
+    /// No view.
+    #[derive(Debug)]
+    pub(crate) enum View {}
+
+    impl View {
+        pub(crate) fn open(_title: String, _run_dir: String) -> io::Result<Self> {
+            Err(io::Error::other("built without the tui feature"))
+        }
+
+        pub(crate) fn search(
+            &mut self,
+            _model: &Model,
+            _config: &Config,
+            _options: Options,
+            _transcript: &mut Transcript,
+        ) -> (Result<Outcome, CheckError>, Vec<String>) {
+            match *self {}
+        }
+
+        pub(crate) fn finish(self, _summary: Vec<String>, _log: String) {
+            match self {}
+        }
+    }
+}
 
 /// The JSON result (`-result FILE`): what the run found, and how.
 #[derive(Debug, Serialize)]
@@ -71,15 +131,15 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
 /// checkpoint, or the trace log once it outgrows memory): `-recover DIR`
 /// goes on in DIR; otherwise `-metadir`, or TLC's
 /// `states/<yy-MM-dd-HH-mm-ss>` beside the specification.
-fn run_dir(args: &CheckArgs, spec: &Path) -> PathBuf {
+fn run_dir(args: &CheckArgs, spec: &Path, out: &mut Out) -> PathBuf {
     if let (Some(recover), Some(metadir)) = (&args.recover, &args.metadir)
         && recover != metadir
     {
-        println!(
+        out.line(format!(
             "Warning: -recover {} goes on in that directory; -metadir {} is not used.",
             recover.display(),
             metadir.display()
-        );
+        ));
     }
     match (&args.recover, &args.metadir) {
         (Some(dir), _) | (None, Some(dir)) => dir.clone(),
@@ -145,7 +205,14 @@ fn spec_file(spec: &Path) -> PathBuf {
 /// Runs the check `args` describes and returns the exit status.
 pub(crate) fn run(args: &CheckArgs) -> u8 {
     let start = Instant::now();
-    println!("kripke {}", env!("CARGO_PKG_VERSION"));
+    let mut out = Out {
+        log: args.tui.then(Vec::new),
+    };
+    out.line(format!("kripke {}", env!("CARGO_PKG_VERSION")));
+    if args.tui && !stdout().is_terminal() {
+        out.line("Warning: -tui needs a terminal; printing TLC's messages instead.");
+        out.log = None;
+    }
     if matches!(args.mode, Mode::Simulate { .. }) {
         eprintln!("kripke: -simulate is not supported yet (ROADMAP K5)");
         return EXIT_SYSTEM;
@@ -161,11 +228,11 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         Workers::Count(n) => n.get(),
         Workers::Auto => cpus,
     };
-    println!(
+    out.line(format!(
         "Running breadth-first search Model-Checking with fp {seed} and seed {} with {workers} worker{} on {cpus} cores (128-bit fingerprints).",
         args.seed.unwrap_or(0),
         if workers == 1 { "" } else { "s" }
-    );
+    ));
 
     let config = match kripke_cfg::read(&cfg) {
         Ok(c) => c,
@@ -197,8 +264,8 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             return EXIT_SPEC_PARSE;
         }
     };
-    let order = string_order(&spec, &config);
-    let dir = run_dir(args, &spec);
+    let order = string_order(&spec, &config, &mut out);
+    let dir = run_dir(args, &spec, &mut out);
     let checkpointing = match checkpointing(args, &dir, &cfg, &xml, &order, seed) {
         Ok(c) => c,
         Err(e) => {
@@ -218,22 +285,25 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         }
     };
 
-    println!("Starting... ({})", report::timestamp(SystemTime::now()));
+    out.line(format!(
+        "Starting... ({})",
+        report::timestamp(SystemTime::now())
+    ));
     let run_dir = checkpointing
         .as_ref()
         .map(|c| c.dir.display().to_string())
         .unwrap_or_default();
     if args.recover.is_some() {
-        println!("Starting recovery from checkpoint {run_dir}");
+        out.line(format!("Starting recovery from checkpoint {run_dir}"));
     } else {
         if let Some(c) = &checkpointing
             && checkpoint::exists(&c.dir)
         {
-            println!(
+            out.line(format!(
                 "Warning: {run_dir} holds a checkpoint; this run's first checkpoint replaces it (-recover {run_dir} resumes it instead)."
-            );
+            ));
         }
-        println!("Computing initial states...");
+        out.line("Computing initial states...");
     }
     let options = Options {
         check_deadlock: args.check_deadlock,
@@ -241,75 +311,174 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         workers,
         recover: args.recover.is_some(),
         checkpoint: checkpointing.clone(),
-        metadir: Some(dir),
+        metadir: Some(dir.clone()),
         fp_bits: table_bits(args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6)),
         ..Options::default()
     };
-    let searched = search(
-        args,
-        &model,
-        &config,
-        options,
-        run_dir,
-        title(&spec, &cfg, workers),
-    );
-    let outcome = match searched {
-        Ok(o) => o,
+    let mut view = open_view(&mut out, title(&spec, &cfg, workers), &dir);
+    let (searched, during) = match &mut view {
+        Some(v) => {
+            let mut transcript = Transcript::new(run_dir, TLC_PROGRESS_EVERY, Instant::now());
+            v.search(&model, &config, options, &mut transcript)
+        }
+        None => (search(&model, &config, &options, run_dir), Vec::new()),
+    };
+    let took = start.elapsed();
+
+    let (lines, summary, status, outcome) = match searched {
+        Ok(outcome) => {
+            let lines = report::result_lines(&model, &outcome, took, SystemTime::now());
+            let summary = summary(&lines, &outcome.verdict, outcome.trace.len());
+            let status = report::exit_status(&outcome.verdict);
+            (lines, summary, status, Some(outcome))
+        }
         Err(e) => {
-            println!("Error: {e}");
-            return match e {
+            let line = format!("Error: {e}");
+            let status = match e {
                 CheckError::Config(_) => EXIT_CONFIG,
                 CheckError::Eval(_) => EXIT_EVAL,
                 _ => EXIT_SYSTEM,
             };
+            (vec![line.clone()], vec![line], status, None)
         }
     };
-    for line in report::result_lines(&model, &outcome, start.elapsed(), SystemTime::now()) {
-        println!("{line}");
-    }
-    if let Some(path) = &args.result {
+    print_end(
+        view,
+        out,
+        &dir,
+        args.recover.is_some(),
+        &during,
+        &lines,
+        summary,
+    );
+    if let (Some(path), Some(outcome)) = (&args.result, &outcome) {
         write_result(
             path,
             &spec,
             &cfg,
-            &outcome,
-            start.elapsed().as_secs_f64(),
+            outcome,
+            took.as_secs_f64(),
             (workers, cpus),
             seed,
         );
     }
-    report::exit_status(&outcome.verdict)
+    status
 }
 
-/// Runs the search, printing TLC's messages as it goes, or with `-tui` in
-/// the terminal view and printing them when it ends.
-fn search(
-    args: &CheckArgs,
-    model: &Model,
-    config: &Config,
-    options: Options,
-    run_dir: String,
-    title: String,
-) -> Result<Outcome, CheckError> {
-    if args.tui {
-        #[cfg(feature = "tui")]
-        {
-            use std::io::{IsTerminal, stdout};
-            if stdout().is_terminal() {
-                return crate::tui::search(model, config, options, run_dir, title);
-            }
-            println!("Warning: -tui needs a terminal; printing TLC's messages instead.");
+/// The terminal view, when this run's output is kept for its log (`-tui`
+/// on a terminal) and the view opens; otherwise `None`, saying why.
+fn open_view(out: &mut Out, title: String, dir: &Path) -> Option<View> {
+    out.log.as_ref()?;
+    match View::open(title, dir.display().to_string()) {
+        Ok(view) => Some(view),
+        Err(e) => {
+            out.line(format!(
+                "Warning: the terminal view could not open ({e}); printing TLC's messages instead."
+            ));
+            out.log = None;
+            None
         }
     }
-    // Only the terminal view shows the title.
-    let _ = title;
+}
+
+/// Prints the end of the run: TLC's `lines`, or with the view its result
+/// and the run's whole output, the messages `during` the search included,
+/// written to the log in `dir` (all of it printed when the log cannot be
+/// written).
+fn print_end(
+    view: Option<View>,
+    mut out: Out,
+    dir: &Path,
+    recovered: bool,
+    during: &[String],
+    lines: &[String],
+    summary: Vec<String>,
+) {
+    let Some(view) = view else {
+        for line in lines {
+            println!("{line}");
+        }
+        return;
+    };
+    let mut log = out.log.take().unwrap_or_default();
+    log.extend(during.iter().cloned());
+    log.extend(lines.iter().cloned());
+    match write_log(dir, &log, recovered) {
+        Ok(path) => {
+            let place = format!("Full output: {}", path.display());
+            view.finish(summary.clone(), place.clone());
+            for line in summary.iter().chain([&place]) {
+                println!("{line}");
+            }
+        }
+        Err(e) => {
+            let failed = format!(
+                "Warning: the output could not be written to {}: {e}",
+                dir.join(LOG_FILE).display()
+            );
+            view.finish(summary, failed.clone());
+            for line in during.iter().chain(lines).chain([&failed]) {
+                println!("{line}");
+            }
+        }
+    }
+}
+
+/// Runs the search, printing TLC's messages as it goes.
+fn search(
+    model: &Model,
+    config: &Config,
+    options: &Options,
+    run_dir: String,
+) -> Result<Outcome, CheckError> {
     let mut transcript = Transcript::new(run_dir, Duration::ZERO, Instant::now());
     let mut events = |event: Event| {
         if let Some(line) = transcript.line(&event, Instant::now(), SystemTime::now()) {
             println!("{line}");
         }
     };
-    check(model, config, &options, &mut events)
+    check(model, config, options, &mut events)
+}
+
+/// The verdict and the counts from TLC's `lines` at the end of a run
+/// ([`report::result_lines`]), with the length of the counterexample, `n`
+/// states, in place of its states.
+fn summary(lines: &[String], verdict: &Verdict, n: usize) -> Vec<String> {
+    let Some((first, rest)) = lines.split_first() else {
+        return Vec::new();
+    };
+    let mut out = vec![first.clone()];
+    if n > 0 {
+        let s = if n == 1 { "" } else { "s" };
+        out.push(format!("The counterexample has {n} state{s}."));
+    }
+    // The counts, the depth and the time; the time alone after a false
+    // assumption.
+    let tail = if matches!(verdict, Verdict::AssumptionFalse(_)) {
+        1
+    } else {
+        3
+    };
+    out.extend(rest[rest.len().saturating_sub(tail)..].iter().cloned());
+    out
+}
+
+/// Writes a run's output to [`LOG_FILE`] in `dir`, made if missing, after
+/// what is there with `append` (a recovered run's log goes on), in place of
+/// it otherwise.
+fn write_log(dir: &Path, lines: &[String], append: bool) -> io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(LOG_FILE);
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(append)
+        .truncate(!append)
+        .open(&path)?;
+    let mut text = lines.join("\n");
+    text.push('\n');
+    file.write_all(text.as_bytes())?;
+    Ok(path)
 }
 
 /// The terminal view's title: the specification, the configuration and the
@@ -383,7 +552,7 @@ fn library() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-fn string_order(spec: &Path, config: &kripke_cfg::Config) -> Vec<String> {
+fn string_order(spec: &Path, config: &kripke_cfg::Config, out: &mut Out) -> Vec<String> {
     let dir = spec.parent().map(Path::to_owned).unwrap_or_default();
     let mut places = vec![dir];
     places.extend(library());
@@ -398,9 +567,13 @@ fn string_order(spec: &Path, config: &kripke_cfg::Config) -> Vec<String> {
             kripke_sany::tlc_string_order(&source, &kripke_eval::config_texts(config), &mut load)
         });
     computed.unwrap_or_else(|e| {
-        println!(
+        out.line(format!(
             "Warning: TLC's string order not computed ({e}); strings and model values will not compare as in TLC."
-        );
+        ));
         Vec::new()
     })
 }
+
+#[cfg(test)]
+#[path = "run_tests.rs"]
+mod run_tests;

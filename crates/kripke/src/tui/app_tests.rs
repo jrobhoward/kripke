@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use kripke_check::{Event, Progress};
 
-use super::{App, Phase, STOP_CONFIRM};
+use super::{App, Ending, Phase, STOP_CONFIRM};
 use crate::tui::estimate::Estimate;
 
 fn secs(s: u64) -> Duration {
@@ -111,4 +111,22 @@ fn estimate____no_reports____is_unknown() {
     let got = a.estimate();
 
     assert_eq!(got, Estimate::Unknown);
+}
+
+#[test]
+fn finish____while_a_stop_key_waits____shows_the_result_and_forgets_the_key() {
+    let mut a = app();
+    a.on_stop_key(secs(10));
+    let ending = Ending {
+        summary: vec!["Model checking completed. No error has been found.".to_owned()],
+        log: "Full output: states/x/kripke.out".to_owned(),
+    };
+
+    a.finish(ending.clone());
+    let after = a.on_stop_key(secs(11));
+
+    assert_eq!(a.phase, Phase::Finished);
+    assert_eq!(a.ending, Some(ending));
+    assert!(!after);
+    assert_eq!(a.stop_pending, None);
 }

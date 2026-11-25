@@ -9,7 +9,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use super::{draw, estimate_text, per_level};
-use crate::tui::app::App;
+use crate::tui::app::{App, Ending};
 use crate::tui::estimate::Estimate;
 use crate::tui::history::Span;
 use crate::tui::procfs::Process;
@@ -140,4 +140,45 @@ fn per_level____span_of_several_levels____spreads_its_states() {
     let got = per_level(&spans);
 
     assert_eq!(got, [5, 10, 10, 10]);
+}
+
+#[test]
+fn draw____finished____shows_the_result_over_the_view() {
+    let mut app = running_app();
+    app.finish(Ending {
+        summary: vec![
+            "Error: Invariant NoFailback is violated.".to_owned(),
+            "The counterexample has 40 states.".to_owned(),
+            "2770378 states generated, 1849568 distinct states found, 281965 states left on queue."
+                .to_owned(),
+        ],
+        log: "Full output: states/24-11-24/kripke.out".to_owned(),
+    });
+
+    let got = screen(&app, Duration::from_secs(80), 110, 36);
+
+    assert!(got.contains(" Result "), "{got}");
+    assert!(
+        got.contains("Error: Invariant NoFailback is violated."),
+        "{got}"
+    );
+    assert!(got.contains("The counterexample has 40 states."), "{got}");
+    assert!(
+        got.contains("Full output: states/24-11-24/kripke.out"),
+        "{got}"
+    );
+    assert!(got.contains("finished"), "{got}");
+}
+
+#[test]
+fn draw____finished_on_a_tiny_terminal____does_not_panic() {
+    let mut app = running_app();
+    app.finish(Ending {
+        summary: vec!["Model checking completed. No error has been found.".to_owned(); 5],
+        log: "Full output: states/x/kripke.out".to_owned(),
+    });
+
+    let got = screen(&app, Duration::from_secs(80), 3, 2);
+
+    assert_eq!(got.lines().count(), 2);
 }

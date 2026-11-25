@@ -4,6 +4,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kripke_check::{Event, Progress, report};
 
+/// TLC's time between progress lines.
+pub(crate) const TLC_PROGRESS_EVERY: Duration = Duration::from_secs(60);
+
 /// The lines TLC prints while it searches, one event at a time.
 #[derive(Debug)]
 pub(crate) struct Transcript {

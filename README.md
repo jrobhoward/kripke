@@ -24,7 +24,7 @@ kripke -workers 12 -deadlock -checkpoint 30 -metadir runs/x -config X.cfg X.tla
 kripke -simulate num=3000000 -depth 80 -deadlock -config X.cfg X.tla
 ```
 
-An option kripke does not support is refused, not ignored. Options of kripke's own: `-result FILE` writes the run's result as JSON, `-xml FILE` reads a SANY export, and `-tui` shows the search in a terminal view and prints TLC's messages when it ends (the `tui` cargo feature, on by default).
+An option kripke does not support is refused, not ignored. Options of kripke's own: `-result FILE` writes the run's result as JSON, `-xml FILE` reads a SANY export, and `-tui` shows the search in a terminal view, then its result, with the full output in `kripke.out` in the run's directory (the `tui` cargo feature, on by default).
 
 ## Documents
 

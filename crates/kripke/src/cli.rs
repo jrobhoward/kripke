@@ -35,8 +35,9 @@ Options (TLC's spelling and meaning):
 Options of kripke's own:
   -result FILE        write the run's result as JSON to FILE
   -xml FILE           read SANY's XML export from FILE instead of running SANY
-  -tui                a terminal view of the search in place of its progress
-                      lines, which are printed when it ends; needs a terminal
+  -tui                a terminal view of the search and its result, with the
+                      full output in kripke.out in the run's directory (see
+                      -metadir); needs a terminal
 
 Environment: KRIPKE_TLC_JAR names tla2tools.jar (for SANY); KRIPKE_JAVA
 the java to run it with (default: java).

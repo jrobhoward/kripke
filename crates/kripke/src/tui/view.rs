@@ -6,9 +6,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph, Row, Sparkline, Table};
+use ratatui::widgets::{Block, Clear, Paragraph, Row, Sparkline, Table, Wrap};
 
-use super::app::{App, Phase};
+use super::app::{App, Ending, Phase};
 use super::estimate::Estimate;
 use super::format::{about, bytes, count, duration, rate};
 use super::history::Span;
@@ -32,6 +32,52 @@ pub fn draw(frame: &mut Frame<'_>, app: &App, now: Duration) {
     draw_levels(frame, app, levels);
     frame.render_widget(messages_widget(app, messages.height), messages);
     frame.render_widget(footer_widget(app), footer);
+    if let Some(ending) = &app.ending {
+        draw_ending(frame, ending);
+    }
+}
+
+/// The result, in a box over the middle of the view.
+fn draw_ending(frame: &mut Frame<'_>, ending: &Ending) {
+    let mut lines: Vec<Line<'static>> = ending
+        .summary
+        .iter()
+        .map(|l| Line::from(l.clone()))
+        .collect();
+    if let Some(first) = lines.first_mut() {
+        *first = first.clone().bold();
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(ending.log.clone()));
+    lines.push(Line::default());
+    lines.push(Line::from("q or Enter: close".dim()));
+    let area = frame.area();
+    let width = area.width.saturating_sub(4).min(100);
+    // Room for the lines once wrapped, and the border.
+    let wrapped: usize = lines
+        .iter()
+        .map(|l| {
+            l.width()
+                .max(1)
+                .div_ceil(usize::from(width.saturating_sub(2).max(1)))
+        })
+        .sum();
+    let height = u16::try_from(wrapped + 2)
+        .unwrap_or(u16::MAX)
+        .min(area.height);
+    let popup = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    };
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered().title(" Result ")),
+        popup,
+    );
 }
 
 fn header_widget(app: &App, now: Duration) -> Paragraph<'static> {
@@ -39,6 +85,7 @@ fn header_widget(app: &App, now: Duration) -> Paragraph<'static> {
         (true, _) => "stopping at the next batch".to_owned(),
         (false, Phase::Starting) => "starting".to_owned(),
         (false, Phase::Checkpointing) => "writing a checkpoint".to_owned(),
+        (false, Phase::Finished) => "finished".to_owned(),
         (false, Phase::Searching) => app.history.current().map_or_else(
             || "searching".to_owned(),
             |(l, _, _)| format!("searching level {l}"),
@@ -228,12 +275,14 @@ fn messages_widget(app: &App, height: u16) -> Paragraph<'static> {
 }
 
 fn footer_widget(app: &App) -> Paragraph<'static> {
-    let text = if app.stopping {
+    let text = if app.phase == Phase::Finished {
+        "q or Enter: close the view".to_owned()
+    } else if app.stopping {
         "Stopping: the search ends at the next batch, after any checkpoint due there.".to_owned()
     } else if app.stop_pending.is_some() {
         "Press q again to stop the search.".to_owned()
     } else {
-        "q twice: stop the search (TLC's messages are printed when the view closes)".to_owned()
+        "q twice: stop the search".to_owned()
     };
     Paragraph::new(Line::from(text).dim())
 }
