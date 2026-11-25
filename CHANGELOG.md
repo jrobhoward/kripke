@@ -431,6 +431,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The queue's tables key a value by its fingerprint hash, already
+  computed, rather than by a second encoding and hash: about 2% on
+  bulkhead's `DrF_Vac_Leased` on one worker. A table counts its values
+  itself, so a value held under both kinds of key, after a recovery,
+  keeps every index distinct.
 - A function definition `f[x \in S] == e` of constants over a set that
   can be listed is computed once, as TLC computes it, rather than its
   body evaluated at each application; a function of more than eight

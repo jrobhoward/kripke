@@ -75,10 +75,12 @@ impl<T> Store<T> {
     }
 }
 
-/// One variable's distinct values.
+/// One variable's distinct values, and how many: ids are given in turn
+/// from that count, not from the keys', since one value may be held under
+/// two keys ([`Tables::index`]).
 #[derive(Debug)]
 struct Table<'h> {
-    ids: RwLock<HashMap<u128, u32, Folded>>,
+    ids: RwLock<(HashMap<u128, u32, Folded>, u32)>,
     values: Store<(Value<'h>, u128)>,
 }
 
@@ -123,7 +125,7 @@ impl<'h> Tables<'h> {
             herd,
             vars: (0..vars)
                 .map(|_| Table {
-                    ids: RwLock::new(HashMap::default()),
+                    ids: RwLock::new((HashMap::default(), 0)),
                     values: Store::new(),
                 })
                 .collect(),
@@ -157,24 +159,37 @@ impl<'h> Tables<'h> {
         hash: u128,
         like: Option<Value<'h>>,
     ) -> u32 {
-        local.buf.clear();
-        snapshot::write(value, &mut local.buf);
-        let key = xxh3_128(&local.buf);
+        // The value's fingerprint hash, an XXH3-128 of its canonical
+        // encoding, when the search gives it; else one of its snapshot. A
+        // value keyed both ways is kept twice, which no lookup depends on.
+        let key = if hash == 0 {
+            local.buf.clear();
+            snapshot::write(value, &mut local.buf);
+            xxh3_128(&local.buf)
+        } else {
+            hash
+        };
         if let Some(&id) = local.ids.get(&(var, key)) {
             return id;
         }
         let table = &self.vars[var];
-        let found = table.ids.read().ok().and_then(|ids| ids.get(&key).copied());
+        let found = table
+            .ids
+            .read()
+            .ok()
+            .and_then(|ids| ids.0.get(&key).copied());
         let id = found.unwrap_or_else(|| {
             // Copied before the lock is taken; a value another thread adds
             // meanwhile leaves this copy unused in the arena.
             let kept = value.copied(&self.herd.get(), like);
-            let mut ids = table
+            let mut guard = table
                 .ids
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let next = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+            let (ids, count) = &mut *guard;
             *ids.entry(key).or_insert_with(|| {
+                let next = *count;
+                *count += 1;
                 table.values.set(next, (kept, hash));
                 next
             })
@@ -253,7 +268,7 @@ impl<'h> Tables<'h> {
         self.vars
             .iter()
             .map(|t| {
-                let n = t.ids.read().map_or(0, |ids| ids.len());
+                let n = t.ids.read().map_or(0, |ids| ids.1 as usize);
                 (0..n)
                     .filter_map(|id| t.values.get(u32::try_from(id).ok()?).map(|(v, _)| *v))
                     .collect()
@@ -272,17 +287,25 @@ impl<'h> Tables<'h> {
         let tables = Self::new(values.len(), herd);
         let mut buf = Vec::new();
         for (table, vals) in tables.vars.iter().zip(values) {
-            let mut ids = table
+            let mut guard = table
                 .ids
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (ids, count) = &mut *guard;
             for (id, v) in vals.into_iter().enumerate() {
-                buf.clear();
-                snapshot::write(&v, &mut buf);
                 let id = u32::try_from(id).unwrap_or(u32::MAX);
-                ids.insert(xxh3_128(&buf), id);
                 let h = hash(&v)?;
+                // Keyed as [`Tables::index`] keys it.
+                let key = if h == 0 {
+                    buf.clear();
+                    snapshot::write(&v, &mut buf);
+                    xxh3_128(&buf)
+                } else {
+                    h
+                };
+                ids.entry(key).or_insert(id);
                 table.values.set(id, (v, h));
+                *count = id + 1;
             }
         }
         Ok(tables)
