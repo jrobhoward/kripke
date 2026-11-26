@@ -13,6 +13,13 @@
 //! lookup of a new fingerprint seldom reads the disk, and of one on disk
 //! reads one block.
 //!
+//! A run is written to last: a checkpoint names the runs and a recovery
+//! reopens them, so each run and its sidecar are synced, and their
+//! directory, before the search goes on, and the sidecar holds a digest of
+//! every block, checked when the run is reopened. A run that a power loss
+//! left the right length with blocks missing is then not reopened, and
+//! the set is rebuilt from the trace log.
+//!
 //! Phase 1 of a batch asks [`FpStore::seen`] on the workers, in memory
 //! and on disk; phase 2 inserts, in TLC's order, the successors phase 1
 //! did not find. Runs are written only between batches, so phase 1's
@@ -28,10 +35,12 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{PoisonError, RwLock};
+
+use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
 use crate::fingerprint::{Fingerprint, Folded};
 
@@ -273,6 +282,8 @@ struct RunWriter {
     written: u64,
     index: Vec<u128>,
     offsets: Vec<u64>,
+    /// The XXH3-64 of each block's bytes, for the sidecar.
+    digests: Vec<u64>,
     bloom: Vec<u64>,
 }
 
@@ -290,6 +301,7 @@ impl RunWriter {
             written: 0,
             index: Vec::new(),
             offsets: Vec::new(),
+            digests: Vec::new(),
             bloom: vec![0u64; (expected * BLOOM_BITS).div_ceil(64).max(1)],
         })
     }
@@ -305,6 +317,7 @@ impl RunWriter {
             .write_all(&bytes)
             .map_err(|e| io_error(&self.path, &e))?;
         self.index.push(first);
+        self.digests.push(xxh3_64(&bytes));
         self.offsets.push(self.written);
         self.written += bytes.len() as u64;
         self.block.clear();
@@ -327,15 +340,24 @@ impl RunWriter {
     fn finish(mut self) -> Result<Run, String> {
         self.flush_block()?;
         self.offsets.push(self.written);
-        self.out.flush().map_err(|e| io_error(&self.path, &e))?;
+        // On disk before a checkpoint can name it: the run, its sidecar,
+        // and their names in the directory.
+        let file = self
+            .out
+            .into_inner()
+            .map_err(|e| io_error(&self.path, e.error()))?;
+        file.sync_all().map_err(|e| io_error(&self.path, &e))?;
+        drop(file);
         write_sidecar(
             &self.path,
             self.bits,
             self.len,
-            &self.index,
-            &self.offsets,
+            (&self.index, &self.offsets, &self.digests),
             &self.bloom,
         )?;
+        if let Some(dir) = self.path.parent() {
+            sync_dir(dir).map_err(|e| io_error(dir, &e))?;
+        }
         let file = File::open(&self.path).map_err(|e| io_error(&self.path, &e))?;
         Ok(Run {
             file,
@@ -585,9 +607,11 @@ impl FpStore {
     /// Reopens the runs a checkpoint recorded, into an empty set, and
     /// removes the run files written after them: how many fingerprints
     /// they hold, or `None` (the set left empty) when one cannot be
-    /// reopened as it was (a sidecar missing or damaged, a file of
-    /// another length, a table of other bits), so that the caller
-    /// rebuilds the set from the log instead.
+    /// reopened as it was written (a sidecar missing, damaged or of an
+    /// older format, a file of another length, a block whose bytes are not
+    /// those its digest was taken of, a table of other bits), so that the
+    /// caller rebuilds the set from the log instead. Each run is read
+    /// through once to check its blocks.
     pub(crate) fn restore_runs(&mut self, record: &[(String, u64)]) -> Option<u64> {
         let dir = self.dir.clone()?;
         if record.is_empty() || !self.runs.is_empty() {
@@ -595,7 +619,17 @@ impl FpStore {
         }
         let mut runs = Vec::new();
         for (name, len) in record {
-            let run = read_sidecar(&dir.join(name), self.bits, usize::try_from(*len).ok()?)?;
+            let Some(run) = read_sidecar(&dir.join(name), self.bits, usize::try_from(*len).ok()?)
+            else {
+                // Said, since the rebuild reads the whole log and may take
+                // long: a run damaged, or written by another format or
+                // `-fpmem`.
+                kripke_eval::output::note(&format!(
+                    "kripke: {name} is not the run the checkpoint recorded; the set of seen \
+                     states is rebuilt from the log."
+                ));
+                return None;
+            };
             runs.push(run);
         }
         let held: u64 = record.iter().map(|(_, n)| n).sum();
@@ -695,31 +729,48 @@ fn remove_runs(dir: &Path) {
     remove_runs_from(dir, 0);
 }
 
-/// A run's sidecar's first bytes.
-/// The sidecar's magic, its format's: a sidecar of another (`KRIPKEFI`,
-/// runs of fixed-width keys) is not reopened, and the set is rebuilt from
-/// the log.
-const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEF2";
+/// The sidecar's first bytes, its format's: a sidecar of another
+/// (`KRIPKEFI`, runs of fixed-width keys; `KRIPKEF2`, without the blocks'
+/// digests) is not reopened, and the set is rebuilt from the log.
+const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEF3";
+
+/// Makes the names in `dir` durable: a file synced in a directory that is
+/// not may be gone after a power loss. Unix only; elsewhere a directory
+/// cannot be opened to sync it, and creating a file there is durable
+/// with the file.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
 
 /// The sidecar of run `path`: `fp-N.idx` beside `fp-N.bin`.
 fn sidecar_path(path: &Path) -> PathBuf {
     path.with_extension("idx")
 }
 
-/// Writes a run's block index, its blocks' offsets and its Bloom filter
-/// beside it, so that a recovery reopens the run without reading it: the
-/// magic, the table's bits, the keys' count, the index, the offsets, the
-/// filter, and the XXH3-128 of all that.
+/// Writes a run's block index, its blocks' offsets and digests and its
+/// Bloom filter beside it, synced, so that a recovery reopens the run
+/// without decoding it: the magic, the table's bits, the keys' count, the
+/// index, the offsets, each block's XXH3-64, the filter, and the XXH3-128
+/// of all that.
 fn write_sidecar(
     path: &Path,
     bits: u32,
     len: usize,
-    index: &[u128],
-    offsets: &[u64],
+    (index, offsets, digests): (&[u128], &[u64], &[u64]),
     bloom: &[u64],
 ) -> Result<(), String> {
     let side = sidecar_path(path);
-    let mut body = Vec::with_capacity(40 + index.len() * 16 + offsets.len() * 8 + bloom.len() * 8);
+    let mut body = Vec::with_capacity(
+        48 + index.len() * 16 + (offsets.len() + digests.len() + bloom.len()) * 8,
+    );
     body.extend_from_slice(SIDECAR_MAGIC);
     body.extend_from_slice(&bits.to_le_bytes());
     body.extend_from_slice(&(len as u64).to_le_bytes());
@@ -731,57 +782,110 @@ fn write_sidecar(
     for o in offsets {
         body.extend_from_slice(&o.to_le_bytes());
     }
+    body.extend_from_slice(&(digests.len() as u64).to_le_bytes());
+    for d in digests {
+        body.extend_from_slice(&d.to_le_bytes());
+    }
     body.extend_from_slice(&(bloom.len() as u64).to_le_bytes());
     for w in bloom {
         body.extend_from_slice(&w.to_le_bytes());
     }
-    let digest = xxhash_rust::xxh3::xxh3_128(&body);
+    let digest = xxh3_128(&body);
     body.extend_from_slice(&digest.to_le_bytes());
-    fs::write(&side, &body).map_err(|e| io_error(&side, &e))
+    let written = (|| -> io::Result<()> {
+        let mut file = File::create(&side)?;
+        file.write_all(&body)?;
+        file.sync_all()
+    })();
+    written.map_err(|e| io_error(&side, &e))
+}
+
+/// Whether the run in `file` has the blocks its sidecar describes: each
+/// block's bytes, read through once in order, with the digest written
+/// with it. A run cut short, or the right length with a block of other
+/// bytes (a power loss before the run was synced, a damaged disk), has
+/// not.
+fn blocks_whole(file: &File, offsets: &[u64], digests: &[u64]) -> bool {
+    let mut reader = BufReader::with_capacity(1 << 20, file);
+    let mut block = Vec::new();
+    for (ends, digest) in offsets.windows(2).zip(digests) {
+        let Some(size) = ends[1]
+            .checked_sub(ends[0])
+            .and_then(|n| usize::try_from(n).ok())
+        else {
+            return false;
+        };
+        block.resize(size, 0);
+        if reader.read_exact(&mut block).is_err() || xxh3_64(&block) != *digest {
+            return false;
+        }
+    }
+    true
+}
+
+/// A sidecar's fields, read in turn: little-endian numbers, and lists
+/// with their length before them.
+struct Fields<'a>(&'a [u8]);
+
+impl Fields<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*head)
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        self.take().map(u32::from_le_bytes)
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        self.take().map(u64::from_le_bytes)
+    }
+
+    fn u128(&mut self) -> Option<u128> {
+        self.take().map(u128::from_le_bytes)
+    }
+
+    /// A list of numbers read by `each`, room made for at most `most`
+    /// before they are read (a damaged length must not ask for more).
+    fn list<T>(&mut self, most: usize, each: fn(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let n = usize::try_from(self.u64()?).ok()?;
+        let mut out = Vec::with_capacity(n.min(most));
+        for _ in 0..n {
+            out.push(each(self)?);
+        }
+        Some(out)
+    }
 }
 
 /// A run reopened from its sidecar, when the sidecar is whole, of a table
-/// of `bits` bits, and for a run of `len` keys whose file has their bytes.
+/// of `bits` bits, and for a run of `len` keys whose file has their blocks
+/// as they were written ([`blocks_whole`]: the run is read through once).
 fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
     let data = fs::read(sidecar_path(path)).ok()?;
     let (body, trailer) = data.split_last_chunk::<16>()?;
-    if xxhash_rust::xxh3::xxh3_128(body) != u128::from_le_bytes(*trailer) {
+    if xxh3_128(body) != u128::from_le_bytes(*trailer) {
         return None;
     }
-    let mut at = body.strip_prefix(SIDECAR_MAGIC.as_slice())?;
-    let mut take = |n: usize| -> Option<&[u8]> {
-        let (head, rest) = at.split_at_checked(n)?;
-        at = rest;
-        Some(head)
-    };
-    let u32_of = |b: &[u8]| b.try_into().ok().map(u32::from_le_bytes);
-    let u64_of = |b: &[u8]| b.try_into().ok().map(u64::from_le_bytes);
-    if u32_of(take(4)?)? != bits {
+    let mut fields = Fields(body.strip_prefix(SIDECAR_MAGIC.as_slice())?);
+    if fields.u32()? != bits || fields.u64()? != len as u64 {
         return None;
     }
-    if u64_of(take(8)?)? != len as u64 {
+    let index = fields.list(1 << 24, Fields::u128)?;
+    let offsets = fields.list(1 << 24, Fields::u64)?;
+    let digests = fields.list(1 << 24, Fields::u64)?;
+    let bloom = fields.list(1 << 28, Fields::u64)?;
+    if offsets.len() != index.len() + 1
+        || index.len() != len.div_ceil(BLOCK)
+        || digests.len() != index.len()
+        || offsets.first() != Some(&0)
+    {
         return None;
-    }
-    let n = usize::try_from(u64_of(take(8)?)?).ok()?;
-    let mut index = Vec::with_capacity(n.min(1 << 24));
-    for _ in 0..n {
-        index.push(u128::from_le_bytes(take(16)?.try_into().ok()?));
-    }
-    let n = usize::try_from(u64_of(take(8)?)?).ok()?;
-    let mut offsets = Vec::with_capacity(n.min(1 << 24));
-    for _ in 0..n {
-        offsets.push(u64_of(take(8)?)?);
-    }
-    if offsets.len() != index.len() + 1 || index.len() != len.div_ceil(BLOCK) {
-        return None;
-    }
-    let n = usize::try_from(u64_of(take(8)?)?).ok()?;
-    let mut bloom = Vec::with_capacity(n.min(1 << 28));
-    for _ in 0..n {
-        bloom.push(u64_of(take(8)?)?);
     }
     let file = File::open(path).ok()?;
-    if Some(&file.metadata().ok()?.len()) != offsets.last() {
+    if Some(&file.metadata().ok()?.len()) != offsets.last()
+        || !blocks_whole(&file, &offsets, &digests)
+    {
         return None;
     }
     Some(Run {

@@ -186,3 +186,147 @@ fn spill____entries_wrapped_past_the_end____are_written_once_and_found() {
         "each fingerprint once"
     );
 }
+
+/// A store that has written runs to `dir`, the fingerprints it holds, and
+/// what a checkpoint would record of the runs.
+fn spilled(dir: &std::path::Path) -> (Vec<u128>, Vec<(String, u64)>) {
+    let mut store = FpStore::new(MIN_BITS, Some(dir.to_owned()));
+    let fps: Vec<u128> = (0..5000).map(fp).collect();
+    fill(&mut store, &fps, 37);
+    let record = store.runs_record();
+    assert!(record.len() >= 5, "{} runs", record.len());
+    (fps, record)
+}
+
+/// Overwrites `len` bytes of `file` at `at` with `byte`, its length kept.
+fn overwrite(file: &std::path::Path, at: usize, len: usize, byte: u8) {
+    let mut bytes = std::fs::read(file).unwrap();
+    assert!(at + len <= bytes.len(), "{} bytes", bytes.len());
+    bytes[at..at + len].fill(byte);
+    std::fs::write(file, bytes).unwrap();
+}
+
+#[test]
+fn restore_runs____runs_as_they_were_written____are_reopened_with_their_fingerprints() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let (fps, record) = spilled(&dir);
+    let held: u64 = record.iter().map(|(_, n)| n).sum();
+    let mut store = FpStore::new(MIN_BITS, Some(dir));
+
+    let got = store.restore_runs(&record);
+
+    assert_eq!(got, Some(held));
+    assert_eq!(store.runs(), record.len());
+    assert_eq!(store.len(), held);
+    let on_disk = fps
+        .iter()
+        .filter(|&&f| store.seen(f).unwrap() == Seen::Disk)
+        .count() as u64;
+    assert_eq!(on_disk, held);
+    for i in 5000..20_000 {
+        assert_eq!(store.seen(fp(i)).unwrap(), Seen::No, "{i}");
+    }
+}
+
+#[test]
+fn restore_runs____a_block_of_other_bytes_in_a_run_of_the_right_length____is_refused() {
+    // What a power loss leaves of a run that was not synced: its length,
+    // and zeros or stale bytes where blocks should be. Each case damages
+    // one run of several, the others whole.
+    let cases: [(&str, usize, usize, u8); 4] = [
+        ("fp-0.bin", 0, 64, 0),
+        ("fp-1.bin", 40, 1, 0xff),
+        ("fp-2.bin", 100, 300, 0),
+        ("fp-3.bin", 7, 2, 0x55),
+    ];
+    for (name, at, len, byte) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("run");
+        let (_, record) = spilled(&dir);
+        overwrite(&dir.join(name), at, len, byte);
+        let mut store = FpStore::new(MIN_BITS, Some(dir));
+
+        let got = store.restore_runs(&record);
+
+        // The caller rebuilds the set from the log.
+        assert_eq!(got, None, "{name} at {at}");
+        assert_eq!(store.runs(), 0);
+        assert_eq!(store.len(), 0);
+    }
+}
+
+#[test]
+fn restore_runs____a_run_cut_short_or_missing____is_refused() {
+    for missing in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("run");
+        let (_, record) = spilled(&dir);
+        let run = dir.join("fp-1.bin");
+        if missing {
+            std::fs::remove_file(&run).unwrap();
+        } else {
+            let bytes = std::fs::read(&run).unwrap();
+            std::fs::write(&run, &bytes[..bytes.len() - 1]).unwrap();
+        }
+        let mut store = FpStore::new(MIN_BITS, Some(dir));
+
+        assert_eq!(store.restore_runs(&record), None, "missing: {missing}");
+    }
+}
+
+#[test]
+fn restore_runs____a_sidecar_damaged_missing_or_of_an_older_format____is_refused() {
+    for case in ["damaged", "missing", "older"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("run");
+        let (_, record) = spilled(&dir);
+        let side = dir.join("fp-0.idx");
+        match case {
+            "damaged" => overwrite(&side, 30, 1, 0xff),
+            "missing" => std::fs::remove_file(&side).unwrap(),
+            // The format before the blocks' digests: its magic, and a
+            // digest of its own that matches.
+            _ => {
+                let mut bytes = std::fs::read(&side).unwrap();
+                let body = bytes.len() - 16;
+                bytes[..8].copy_from_slice(b"KRIPKEF2");
+                let digest = xxhash_rust::xxh3::xxh3_128(&bytes[..body]);
+                bytes[body..].copy_from_slice(&digest.to_le_bytes());
+                std::fs::write(&side, bytes).unwrap();
+            }
+        }
+        let mut store = FpStore::new(MIN_BITS, Some(dir));
+
+        assert_eq!(store.restore_runs(&record), None, "{case}");
+    }
+}
+
+#[test]
+fn restore_runs____a_table_of_other_bits____is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let (_, record) = spilled(&dir);
+    let mut store = FpStore::new(MIN_BITS + 1, Some(dir));
+
+    assert_eq!(store.restore_runs(&record), None);
+}
+
+#[test]
+fn spill____a_run____has_a_sidecar_and_no_other_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let (_, record) = spilled(&dir);
+
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+
+    let mut expected: Vec<String> = (0..record.len())
+        .flat_map(|n| [format!("fp-{n}.bin"), format!("fp-{n}.idx")])
+        .collect();
+    expected.sort();
+    assert_eq!(names, expected);
+}

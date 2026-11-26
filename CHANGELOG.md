@@ -651,6 +651,15 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A fingerprint run (`fp-N.bin`) and its sidecar are synced, with their
+  directory, when written, and the sidecar holds a digest of each block,
+  checked when `-recover` reopens the run. A checkpoint named runs that were
+  never synced and were checked by length alone, so after a power loss
+  `-recover` could reopen a run with blocks missing and take seen states for
+  new, or new ones for seen. A run that is not as it was written is now
+  refused, with a line naming it, and the set of seen states is rebuilt from
+  the log. Sidecars of earlier builds are of another format: such a
+  checkpoint recovers by rebuilding.
 - The initial predicate, once it has given every variable its value, is
   evaluated rather than walked for the rest, as TLC's: the initial states
   generated are TLC's (`MCBakery` 655,200, where kripke counted 659,952,
