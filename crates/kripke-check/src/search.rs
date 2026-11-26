@@ -202,6 +202,18 @@ pub struct Outcome {
     /// checkpoint that did not keep it, so that a part is not printed as
     /// the whole.
     pub outdegree: Option<[u64; OUTDEGREE_BUCKETS]>,
+    /// What the search wrote to its directory, which a run that ends other
+    /// than by a stop removes at the end.
+    pub spilled: Spilled,
+}
+
+/// What a search wrote to its directory for `-recover`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spilled {
+    /// Trace log entries in `log.bin`.
+    pub log_entries: u64,
+    /// Runs of the set of seen states (`fp-N.bin`).
+    pub runs: usize,
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -2053,6 +2065,7 @@ pub fn check(
         goals: Vec::new(),
         simulation: None,
         outdegree: Some([0; OUTDEGREE_BUCKETS]),
+        spilled: Spilled::default(),
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -2259,7 +2272,19 @@ pub fn check(
     }
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());
-    Ok(search.out)
+    search.out.spilled = Spilled {
+        log_entries: search.log.on_disk(),
+        runs: search.seen.runs_len(),
+    };
+    // The log and the runs closed before their files go, for Windows.
+    let Search { out, log, seen, .. } = search;
+    drop((log, seen));
+    if out.verdict != Verdict::Stopped
+        && let Some(dir) = &dir
+    {
+        checkpoint::remove_run_files(dir);
+    }
+    Ok(out)
 }
 
 /// The first `POSTCONDITION` that is false or fails, as its verdict;

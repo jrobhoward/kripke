@@ -105,6 +105,24 @@ fn run_with(
     stop_after: Option<u32>,
     memory: (usize, u32),
 ) -> Result<Outcome, CheckError> {
+    run_watching(
+        model,
+        config,
+        (deadlock, dir, recover, stop_after),
+        memory,
+        &mut |_| {},
+    )
+}
+
+/// As [`run_with`], each event also given to `watch`.
+fn run_watching(
+    model: &Model,
+    config: &Config,
+    run: (bool, &Path, bool, Option<u32>),
+    memory: (usize, u32),
+    watch: &mut dyn FnMut(&Event),
+) -> Result<Outcome, CheckError> {
+    let (deadlock, dir, recover, stop_after) = run;
     let (log_mem, fp_bits) = memory;
     let stop = Arc::new(AtomicBool::new(false));
     let options = Options {
@@ -126,6 +144,7 @@ fn run_with(
     };
     let mut written = 0;
     check(model, config, &options, &mut |event| {
+        watch(&event);
         if event == Event::CheckpointWritten {
             written += 1;
             if Some(written) == stop_after {
@@ -236,13 +255,11 @@ fn check____log_on_disk_without_checkpoints____gives_the_in_memory_result() {
             &model,
             &check(&model, &config, &plain, &mut |_| {}).unwrap(),
         );
-        let got = summary(
-            &model,
-            &check(&model, &config, &on_disk, &mut |_| {}).unwrap(),
-        );
+        let outcome = check(&model, &config, &on_disk, &mut |_| {}).unwrap();
+        let got = summary(&model, &outcome);
 
         assert_eq!(got, expected, "{spec}/{cfg}");
-        assert!(dir.join("log.bin").is_file(), "{spec}/{cfg}");
+        assert!(outcome.spilled.log_entries > 0, "{spec}/{cfg}");
     }
 }
 
@@ -298,13 +315,11 @@ fn check____seen_states_on_disk_without_checkpoints____gives_the_in_memory_resul
             &model,
             &check(&model, &config, &plain, &mut |_| {}).unwrap(),
         );
-        let got = summary(
-            &model,
-            &check(&model, &config, &on_disk, &mut |_| {}).unwrap(),
-        );
+        let outcome = check(&model, &config, &on_disk, &mut |_| {}).unwrap();
+        let got = summary(&model, &outcome);
 
         assert_eq!(got, expected, "{spec}/{cfg}");
-        spilled += usize::from(dir.join("fp-0.bin").is_file());
+        spilled += usize::from(outcome.spilled.runs > 0);
     }
     // The others have too few states to fill a table of 16 slots.
     assert!(spilled >= 3, "{spilled} configurations wrote runs");
@@ -445,20 +460,100 @@ fn recover____runs_the_checkpoint_records____are_reopened_not_written_again() {
                 std::fs::metadata(&run).unwrap().modified().unwrap(),
             );
 
-            let got = run_with(&model, &config, deadlock, &dir, true, None, (3, 4)).unwrap();
+            // Read once recovery is done, before the run's end removes it.
+            let mut after = None;
+            let got = run_watching(
+                &model,
+                &config,
+                (deadlock, &dir, true, None),
+                (3, 4),
+                &mut |event| {
+                    if matches!(event, Event::Recovered { .. }) {
+                        after = Some((
+                            std::fs::read(&run).unwrap(),
+                            std::fs::metadata(&run).unwrap().modified().unwrap(),
+                        ));
+                    }
+                },
+            )
+            .unwrap();
 
             assert_eq!(
                 summary(&model, &got),
                 expected,
                 "{spec}/{cfg}, stopped after {k}"
             );
-            let after = (
-                std::fs::read(&run).unwrap(),
-                std::fs::metadata(&run).unwrap().modified().unwrap(),
-            );
-            assert_eq!(before, after, "{spec}/{cfg}: fp-0.bin written again");
+            assert_eq!(Some(before), after, "{spec}/{cfg}: fp-0.bin written again");
             reopened += 1;
         }
     }
     assert!(reopened > 0, "no recovery had runs to reopen");
+}
+
+/// The files of `dir`, sorted.
+fn files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn check____finished_with_log_and_runs_on_disk____removes_them() {
+    let (_tmp, dir) = dir();
+    let (model, config) = model("Walk", "Walk");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("kripke.out"), "kept").unwrap();
+
+    let got = run_with(&model, &config, false, &dir, false, None, (1, 4)).unwrap();
+
+    assert_eq!(got.verdict, Verdict::Pass);
+    assert!(
+        got.spilled.log_entries > 0 && got.spilled.runs > 0,
+        "{got:?}"
+    );
+    assert_eq!(files(&dir), ["kripke.out"]);
+}
+
+#[test]
+fn check____stopped____keeps_what_recovery_reads() {
+    let (_tmp, dir) = dir();
+    let (model, config) = model("Walk", "Walk");
+
+    let got = run_with(&model, &config, false, &dir, false, Some(1), (1, 4)).unwrap();
+
+    assert_eq!(got.verdict, Verdict::Stopped);
+    let names = files(&dir);
+    for want in ["checkpoint.json", "log.bin", "states-1.bin"] {
+        assert!(names.iter().any(|n| n == want), "{names:?}");
+    }
+}
+
+#[test]
+fn is_run_file____each_kind____only_the_run_files() {
+    let got: Vec<bool> = [
+        "log.bin",
+        "checkpoint.json",
+        "fp-0.bin",
+        "fp-12.idx",
+        "states-3.bin",
+        "graph-3.bin",
+        "kripke.out",
+        "fp-.bin",
+        "fp-x.bin",
+        "states-3.json",
+        "MC.out",
+    ]
+    .iter()
+    .map(|n| super::is_run_file(n))
+    .collect();
+
+    assert_eq!(
+        got,
+        [
+            true, true, true, true, true, true, false, false, false, false, false
+        ]
+    );
 }

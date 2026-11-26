@@ -96,6 +96,11 @@ impl TraceLog {
         }
     }
 
+    /// Entries in `log.bin`.
+    pub(crate) const fn on_disk(&self) -> u64 {
+        self.on_disk
+    }
+
     /// Entries in the log.
     pub(crate) fn len(&self) -> u64 {
         self.on_disk + self.fps.len() as u64
