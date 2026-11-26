@@ -651,6 +651,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The set of seen states' table compares a slot's kept bits and its
+  distance from home, not the kept bits alone: two fingerprints of the same
+  55 kept bits whose homes were within reach of each other were taken for
+  one, so the table kept a bit or two fewer than the b + 55 the collision
+  estimate states. No count changes short of such a collision.
 - A fingerprint run (`fp-N.bin`) and its sidecar are synced, with their
   directory, when written, and the sidecar holds a digest of each block,
   checked when `-recover` reopens the run. A checkpoint named runs that were

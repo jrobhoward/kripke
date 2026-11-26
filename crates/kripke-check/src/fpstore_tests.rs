@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{FpStore, Seen};
+use super::{FpStore, Seen, Table};
 
 /// A table of 1,024 slots.
 const MIN_BITS: u32 = 10;
@@ -329,4 +329,67 @@ fn spill____a_run____has_a_sidecar_and_no_other_files() {
         .collect();
     expected.sort();
     assert_eq!(names, expected);
+}
+
+#[test]
+fn table____same_kept_bits_from_a_neighbouring_home____are_two_fingerprints() {
+    // `first` is pushed one slot past its home, 500, by `settled`, and so
+    // lies in slot 501: the home of `second`, whose kept bits are the same.
+    let table = Table::new(MIN_BITS);
+    let settled = fp_at(500, MIN_BITS, 1);
+    let first = fp_at(500, MIN_BITS, 2);
+    let second = fp_at(501, MIN_BITS, 2);
+    assert_eq!(table.rem(first), table.rem(second));
+    assert_eq!(table.insert(settled), Some(true));
+    assert_eq!(table.insert(first), Some(true));
+
+    let seen_before = table.contains(second);
+    let inserted = table.insert(second);
+
+    assert!(!seen_before, "another home's entry taken for it");
+    assert_eq!(inserted, Some(true));
+    assert!(table.contains(first));
+    assert!(table.contains(second));
+    assert_eq!(table.insert(first), Some(false));
+    assert_eq!(table.insert(second), Some(false));
+    assert_eq!(table.len(), 3);
+    // Three keys for a run, as three fingerprints.
+    let mut keys: Vec<u128> = (0..1 << MIN_BITS).filter_map(|i| table.key_at(i)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), 3);
+}
+
+#[test]
+fn table____same_kept_bits_across_the_tables_end____are_two_fingerprints() {
+    // The last slot's fingerprints wrap to the first slots.
+    let table = Table::new(MIN_BITS);
+    let last = (1 << MIN_BITS) - 1;
+    let settled = fp_at(last, MIN_BITS, 1);
+    let first = fp_at(last, MIN_BITS, 2);
+    let second = fp_at(0, MIN_BITS, 2);
+    assert_eq!(table.insert(settled), Some(true));
+    assert_eq!(table.insert(first), Some(true));
+
+    assert!(!table.contains(second));
+    assert_eq!(table.insert(second), Some(true));
+    assert!(table.contains(first) && table.contains(second) && table.contains(settled));
+}
+
+#[test]
+fn table____a_fingerprint_placed_far_from_home____is_found_at_that_distance() {
+    // Forty fingerprints of one home lie at distances 0 to 39.
+    let table = Table::new(MIN_BITS);
+    let fps: Vec<u128> = (0..40).map(|i| fp_at(700, MIN_BITS, i)).collect();
+
+    for &f in &fps {
+        assert_eq!(table.insert(f), Some(true));
+    }
+
+    for &f in &fps {
+        assert!(table.contains(f));
+        assert_eq!(table.insert(f), Some(false));
+    }
+    assert!(!table.contains(fp_at(700, MIN_BITS, 99)));
+    assert!(!table.contains(fp_at(710, MIN_BITS, 5)));
 }

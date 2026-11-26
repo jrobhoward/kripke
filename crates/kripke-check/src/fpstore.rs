@@ -123,14 +123,19 @@ impl Table {
         (fp >> (128 - self.bits - REM_BITS)) as u64 & REM
     }
 
+    /// Whether `fp` is in the table. An entry is `fp`'s when the whole
+    /// slot is: the bits kept and the distance from home, which with the
+    /// slot's place give the home. An entry of the same kept bits from
+    /// another home is another fingerprint's, so the table tells apart
+    /// what a run's keys do, a fingerprint's top b + 55 bits.
     fn contains(&self, fp: Fingerprint) -> bool {
         let (mut i, want) = (self.home(fp), self.rem(fp) | TAKEN);
-        for _ in 0..=DISP_MAX {
+        for d in 0..=DISP_MAX {
             let slot = self.slots[i].load(Ordering::Acquire);
             if slot == 0 {
                 return false;
             }
-            if slot & (TAKEN | REM) == want {
+            if slot == want | (d << DISP_SHIFT) {
                 return true;
             }
             i = (i + 1) & self.mask();
@@ -143,14 +148,11 @@ impl Table {
     fn insert(&self, fp: Fingerprint) -> Option<bool> {
         let (mut i, want) = (self.home(fp), self.rem(fp) | TAKEN);
         for d in 0..=DISP_MAX {
+            let entry = want | (d << DISP_SHIFT);
             let mut slot = self.slots[i].load(Ordering::Acquire);
             if slot == 0 {
-                match self.slots[i].compare_exchange(
-                    0,
-                    want | (d << DISP_SHIFT),
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
+                match self.slots[i].compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire)
+                {
                     Ok(_) => {
                         self.len.fetch_add(1, Ordering::Relaxed);
                         return Some(true);
@@ -159,7 +161,10 @@ impl Table {
                     Err(now) => slot = now,
                 }
             }
-            if slot & (TAKEN | REM) == want {
+            // The whole slot, as in `contains`: a fingerprint is always
+            // looked for and placed from its own home, so its entry is at
+            // the same distance each time.
+            if slot == entry {
                 return Some(false);
             }
             i = (i + 1) & self.mask();
