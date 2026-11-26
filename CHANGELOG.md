@@ -523,6 +523,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `TLCSet` of a negative register, which kripke accepted, or of a name other
+  than `"exit"`, which it refused as unsupported, is TLC's error (`The first
+  argument of TLCSet should be a nonnegative integer, but instead it is:`).
 - Evaluation errors are framed as TLC frames them: `Evaluating invariant Inv
   failed.` or `Evaluating action property P failed.` before the message, no
   behavior for an invariant that fails to evaluate at an initial state (that

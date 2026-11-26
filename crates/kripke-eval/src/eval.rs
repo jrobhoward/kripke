@@ -1479,7 +1479,7 @@ impl Model {
                     return Err(fail("TLCSet takes two arguments".to_owned()));
                 };
                 match self.arg_value(k, env, ctx)? {
-                    Value::Int(i) => {
+                    Value::Int(i) if i >= 0 => {
                         let value = self.arg_value(v, env, ctx)?;
                         crate::tlc::set_register(i, self.keep_value(&value));
                         Ok(Value::TRUE)
@@ -1499,10 +1499,12 @@ impl Model {
                         }
                         Ok(Value::TRUE)
                     }
-                    other => Err(EvalError::unsupported(
-                        format!("TLCSet({}, ...)", other.show(&self.symbols)),
-                        loc,
-                    )),
+                    // TLC's registers are numbered from 0, and named
+                    // ones other than "exit" are not TLC 2026.02.28's.
+                    other => Err(fail(format!(
+                        "The first argument of TLCSet should be a nonnegative integer, but instead it is:\n{}",
+                        self.show_value(&other)
+                    ))),
                 }
             }
             StdOp::Assert => {

@@ -235,6 +235,14 @@ const FAILS: &[(&str, &str)] = &[
         "TLCGet(99): the register was not set by TLCSet",
     ),
     (
+        "TLCSet(\"hits\", 0)",
+        "The first argument of TLCSet should be a nonnegative integer, but instead it is:\n\"hits\"",
+    ),
+    (
+        "TLCSet(-1, 0)",
+        "The first argument of TLCSet should be a nonnegative integer, but instead it is:\n-1",
+    ),
+    (
         "Assert(FALSE, \"boom\")",
         "The first argument of Assert evaluated to FALSE; the second argument was:\n\"boom\"",
     ),
