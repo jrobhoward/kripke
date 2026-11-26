@@ -692,6 +692,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- kripke's own front end finds a module that the specification's file
+  defines after its root module, as SANY does, where it said `cannot find
+  module`: tlaplus/Examples' `braf` (`EXTENDS Common`) is checked again,
+  as it was through SANY.
 - A `-tui` run whose terminal goes away (its other side closed) stops as
   a stop does, at its next batch with a checkpoint when checkpoints are on,
   its output in `kripke.out`, and exits with 255; it spun at a core and

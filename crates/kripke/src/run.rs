@@ -809,11 +809,18 @@ fn library() -> Vec<PathBuf> {
 
 /// The specification read by `kripke-syntax` rather than SANY: its root
 /// module and the modules it uses, from beside it, `KRIPKE_TLA_LIBRARY`'s
-/// directories and TLC's standard modules; with the text of every module
+/// directories, TLC's standard modules and, as SANY finds them, the
+/// modules after the root in its own file; with the text of every module
 /// read, for the inputs' digest.
 fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
     let source = std::fs::read_to_string(spec).map_err(|e| format!("{}: {e}", spec.display()))?;
-    let root = kripke_syntax::parse(&source).map_err(|e| format!("{}: {e}", spec.display()))?;
+    let mut modules = kripke_syntax::parse_all(&source)
+        .map_err(|e| format!("{}: {e}", spec.display()))?
+        .into_iter();
+    let root = modules
+        .next()
+        .ok_or_else(|| format!("{}: no module", spec.display()))?;
+    let beside: Vec<kripke_syntax::Module> = modules.collect();
     let mut places = vec![spec.parent().map(Path::to_owned).unwrap_or_default()];
     places.extend(library());
     let mut texts = source.clone();
@@ -821,7 +828,12 @@ fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
         let text = places
             .iter()
             .find_map(|d| std::fs::read_to_string(d.join(format!("{name}.tla"))).ok())
-            .or_else(|| kripke_syntax::standard_module(name).map(str::to_owned))?;
+            .or_else(|| kripke_syntax::standard_module(name).map(str::to_owned));
+        let Some(text) = text else {
+            // A module of the specification's own file, its text already
+            // among the inputs.
+            return beside.iter().find(|m| m.name == name).cloned();
+        };
         texts.push_str(&text);
         kripke_syntax::parse(&text).ok()
     };

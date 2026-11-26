@@ -886,6 +886,19 @@ fn masked(o: &Output) -> String {
 }
 
 #[test]
+fn kripke____module_later_in_the_specifications_file____is_extended_as_sany_finds_it() {
+    let got = kripke_own("Inner", "Inner");
+
+    // TLC 2026.02.28: 5 generated, 4 distinct, depth 4.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("5 states generated, 4 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
     // What kripke-syntax does not lower yet: refused by name.
