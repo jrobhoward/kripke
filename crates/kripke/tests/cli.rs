@@ -608,6 +608,121 @@ fn kripke____result_option____writes_json() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The `-result` JSON of a run, and its exit status.
+fn result(spec: &str, cfg: &str, extra: &[&str]) -> (serde_json::Value, Option<i32>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("result.json");
+    let mut args = vec!["-result", path.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    let got = kripke(spec, cfg, &args);
+    let json = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    (json, got.status.code())
+}
+
+#[test]
+fn kripke____result_of_a_violation____has_the_trace_with_each_variable_as_tla_and_json() {
+    let (json, status) = result("Counter", "CounterSmall", &[]);
+
+    assert_eq!(status, Some(12));
+    let trace = json["trace"].as_array().unwrap();
+    assert_eq!(trace.len(), 4);
+    assert_eq!(json["trace_length"], 4);
+    assert_eq!(trace[0]["number"], 1);
+    assert_eq!(trace[0]["label"], "<Initial predicate>");
+    assert_eq!(trace[0]["action"], "Initial predicate");
+    assert_eq!(trace[0]["location"], serde_json::Value::Null);
+    assert_eq!(
+        trace[0]["variables"],
+        serde_json::json!([{"name": "x", "tla": "0", "json": 0}])
+    );
+    assert_eq!(trace[3]["action"], "Next");
+    assert_eq!(trace[3]["module"], "Counter");
+    assert!(trace[3]["location"]["line"].is_u64(), "{}", trace[3]);
+    assert_eq!(
+        trace[3]["variables"],
+        serde_json::json!([{"name": "x", "tla": "3", "json": 3}])
+    );
+    assert_eq!(json["lasso"], serde_json::Value::Null);
+}
+
+#[test]
+fn kripke____result_without_a_counterexample____has_an_empty_trace() {
+    let (json, status) = result("Counter", "Counter", &[]);
+
+    assert_eq!(status, Some(0));
+    assert_eq!(json["trace"], serde_json::json!([]));
+    assert_eq!(json["trace_length"], serde_json::Value::Null);
+}
+
+#[test]
+fn kripke____result_trace____gives_functions_records_and_model_values_their_json_forms() {
+    // Shapes deadlocks with both epochs at Max: functions over model
+    // values, a sequence of records, strings.
+    let (json, status) = result("Shapes", "Shapes", &[]);
+
+    assert_eq!(status, Some(11));
+    let last = json["trace"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["action"], "Bump(b)");
+    let variable = |name: &str| {
+        last["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(variable("epoch")["tla"], "(a :> 2 @@ b :> 2)");
+    assert_eq!(
+        variable("epoch")["json"],
+        serde_json::json!({"#function": [[{"#model": "a"}, 2], [{"#model": "b"}, 2]]})
+    );
+    assert_eq!(
+        variable("role")["json"],
+        serde_json::json!({"#function": [[{"#model": "a"}, "Standby"], [{"#model": "b"}, "Standby"]]})
+    );
+    assert_eq!(
+        variable("log")["json"][0],
+        serde_json::json!({"kind": "beat", "e": 1})
+    );
+    // TLC's order of the variables, not the declaration's.
+    let names: Vec<_> = last["variables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["epoch", "role", "log"]);
+}
+
+#[test]
+fn kripke____result_of_a_liveness_violation____says_where_the_cycle_goes_back() {
+    let (json, status) = result("Live", "LiveCycle", &[]);
+
+    assert_eq!(status, Some(13));
+    assert_eq!(json["verdict"], "temporal_violated");
+    assert_eq!(json["lasso"]["stuttering"], false);
+    assert_eq!(json["lasso"]["back_to"], 1);
+    assert_eq!(json["lasso"]["action"], "Wrap");
+    assert_eq!(json["trace"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn kripke____result_of_reach____has_each_goals_trace() {
+    // x counts 0, 1, 2, 3 and wraps: `~Small` (x = 3) is four states away.
+    let (json, status) = result("Counter", "Counter", &["-reach", "~Small"]);
+
+    assert_eq!(status, Some(0));
+    assert_eq!(json["verdict"], "goals_reached");
+    let goals = json["goal_traces"].as_array().unwrap();
+    assert_eq!(goals.len(), 1);
+    assert_eq!(goals[0]["name"], "~Small");
+    let trace = goals[0]["trace"].as_array().unwrap();
+    assert_eq!(trace.len(), 4);
+    assert_eq!(trace[3]["variables"][0]["json"], 3);
+    assert_eq!(json["goals"], serde_json::json!([["~Small", 4]]));
+}
+
 /// The `reached_digest` of a run's `-result` JSON.
 fn digest(spec: &str, cfg: &str, extra: &[&str]) -> String {
     let tmp = tempfile::tempdir().unwrap();

@@ -609,6 +609,7 @@ dependencies = [
  "kripke-ir",
  "kripke-sany",
  "kripke-syntax",
+ "kripke-value",
  "mimalloc",
  "proptest",
  "ratatui",

@@ -4,6 +4,7 @@
 
 mod cli;
 mod error;
+mod json;
 mod run;
 mod transcript;
 #[cfg(feature = "tui")]

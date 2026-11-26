@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- The `-result` JSON has the counterexample: `trace`, each state with TLC's
+  label, the label's action, module and location, and each variable as TLC
+  prints it (`tla`) and as JSON (`json`: tuples as arrays, records as
+  objects, `{"#set": ...}`, `{"#function": ...}`, `{"#model": ...}`);
+  `lasso`, how a liveness counterexample's cycle closes; `goal_traces`, each
+  `-reach` goal's trace. `trace_length` and `goals` stay as they were.
 - `scripts/remote-check.sh TARGET` builds and tests the tree on another
   machine over ssh, with a search of a million states on 1 and 4 workers:
   FreeBSD and Linux on a Raspberry Pi, supported without a CI job (both

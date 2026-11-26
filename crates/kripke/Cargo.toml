@@ -16,6 +16,7 @@ kripke-eval = { workspace = true }
 kripke-ir = { workspace = true }
 kripke-sany = { workspace = true }
 kripke-syntax = { workspace = true }
+kripke-value = { workspace = true }
 mimalloc = { workspace = true }
 sysinfo = { workspace = true }
 ratatui = { workspace = true, optional = true }

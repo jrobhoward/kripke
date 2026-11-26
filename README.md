@@ -119,6 +119,27 @@ kripke -workers auto -result X.json -config X.cfg X.tla > X.out
   "left_on_queue": 0,
   "depth": 52,
   "trace_length": 52,
+  "trace": [
+    {
+      "number": 1,
+      "label": "<Initial predicate>",
+      "action": "Initial predicate",
+      "module": null,
+      "location": null,
+      "alias": null,
+      "variables": [{ "name": "x", "tla": "0", "json": 0 }]
+    },
+    {
+      "number": 2,
+      "label": "<Next line 13, col 9 to line 13, col 39 of module X>",
+      "action": "Next",
+      "module": "X",
+      "location": { "line": 13, "column": 9, "end_line": 13, "end_column": 39 },
+      "alias": null,
+      "variables": [{ "name": "x", "tla": "1", "json": 1 }]
+    }
+  ],
+  "lasso": null,
   "seconds": 9.1,
   "workers": 16,
   "cpus": 16,
@@ -127,11 +148,26 @@ kripke -workers auto -result X.json -config X.cfg X.tla > X.out
   "collision_optimistic": 2.4e-38,
   "reached_digest": "276b02108da65b74721b3a74f404711d",
   "goals": [],
+  "goal_traces": [],
   "simulation": null
 }
 ```
 
-`verdict` is one of `pass`, `goals_reached`, `invariant_violated`, `invariant_violated_initial`, `action_property_violated`, `property_violated_initial`, `temporal_violated`, `temporal_prefix_violated`, `deadlock`, `assumption_false`, `postcondition_false`, `postcondition_failed`, `evaluation_error`, `stopped` or `failed`; `name` is what was violated. The JSON gives a counterexample's length, not its states: those are in the text output (ROADMAP J1 adds them to the JSON).
+`verdict` is one of `pass`, `goals_reached`, `invariant_violated`, `invariant_violated_initial`, `action_property_violated`, `property_violated_initial`, `temporal_violated`, `temporal_prefix_violated`, `deadlock`, `assumption_false`, `postcondition_false`, `postcondition_failed`, `evaluation_error`, `stopped` or `failed`; `name` is what was violated.
+
+`trace` is the counterexample, empty when there is none (shortened above): each state with TLC's label, the label's action, module and location, and its variables in TLC's order. A variable's `tla` is its value as TLC prints it; `json` is the same value as JSON, so that a caller need not parse TLA+:
+
+| TLA+ value | `json` |
+| --- | --- |
+| `TRUE`, `42`, `"text"` | `true`, `42`, `"text"` |
+| a tuple or sequence `<<1, 2>>` | `[1, 2]` |
+| a record `[kind \|-> "beat", e \|-> 1]` | `{"kind": "beat", "e": 1}` |
+| a set `{1, 2}` or `1..2` | `{"#set": [1, 2]}` |
+| any other function `(a :> 2 @@ b :> 3)` | `{"#function": [[{"#model": "a"}, 2], [{"#model": "b"}, 3]]}` |
+| a model value `a` | `{"#model": "a"}` |
+| a set kept as a description (`SUBSET S`), an interval of more than 65,536 | `{"#tla": "SUBSET {1, 2}"}` |
+
+For a liveness counterexample `lasso` says how the cycle closes: `back_to`, the number of the state the last one steps to, with that step's `label` and `action`, or `stuttering`. With `-reach`, `goal_traces` has each goal's `name` and its `trace`, `null` when it was not reached.
 
 ### At a terminal: the view
 

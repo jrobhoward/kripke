@@ -19,6 +19,7 @@ use serde::Serialize;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
 use crate::cli::{CheckArgs, Mode, Workers};
+use crate::json::{LassoJson, StepJson, lasso_json, trace_json};
 use crate::transcript::{TLC_PROGRESS_EVERY, Transcript};
 #[cfg(feature = "tui")]
 use crate::tui::View;
@@ -154,6 +155,10 @@ struct RunResult<'a> {
     left_on_queue: u64,
     depth: u64,
     trace_length: Option<usize>,
+    /// The counterexample's states ([`crate::json`]); empty without one.
+    trace: Vec<StepJson>,
+    /// For a liveness counterexample, how its cycle closes.
+    lasso: Option<LassoJson>,
     seconds: f64,
     workers: usize,
     cpus: usize,
@@ -166,9 +171,18 @@ struct RunResult<'a> {
     /// The reachability goals (`-reach`): each name and the length of
     /// its trace, `None` when not reached.
     goals: Vec<(String, Option<usize>)>,
+    /// Each goal's shortest trace, `None` when not reached.
+    goal_traces: Vec<GoalTrace>,
     /// A simulation's seed, traces, distinct states and steps by each
     /// action (`-simulate`).
     simulation: Option<SimulationResult>,
+}
+
+/// A reachability goal and the shortest trace to it.
+#[derive(Debug, Serialize)]
+struct GoalTrace {
+    name: String,
+    trace: Option<Vec<StepJson>>,
 }
 
 /// What a simulation adds to the JSON result.
@@ -488,9 +502,9 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     print_end(view, log, end);
     if let (Some(path), Some(outcome)) = (&args.result, &outcome) {
         write_result(
+            &model,
             path,
-            &spec,
-            &cfg,
+            (&spec, &cfg),
             outcome,
             took.as_secs_f64(),
             (workers, cpus),
@@ -683,9 +697,9 @@ fn title(spec: &Path, cfg: &Path, workers: usize) -> String {
 }
 
 fn write_result(
+    model: &Model,
     path: &Path,
-    spec: &Path,
-    cfg: &Path,
+    (spec, cfg): (&Path, &Path),
     o: &Outcome,
     seconds: f64,
     (workers, cpus): (usize, usize),
@@ -709,6 +723,8 @@ fn write_result(
         left_on_queue: o.left,
         depth: o.depth,
         trace_length: (!o.trace.is_empty()).then_some(o.trace.len()),
+        trace: trace_json(model, &o.trace),
+        lasso: o.lasso.as_ref().map(lasso_json),
         seconds,
         workers,
         cpus,
@@ -720,6 +736,14 @@ fn write_result(
             .goals
             .iter()
             .map(|(n, t)| (n.clone(), t.as_ref().map(Vec::len)))
+            .collect(),
+        goal_traces: o
+            .goals
+            .iter()
+            .map(|(n, t)| GoalTrace {
+                name: n.clone(),
+                trace: t.as_ref().map(|t| trace_json(model, t)),
+            })
             .collect(),
         simulation: o.simulation.as_ref().map(|s| SimulationResult {
             seed: s.seed as i64,
