@@ -80,6 +80,8 @@ pub struct App {
     pub stopping: bool,
     /// The result, once the search has ended.
     pub ending: Option<Ending>,
+    /// The depth the search found, once it has ended: the outcome's.
+    pub depth: Option<u64>,
     /// A simulation's latest progress (`-simulate`): traces rather than
     /// levels.
     pub simulation: Option<SimProgress>,
@@ -107,6 +109,7 @@ impl App {
             stop_pending: None,
             stopping: false,
             ending: None,
+            depth: None,
             simulation: None,
             palette,
         }
@@ -118,6 +121,7 @@ impl App {
     /// outcome gives the depth found.
     pub fn finish(&mut self, ending: Ending, last: Option<Progress>, at: Duration) {
         if let Some(last) = last {
+            self.depth = Some(last.level);
             let level = self
                 .history
                 .latest()

@@ -138,6 +138,8 @@ fn finish____with_the_outcomes_counts____shows_them_at_the_last_reports_level() 
 
     let latest = a.history.latest().unwrap();
     assert_eq!(latest.progress.level, 39);
+    // The depth is the outcome's.
+    assert_eq!(a.depth, Some(40));
     assert_eq!(latest.progress.distinct, 1_849);
     assert_eq!(a.history.current(), Some((39, 149, secs(1))));
 }

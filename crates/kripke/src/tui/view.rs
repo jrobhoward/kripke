@@ -166,7 +166,12 @@ fn states_lines(app: &App) -> Vec<Line<'static>> {
     }
     if let Some(latest) = app.history.latest() {
         let p = latest.progress;
-        lines.push(field("level", count(p.level)));
+        // Once the search has ended: the depth it found, the Result pane's,
+        // where the last report's level may be many levels behind.
+        match app.depth.filter(|_| app.ending.is_some()) {
+            Some(depth) => lines.push(field("depth", count(depth))),
+            None => lines.push(field("level", count(p.level))),
+        }
         lines.push(field("distinct", count(p.distinct)));
         lines.push(field("generated", count(p.generated)));
         lines.push(field("queue", count(p.left)));
@@ -258,26 +263,68 @@ fn cpu_line(app: &App) -> Line<'static> {
     Line::from(spans)
 }
 
-/// States found per level, a span of several levels spread evenly.
+/// The sparkline's columns, oldest first, and how many levels each
+/// stands for: the states found per level, one level a column while the
+/// levels fit in `width` columns, and otherwise equal ranges of levels,
+/// so that the whole search is drawn whatever its depth. A report's
+/// states are spread evenly over the levels it covers, and a column's
+/// height is the mean over its levels, so that a last column of fewer
+/// levels compares with the rest.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "an average of u64 counts, for a sparkline"
+    clippy::cast_precision_loss,
+    reason = "means of u64 counts, for a sparkline; exact to 2^53 states"
 )]
-pub fn per_level(spans: &[LevelSpan]) -> Vec<u64> {
-    spans
+pub fn columns(spans: &[LevelSpan], width: usize) -> (Vec<u64>, u64) {
+    let (Some(first), Some(last)) = (spans.first(), spans.last()) else {
+        return (Vec::new(), 1);
+    };
+    let levels = last.to.saturating_sub(first.from);
+    let width = width.max(1) as u64;
+    let each = levels.div_ceil(width).max(1);
+    let mut found = vec![0.0f64; levels.div_ceil(each) as usize];
+    for s in spans {
+        let per_level = s.per_level();
+        // The span's levels, counted from the first level drawn.
+        let (from, to) = (s.from - first.from, s.to - first.from);
+        let mut at = from;
+        while at < to {
+            let column = at / each;
+            let end = to.min((column + 1) * each);
+            if let Some(slot) = found.get_mut(column as usize) {
+                *slot += per_level * (end - at) as f64;
+            }
+            at = end;
+        }
+    }
+    let heights = found
         .iter()
-        .flat_map(|s| {
-            let each = s.per_level().round() as u64;
-            (0..s.levels()).map(move |_| each)
+        .enumerate()
+        .map(|(c, total)| {
+            let held = each.min(levels - c as u64 * each);
+            (total / held as f64).round() as u64
         })
-        .collect()
+        .collect();
+    (heights, each)
+}
+
+/// The Levels pane's title: what the sparkline draws, when there is one
+/// (the oldest level at the left, `each` levels a column once the levels
+/// outnumber the columns), and the order of the table's rows.
+fn levels_title(sparkline: bool, each: u64) -> String {
+    let chart = match (sparkline, each) {
+        (false, _) => "",
+        (true, 1) => "chart oldest first, ",
+        (true, _) => &format!("chart oldest first, {} levels a column, ", count(each)),
+    };
+    format!(" Levels: states found by each ({chart}rows newest first) ")
 }
 
 fn draw_levels(frame: &mut Frame<'_>, app: &App, area: Rect) {
-    let block = Block::bordered().title(" Levels: states found by each, newest first ");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    // The pane's inside, before its title is known: the title says how
+    // many levels a column of the sparkline holds.
+    let inner = Block::bordered().inner(area);
     // The table's header and two rows come before the sparkline.
     let spark_rows = if inner.height >= SPARK_ROWS + 3 {
         SPARK_ROWS
@@ -288,12 +335,13 @@ fn draw_levels(frame: &mut Frame<'_>, app: &App, area: Rect) {
         Layout::vertical([Constraint::Length(spark_rows), Constraint::Min(1)]).areas(inner);
 
     let spans = app.history.spans();
-    let data = per_level(&spans);
-    let shown = data.len().saturating_sub(usize::from(spark.width));
+    let (data, each) = columns(&spans, usize::from(spark.width));
     frame.render_widget(
-        Sparkline::default()
-            .data(&data[shown..])
-            .style(app.palette.active()),
+        Block::bordered().title(levels_title(spark_rows > 0, each)),
+        area,
+    );
+    frame.render_widget(
+        Sparkline::default().data(&data).style(app.palette.active()),
         spark,
     );
 

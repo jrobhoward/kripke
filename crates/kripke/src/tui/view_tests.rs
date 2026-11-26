@@ -10,7 +10,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 
-use super::{draw, per_level};
+use super::{columns, draw};
 use crate::run::Ended;
 use crate::tui::app::{App, Ending};
 use crate::tui::history::Span;
@@ -134,28 +134,171 @@ fn draw____stop_key_pressed____asks_for_a_second() {
     assert!(got.contains("Press q again to stop the search."), "{got}");
 }
 
+fn span(from: u64, to: u64, found: u64) -> Span {
+    Span {
+        from,
+        to,
+        found,
+        took: Duration::from_secs(1),
+        queue: 0,
+    }
+}
+
 #[test]
-fn per_level____span_of_several_levels____spreads_its_states() {
-    let spans = [
-        Span {
-            from: 1,
-            to: 2,
-            found: 5,
-            took: Duration::from_secs(1),
-            queue: 0,
-        },
-        Span {
-            from: 2,
-            to: 5,
-            found: 30,
-            took: Duration::from_secs(1),
-            queue: 0,
-        },
-    ];
+fn columns____levels_that_fit____are_a_column_each_with_a_reports_states_spread() {
+    let spans = [span(1, 2, 5), span(2, 5, 30)];
 
-    let got = per_level(&spans);
+    let got = columns(&spans, 10);
 
-    assert_eq!(got, [5, 10, 10, 10]);
+    assert_eq!(got, (vec![5, 10, 10, 10], 1));
+    assert_eq!(columns(&spans, 4), (vec![5, 10, 10, 10], 1));
+}
+
+#[test]
+fn columns____more_levels_than_columns____cover_the_whole_search_in_equal_ranges() {
+    // Twelve levels: 10 states a level, then 40, then 100.
+    let spans = [span(1, 5, 40), span(5, 9, 160), span(9, 13, 400)];
+
+    let (heights, each) = columns(&spans, 6);
+
+    assert_eq!(each, 2);
+    assert_eq!(heights, [10, 10, 40, 40, 100, 100]);
+}
+
+#[test]
+fn columns____ranges_across_reports_and_a_short_last_one____are_means_over_their_levels() {
+    // Seven levels in three columns of three: 10, 10, 10 | 10, 70, 70 | 70.
+    let spans = [span(1, 5, 40), span(5, 8, 210)];
+
+    let (heights, each) = columns(&spans, 3);
+
+    assert_eq!(each, 3);
+    assert_eq!(heights, [10, 50, 70]);
+}
+
+#[test]
+fn columns____a_search_of_many_narrow_levels____shows_its_shape_not_its_last_report() {
+    // 16,384 levels in reports of 512, the states a level rising and
+    // falling: what one column a level drew as a solid block.
+    let spans: Vec<Span> = (0..32u64)
+        .map(|i| {
+            let per_level = if i < 16 { i + 1 } else { 32 - i };
+            span(1 + i * 512, 1 + (i + 1) * 512, per_level * 512)
+        })
+        .collect();
+
+    let (heights, each) = columns(&spans, 133);
+
+    assert_eq!(each, 124);
+    assert_eq!(heights.len(), 133);
+    assert_eq!(heights.first(), Some(&1));
+    assert_eq!(heights.iter().max(), Some(&16));
+    assert_eq!(heights.last(), Some(&1));
+    // The states are all there: each column's mean times its levels.
+    let total: u64 = heights
+        .iter()
+        .enumerate()
+        .map(|(c, h)| h * each.min(16_384 - c as u64 * each))
+        .sum();
+    let found: u64 = spans.iter().map(|s| s.found).sum();
+    assert!(
+        total.abs_diff(found) < found / 50,
+        "{total} against {found}"
+    );
+}
+
+#[test]
+fn columns____no_levels_finished____is_empty() {
+    assert_eq!(columns(&[], 80), (Vec::new(), 1));
+    assert_eq!(columns(&[span(1, 3, 8)], 0), (vec![4], 2));
+}
+
+/// A view of a search of many narrow levels, as the Towers of Hanoi's:
+/// a report a second, each some hundreds of levels on, the states a level
+/// rising and then falling.
+fn deep_app() -> App {
+    let mut app = App::new(
+        "HanoiPuzzle.tla, HanoiPuzzle.cfg, 16 workers".to_owned(),
+        "states/24-11-24".to_owned(),
+        Palette::new(true),
+    );
+    let (mut level, mut distinct) = (1, 1);
+    for second in 0..32u64 {
+        let per_level = if second < 16 { second + 1 } else { 32 - second };
+        app.on_event(
+            &Event::Progress(Progress {
+                level,
+                generated: distinct * 3,
+                distinct,
+                left: 100,
+            }),
+            Duration::from_secs(second),
+        );
+        level += 512;
+        distinct += per_level * 512;
+    }
+    app
+}
+
+#[test]
+fn draw____search_of_many_levels____draws_the_whole_search_and_says_a_columns_levels() {
+    let app = deep_app();
+
+    let got = screen(&app, Duration::from_secs(32), 110, 36);
+
+    // 15,872 levels finished in 108 columns: 147 levels a column.
+    assert!(
+        got.contains("Levels: states found by each (chart oldest first, 147 levels a column, rows newest first)"),
+        "{got}"
+    );
+    // The first of the chart's three rows: empty at both ends, where a
+    // level has few states, and full in the middle, where it has most.
+    let top = got
+        .lines()
+        .skip_while(|l| !l.contains("Levels: states found"))
+        .nth(1)
+        .unwrap();
+    let cells: Vec<char> = top.chars().collect();
+    assert_eq!(cells[1], ' ', "{got}");
+    assert_eq!(cells[108], ' ', "{got}");
+    assert_eq!(cells[54], '█', "{got}");
+}
+
+#[test]
+fn draw____search_of_few_levels____has_a_column_a_level() {
+    let app = running_app();
+
+    let got = screen(&app, Duration::from_secs(80), 110, 36);
+
+    assert!(
+        got.contains("Levels: states found by each (chart oldest first, rows newest first)"),
+        "{got}"
+    );
+}
+
+#[test]
+fn draw____no_room_for_the_chart____titles_the_table_alone() {
+    let app = running_app();
+
+    let got = screen(&app, Duration::from_secs(80), 80, 24);
+
+    assert!(
+        got.contains("Levels: states found by each (rows newest first)"),
+        "{got}"
+    );
+}
+
+#[test]
+fn draw____finished____shows_the_depth_found_not_the_last_reports_level() {
+    let app = finished_app();
+
+    let got = screen(&app, Duration::from_secs(80), 110, 36);
+
+    assert!(got.contains("depth      5"), "{got}");
+    assert!(!got.contains("level      4"), "{got}");
+    // While it runs, the level being expanded.
+    let running = screen(&running_app(), Duration::from_secs(80), 110, 36);
+    assert!(running.contains("level      4"), "{running}");
 }
 
 /// `running_app` once its search has ended with a violation, the last

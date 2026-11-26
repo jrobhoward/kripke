@@ -489,6 +489,13 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `-tui`: the Levels pane's chart draws the whole search however many
+  levels it has: a column a level while they fit, and otherwise equal ranges
+  of levels, the title saying how many a column holds (a search of 16,384
+  narrow levels drew a solid block, the newest levels at one height). The
+  title says which way the chart and the rows run. Once the search has ended
+  the States pane shows the depth found, the Result pane's, not the last
+  report's level.
 - `-tui` no longer shows an estimate of the time left: replayed on eight
   finished runs it was 27% to 96% short or up to 909% over. The states
   found per level, the pace and the queue show the progress and the work
