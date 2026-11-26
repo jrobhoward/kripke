@@ -393,3 +393,20 @@ fn table____a_fingerprint_placed_far_from_home____is_found_at_that_distance() {
     assert!(!table.contains(fp_at(700, MIN_BITS, 99)));
     assert!(!table.contains(fp_at(710, MIN_BITS, 5)));
 }
+
+#[test]
+fn sync_dir____a_directory____is_synced_or_left_alone_without_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("file"), b"x").unwrap();
+
+    // Synced on Unix; nothing to do, and no attempt to open it, elsewhere.
+    assert!(super::sync_dir(tmp.path()).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_dir____a_directory_that_is_not_there____is_an_error_on_unix() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    assert!(super::sync_dir(&tmp.path().join("missing")).is_err());
+}

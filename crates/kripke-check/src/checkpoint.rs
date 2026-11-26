@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_128;
 
 use crate::fingerprint::Fingerprint;
+use crate::fpstore::sync_dir;
 use crate::liveness::{Graph, read_graph, write_graph};
 use crate::queue::{Block, Tables};
 use crate::tracelog::{LOG, TraceLog};
@@ -300,7 +301,7 @@ impl Writer {
             file.sync_all()?;
             fs::rename(&tmp, &manifest_path)?;
             // The rename itself, on disk.
-            File::open(&dir)?.sync_all()
+            sync_dir(&dir)
         })();
         replaced.map_err(|e| io_error(&manifest_path, &e))?;
 

@@ -739,11 +739,12 @@ fn remove_runs(dir: &Path) {
 /// digests) is not reopened, and the set is rebuilt from the log.
 const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEF3";
 
-/// Makes the names in `dir` durable: a file synced in a directory that is
-/// not may be gone after a power loss. Unix only; elsewhere a directory
-/// cannot be opened to sync it, and creating a file there is durable
-/// with the file.
-fn sync_dir(dir: &Path) -> io::Result<()> {
+/// Makes the names in `dir` durable: a file synced, or renamed, in a
+/// directory that is not may be gone, or under its old name, after a power
+/// loss. Unix only: Windows does not open a directory as a file (the
+/// attempt is an error, which would fail every checkpoint there), and
+/// keeps a directory's entries with the files' own metadata.
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         File::open(dir)?.sync_all()

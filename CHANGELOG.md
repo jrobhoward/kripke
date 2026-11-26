@@ -668,6 +668,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A checkpoint syncs its directory on Unix only. It opened the directory
+  as a file to sync it, which Windows refuses, so every checkpoint there
+  would have failed (found by reading; kripke has not run on Windows yet).
 - The set of seen states' table compares a slot's kept bits and its
   distance from home, not the kept bits alone: two fingerprints of the same
   55 kept bits whose homes were within reach of each other were taken for
