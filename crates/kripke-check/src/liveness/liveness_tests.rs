@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::tarjan;
+use super::components::tarjan;
 
 #[test]
 fn tarjan____cycle_and_tail____are_apart() {
