@@ -692,6 +692,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An assumption or `POSTCONDITION` using an operator kripke does not
+  evaluate yet is refused as such (`Error: not supported: ...`, exit 75,
+  as in `Init`), where since the assumptions' change of 2026-11-25 it was
+  reported as TLC reports a failed assumption, exit 10: tlaplus/Examples'
+  `EWD998ChanTrace` read as a false assumption rather than refused at
+  Json's `ndJsonDeserialize`.
 - kripke's own front end finds a module that the specification's file
   defines after its root module, as SANY does, where it said `cannot find
   module`: tlaplus/Examples' `braf` (`EXTENDS Common`) is checked again,

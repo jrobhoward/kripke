@@ -886,6 +886,35 @@ fn masked(o: &Output) -> String {
 }
 
 #[test]
+fn kripke____assumption_kripke_does_not_evaluate____is_refused_not_reported_false() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("Refused.tla");
+    std::fs::write(
+        &spec,
+        "---- MODULE Refused ----\nEXTENDS TLC\nASSUME Any = 1\n====\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("Refused.cfg"), "").unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-metadir")
+        .arg(dir.path().join("meta"))
+        .arg(&spec)
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .output()
+        .unwrap();
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains("Error: not supported: Any of module TLC"),
+        "{text}"
+    );
+    assert!(!text.contains("Evaluating assumption"), "{text}");
+}
+
+#[test]
 fn kripke____module_later_in_the_specifications_file____is_extended_as_sany_finds_it() {
     let got = kripke_own("Inner", "Inner");
 

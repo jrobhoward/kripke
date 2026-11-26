@@ -118,7 +118,8 @@ pub enum Verdict {
     AssumptionFalse(String),
     /// Evaluating an assumption failed: where, and why. TLC reports it as
     /// it reports a false one, with its exit status, whatever the error
-    /// (a false `Assert` among them).
+    /// (a false `Assert` among them). What kripke does not evaluate yet is
+    /// [`Verdict::Error`] instead, a refusal as anywhere else.
     AssumptionFailed(String, String),
     /// An invariant violated by an initial state.
     InvariantViolatedInitial(String),
@@ -2084,6 +2085,9 @@ pub fn check(
             let verdict = match model.constant(&assume.body, &Bump::new()) {
                 Ok(Value::Bool(true)) => continue,
                 Ok(_) => Verdict::AssumptionFalse(at()),
+                // What kripke does not evaluate yet is a refusal, as
+                // anywhere else, not TLC's report of a failed assumption.
+                Err(e @ EvalError::Unsupported { .. }) => Verdict::Error(e),
                 Err(e) => Verdict::AssumptionFailed(at(), e.to_string()),
             };
             return Ok(Outcome { verdict, ..empty });
@@ -2304,6 +2308,7 @@ fn postconditions(model: &Model, plan: &Plan<'_>) -> Option<Verdict> {
         match model.constant(body, &Bump::new()) {
             Ok(Value::Bool(true)) => {}
             Ok(_) => return Some(Verdict::PostconditionFalse(at)),
+            Err(e @ EvalError::Unsupported { .. }) => return Some(Verdict::Error(e)),
             Err(e) => return Some(Verdict::PostconditionFailed(at, e.to_string())),
         }
     }
