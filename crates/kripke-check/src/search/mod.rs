@@ -36,7 +36,7 @@ mod simulate;
 mod trace;
 
 use expand::{
-    Ahead, Early, Expanded, Kept, Stop, Succ, early_stop, eval_value_error, free, graph_cut,
+    Ahead, Early, End, Expanded, Kept, Stop, Succ, early_stop, eval_value_error, free, graph_cut,
     invariants, phase1,
 };
 use in_order::InOrder;
@@ -482,7 +482,7 @@ impl Search<'_, '_, '_> {
         options: &Options,
         recovered: Option<(u64, Vec<Block>)>,
         events: &mut dyn FnMut(Event),
-    ) -> Result<(), Stop> {
+    ) -> Result<End, Stop> {
         let progress_every = options.progress_every;
         let (mut level, mut frontier) = match recovered {
             Some(at) => at,
@@ -490,11 +490,7 @@ impl Search<'_, '_, '_> {
                 self.initial(events)?;
                 if self.goals_done() {
                     self.out.left = self.next.len() as u64;
-                    return Err(Stop {
-                        verdict: Verdict::GoalsReached,
-                        at: None,
-                        then: None,
-                    });
+                    return Ok(End::GoalsReached);
                 }
                 (1, self.next.take())
             }
@@ -576,11 +572,7 @@ impl Search<'_, '_, '_> {
                 let written = self.checkpoint_if_due(level, &frontier[b + 1..], stopping, events);
                 if self.goals_done() {
                     self.out.left = (after + self.next.len()) as u64;
-                    return Err(Stop {
-                        verdict: Verdict::GoalsReached,
-                        at: None,
-                        then: None,
-                    });
+                    return Ok(End::GoalsReached);
                 }
                 // A stop asked for while the checkpoint was written stops
                 // here too, with that checkpoint; one asked for since a
@@ -590,11 +582,7 @@ impl Search<'_, '_, '_> {
                         self.checkpoint_if_due(level, &frontier[b + 1..], true, events);
                     }
                     self.out.left = (after + self.next.len()) as u64;
-                    return Err(Stop {
-                        verdict: Verdict::Stopped,
-                        at: None,
-                        then: None,
-                    });
+                    return Ok(End::Stopped);
                 }
             }
             events(Event::LevelDone(Progress {
@@ -604,7 +592,7 @@ impl Search<'_, '_, '_> {
                 left: self.next.len() as u64,
             }));
             if self.next.is_empty() {
-                return Ok(());
+                return Ok(End::Finished);
             }
             frontier = self.next.take();
             level += 1;
@@ -979,7 +967,9 @@ pub fn check(
             search.label_unspecified(&mut verdict);
             search.out.verdict = verdict;
         }
-        Ok(()) => search.check_liveness(events),
+        Ok(End::Finished) => search.check_liveness(events),
+        Ok(End::GoalsReached) => search.out.verdict = Verdict::GoalsReached,
+        Ok(End::Stopped) => search.out.verdict = Verdict::Stopped,
     }
     // `POSTCONDITION`, after a search (and liveness check) that found
     // nothing, with its final counts, as TLC.

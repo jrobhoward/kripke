@@ -14,8 +14,18 @@ use crate::tracelog::Place;
 
 use super::*;
 
-/// Where the search stopped, for the counterexample: the recorded state
-/// to trace back from, and a last state not in the log.
+/// How a search ended that found nothing to report on the way: every
+/// state expanded (liveness is checked next), every goal reached, or
+/// stopped when asked.
+pub(super) enum End {
+    Finished,
+    GoalsReached,
+    Stopped,
+}
+
+/// Where the search stopped on a violation or an error, for the
+/// counterexample: the recorded state to trace back from, and a last
+/// state not in the log.
 pub(super) struct Stop {
     pub(super) verdict: Verdict,
     pub(super) at: Option<Place>,
