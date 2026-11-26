@@ -158,7 +158,7 @@ impl View {
                 let mut events = |event: Event| {
                     // The view gone, events have nowhere to go; the search
                     // goes on regardless.
-                    let _ = tx.send(Msg::Event(event));
+                    let _ = tx.send(Msg::Event(event, Instant::now()));
                 };
                 // The sink's sender dropped when the search ends, a panic
                 // too, so that the view sees the end.
@@ -274,7 +274,9 @@ impl Drop for SinkGuard {
 /// What the search sends the view: its events, and the lines the
 /// specification prints (`Print`) or the checker notes.
 enum Msg {
-    Event(Event),
+    /// An event of the search, with when it was sent: the view takes
+    /// events in a frame at a time, and levels may end many to a frame.
+    Event(Event, Instant),
     Line(String),
 }
 
@@ -330,16 +332,15 @@ impl Ui<'_> {
     /// Takes in one event: its line of TLC's, if any, and the view's state;
     /// or a line printed, as one of TLC's messages.
     fn take(&mut self, msg: &Msg) {
-        let event = match msg {
+        let (event, now) = match msg {
             Msg::Line(line) => {
                 (self.log)(line);
                 self.app.on_message(line.clone());
                 self.lines.push(line.clone());
                 return;
             }
-            Msg::Event(event) => event,
+            Msg::Event(event, sent) => (event, *sent),
         };
-        let now = Instant::now();
         if let Some(line) = self.transcript.line(event, now, SystemTime::now()) {
             (self.log)(&line);
             self.app.on_message(line.clone());

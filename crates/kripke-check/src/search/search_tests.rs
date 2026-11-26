@@ -7,7 +7,7 @@ use std::path::Path;
 use kripke_cfg::Config;
 use kripke_eval::Model;
 
-use super::{Options, Outcome, Verdict, check};
+use super::{Event, Options, Outcome, Progress, Verdict, check};
 
 fn repo() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -169,4 +169,32 @@ fn check____workers_and_batches____give_one_workers_results() {
             );
         }
     }
+}
+
+#[test]
+fn check____each_level_expanded____is_reported_with_its_counts() {
+    let (model, config) = model("Counter", "Counter");
+    let mut levels: Vec<Progress> = Vec::new();
+
+    let outcome = check(&model, &config, &Options::default(), &mut |e| {
+        if let Event::LevelDone(p) = e {
+            levels.push(p);
+        }
+    })
+    .unwrap();
+
+    // One report a level, in order, from the first; each level's queue is
+    // the states it found; the last finds none, and ends with the run.
+    let numbers: Vec<u64> = levels.iter().map(|p| p.level).collect();
+    assert_eq!(numbers, (1..=outcome.depth).collect::<Vec<_>>());
+    let mut before = outcome.initial;
+    for p in &levels {
+        assert_eq!(p.left, p.distinct - before, "{p:?}");
+        before = p.distinct;
+    }
+    let last = levels.last().unwrap();
+    assert_eq!(
+        (last.left, last.distinct, last.generated),
+        (0, outcome.distinct, outcome.generated)
+    );
 }

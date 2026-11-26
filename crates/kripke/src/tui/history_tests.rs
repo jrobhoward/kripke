@@ -177,3 +177,72 @@ proptest! {
         prop_assert!(spans.windows(2).all(|w| w[0].to == w[1].from));
     }
 }
+
+/// Level `level` done at `ms` milliseconds, `distinct` states so far and
+/// `next` queued for the next level.
+fn done(h: &mut History, ms: u64, level: u64, distinct: u64, next: u64) {
+    h.level_done(
+        Duration::from_millis(ms),
+        Progress {
+            level,
+            generated: distinct * 2,
+            distinct,
+            left: next,
+        },
+    );
+}
+
+#[test]
+fn spans____levels_reported_done____are_each_level_exactly() {
+    let mut h = History::new(Duration::from_secs(60));
+    h.start(Duration::ZERO, 1);
+    done(&mut h, 2000, 1, 3, 2);
+    done(&mut h, 5000, 2, 7, 4);
+    // A progress report inside level 3 makes no level of its own.
+    h.push(sample(6, 3, 9, 3));
+
+    let got = h.spans();
+
+    let want = [
+        Span {
+            from: 1,
+            to: 2,
+            found: 2,
+            took: Duration::from_secs(2),
+            queue: 1,
+        },
+        Span {
+            from: 2,
+            to: 3,
+            found: 4,
+            took: Duration::from_secs(3),
+            queue: 2,
+        },
+    ];
+    assert_eq!(got, want);
+    assert_eq!(h.current(), Some((3, 2, Duration::from_secs(1))));
+}
+
+#[test]
+fn grouped____quick_levels____share_a_row_with_exact_bounds() {
+    let mut h = History::new(Duration::from_secs(60));
+    h.start(Duration::ZERO, 1);
+    // Levels 1 to 4 take 300 ms each, level 5 takes 2 s.
+    let mut distinct = 1;
+    for level in 1..=4 {
+        distinct += level;
+        done(&mut h, 300 * level, level, distinct, level + 1);
+    }
+    done(&mut h, 3200, 5, distinct + 9, 9);
+
+    let got = h.grouped(Duration::from_secs(1));
+
+    // Newest first: level 5 alone; then 2 to 4 together (900 ms is short of
+    // a second, so level 1 joins them); the queue at the oldest's start.
+    let rows: Vec<(u64, u64, u64, u64)> = got
+        .iter()
+        .map(|s| (s.from, s.to, s.found, s.queue))
+        .collect();
+    assert_eq!(rows, [(5, 6, 9, 5), (1, 5, 10, 1)]);
+    assert_eq!(got[1].took, Duration::from_millis(1200));
+}

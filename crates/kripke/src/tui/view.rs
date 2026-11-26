@@ -17,6 +17,10 @@ use super::style::Palette;
 const LEVELS_LEAST: u16 = 5;
 /// The most rows of TLC's messages, which give way first.
 const MESSAGES_MOST: u16 = 7;
+/// The least time a row of the levels table stands for: quicker levels are
+/// put together with older ones, the row's range of levels exact.
+const ROW_LEAST: Duration = Duration::from_secs(1);
+
 /// Rows a sparkline takes in the Levels pane, when it has room for it and
 /// two rows of the table.
 const SPARK_ROWS: u16 = 3;
@@ -199,36 +203,51 @@ fn states_lines(app: &App) -> Vec<Line<'static>> {
     lines
 }
 
-/// Memory, disk and CPU.
+/// The run's memory, CPU and disk, then the machine's: free memory, load
+/// and swap, which other processes share.
 fn resources_lines(app: &App) -> Vec<Line<'static>> {
-    let p = app.palette;
     let unknown = || "not available".to_owned();
-    let mut lines = vec![field(
-        "memory",
-        app.process.map_or_else(unknown, |m| {
-            format!("{} (peak {})", bytes(m.resident), bytes(m.peak))
-        }),
-    )];
-    lines.push(app.machine.map_or_else(
-        || field("free", unknown()),
-        |m| {
-            styled_field(
-                "free",
-                format!("{} of {}", bytes(m.available), bytes(m.total)),
-                p.free(m),
-            )
-        },
-    ));
+    let mut lines = vec![
+        field(
+            "memory",
+            app.process.map_or_else(unknown, |m| {
+                format!("{} (peak {})", bytes(m.resident), bytes(m.peak))
+            }),
+        ),
+        cpu_line(app),
+        disk_line(app),
+        machine_line(app),
+    ];
     if let Some(m) = app.machine.filter(|m| m.swap_used > 0) {
         lines.push(styled_field(
             "swap",
             format!("{} in use", bytes(m.swap_used)),
-            p.swap(),
+            app.palette.swap(),
         ));
     }
-    lines.push(disk_line(app));
-    lines.push(cpu_line(app));
     lines
+}
+
+/// `42.6 GiB of 62.7 GiB free · load 13.4`: the machine's, whatever else
+/// runs on it.
+fn machine_line(app: &App) -> Line<'static> {
+    let p = app.palette;
+    let mut spans = vec![format!("{:<11}", "machine").dim()];
+    match app.machine {
+        Some(m) => spans.push(Span::styled(
+            format!("{} of {} free", bytes(m.available), bytes(m.total)),
+            p.free(m),
+        )),
+        None => spans.push("memory not available".into()),
+    }
+    if let Some(load) = app.load {
+        spans.push(" · ".into());
+        spans.push(Span::styled(
+            format!("load {load:.1}"),
+            p.load(load, app.cores),
+        ));
+    }
+    Line::from(spans)
 }
 
 /// `169.5 GiB used · 1.2 TiB free`: the run's directory, and what is left
@@ -251,8 +270,8 @@ fn disk_line(app: &App) -> Line<'static> {
     Line::from(spans)
 }
 
-/// `1,412% of 1,600% · load 15.8`: this process's CPU use against the
-/// machine's cores, and the machine's load.
+/// `1,412% of 1,600%`: this process's CPU use against the machine's
+/// cores.
 fn cpu_line(app: &App) -> Line<'static> {
     let mut spans = vec![format!("{:<11}", "cpu").dim()];
     let of = count(
@@ -264,13 +283,6 @@ fn cpu_line(app: &App) -> Line<'static> {
         Some(cpu) => format!("{}% of {of}%", rate(cpu)).into(),
         None => format!("-% of {of}%").into(),
     });
-    if let Some(load) = app.load {
-        spans.push(" · ".into());
-        spans.push(Span::styled(
-            format!("load {load:.1}"),
-            app.palette.load(load, app.cores),
-        ));
-    }
     Line::from(spans)
 }
 
@@ -357,14 +369,17 @@ fn draw_levels(frame: &mut Frame<'_>, app: &App, area: Rect) {
     );
 
     let mut rows = Vec::new();
-    if let Some((level, found, took)) = app.history.current() {
-        let queue = app.history.latest().map_or(0, |s| s.progress.left);
-        // Once ended, the last report's level up to the depth found: the
-        // levels since that report, not one level still being expanded.
-        let label = match (app.phase, app.depth) {
-            (Phase::Finished, Some(depth)) if depth > level => format!("{level}-{depth}"),
-            (Phase::Finished, _) => level.to_string(),
-            _ => format!("{level} (now)"),
+    // The level being expanded; once ended, the level the search stopped
+    // in, and none after a search that expanded its last level.
+    let current = app.history.current().filter(|&(level, _, _)| {
+        app.phase != Phase::Finished || app.depth.is_none_or(|depth| level <= depth)
+    });
+    if let Some((level, found, took)) = current {
+        let queue = app.history.current_queue().unwrap_or(0);
+        let label = if app.phase == Phase::Finished {
+            level.to_string()
+        } else {
+            format!("{level} (now)")
         };
         rows.push(
             Row::new(vec![
@@ -377,7 +392,7 @@ fn draw_levels(frame: &mut Frame<'_>, app: &App, area: Rect) {
             .style(Style::default().add_modifier(Modifier::BOLD)),
         );
     }
-    rows.extend(spans.iter().rev().map(|s| {
+    rows.extend(app.history.grouped(ROW_LEAST).iter().map(|s| {
         let level = if s.levels() == 1 {
             s.from.to_string()
         } else {

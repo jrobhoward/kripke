@@ -507,6 +507,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `-tui`'s levels are exact: the search reports the end of each level
+  (`Event::LevelDone`), so each row of the levels table is a level, with
+  the queue at its start, and levels quicker than a second share a row whose
+  range is exact, where rows were the stretches between progress reports.
+  The Resources box gives the run's memory, CPU and disk, then the
+  machine's free memory and load on a line of their own (`machine`).
 - Documentation, comments, `-help` and kripke's and `kripke-puzzle`'s own
   messages in US English (color, behavior, license); "test suites" where
   the documents said "corpora".

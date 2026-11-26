@@ -143,7 +143,12 @@ impl App {
             return;
         }
         match event {
-            Event::InitialStates { .. } | Event::Recovered { .. } => self.phase = Phase::Searching,
+            Event::InitialStates { distinct, .. } => {
+                self.history.start(at, *distinct);
+                self.phase = Phase::Searching;
+            }
+            Event::Recovered { .. } => self.phase = Phase::Searching,
+            Event::LevelDone(done) => self.history.level_done(at, *done),
             Event::Progress(progress) => {
                 self.history.push(Sample {
                     at,

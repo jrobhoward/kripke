@@ -283,6 +283,10 @@ pub enum Event {
     },
     /// A periodic progress report.
     Progress(Progress),
+    /// A level is expanded: its number, the counts at its end, and the
+    /// states queued for the next level (`left`). Not sent for a level the
+    /// search stops in; TLC prints nothing for it.
+    LevelDone(Progress),
     /// A checkpoint is being written.
     CheckpointStarted,
     /// The checkpoint is written.
@@ -593,6 +597,12 @@ impl Search<'_, '_, '_> {
                     });
                 }
             }
+            events(Event::LevelDone(Progress {
+                level,
+                generated: self.out.generated,
+                distinct: self.out.distinct,
+                left: self.next.len() as u64,
+            }));
             if self.next.is_empty() {
                 return Ok(());
             }

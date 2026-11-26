@@ -353,8 +353,8 @@ fn draw____finished_on_80_by_24____shows_the_result_below_the_levels() {
     assert!(!got.contains("generated/min"), "{got}");
     assert!(!got.contains("time left"), "{got}");
     // The levels table stays readable above the result.
-    // The rows since the last report up to the depth found, not "(now)".
-    assert!(row("4-5").unwrap() < row(" Result ").unwrap(), "{got}");
+    // The level the search stopped in, with its states, not "(now)".
+    assert!(row("5,000").unwrap() < row(" Result ").unwrap(), "{got}");
     assert!(!got.contains("(now)"), "{got}");
     assert!(row("51,000           45s").is_some(), "{got}");
 }
@@ -444,7 +444,12 @@ fn draw____every_resource_read____shows_disk_cpu_load_and_swap() {
     let text = screen(&app, Duration::from_secs(80), 110, 36);
 
     assert!(text.contains("169.0 GiB used · 40.0 GiB free"), "{text}");
-    assert!(text.contains("1,412% of 1,600% · load 17.2"), "{text}");
+    assert!(text.contains("cpu        1,412% of 1,600%"), "{text}");
+    // The machine's, on a line of its own.
+    assert!(
+        text.contains("machine    40.0 GiB of 64.0 GiB free · load 17.2"),
+        "{text}"
+    );
     assert!(text.contains("1.0 GiB in use"), "{text}");
     assert!(text.contains("run directory: states/24-11-24"), "{text}");
     assert_eq!(colour_of(&got, "40.0 GiB free"), Some(Color::Red));
@@ -485,4 +490,77 @@ fn draw____running_simulation____shows_traces_not_levels() {
     assert!(got.contains("12,345"), "{got}");
     assert!(got.contains("mean 18, sd 2"), "{got}");
     assert!(!got.contains("time left"), "{got}");
+}
+
+/// A run of three levels reported done, one a second, ended `ended` with
+/// the depth `depth`.
+fn levelled_app(levels: u64, depth: u64, ended: Ended) -> App {
+    let mut app = App::new(
+        "Walk.tla, Walk.cfg, 4 workers".to_owned(),
+        "states/x".to_owned(),
+        Palette::new(true),
+    );
+    app.on_event(
+        &Event::InitialStates {
+            generated: 1,
+            distinct: 1,
+        },
+        Duration::ZERO,
+    );
+    let mut distinct = 1;
+    for level in 1..=levels {
+        distinct += 10 * level;
+        let done = Progress {
+            level,
+            generated: distinct * 2,
+            distinct,
+            left: 10 * level,
+        };
+        app.on_event(&Event::LevelDone(done), Duration::from_secs(level));
+    }
+    app.finish(
+        Ending {
+            summary: vec!["Model checking completed. No error has been found.".to_owned()],
+            log: "Full output: states/x/kripke.out".to_owned(),
+            ended,
+        },
+        Some(Progress {
+            level: depth,
+            generated: distinct * 2,
+            distinct,
+            left: 0,
+        }),
+        Duration::from_secs(levels),
+    );
+    app
+}
+
+#[test]
+fn draw____levels_reported_done____shows_each_level_and_its_queue() {
+    let app = levelled_app(3, 3, Ended::Passed);
+
+    let got = screen(&app, Duration::from_secs(3), 110, 36);
+
+    // Each level a row: its states, time, pace and the queue at its start.
+    let fields = |l: &str| -> Vec<String> {
+        l.trim_matches('│')
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    };
+    let rows: Vec<Vec<String>> = got.lines().map(fields).collect();
+    for want in [
+        ["3", "30", "1s", "1,800", "20"],
+        ["2", "20", "1s", "1,200", "10"],
+        ["1", "10", "1s", "600", "1"],
+    ] {
+        assert!(rows.iter().any(|r| r == &want), "{want:?}\n{got}");
+    }
+    // After the last level, no row for one past the depth.
+    assert!(!got.contains("(now)"), "{got}");
+    assert!(
+        !got.lines()
+            .any(|l| l.trim_start_matches('│').starts_with('4')),
+        "{got}"
+    );
 }

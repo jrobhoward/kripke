@@ -1,10 +1,11 @@
-//! The run as the progress reports saw it: the levels, how many states each
+//! The run as the search reported it: the levels, how many states each
 //! found, and the pace over the last stretch of time.
 //!
-//! The search reports at batch boundaries, not at the end of each level, so
-//! a level's start is the first report made while it was being expanded.
-//! When several levels pass between two reports, the states found between
-//! them are one [`Span`] covering all of those levels.
+//! The search reports the end of each level ([`History::level_done`]), so
+//! levels are exact; [`History::grouped`] puts levels too quick to show one
+//! a row together. A run recovered from a checkpoint has no report of the
+//! levels before it, and its first level starts at its first progress
+//! report.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -38,10 +39,10 @@ pub struct Span {
     pub to: u64,
     /// Distinct states found.
     pub found: u64,
-    /// How long the levels took, from the first report in `from` to the
-    /// first in `to`.
+    /// How long the levels took, from the start of `from` to the start of
+    /// `to`.
     pub took: Duration,
-    /// States on the queue at the first report in `from`.
+    /// States on the queue at the start of `from`.
     pub queue: u64,
 }
 
@@ -128,6 +129,52 @@ impl History {
         }
     }
 
+    /// The initial states are computed, `distinct` of them, at `at`: the
+    /// first level starts.
+    pub fn start(&mut self, at: Duration, distinct: u64) {
+        if self.marks.is_empty() {
+            self.marks.push(Mark {
+                level: 1,
+                at,
+                distinct,
+                queue: distinct,
+            });
+        }
+    }
+
+    /// Level `done.level` is expanded, at `at`, with these counts: the next
+    /// level starts, `done.left` states on its queue.
+    pub fn level_done(&mut self, at: Duration, done: Progress) {
+        let next = done.level + 1;
+        if self.marks.last().is_some_and(|m| next <= m.level) {
+            return;
+        }
+        self.marks.push(Mark {
+            level: next,
+            at,
+            distinct: done.distinct,
+            queue: done.left,
+        });
+    }
+
+    /// The levels finished, newest first, those that took less than `least`
+    /// put together with older ones until a row has taken that long.
+    pub fn grouped(&self, least: Duration) -> Vec<Span> {
+        let mut rows: Vec<Span> = Vec::new();
+        for s in self.spans().into_iter().rev() {
+            match rows.last_mut() {
+                Some(row) if row.took < least => {
+                    row.from = s.from;
+                    row.found += s.found;
+                    row.took += s.took;
+                    row.queue = s.queue;
+                }
+                _ => rows.push(s),
+            }
+        }
+        rows
+    }
+
     /// The latest report.
     pub fn latest(&self) -> Option<Sample> {
         self.recent.back().copied()
@@ -145,6 +192,11 @@ impl History {
                 queue: w[0].queue,
             })
             .collect()
+    }
+
+    /// The queue at the start of the level being expanded.
+    pub fn current_queue(&self) -> Option<u64> {
+        self.marks.last().map(|m| m.queue)
     }
 
     /// The level being expanded: its number, the states found in it so far
