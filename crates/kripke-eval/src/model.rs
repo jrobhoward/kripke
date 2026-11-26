@@ -106,7 +106,7 @@ impl Model {
     }
 
     /// As [`Model::new`], interning `order` first: TLC's intern order
-    /// (`kripke_sany::tlc_string_order`), so that strings and model values
+    /// (`kripke_syntax::tlc_string_order`), so that strings and model values
     /// compare as in TLC.
     ///
     /// # Errors

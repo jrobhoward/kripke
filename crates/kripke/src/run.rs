@@ -821,7 +821,7 @@ fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
         let text = places
             .iter()
             .find_map(|d| std::fs::read_to_string(d.join(format!("{name}.tla"))).ok())
-            .or_else(|| kripke_sany::standard_module(name).map(str::to_owned))?;
+            .or_else(|| kripke_syntax::standard_module(name).map(str::to_owned))?;
         texts.push_str(&text);
         kripke_syntax::parse(&text).ok()
     };
@@ -845,7 +845,7 @@ fn string_order(spec: &Path, config: &kripke_cfg::Config, out: &mut Out) -> Vec<
                     .iter()
                     .find_map(|d| std::fs::read_to_string(d.join(format!("{name}.tla"))).ok())
             };
-            kripke_sany::tlc_string_order(&source, &kripke_eval::config_texts(config), &mut load)
+            kripke_syntax::tlc_string_order(&source, &kripke_eval::config_texts(config), &mut load)
         });
     computed.unwrap_or_else(|e| {
         out.line(format!(

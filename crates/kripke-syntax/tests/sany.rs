@@ -19,7 +19,7 @@ fn load_from(dirs: &[PathBuf], name: &str) -> Option<Module> {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     dirs.iter()
         .cloned()
-        .chain([root.join("crates/kripke-sany/standard-modules")])
+        .chain([root.join("crates/kripke-syntax/standard-modules")])
         .find_map(|d| fs::read_to_string(d.join(format!("{name}.tla"))).ok())
         .and_then(|src| parse(&src).ok())
         .or_else(|| {

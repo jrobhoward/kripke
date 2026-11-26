@@ -1,6 +1,6 @@
 [package]
 name = "kripke-syntax"
-description = "kripke's own TLA+ front end: lexer, and (to come) parser and semantic analysis"
+description = "kripke's own TLA+ front end: lexer, parser, semantic analysis into kripke-ir, and TLC's string order"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -17,10 +17,8 @@
 mod convert;
 mod error;
 mod export;
-mod order;
 mod xml;
 
 pub use convert::from_xml;
 pub use error::SanyError;
 pub use export::Sany;
-pub use order::{standard_module, tlc_string_order};

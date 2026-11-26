@@ -21,6 +21,7 @@ mod error;
 mod levels;
 mod lexer;
 mod lower;
+mod order;
 mod parser;
 
 pub use ast::{Bound, Definition, Expr, ExprKind, Instance, Module, PathStep, Span, Unit};
@@ -28,4 +29,5 @@ pub use context::{Declarations, declarations};
 pub use error::{LexError, LowerError, ParseError};
 pub use lexer::{Tok, Token, lex};
 pub use lower::lower;
+pub use order::{standard_module, tlc_string_order};
 pub use parser::{canonical, parse, parse_all};

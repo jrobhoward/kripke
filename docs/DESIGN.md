@@ -40,16 +40,16 @@ kripke-oracle: runs TLC and the other oracles on the same inputs, compares resul
 | Crate | Job | Depends on (planned) |
 | --- | --- | --- |
 | `kripke-ir` | The semantic tree: modules, definitions, resolved expressions, levels, locations | none |
-| `kripke-sany` | SANY's XML export into `kripke-ir`; TLC's string order from the `.tla` sources | `kripke-ir`, an XML reader |
-| `kripke-syntax` | Kripke's own front end: lexer, parser, SANY's declaration order and levels, lowering to `kripke-ir` | `kripke-ir`; `kripke-sany` as its oracle in tests |
+| `kripke-sany` | SANY's XML export into `kripke-ir` | `kripke-ir`, an XML reader |
+| `kripke-syntax` | Kripke's own front end: lexer, parser, SANY's declaration order and levels, lowering to `kripke-ir`; TLC's string order from the `.tla` sources | `kripke-ir`; `kripke-sany` as its oracle in tests |
 | `kripke-cfg` | TLC configuration files | none |
 | `kripke-value` | Values with TLC's equality and ordering, their canonical encoding and snapshots | none |
-| `kripke-eval` | Initial states, successors, state and action predicates, temporal formulas | `kripke-ir`, `kripke-value`, `kripke-cfg`, `kripke-sany` (the string order) |
-| `kripke-check` | Search, fingerprints and their store, queue, traces, checkpoints, simulation, liveness | `kripke-eval`, `kripke-cfg`, `kripke-ir`, `kripke-value` |
+| `kripke-eval` | Initial states, successors, state and action predicates, temporal formulas | `kripke-ir`, `kripke-value`, `kripke-cfg`; `kripke-sany` in tests |
+| `kripke-check` | Search, fingerprints and their store, queue, traces, checkpoints, simulation, liveness | `kripke-eval`, `kripke-cfg`, `kripke-ir`, `kripke-value`; `kripke-sany` in tests |
 | `kripke-oracle` | Oracle runs, a result cache, comparison | none of the above; reads kripke's output as it reads TLC's |
 | `kripke` | The command line, and the terminal view (`-tui`) | `kripke-check`, `kripke-eval`, `kripke-syntax`, `kripke-sany`, `kripke-cfg`; ratatui with the `tui` feature |
 
-The table follows the manifests as of 2026-11-25. `kripke-eval` and `kripke-check` reach `kripke-sany` only for `tlc_string_order`, which reads `.tla` sources and no XML (ROADMAP R4).
+The table follows the manifests as of 2026-11-26. `kripke-sany` is a dependency of the command only for `-xml` and `KRIPKE_SANY_JAR`, and of the other crates only in their tests.
 
 ## Decisions
 
@@ -74,7 +74,7 @@ TLC's ordering of values decides what `CHOOSE` returns and in which order sets a
 
 ### TLC's string order, reproduced
 
-As built in V2 (`kripke_sany::tlc_string_order`, adapted from tla-rs): before it checks a spec TLC interns, in order, the configuration's values, its startup strings, every token of every module in the order SANY parses the modules (the root first, then a depth-first search of `EXTENDS`, then `INSTANCE`; string literals as written, quotes included), SANY's semantic prelude, the contents of string literals in the order SANY analyzes the modules, and its `TLCGet` names. Kripke lexes the `.tla` files to the same list, interns it first (`Model::new_ordered`), and so compares strings, model values and record fields as TLC does. A string's rank is usually its contents' place among the literals; one that is also an identifier (a definition, a record field) ranks with the tokens, earlier. The standard modules' tokens count, so kripke embeds the jar's own standard modules (`crates/kripke-sany/standard-modules`, refreshed by `scripts/standard-modules.sh` with a new jar). The startup strings are tla-rs's list from a later jar (2026.10.24); a difference from 2026.02.28's would show as a string order that differs, and has not.
+As built in V2 (`kripke_syntax::tlc_string_order`, adapted from tla-rs): before it checks a spec TLC interns, in order, the configuration's values, its startup strings, every token of every module in the order SANY parses the modules (the root first, then a depth-first search of `EXTENDS`, then `INSTANCE`; string literals as written, quotes included), SANY's semantic prelude, the contents of string literals in the order SANY analyzes the modules, and its `TLCGet` names. Kripke lexes the `.tla` files to the same list, interns it first (`Model::new_ordered`), and so compares strings, model values and record fields as TLC does. A string's rank is usually its contents' place among the literals; one that is also an identifier (a definition, a record field) ranks with the tokens, earlier. The standard modules' tokens count, so kripke embeds the jar's own standard modules (`crates/kripke-sany/standard-modules`, refreshed by `scripts/standard-modules.sh` with a new jar). The startup strings are tla-rs's list from a later jar (2026.10.24); a difference from 2026.02.28's would show as a string order that differs, and has not.
 
 ### Fingerprints: more bits for the same bytes
 

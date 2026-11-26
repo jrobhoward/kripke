@@ -43,9 +43,9 @@ Surveyed 2026-11-22. Sizes are approximate, from each repository's file sizes.
 
 | Kripke file | Source | Licence | Copyright |
 | --- | --- | --- | --- |
-| `crates/kripke-sany/src/order/mod.rs` | tla-rs `crates/tla-tools-resolve/src/order/mod.rs` (a port of tla-ts `tlc/order.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
-| `crates/kripke-sany/src/order/lexer.rs` | tla-rs `crates/tla-tools-resolve/src/order/lexer.rs` (a port of tla-ts `lexer.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
-| `crates/kripke-sany/src/order/strings.rs` | tla-rs `crates/tla-tools-resolve/src/order/strings.rs` (lists from `tla2tools.jar`, by way of tla-ts) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
+| `crates/kripke-syntax/src/order/mod.rs` | tla-rs `crates/tla-tools-resolve/src/order/mod.rs` (a port of tla-ts `tlc/order.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
+| `crates/kripke-syntax/src/order/lexer.rs` | tla-rs `crates/tla-tools-resolve/src/order/lexer.rs` (a port of tla-ts `lexer.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
+| `crates/kripke-syntax/src/order/strings.rs` | tla-rs `crates/tla-tools-resolve/src/order/strings.rs` (lists from `tla2tools.jar`, by way of tla-ts) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
 | `crates/kripke-value/src/pprint.rs` | TLC's `tlc2.pprint` (`Parse.java`, `Format.java`, `PrettyPrint.java`): the printer of long values, read and rewritten in Rust | MIT, LICENSES/tlaplus-MIT.txt | HP, Microsoft and the TLA+ contributors |
 | `examples/hanoi/HanoiSeq.tla` | [tlaplus/Examples `specifications/tower_of_hanoi/HanoiSeq.tla`](https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla) at 334c3983a2f44ac78fce89d1d20aa79ceb3e6987 (2026-11-09), by Markus Kuppe and Alexander Niederbühl, unchanged below a notice; `examples/hanoi/HanoiDisks.tla` is written for kripke's tutorial after it, with none of its text | MIT, LICENSES/tlaplus-examples-MIT.txt | 2016 The TLA+ project and other contributors |
-| `crates/kripke-sany/standard-modules/*.tla` | TLC's standard modules, copied from `tla2tools.jar` 2026.02.28 by `scripts/standard-modules.sh` | MIT, LICENSES/tlaplus-MIT.txt | HP, Microsoft and the TLA+ contributors |
+| `crates/kripke-syntax/standard-modules/*.tla` | TLC's standard modules, copied from `tla2tools.jar` 2026.02.28 by `scripts/standard-modules.sh` | MIT, LICENSES/tlaplus-MIT.txt | HP, Microsoft and the TLA+ contributors |
