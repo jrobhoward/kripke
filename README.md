@@ -1,38 +1,66 @@
 # kripke
 
-A TLA+ model checker in Rust, for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC, takes TLC's command line and prints TLC's messages, and is built for runs of billions of states: about twice TLC's pace on the runs measured so far, a set of seen states and a trace log that go to disk, checkpoints, and fingerprints wide enough that a run need not be repeated with another seed.
+[![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](#license)
+[![Rust](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org)
 
-## Status
+A TLA+ model checker in Rust, for model checking on one machine. It reads the same `.tla` and `.cfg` files as [TLC](https://github.com/tlaplus/tlaplus), takes TLC's command line, prints TLC's messages, and is built for runs of billions of states that last hours.
 
-Version 0.1.0, begun 2026-11-22. Not released; the results below are what has been compared with TLC so far.
+```bash
+kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
+```
 
-- **Checked:** invariants, `[][A]_v` properties, constraints, deadlock, `SYMMETRY`, `VIEW`, `ALIAS`, `ASSUME`, `POSTCONDITION`, and temporal properties (`[]`, `<>`, `~>`, `WF`, `SF`) under the specification's fairness. `-simulate` checks random traces, temporal properties on each.
-- **Against TLC:** on 36 configurations of bulkhead's models (the project kripke was first written for) its output is TLC's, strings ordered as TLC orders them. On tlaplus/Examples, 161 of the 191 exhaustive models give the results their manifests record within 3 minutes on 8 workers (2026-11-25); the rest take TLC 3 minutes or more, or use an operator kripke refuses.
-- **Long runs:** `-checkpoint`, `-metadir` and `-recover` resume a run with its uninterrupted results. The longest run so far is 5.79 billion distinct states, killed and recovered midway, with TLC's counts ([docs/BASELINE.md](docs/BASELINE.md), "Phase 2's exit run").
-- **Refused, not skipped:** an option, operator or temporal formula kripke does not support is an error that names it. [docs/ROADMAP.md](docs/ROADMAP.md) has what is left, and [docs/DESIGN.md](docs/DESIGN.md), "Differences from TLC", what differs on purpose.
+![kripke's terminal view at the end of a search of the Towers of Hanoi with 14 disks](docs/assets/hanoi-tui.png)
+
+*The terminal view (`-tui`) at the end of a search of the Towers of Hanoi with 14 disks: 4.77 million distinct states in 18 s on 16 workers, the invariant `NotSolved` violated by the shortest solution, 16,383 moves. From the [Hanoi tutorial](docs/tutorials/hanoi.md): `kripke-puzzle hanoi --tui 14`.*
+
+## What it does
+
+- **Checks TLA+ specifications as TLC does.** Invariants, `[][A]_v` properties, deadlock, constraints, `SYMMETRY`, `VIEW`, `ALIAS`, `ASSUME`, `POSTCONDITION`, and temporal properties (`[]`, `<>`, `~>`, `WF`, `SF`) under the specification's fairness, exhaustively or by random simulation (`-simulate`). Its verdicts, counts, depths and counterexamples are TLC's on the models compared so far, with a short list of differences kept on purpose ([DESIGN.md, "Differences from TLC"](docs/DESIGN.md#differences-from-tlc)).
+- **Runs faster than TLC on long runs.** About twice TLC's pace on the long runs measured, in a fraction of its memory ([measured](#measured)).
+- **Survives long runs.** The set of seen states and the trace log go to disk once memory is spent, checkpoints cost a fraction of a second, and `-recover` resumes a run with its uninterrupted results. Fingerprints are wide enough that a run of billions of states need not be repeated with another seed.
+- **Shows the search as it goes.** `-tui` draws the pace, the queue, each level's states and the time it took, memory, disk and CPU, then the result and its counterexample. The shape of the levels is the best estimate of progress a breadth-first search has: a state space that is still widening, or one whose levels are shrinking towards the end.
+- **Fits into scripts and agents written for TLC.** Without `-tui` the output is TLC's text and the exit status TLC's, so `kripke` can stand in for `java -jar tla2tools.jar`. `-result FILE` writes the verdict, counts and counterexample as JSON as well.
+- **Needs no Java.** Kripke parses TLA+ with its own front end, which gives the semantic tree SANY gives on every module of the corpora below.
+
+Kripke is named after the Kripke structure, the graph of states and transitions that a model checker explores.
+
+### Status
+
+Version 0.1.0, begun 2026-11-22, not released. What has been compared with TLC:
+
+- **Bulkhead's models:** on 36 configurations of [bulkhead](https://github.com/jrobhoward/bulkhead)'s specifications, the project kripke was first written for, the output is TLC's.
+- **tlaplus/Examples:** 161 of the 191 exhaustive models give the results their manifests record within 3 minutes on 8 workers (2026-11-25); the rest take TLC 3 minutes or more, or use an operator kripke refuses.
+- **Long runs:** the longest so far is 5.79 billion distinct states, killed and recovered midway, with TLC's counts ([BASELINE.md, "Phase 2's exit run"](docs/BASELINE.md)).
+- **Refused, not skipped:** an option, operator or temporal formula kripke does not support is an error that names it. [ROADMAP.md](docs/ROADMAP.md) has what is left.
 
 ## Kripke, TLC and manyan
 
-Three checkers for the same specifications. [TLC](https://github.com/tlaplus/tlaplus) is the reference implementation, in Java. [manyan](https://github.com/soasme/manyan) is an independent checker in C11. Kripke uses both as oracles ([docs/REFERENCES.md](docs/REFERENCES.md)).
+Three checkers for the same specifications. TLC is the reference implementation, in Java, used since 1999. [manyan](https://github.com/soasme/manyan) is an independent checker in C11. Kripke uses both as oracles: a disagreement with TLC is a bug in kripke or a recorded difference ([REFERENCES.md](docs/REFERENCES.md)).
+
+### Which to use
+
+- **TLC** when correctness matters most. It is the reference, and people have relied on it for over 25 years; its answer defines a correct one. Also when a specification uses a part of TLA+ or an option the others refuse, when the check is spread over several machines, or when the Toolbox or the VS Code extension drives it. A result from kripke or manyan that matters is worth confirming with TLC where TLC can finish the run.
+- **Manyan** when speed matters most and the state space fits in memory. It was the fastest of the three on every model timed here, about 1.2 to 1.4 times kripke's pace.
+- **Kripke** for the runs between: hundreds of millions to billions of states that outgrow memory and last hours, at about twice TLC's pace, with cheap checkpoints, a collision estimate small enough to trust one run, and the same counts and counterexample at any number of workers. It is the youngest of the three and has been compared with TLC on two corpora only.
 
 | | TLC | manyan | kripke |
 | --- | --- | --- | --- |
 | Language, runtime | Java, needs a JVM | C11, no runtime | Rust, no runtime |
-| Standing | the reference: its answer defines a correct one | independent, tested against TLC 1.8.0 | independent, tested against TLC 2026.02.28 |
-| TLA+ covered | all that TLC defines | most; reals, `\AA` and `\EE` give TLC's errors | what the two corpora use; the rest is refused by name |
-| Fingerprints | 64 bits | 64 bits (0.16.1, as measured) | 128 bits in memory, 85 kept at 2³⁰ table slots |
-| Past memory | queue, trace and fingerprints on disk | none documented: states are kept in memory | fingerprints and trace log on disk; the queue in memory, about 40 bytes a state |
-| Checkpoints | yes; the search pauses about a minute for each on a long run | no, by decision | yes; 0.17 s at 1.7 million states; inputs' digests checked on `-recover` |
-| Several machines | yes (distributed mode) | no | no, by decision |
-| Workers | threads; counts after a violation depend on timing | forked processes, merged in one worker's order | threads; every result is one worker's at any count |
-| Liveness, simulation | yes | yes; simulation draws TLC's behaviors from the same seed | yes; simulation's traces are its own |
-| Tooling | Toolbox, VS Code extension, coverage, trace specifications | `-lint`, `-fmt`, a C API, WebAssembly, an experimental symbolic mode | `-result` JSON, `-reach`, `-tui`, a digest of the reachable set |
+| Standing | the reference | independent, tested against TLC 1.8.0 | independent, tested against TLC 2026.02.28 |
+| TLA+ covered | all that TLC defines | most; reals, `\AA` and `\EE` give TLC's errors | what the two corpora use; the rest refused by name |
+| Fingerprints | 64 bits | 64 bits | 128 bits in memory, 85 kept on disk at 2³⁰ table slots |
+| Past memory | queue, trace and fingerprints on disk | states kept in memory | fingerprints and trace log on disk; queue in memory, about 40 bytes a state |
+| Checkpoints | yes; the search pauses about a minute for each on a long run | no | yes; 0.17 s at 1.7 million states |
+| Several machines | yes | no | no |
+| Results after a violation at many workers | depend on timing | one worker's order | one worker's order |
+| Output | TLC's | TLC's | TLC's, `-result` JSON, `-tui` |
+| Tooling | Toolbox, VS Code, coverage, trace specifications | `-lint`, `-fmt`, a C API, WebAssembly, a symbolic mode | `-reach`, a digest of the reachable set |
 
 Manyan's column is from its README, manual and `docs/optimizations.md` as read on 2026-11-25, except the fingerprint width, which is from the 0.16.1 build run here.
 
 ### Measured
 
-All on one machine (AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe; [docs/BASELINE.md](docs/BASELINE.md) has every row with its date and load). All three gave the same verdict on each model, and the same counts wherever the search does not stop early at many workers.
+All on one machine: AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe. [BASELINE.md](docs/BASELINE.md) has every row with its date and load. All three gave the same verdict on each model.
 
 | Model | Workers | TLC | manyan | kripke |
 | --- | --- | --- | --- | --- |
@@ -41,42 +69,101 @@ All on one machine (AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe; [docs/B
 | `L2_Crashes_Fixed1`, 289 million distinct states | 16 | 31 min 23 s, 15.43 GB | 6 min 59 s, 31.50 GB | 8 min 20 s, 19.80 GB |
 | `DrF_Apart_Site1_Link`, 5.79 billion distinct states | 12 (TLC), 16 (kripke) | 16 h 02 min | not run | 7 h 05 min, a kill and a recovery included |
 
-The first three rows are one session on the idle machine (2026-11-26, the profile-guided builds of kripke and manyan, medians of three runs on `DrF_Vac_Leased`); TLC at 16 workers stops at the violation when a worker reports it, so its time there is to that point. The last row is two runs on a shared machine. On the 5.79 billion state run kripke found 2.2 times as many distinct states a minute as TLC at the same point of the search, on 16 workers to TLC's 12. TLC's estimate of a fingerprint collision on that run was 1.3, kripke's 4.3 × 10⁻⁷. Kripke's disk use peaked at 182 GB, most of it the trace log at 21 bytes a state.
+The first three rows are one session on the idle machine (2026-11-26, profile-guided builds of kripke and manyan, medians of three runs on `DrF_Vac_Leased`). The last row is two runs on a shared machine: kripke found 2.2 times as many distinct states a minute as TLC at the same point of the search, TLC's estimate of a fingerprint collision was 1.3 and kripke's 4.3 × 10⁻⁷, and kripke's disk use peaked at 182 GB, most of it the trace log at 21 bytes a state.
 
-### Which to use
+Not every state space favours kripke. On a deep, narrow one such as the Towers of Hanoi, where each level holds a few hundred states, TLC's workers do not wait for each other at the end of a level and finish sooner (14 disks: 11 s against kripke's 15, 2026-11-25); they also find a longer solution than the shortest, which kripke's level-by-level search always gives ([Hanoi tutorial](docs/tutorials/hanoi.md#what-the-level-by-level-search-buys)).
 
-- **TLC** when the answer has to be the reference's, when a specification uses a part of TLA+ or an option the others refuse, when the check is spread over several machines, or when the Toolbox or the VS Code extension drives it. A result of kripke's or manyan's that matters is worth confirming with TLC where TLC can finish the run.
-- **Manyan** when speed matters most and the state space fits in memory: it was the fastest of the three on every model timed here (about 1.2 to 1.4 times kripke's pace on `DrF_Vac_Leased` and `L2_Crashes_Fixed1`), and uses the least memory on small models, though the most of the three on `L2_Crashes_Fixed1` (31.5 GB to kripke's 19.8 and TLC's 15.4). It has no checkpoints and documents no disk tier, and its fingerprints are TLC's width.
-- **Kripke** for the runs between: state spaces of hundreds of millions to billions of states that outgrow memory and last hours, at about twice TLC's pace, with checkpoints that cost little, a collision estimate small enough to trust one run, and the same counts and counterexample at any number of workers. It is the youngest of the three and has been compared with TLC on two corpora only.
+### Where the speed comes from
+
+```mermaid
+flowchart LR
+    src[".tla + .cfg"] --> fe["front end<br/>kripke-syntax"] --> ev["evaluator<br/>values in per-worker arenas"]
+    ev --> p1
+    subgraph level["one BFS level, in batches"]
+        p1["phase 1, on every worker:<br/>successors, fingerprints,<br/>lookups in the seen set"] --> p2["phase 2, in order:<br/>new states kept in<br/>one worker's order"]
+    end
+    p2 --> q["queue<br/>memory, ~40 B a state"]
+    p2 --> fp["seen fingerprints<br/>hash table, then sorted runs<br/>on disk with Bloom filters"]
+    p2 --> tl["trace log<br/>memory, then log.bin"]
+    q --> p1
+    level --> out["TLC's messages<br/>-result JSON, -tui"]
+```
+
+- **Native code, profile-guided.** No JVM and no garbage collector. `scripts/pgo.sh` builds from profiles of kripke's own runs, 10 to 12% faster on bulkhead's models.
+- **Values in arenas.** Each worker evaluates a state's successors in a bump arena reset after the state; only values new to the queue's tables outlive it, sharing structure with their parents ([DESIGN.md, "Values in arenas"](docs/DESIGN.md#values-in-arenas)).
+- **Fingerprints per variable.** XXH3-128 of each variable's canonical encoding, then of those hashes; a successor reuses its parent's hash of every variable it leaves unchanged, which with `EXCEPT` and `UNCHANGED` is most of them ([DESIGN.md, "Fingerprints"](docs/DESIGN.md#fingerprints-more-bits-for-the-same-bytes)).
+- **A compact seen set that spills to disk.** A table of kept bits in memory, written when three quarters full as sorted, Elias-Fano coded runs with a block index and a Bloom filter each, so that most lookups never touch the disk.
+- **Small queued states.** A queued state is a row of indices into each variable's table of values, about 40 bytes.
+- **Checkpoints at batch boundaries.** The trace log is synced and the queue written, without stopping the search for a minute ([DESIGN.md, "Checkpoints at batch boundaries"](docs/DESIGN.md#checkpoints-at-batch-boundaries)).
+
+The queue itself stays in memory; a queue on disk is planned (ROADMAP K3b) for state spaces wide enough to need it.
+
+## Why it exists
+
+I am not an academic, and I have no background in model checking. Kripke is a means to an end: a faster way to check the designs I work on.
+
+### TLA+ and LLMs
+
+For years I dismissed TLA+ as not worth the effort of writing a specification. LLMs changed that. An agent can now write a specification while a design is still on paper, or reverse-engineer one from existing code, and a model checker verifies it, without much of a person's time on either side. The two complement each other: the LLM makes specifications cheap to write, and the checker does not take anything on trust.
+
+It is also a chance to be more disciplined. If the design has a flaw, a race condition say, it does not matter how well the implementation is written. Checking a design before building it is a small amount of insurance. And when a production problem's root cause is unclear, reverse-engineering a model from the code is now practical enough to ask whether the design itself allows the failure.
+
+This makes the checker's speed matter. The faster a specification checks, the more of them get checked, and the larger the configurations that are worth trying.
+
+### A day was too long
+
+The specifications of another of my projects, [bulkhead](https://github.com/jrobhoward/bulkhead), include exhaustive runs of billions of states. One took TLC 16 hours; kripke takes about 7. Other native checkers exist, manyan among them and several in Rust, all begun in late 2026, but none fit those runs when I looked: state spaces that outgrow memory, checkpoints for runs that last a day, fingerprints wide enough not to need a second run, and random simulation. [REFERENCES.md](docs/REFERENCES.md) lists them and what each was used for.
+
+### For fun
+
+A model checker also solves puzzles. Write the rules as the next-state relation and "not solved" as an invariant, and the counterexample is the solution, the shortest one when the search is breadth-first. The [tutorials](docs/tutorials/) build three, each with a small front end, `kripke-puzzle`, that turns a puzzle into a model and the counterexample back into an answer:
+
+- **[A Sudoku](docs/tutorials/sudoku.md)**, solved and shown to have only one solution.
+- **[A cube](docs/tutorials/cube.md)**, solved in the fewest turns.
+- **[The Towers of Hanoi](docs/tutorials/hanoi.md)**, from tlaplus/Examples' specification, as in the screenshot above.
+
+## Scope and limitations
+
+Kripke is for one machine. I have a workstation, a laptop and a Raspberry Pi, and no specification the workstation cannot run, so there is no distributed mode. Also out of scope:
+
+- **The Toolbox, PlusCal translation and proofs.** TLC's translator turns PlusCal into TLA+; kripke checks the translation in the file. Proofs are parsed and skipped, as TLC skips them.
+- **Symbolic checking.** That is [Apalache](https://github.com/apalache-mc/apalache)'s territory.
+- **Full parity with TLC.** It is a direction, not a gate. What kripke does not support it refuses by name rather than checking less.
+
+### Ideas, not plans
+
+Some directions that would fit, none of them planned:
+
+- **Distribution.** The search's phases leave room for one ([DESIGN.md, "Room for a distributed search"](docs/DESIGN.md#room-for-a-distributed-search)).
+- **Best-first search.** A heuristic that expands the most promising states first would reach some puzzles' answers sooner. It would give up the shortest counterexample, so it would be an option beside breadth-first, not a replacement.
 
 ## Building
 
-Rust 1.100.0 or newer.
+Rust 1.100.0 or newer. Kripke is built from source:
 
 ```bash
 cargo build --release
 target/release/kripke -help
 ```
 
-For long runs, `scripts/pgo.sh` builds a binary from profiles of kripke's own runs on tlaplus/Examples and bulkhead, 10 to 12% faster on bulkhead's models (BASELINE.md, "Profile-guided optimization"); it needs both checkouts and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
+For long runs, `scripts/pgo.sh` builds a profile-guided binary, 10 to 12% faster on bulkhead's models ([BASELINE.md, "Profile-guided optimization"](docs/BASELINE.md)). It needs checkouts of tlaplus/Examples and bulkhead to profile, and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
 
-Linux on x86-64 is where kripke is developed and measured. CI builds and tests Linux on x86-64 and aarch64; its macOS and Windows jobs are written and have not run yet (ROADMAP B1). FreeBSD and Linux on a Raspberry Pi are checked by hand: `scripts/remote-check.sh TARGET` copies the tree to an ssh destination, builds it, runs the tests and a search of a million states there (`scripts/remote-check.sh --help`).
+### Platforms
 
-## Reading specifications
-
-Kripke reads modules with its own front end, which gives the semantic tree that SANY, TLC's parser, gives on every module of tlaplus/Examples and bulkhead. Java is not needed. It refuses by name what it does not read yet: subexpression names with arguments or selectors other than a number, `:` or a label (`A(x)!1`, `Op!<<`).
-
-- **`KRIPKE_TLA_LIBRARY`** names directories of further modules, separated as in `PATH`, as TLC's `TLA-Library` does: the TLAPS library, or CommunityModules' `.tla` files unpacked.
-- **`KRIPKE_SANY_JAR`** names `tla2tools.jar`, to read modules through SANY instead, which needs Java (`KRIPKE_JAVA` names another `java`).
-- **`-xml FILE`** reads a SANY export made beforehand.
+| Platform | How it is checked |
+| --- | --- |
+| Linux, x86-64 | developed and measured here; CI |
+| Linux, aarch64 | CI |
+| macOS, Windows | expected to work; CI jobs written, not yet run (ROADMAP B1) |
+| FreeBSD, Linux on a Raspberry Pi | by hand, `scripts/remote-check.sh` (ROADMAP B2) |
 
 ## Usage
 
-`kripke -help` lists every option. TLC's keep TLC's spelling and meaning; an option kripke does not support is refused, not ignored.
+`kripke -help` lists every option. Options TLC has keep TLC's spelling and meaning; an option kripke does not support is refused, not ignored.
 
-### From a script or an agent: TLC's output
+### From a script or an agent
 
-Without `-tui`, kripke prints TLC's messages on stdout and exits with TLC's statuses, so a script or an AI agent written for `java -jar tla2tools.jar` runs unchanged with `kripke` in its place, and whatever reads a TLC log reads kripke's:
+Without `-tui`, kripke prints TLC's messages on stdout and exits with TLC's statuses, so a script or an AI agent written for TLC runs unchanged with `kripke` in its place:
 
 ```bash
 kripke -workers auto -deadlock -config X.cfg X.tla > X.out
@@ -84,7 +171,7 @@ echo $?
 grep -E 'is violated|No error has been found|distinct states found' X.out
 ```
 
-The output is plain text: no colours, no cursor movement, a progress line a minute. A counterexample is printed as TLC prints it (`State 1: <Initial predicate>`, `State 2: <Next line 13, col 9 to line 13, col 39 of module X>`, each state's variables as `/\ x = 1`). What differs from TLC's text is in DESIGN.md, "Differences from TLC": the first line is `kripke 0.1.0`, and there are no `Parsing file` lines.
+The output is plain text: no colours, no cursor movement, a progress line a minute. A counterexample is printed as TLC prints it. The first line is `kripke 0.1.0`, and there are no `Parsing file` lines.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -97,13 +184,14 @@ The output is plain text: no colours, no cursor movement, a progress line a minu
 | 75 | an evaluation error in the specification |
 | 255 | the run was stopped or failed |
 
-### From a script or an agent: the JSON result
-
-`-result FILE` writes the run's result as JSON as well, so that the verdict and the counts need no parsing of the log:
+`-result FILE` writes the result as JSON as well, so the verdict, counts and counterexample need no parsing of the log:
 
 ```bash
 kripke -workers auto -result X.json -config X.cfg X.tla > X.out
 ```
+
+<details>
+<summary>The JSON result</summary>
 
 ```json
 {
@@ -169,15 +257,17 @@ kripke -workers auto -result X.json -config X.cfg X.tla > X.out
 
 For a liveness counterexample `lasso` says how the cycle closes: `back_to`, the number of the state the last one steps to, with that step's `label` and `action`, or `stuttering`. With `-reach`, `goal_traces` has each goal's `name` and its `trace`, `null` when it was not reached.
 
-### At a terminal: the view
+</details>
 
-`-tui` replaces the progress lines with a view of the search: the pace, the queue, the levels, memory and disk, then the result and its counterexample.
+### At a terminal
+
+`-tui` replaces the progress lines with the view in the screenshot above:
 
 ```bash
 kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
 ```
 
-`q` or Ctrl-C, then `q` again, stops the search at the next batch boundary and, unless `-checkpoint 0` turned checkpoints off, writes a checkpoint there; the output says where it is, and `-recover` goes on from the stop. At the result, `q`, Enter or Esc closes the view. The full output, the plain run's line for line, is written to `kripke.out` in the run's directory as the run goes, and stdout gets a short summary once the view closes. Exit statuses and `-result` are the same. Without a terminal (a pipe, a script) `-tui` prints TLC's messages as a plain run does. `NO_COLOR` draws it without colours.
+`q` or Ctrl-C, then `q` again, stops the search at the next batch boundary and writes a checkpoint there, unless `-checkpoint 0` turned checkpoints off; `-recover` goes on from the stop. At the result, `q`, Enter or Esc closes the view. The full output, the plain run's line for line, is written to `kripke.out` in the run's directory as the run goes, and stdout gets a short summary once the view closes. Exit statuses and `-result` are the same. Without a terminal `-tui` prints TLC's messages as a plain run does. `NO_COLOR` draws it without colours.
 
 ### Long runs, simulation, reachability
 
@@ -188,25 +278,47 @@ kripke -simulate num=3000000 -depth 80 -deadlock -config X.cfg X.tla
 kripke -reach Elected,~Quorum -config X.cfg X.tla
 ```
 
-- **Stopping a long run:** Ctrl-C, or SIGINT or SIGTERM from a script (`timeout --signal=INT`), stops a run that writes checkpoints at its next batch boundary, with a checkpoint of there, a line saying where it is and exit status 255; `-recover` goes on from the stop. A second signal ends it at once. With `-checkpoint 0` the signal kills the run, as it does TLC.
+- **Stopping a long run:** Ctrl-C, or SIGINT or SIGTERM from a script (`timeout --signal=INT`), stops a run that writes checkpoints at its next batch boundary, with a checkpoint there and exit status 255. A second signal ends it at once. With `-checkpoint 0` the signal kills the run, as it does TLC.
 - **Checkpoints** are kripke's own format: TLC cannot recover one, nor kripke TLC's. `-recover` refuses a checkpoint whose specification, configuration or `-fp` changed; the number of workers may change.
-- **`-simulate num=N`** runs N traces in all rather than N on each worker (DESIGN.md, "Differences from TLC").
+- **`-simulate num=N`** runs N traces in all, rather than N on each worker as TLC does, so the counts and counterexample are the same at any worker count.
 - **`-reach P,~Q`** reports the shortest behavior to each of several state predicates in one search.
 - **`-fpmem F`** is the share of physical memory the set of seen states takes before it goes to `-metadir` (0.25 by default, as TLC's).
+
+### Reading specifications
+
+Kripke reads modules with its own front end; Java is not needed. It refuses by name the little it does not read yet: subexpression names with arguments or selectors other than a number, `:` or a label (`A(x)!1`, `Op!<<`).
+
+- **`KRIPKE_TLA_LIBRARY`** names directories of further modules, separated as in `PATH`, as TLC's `TLA-Library` does: the TLAPS library, or CommunityModules' `.tla` files unpacked.
+- **`KRIPKE_SANY_JAR`** names `tla2tools.jar`, to read modules through SANY instead, which needs Java (`KRIPKE_JAVA` names another `java`).
+- **`-xml FILE`** reads a SANY export made beforehand.
+
+## Contributing
+
+I mean to maintain kripke, not to widen its scope. What helps most:
+
+- **A specification that TLC checks and kripke does not.** It is refused, it crashes, or it gives another verdict, count or counterexample. Open an issue with the `.tla` and `.cfg` files (or a smaller one that shows the same thing), the command line, and TLC's output beside kripke's. Disagreements with TLC are treated as bugs until their cause is found.
+- **A crash or a wrong result** of any kind, with the same details where possible.
+- **Bug fixes and dependency updates.**
+
+Kripke should build and run on Linux, macOS and Windows, and on FreeBSD. I do not plan to support operating systems or architectures I have no access to, such as RISC-V. A change for one is welcome if it comes with a way to keep it working: a CI job, or someone who runs it and reports breaks.
+
+If kripke gets used and there is real interest in a larger feature, distribution say, open a feature request, or vote for an existing one with a reaction. That is not "never"; it is that I do not need it myself.
+
+[CLAUDE.md](CLAUDE.md) has the repository's layout, conventions and Definition of Done, for people and agents alike.
 
 ## Documents
 
 | File | Holds |
 | --- | --- |
 | [docs/DESIGN.md](docs/DESIGN.md) | Goals, architecture, decisions, improvements over TLC, differences from TLC, risks |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | The plan: sections by priority, items, corpora, open decisions |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | The plan: open work by priority, corpora, open decisions |
 | [docs/REFERENCES.md](docs/REFERENCES.md) | Other model checkers read as references or run as oracles, and the rules for each |
-| [docs/BASELINE.md](docs/BASELINE.md) | TLC's measured runs on the 16-core machine, and kripke's and manyan's beside them |
-| [docs/tutorials/](docs/tutorials/) | Examples built step by step: [a Sudoku solved by model checking](docs/tutorials/sudoku.md), [a cube solved in the fewest turns](docs/tutorials/cube.md), [the Towers of Hanoi from an existing specification](docs/tutorials/hanoi.md) |
-| [examples/](examples/README.md) | The examples' specifications and their front end, `kripke-puzzle` |
+| [docs/BASELINE.md](docs/BASELINE.md) | Measured runs of TLC, kripke and manyan on the 16-core machine |
+| [docs/tutorials/](docs/tutorials/) | Puzzles built step by step: Sudoku, a cube, the Towers of Hanoi |
+| [examples/](examples/README.md) | The tutorials' specifications and their front end, `kripke-puzzle` |
 | [CHANGELOG.md](CHANGELOG.md) | What changed |
 | [CLAUDE.md](CLAUDE.md) | Repository layout, conventions and the Definition of Done |
 
-## Licence
+## License
 
 MIT OR Apache-2.0.
