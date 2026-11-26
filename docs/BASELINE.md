@@ -398,3 +398,15 @@ The 16-core machine, 04:30 to 04:52, after R9 above, nothing else running (load 
 | `DrF_Off1`, `VIEW` | 288,754,513 | 445,710,149 | 340 | `02ad6e522a58b3e59aafb1f6c83b6d73` | 11 min 25 s | 19.97 GB |
 
 The same digest: the two runs reached the same set of views. Under `VIEW`, `L2_Crashes_Fixed1` took 10 min 17 s against 8 min 20 s without it in R9's row.
+
+### X2's memory (2026-11-26)
+
+The 16-core machine, 05:20 to 05:49, nothing else running (load 4.6 falling to 1.2; the O1b comparison not running). tlaplus/Examples' `MCInnerSerial` (SpecifyingSystems), 1 worker, each under a 40 or 48 GB memory limit: TLC 2026.02.28 (`-XX:+UseParallelGC -Xmx24g`) and kripke's profile-guided build at 376ce76 through its own front end. Both pass with 195 distinct states, 6,181 generated, depth 5. The 8-worker row is the same build, 03:04 that night (load falling from 15 after a run).
+
+| Checker | Workers | Time | Peak memory |
+| --- | --- | --- | --- |
+| TLC | 1 | 10 min 38 s | 1.48 GB |
+| kripke | 1 | 17 min 29 s | 6.77 GB |
+| kripke | 8 | 2 min 32 s | 39.33 GB |
+
+`detector_chan96`'s `EnvironmentController` under kripke, 1 worker, 40 GB limit: stopped by the limit 33 s after its one initial state. ROADMAP X2 says why both use so much.
