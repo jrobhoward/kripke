@@ -1392,3 +1392,72 @@ fn kripke____initial_predicate_once_assigned____evaluates_the_rest_as_tlc() {
         "{text}"
     );
 }
+
+/// Starts `kripke` on the endless `WalkWide` with `extra`, sends it SIGINT
+/// once it has searched for a while, and waits for it.
+#[cfg(unix)]
+fn interrupted(extra: &[&str]) -> Output {
+    let root = repo();
+    let child = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-xml")
+        .arg(root.join("crates/kripke-sany/tests/fixtures/Walk.xml"))
+        .arg("-config")
+        .arg(root.join("tests/specs/WalkWide.cfg"))
+        .args(["-deadlock", "-workers", "2"])
+        .args(extra)
+        .arg(root.join("tests/specs/Walk"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn kripke____sigint_with_checkpoints_on____stops_with_a_checkpoint_and_says_where() {
+    let tmp = tempfile::tempdir().unwrap();
+    let meta = tmp.path().join("meta");
+    let shown = meta.display().to_string();
+
+    // TLC's thirty minutes between checkpoints: none is due.
+    let got = interrupted(&["-checkpoint", "30", "-metadir", &shown]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("The search was stopped before it finished."),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "Its checkpoint is in {shown}: -recover {shown} goes on from it."
+        )),
+        "{text}"
+    );
+    assert!(text.contains("distinct states found"), "{text}");
+    assert!(meta.join("checkpoint.json").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn kripke____sigint_without_checkpoints____ends_the_run_at_once() {
+    use std::os::unix::process::ExitStatusExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let meta = tmp.path().join("meta");
+
+    let got = interrupted(&["-checkpoint", "0", "-metadir", &meta.display().to_string()]);
+
+    // Killed by the signal: no status of its own, no summary.
+    assert_eq!(got.status.code(), None);
+    assert_eq!(got.status.signal(), Some(2));
+    assert!(!stdout(&got).contains("The search was stopped"));
+    assert!(!meta.join("checkpoint.json").exists());
+}

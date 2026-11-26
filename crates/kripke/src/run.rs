@@ -404,6 +404,10 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         .map(|c| c.dir.display().to_string())
         .unwrap_or_default();
     let recover_dir = checkpointing.as_ref().map(|c| c.dir.clone());
+    // Whether a stop has a checkpoint to leave: not with `-checkpoint 0`.
+    let checkpoints_on = checkpointing
+        .as_ref()
+        .is_some_and(|c| c.every != Duration::MAX);
     // "Computing initial states..." is the search's, after the assumptions
     // hold, as TLC prints it.
     if args.recover.is_some() {
@@ -450,9 +454,13 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         }
         _ => {
             // A simulation runs until stopped: SIGINT or SIGTERM ends it
-            // with TLC's summary, as `timeout --signal=INT` expects.
+            // with TLC's summary, as `timeout --signal=INT` expects. A
+            // search that writes checkpoints takes them as a stop too: it
+            // ends at the next batch boundary with a checkpoint of there,
+            // where a kill would go back to the last one written. Without
+            // checkpoints a stop would leave nothing, and the signal kills.
             let options = Options {
-                stop: if simulate.is_some() {
+                stop: if simulate.is_some() || checkpoints_on {
                     interrupt_flag()
                 } else {
                     options.stop.clone()

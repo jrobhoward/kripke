@@ -188,6 +188,7 @@ kripke -simulate num=3000000 -depth 80 -deadlock -config X.cfg X.tla
 kripke -reach Elected,~Quorum -config X.cfg X.tla
 ```
 
+- **Stopping a long run:** Ctrl-C, or SIGINT or SIGTERM from a script (`timeout --signal=INT`), stops a run that writes checkpoints at its next batch boundary, with a checkpoint of there, a line saying where it is and exit status 255; `-recover` goes on from the stop. A second signal ends it at once. With `-checkpoint 0` the signal kills the run, as it does TLC.
 - **Checkpoints** are kripke's own format: TLC cannot recover one, nor kripke TLC's. `-recover` refuses a checkpoint whose specification, configuration or `-fp` changed; the number of workers may change.
 - **`-simulate num=N`** runs N traces in all rather than N on each worker (DESIGN.md, "Differences from TLC").
 - **`-reach P,~Q`** reports the shortest behavior to each of several state predicates in one search.

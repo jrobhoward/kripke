@@ -489,6 +489,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A run without the view that writes checkpoints takes SIGINT and SIGTERM
+  as a stop (Unix): it ends at its next batch boundary with a checkpoint of
+  there, the line saying where it is and exit status 255, where the signal
+  killed it and `-recover` went back to the last checkpoint written. A
+  second signal ends it at once. With `-checkpoint 0` the signal kills it,
+  as before.
 - A search stopped on purpose (`q` in the `-tui` view, or SIGINT, SIGTERM
   or SIGHUP there) writes a checkpoint at the stop when checkpoints are on,
   due or not, and says so: `Its checkpoint is in DIR: -recover DIR goes on
