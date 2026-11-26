@@ -59,6 +59,7 @@ impl Ended {
         match verdict {
             Verdict::Pass | Verdict::GoalsReached => Self::Passed,
             Verdict::AssumptionFalse(_)
+            | Verdict::AssumptionFailed(..)
             | Verdict::InvariantViolatedInitial(_)
             | Verdict::PropertyViolatedInitial(_)
             | Verdict::InvariantViolated(_)
@@ -198,6 +199,7 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
     match v {
         Verdict::Pass => ("pass", None),
         Verdict::AssumptionFalse(at) => ("assumption_false", Some(at.clone())),
+        Verdict::AssumptionFailed(at, m) => ("assumption_failed", Some(format!("{at}: {m}"))),
         Verdict::InvariantViolatedInitial(n) => ("invariant_violated_initial", Some(n.clone())),
         Verdict::PropertyViolatedInitial(n) => ("property_violated_initial", Some(n.clone())),
         Verdict::InvariantViolated(n) => ("invariant_violated", Some(n.clone())),
@@ -641,7 +643,10 @@ fn summary(lines: &[String], verdict: &Verdict, n: usize) -> Vec<String> {
     }
     // The counts, the depth and the time; the time alone after a false
     // assumption.
-    let tail = if matches!(verdict, Verdict::AssumptionFalse(_)) {
+    let tail = if matches!(
+        verdict,
+        Verdict::AssumptionFalse(_) | Verdict::AssumptionFailed(..)
+    ) {
         1
     } else {
         3

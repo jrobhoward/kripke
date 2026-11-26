@@ -89,11 +89,11 @@ The output is plain text: no colours, no cursor movement, a progress line a minu
 | Exit status | Meaning |
 | --- | --- |
 | 0 | no error found, or every `-reach` goal reached |
-| 10 | an `ASSUME` or `POSTCONDITION` is false |
+| 10 | an `ASSUME` or `POSTCONDITION` is false, or could not be evaluated |
 | 11 | deadlock |
 | 12 | an invariant is violated |
 | 13 | an action or temporal property is violated |
-| 14 | an `Assert` is false |
+| 14 | an `Assert` is false (in an `ASSUME`: 10, as TLC) |
 | 75 | an evaluation error in the specification |
 | 255 | the run was stopped or failed |
 
@@ -153,7 +153,7 @@ kripke -workers auto -result X.json -config X.cfg X.tla > X.out
 }
 ```
 
-`verdict` is one of `pass`, `goals_reached`, `invariant_violated`, `invariant_violated_initial`, `action_property_violated`, `property_violated_initial`, `temporal_violated`, `temporal_prefix_violated`, `deadlock`, `assumption_false`, `postcondition_false`, `postcondition_failed`, `evaluation_error`, `stopped` or `failed`; `name` is what was violated.
+`verdict` is one of `pass`, `goals_reached`, `invariant_violated`, `invariant_violated_initial`, `action_property_violated`, `property_violated_initial`, `temporal_violated`, `temporal_prefix_violated`, `deadlock`, `assumption_false`, `assumption_failed`, `postcondition_false`, `postcondition_failed`, `evaluation_error`, `stopped` or `failed`; `name` is what was violated.
 
 `trace` is the counterexample, empty when there is none (shortened above): each state with TLC's label, the label's action, module and location, and its variables in TLC's order. A variable's `tla` is its value as TLC prints it; `json` is the same value as JSON, so that a caller need not parse TLA+:
 

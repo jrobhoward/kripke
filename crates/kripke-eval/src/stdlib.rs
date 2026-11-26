@@ -156,6 +156,10 @@ pub(crate) fn apply<'v>(
         StdOp::Times => Value::Int(overflow(int(a(0)?)?.checked_mul(int(a(1)?)?), "*")?),
         StdOp::Exp => {
             let (base, exp) = (int(a(0)?)?, int(a(1)?)?);
+            // TLC's `Integers.Exp`: an error, not 1.
+            if base == 0 && exp == 0 {
+                return Err("0^0 is undefined".to_owned());
+            }
             let exp = u32::try_from(exp).map_err(|_| format!("negative exponent {exp} in ^"))?;
             Value::Int(overflow(base.checked_pow(exp), "^")?)
         }

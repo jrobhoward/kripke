@@ -112,6 +112,10 @@ pub enum Verdict {
     Pass,
     /// An assumption is false; its location.
     AssumptionFalse(String),
+    /// Evaluating an assumption failed: where, and why. TLC reports it as
+    /// it reports a false one, with its exit status, whatever the error
+    /// (a false `Assert` among them).
+    AssumptionFailed(String, String),
     /// An invariant violated by an initial state.
     InvariantViolatedInitial(String),
     /// A property's state predicate (TLC's implied init) false of an
@@ -2063,17 +2067,18 @@ pub fn check(
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
+            let at = || {
+                assume
+                    .body
+                    .loc
+                    .as_ref()
+                    .or(assume.loc.as_ref())
+                    .map_or_else(|| "?".to_owned(), ToString::to_string)
+            };
             let verdict = match model.constant(&assume.body, &Bump::new()) {
                 Ok(Value::Bool(true)) => continue,
-                Ok(_) => Verdict::AssumptionFalse(
-                    assume
-                        .body
-                        .loc
-                        .as_ref()
-                        .or(assume.loc.as_ref())
-                        .map_or_else(|| "?".to_owned(), ToString::to_string),
-                ),
-                Err(e) => Verdict::Error(e),
+                Ok(_) => Verdict::AssumptionFalse(at()),
+                Err(e) => Verdict::AssumptionFailed(at(), e.to_string()),
             };
             return Ok(Outcome { verdict, ..empty });
         }

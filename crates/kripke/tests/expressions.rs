@@ -1,0 +1,247 @@
+//! Expressions evaluated as assumptions, through the binary and kripke's
+//! own front end: what the standard modules' operators and the built-in
+//! ones give, and the errors they give, each checked against TLC
+//! 2026.02.28 when the case was written (it holds there, or TLC fails
+//! evaluating it too). A model of assumptions alone has no states, so a
+//! case is a few milliseconds.
+
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+/// Checks `module` (its text; module `name`) with an empty configuration.
+fn check(name: &str, module: &str) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join(format!("{name}.tla"));
+    let cfg = dir.path().join(format!("{name}.cfg"));
+    std::fs::write(&spec, module).unwrap();
+    std::fs::write(&cfg, "").unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(&cfg)
+        .arg(&spec)
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn assumptions____true_of_the_operators____all_hold() {
+    let module = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/expressions/Holds.tla"),
+    )
+    .unwrap();
+    assert!(module.matches("\nASSUME ").count() > 80);
+
+    let got = check("Holds", &module);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("Model checking completed. No error has been found."),
+        "{text}"
+    );
+}
+
+/// An expression whose evaluation fails, and a part of kripke's message.
+/// TLC fails evaluating each as well, with its own words.
+const FAILS: &[(&str, &str)] = &[
+    // Integers
+    ("1 + TRUE = 2", "expected an integer, found a boolean"),
+    ("-TRUE = 1", "expected an integer, found a boolean"),
+    ("1 < \"a\"", "expected an integer, found a string"),
+    ("1..TRUE = {}", "expected an integer, found a boolean"),
+    (
+        "2147483647 + 1 = 0",
+        "integer overflow in + (TLC's integers are 32-bit)",
+    ),
+    ("(-2147483647) - 2 = 0", "integer overflow in -"),
+    ("65536 * 65536 = 0", "integer overflow in *"),
+    ("2 ^ 31 = 0", "integer overflow in ^"),
+    ("2 ^ (-1) = 0", "negative exponent -1 in ^"),
+    ("0 ^ 0 = 1", "0^0 is undefined"),
+    ("1 \\div 0 = 0", "division by zero in \\div"),
+    (
+        "1 % 0 = 0",
+        "the second argument of % should be a positive number, but is 0",
+    ),
+    (
+        "1 % (-1) = 0",
+        "the second argument of % should be a positive number, but is -1",
+    ),
+    // Sequences
+    ("Head(<<>>) = 1", "Head of the empty sequence"),
+    ("Tail(<<>>) = <<>>", "Tail of the empty sequence"),
+    ("Len(3) = 1", "expected a sequence, found a integer"),
+    (
+        "Append(3, 1) = <<>>",
+        "expected a sequence, found a integer",
+    ),
+    ("<<1>> \\o 3 = <<>>", "expected a sequence, found a integer"),
+    (
+        "SubSeq(<<1, 2>>, 1, 5) = <<>>",
+        "SubSeq(1, 5) of a sequence of length 2",
+    ),
+    (
+        "SubSeq(<<1, 2>>, 0, 1) = <<>>",
+        "SubSeq(0, 1) of a sequence of length 2",
+    ),
+    (
+        "SelectSeq(3, LAMBDA x : TRUE) = <<>>",
+        "expected a sequence",
+    ),
+    // Sets
+    (
+        "Cardinality(Nat) = 0",
+        "cannot enumerate the infinite set Nat",
+    ),
+    ("Cardinality(3) = 0", "Cardinality of a integer"),
+    ("1 = \"a\"", "attempted to compare integer with string"),
+    (
+        "{1, \"a\"} = {}",
+        "attempted to compare integer with string",
+    ),
+    ("3 \\in 4", "attempted to compare set with integer"),
+    ("{1} \\cup 3 = {}", "attempted to compare set with integer"),
+    ("UNION 3 = {}", "attempted to compare set with integer"),
+    ("SUBSET 3 = {}", "attempted to compare set with integer"),
+    (
+        "\\A x \\in 3 : TRUE",
+        "attempted to compare set with integer",
+    ),
+    (
+        "ToString(1) = 1",
+        "attempted to compare string with integer",
+    ),
+    // Functions and records
+    (
+        "<<1, 2>>[3] = 1",
+        "attempted to apply the function <<1, 2>> to 3, which is not in its domain",
+    ),
+    (
+        "[x \\in {1, 2} |-> x][5] = 1",
+        "to 5, which is not in its domain",
+    ),
+    ("(1 :> 2)[2] = 0", "to 2, which is not in its domain"),
+    ("3[1] = 1", "attempted to apply 3, which is not a function"),
+    (
+        "[a |-> 1].b = 1",
+        "attempted to select nonexistent field \"b\" from the record [a |-> 1]",
+    ),
+    ("DOMAIN 3 = {}", "DOMAIN of 3, which is not a function"),
+    (
+        "[3 EXCEPT ![1] = 2] = 3",
+        "EXCEPT of 3, which is not a function",
+    ),
+    // Logic and choice
+    (
+        "IF 3 THEN TRUE ELSE FALSE",
+        "expected a boolean, found the integer 3",
+    ),
+    ("3 /\\ TRUE", "expected a boolean, found the integer 3"),
+    ("~ 3", "expected a boolean, found the integer 3"),
+    (
+        "CASE 1 = 2 -> TRUE",
+        "CASE: no arm's guard is true and there is no OTHER",
+    ),
+    (
+        "(CHOOSE x \\in {1, 2} : x > 5) = 1",
+        "attempted to compute the value of CHOOSE x \\in S : P, but no element of S satisfies P",
+    ),
+    (
+        "(CHOOSE x : x = 1) = 1",
+        "attempted to evaluate an unbounded CHOOSE",
+    ),
+    // TLC
+    (
+        "TLCGet(99) = 1",
+        "TLCGet(99): the register was not set by TLCSet",
+    ),
+    (
+        "Assert(FALSE, \"boom\")",
+        "The first argument of Assert evaluated to FALSE; the second argument was:\n\"boom\"",
+    ),
+];
+
+#[test]
+fn assumption____whose_evaluation_fails____is_reported_as_tlc_reports_it() {
+    for (expression, message) in FAILS {
+        let module = format!(
+            "---- MODULE E ----\nEXTENDS Integers, Sequences, FiniteSets, TLC\nASSUME {expression}\n====\n"
+        );
+
+        let got = check("E", &module);
+
+        // TLC's line and exit status for an assumption it cannot evaluate,
+        // whatever the error, a false Assert among them.
+        let text = stdout(&got);
+        let end = 7 + expression.chars().count();
+        let first = format!(
+            "Error: Evaluating assumption line 3, col 8 to line 3, col {end} of module E failed."
+        );
+        assert_eq!(got.status.code(), Some(10), "{expression}:\n{text}");
+        assert!(text.contains(&first), "{expression}:\n{text}");
+        assert!(text.contains(message), "{expression}:\n{text}");
+        // No states: nothing was searched.
+        assert!(!text.contains("states generated"), "{expression}:\n{text}");
+    }
+}
+
+#[test]
+fn assumption____false____is_reported_with_its_place() {
+    // An EXCEPT outside the domain changes nothing, in TLC too.
+    let module = "---- MODULE E ----\nEXTENDS Integers\n\
+                  ASSUME [<<1, 2>> EXCEPT ![5] = 2] = <<>>\n====\n";
+
+    let got = check("E", module);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(10), "{text}");
+    assert!(
+        text.contains("Error: Assumption line 3, col 8 to line 3, col 40 of module E is false."),
+        "{text}"
+    );
+}
+
+#[test]
+fn result____an_assumption_that_fails____is_assumption_failed_in_the_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("E.tla");
+    let cfg = dir.path().join("E.cfg");
+    let result = dir.path().join("r.json");
+    std::fs::write(
+        &spec,
+        "---- MODULE E ----\nEXTENDS Integers\nASSUME 1 \\div 0 = 0\n====\n",
+    )
+    .unwrap();
+    std::fs::write(&cfg, "").unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-result")
+        .arg(&result)
+        .arg("-config")
+        .arg(&cfg)
+        .arg(&spec)
+        .output()
+        .unwrap();
+
+    assert_eq!(got.status.code(), Some(10));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&result).unwrap()).unwrap();
+    assert_eq!(json["verdict"], "assumption_failed");
+    let name = json["name"].as_str().unwrap();
+    assert!(
+        name.starts_with("line 3, col 8 to line 3, col 19 of module E: "),
+        "{name}"
+    );
+    assert!(name.contains("division by zero"), "{name}");
+}

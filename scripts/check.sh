@@ -37,6 +37,10 @@
 #   examples     examples/, a workspace of its own: fmt, clippy and its tests
 #                (the end-to-end ones use the kripke binary in target/, and
 #                skip without one)
+#   coverage     not among the checks run by default: the tests under
+#                cargo-llvm-cov, each file's share of lines run in
+#                target/check/coverage.txt and the total on the summary's
+#                line (no threshold: a number to watch, not a gate)
 #   changelog    a change to crates/ also changes CHANGELOG.md, unless a
 #                commit since --base has a line `Changelog: none`
 
@@ -60,11 +64,11 @@ while [ "$#" -gt 0 ]; do
         --base) [ "$#" -ge 2 ] || { echo "check: --base needs a ref" >&2; exit 2; }; base=$2; shift ;;
         --base=*) base=${1#--base=} ;;
         -v | --verbose) verbose=1 ;;
-        --list) echo "$all_checks" | tr ' ' '\n'; exit 0 ;;
+        --list) echo "$all_checks coverage" | tr ' ' '\n'; exit 0 ;;
         -h | --help) usage; exit 0 ;;
         -*) echo "check: unknown option $1" >&2; exit 2 ;;
         *)
-            case " $all_checks " in
+            case " $all_checks coverage " in
                 *" $1 "*) checks="$checks $1" ;;
                 *) echo "check: unknown check $1 (--list shows them)" >&2; exit 2 ;;
             esac ;;
@@ -127,6 +131,14 @@ check_examples() {
         && cargo fmt --all -- --check \
         && cargo clippy --all-targets --locked -- -Dwarnings \
         && cargo test --locked --no-fail-fast)
+}
+
+check_coverage() {
+    cargo llvm-cov --version > /dev/null 2>&1 \
+        || { echo "missing: cargo-llvm-cov (cargo install cargo-llvm-cov)"; return 1; }
+    cargo llvm-cov --workspace --all-features --locked --summary-only > "$logdir/coverage.txt" || return 1
+    # The summary's last line: TOTAL, then regions, functions and lines.
+    awk '$1 == "TOTAL" { print "lines " $10 ", functions " $7 ", regions " $4 }' "$logdir/coverage.txt"
 }
 
 check_secrets() {
@@ -264,7 +276,9 @@ for name in $checks; do
     fi
     secs=$(( $(date +%s) - start ))
     case "$status" in
-        0) line=$(printf 'ok    %-12s %5ss' "$name" "$secs") ;;
+        0) line=$(printf 'ok    %-12s %5ss' "$name" "$secs")
+           # The coverage check's result is its numbers.
+           [ "$name" = coverage ] && line="$line  $(tail -n 1 "$log")" ;;
         "$SKIP") line=$(printf 'skip  %-12s %5ss  %s' "$name" "$secs" "$(tail -n 1 "$log")") ;;
         *) line=$(printf 'FAIL  %-12s %5ss  %s' "$name" "$secs" "$log"); failed="$failed $name" ;;
     esac

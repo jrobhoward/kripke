@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `scripts/check.sh coverage` runs the tests under cargo-llvm-cov and
+  gives each file's share of lines run (`target/check/coverage.txt`) and
+  the total; not among the default checks, and no threshold.
 - `kripke-puzzle --tui` (in `examples/`) runs each search in kripke's
   terminal view and prints the answer once a key closes it.
 - `kripke-puzzle hanoi DISKS` (in `examples/`) solves the Towers of Hanoi
@@ -674,6 +677,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An `ASSUME` whose evaluation fails is reported as TLC reports it:
+  `Error: Evaluating assumption <place> failed.`, the error, and exit status
+  10, a false `Assert` among them. kripke printed the error alone and exited
+  with 75, or 14 for an `Assert`. The `-result` JSON's verdict is
+  `assumption_failed`.
+- `0^0` is an error (`0^0 is undefined`), as in TLC; it was 1.
 - A checkpoint syncs its directory on Unix only. It opened the directory
   as a file to sync it, which Windows refuses, so every checkpoint there
   would have failed (found by reading; kripke has not run on Windows yet).

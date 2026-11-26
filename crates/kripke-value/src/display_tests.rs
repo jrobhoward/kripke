@@ -95,3 +95,54 @@ fn show____string_with_escapes____prints_them_escaped_as_tlc() {
 
     assert_eq!(got, "\"q\\\"b\\\\n\\nt\\tr\\rf\\f\"");
 }
+
+#[test]
+fn show____every_set_kept_as_a_description____prints_as_it_is_written() {
+    let mut symbols = Symbols::new();
+    let f = symbols.intern("f");
+    let one = vset(vec![Value::Int(1)]).unwrap();
+    let two = vset(vec![Value::Int(1), Value::Int(2)]).unwrap();
+    let nat = vlazy(LazySet::Nat);
+    let fields: &'static [_] = Box::leak(Box::new([(f, one)]));
+    let sets: &'static [_] = Box::leak(Box::new([one, two]));
+    let cases = [
+        (nat, "Nat"),
+        (vlazy(LazySet::Int), "Int"),
+        (vlazy(LazySet::Strings), "STRING"),
+        (vlazy(LazySet::Seq(one)), "Seq({1})"),
+        (vlazy(LazySet::Subset(two)), "SUBSET {1, 2}"),
+        (
+            vlazy(LazySet::Functions {
+                domain: one,
+                range: two,
+            }),
+            "[{1} -> {1, 2}]",
+        ),
+        (vlazy(LazySet::Records(fields)), "[f : {1}]"),
+        (vlazy(LazySet::Product(sets)), "{1} \\X {1, 2}"),
+        (vlazy(LazySet::Cup(nat, one)), "(Nat \\cup {1})"),
+        (vlazy(LazySet::Cap(nat, one)), "(Nat \\cap {1})"),
+        (vlazy(LazySet::Diff(nat, one)), "(Nat \\ {1})"),
+        (
+            vlazy(LazySet::Union(vset(vec![one, two]).unwrap())),
+            "UNION {{1}, {1, 2}}",
+        ),
+        (vlazy(LazySet::Unkept), "{x \\in ... : ...}"),
+    ];
+
+    for (value, expected) in cases {
+        assert_eq!(value.show(&symbols).to_string(), expected);
+    }
+}
+
+#[test]
+fn show____function_over_other_values____prints_each_pair() {
+    let symbols = Symbols::new();
+    let f = vfunction(vec![
+        (Value::Int(3), Value::Bool(true)),
+        (Value::Int(5), Value::Bool(false)),
+    ])
+    .unwrap();
+
+    assert_eq!(f.show(&symbols).to_string(), "(3 :> TRUE @@ 5 :> FALSE)");
+}

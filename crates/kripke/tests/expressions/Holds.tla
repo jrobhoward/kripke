@@ -1,0 +1,113 @@
+---- MODULE Holds ----
+\* Each assumption is true in TLC 2026.02.28 too (crates/kripke/tests/expressions.rs).
+EXTENDS Integers, Sequences, FiniteSets, TLC
+
+Inc(x) == x + 1
+Twice(F(_), x) == F(F(x))
+Fact[n \in Nat] == IF n = 0 THEN 1 ELSE n * Fact[n - 1]
+RECURSIVE Sum(_)
+Sum(s) == IF s = {} THEN 0 ELSE LET x == CHOOSE y \in s : TRUE IN x + Sum(s \ {x})
+
+\* Integers
+ASSUME 7 \div 2 = 3
+ASSUME (-7) \div 2 = -4
+ASSUME 7 % 3 = 1
+ASSUME (-7) % 3 = 2
+ASSUME 2 ^ 10 = 1024
+
+ASSUME 3 - 5 = -2
+ASSUME 3 * 4 = 12
+ASSUME -(3) = 0 - 3
+ASSUME 1..3 = {1, 2, 3}
+ASSUME 3..1 = {}
+ASSUME 1 < 2 /\ 2 <= 2 /\ 3 > 2 /\ 3 >= 3
+ASSUME 5 \in Nat /\ -1 \notin Nat /\ -1 \in Int
+
+ASSUME 2147483647 - 1 = 2147483646
+
+\* Sequences
+ASSUME Len(<<>>) = 0
+ASSUME <<1>> \o <<2, 3>> = <<1, 2, 3>>
+ASSUME Append(<<1>>, 2) = <<1, 2>>
+ASSUME Head(<<4, 5>>) = 4
+ASSUME Tail(<<4, 5>>) = <<5>>
+ASSUME SubSeq(<<1, 2, 3, 4>>, 2, 3) = <<2, 3>>
+ASSUME SubSeq(<<1, 2>>, 2, 1) = <<>>
+ASSUME <<1, 2>> \in Seq({1, 2}) /\ <<3>> \notin Seq({1, 2}) /\ <<>> \in Seq({})
+ASSUME SelectSeq(<<1, 2, 3, 4>>, LAMBDA x : x % 2 = 0) = <<2, 4>>
+ASSUME "ab" \o "cd" = "abcd"
+ASSUME Len("abc") = 3
+
+\* FiniteSets
+ASSUME Cardinality({}) = 0 /\ Cardinality(1..10) = 10 /\ Cardinality({1, 2, 2}) = 2
+ASSUME IsFiniteSet({1}) /\ ~IsFiniteSet(Nat)
+ASSUME Cardinality(SUBSET {1, 2, 3}) = 8
+ASSUME Cardinality([{1, 2} -> {1, 2, 3}]) = 9
+ASSUME Cardinality({1, 2} \X {3, 4}) = 4
+ASSUME Cardinality([a : {1, 2}, b : {3}]) = 2
+
+\* TLC
+ASSUME (1 :> "a") = [x \in {1} |-> "a"]
+ASSUME (1 :> 2 @@ 2 :> 3)[2] = 3
+ASSUME ([a |-> 1] @@ [a |-> 2, b |-> 3]) = [a |-> 1, b |-> 3]
+ASSUME Cardinality(Permutations({1, 2, 3})) = 6
+ASSUME SortSeq(<<3, 1, 2>>, LAMBDA a, b : a < b) = <<1, 2, 3>>
+ASSUME ToString(42) = "42"
+ASSUME ToString(<<1, 2>>) = "<<1, 2>>"
+ASSUME ToString("a") = "\"a\""
+ASSUME ToString({2, 1}) = "{1, 2}"
+ASSUME Assert(TRUE, "never shown")
+ASSUME TLCEval(1 + 1) = 2
+ASSUME RandomElement({5}) = 5
+ASSUME TLCSet(1, 7) /\ TLCGet(1) = 7
+
+\* Sets
+ASSUME {1, 2} \cup {3} = {1, 2, 3}
+ASSUME {1, 2} \cap {2, 3} = {2}
+ASSUME {1, 2} \ {2} = {1}
+ASSUME 1 \in {1} /\ 2 \notin {1} /\ {1} \subseteq {1, 2} /\ ~({3} \subseteq {1, 2})
+ASSUME UNION {{1}, {2}} = {1, 2}
+ASSUME SUBSET {1} = {{}, {1}}
+ASSUME {x \in 1..4 : x > 2} = {3, 4}
+ASSUME {x * 2 : x \in 1..2} = {2, 4}
+ASSUME {<<x, y>> \in {1, 2} \X {3} : x = 1} = {<<1, 3>>}
+ASSUME {x + y : x \in {1, 2}, y \in {10}} = {11, 12}
+ASSUME BOOLEAN = {TRUE, FALSE}
+ASSUME "a" \in STRING
+
+ASSUME {1, 2} \in SUBSET {1, 2, 3} /\ {4} \notin SUBSET {1, 2, 3}
+ASSUME <<1, "a">> \in {1} \X {"a"}
+
+\* Functions and records
+ASSUME [x \in 1..2 |-> x * x] = <<1, 4>>
+ASSUME DOMAIN <<7, 8>> = {1, 2}
+ASSUME DOMAIN [a |-> 1] = {"a"}
+ASSUME [a |-> 1].a = 1
+ASSUME [[a |-> 1] EXCEPT !.a = @ + 1].a = 2
+ASSUME [<<1, 2>> EXCEPT ![2] = 9] = <<1, 9>>
+ASSUME [[x \in {1, 2} |-> <<x>>] EXCEPT ![1][1] = 5][1] = <<5>>
+ASSUME [a : {1, 2}, b : {3}] = {[a |-> 1, b |-> 3], [a |-> 2, b |-> 3]}
+ASSUME [x \in {1, 2} |-> x] \in [{1, 2} -> Nat]
+ASSUME [a |-> 1, b |-> 2] \in [a : Nat, b : {2}]
+ASSUME [x, y \in {1, 2} |-> x + y][1, 2] = 3
+ASSUME Fact[5] = 120
+
+\* Logic and binding
+ASSUME (TRUE => FALSE) = FALSE /\ (FALSE => FALSE)
+ASSUME (TRUE <=> TRUE) /\ ~(TRUE <=> FALSE)
+ASSUME ~FALSE /\ (FALSE \/ TRUE)
+ASSUME IF 1 = 1 THEN TRUE ELSE FALSE
+ASSUME CASE 1 = 2 -> FALSE [] OTHER -> TRUE
+ASSUME CASE 1 = 2 -> FALSE [] 2 = 2 -> TRUE
+ASSUME LET x == 2 IN x + 1 = 3
+ASSUME LET f(a, b) == a - b IN f(5, 2) = 3
+ASSUME \A x \in {} : FALSE
+ASSUME \E x \in {1, 2} : x = 2
+ASSUME ~(\E x \in {} : TRUE)
+ASSUME \A x \in {1, 2}, y \in {3} : x < y
+ASSUME \E <<x, y>> \in {<<1, 2>>} : x + y = 3
+ASSUME (CHOOSE x \in {1, 2, 3} : x > 2) = 3
+ASSUME Twice(Inc, 1) = 3
+ASSUME Twice(LAMBDA y : y * 2, 3) = 12
+ASSUME Sum({1, 2, 3}) = 6
+====

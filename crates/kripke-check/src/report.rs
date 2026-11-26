@@ -14,6 +14,7 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
     match verdict {
         Verdict::Pass | Verdict::GoalsReached => 0,
         Verdict::AssumptionFalse(_)
+        | Verdict::AssumptionFailed(..)
         | Verdict::PostconditionFalse(_)
         | Verdict::PostconditionFailed(..) => 10,
         Verdict::Deadlock => 11,
@@ -286,7 +287,7 @@ pub fn result_lines(
             out.push("Every reachability goal is reached; the search stops there.".to_owned());
         }
         Verdict::PostconditionFalse(at) => out.push(format!("Error: Assumption {at} is false.")),
-        Verdict::PostconditionFailed(at, message) => {
+        Verdict::AssumptionFailed(at, message) | Verdict::PostconditionFailed(at, message) => {
             out.push(format!("Error: Evaluating assumption {at} failed."));
             out.push(message.clone());
         }
@@ -296,7 +297,10 @@ pub fn result_lines(
         }
     }
     goal_lines(model, outcome, &mut out);
-    if !matches!(outcome.verdict, Verdict::AssumptionFalse(_)) {
+    if !matches!(
+        outcome.verdict,
+        Verdict::AssumptionFalse(_) | Verdict::AssumptionFailed(..)
+    ) {
         out.push(format!(
             "{} states generated, {} distinct states found, {} states left on queue.",
             outcome.generated, outcome.distinct, outcome.left

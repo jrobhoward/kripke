@@ -49,6 +49,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 # commits not yet pushed. Run before every push.
 scripts/check-secrets.sh --push
 
+# Coverage (cargo-llvm-cov): each file's share of lines run, in
+# target/check/coverage.txt; not among the default checks, and no threshold.
+scripts/check.sh coverage
+
 # Supply chain: run before adding or updating any dependency.
 cargo deny check licenses bans sources advisories
 
