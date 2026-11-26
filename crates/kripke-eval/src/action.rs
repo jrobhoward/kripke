@@ -353,10 +353,22 @@ impl Model {
         part: &Partial<'v>,
         which: &'static str,
     ) -> Result<&'v [Value<'v>], Fail> {
-        if let Some(slot) = part.iter().position(Option::is_none) {
+        if part.iter().any(Option::is_none) {
+            let state = self
+                .variables
+                .iter()
+                .zip(part.iter())
+                .map(|(&v, value)| {
+                    (
+                        self.spec.decl(v).name.clone(),
+                        value.as_ref().map(|value| self.show_value(value)),
+                    )
+                })
+                .collect();
             return Err(Box::new(EvalError::NotSpecified {
                 which,
-                variable: self.spec.decl(self.variables[slot]).name.clone(),
+                state,
+                action: None,
             }));
         }
         Ok(part

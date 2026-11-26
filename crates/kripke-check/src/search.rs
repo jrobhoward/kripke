@@ -1416,8 +1416,18 @@ impl InOrder<'_, '_> {
         }
         self.count(&kept[..counted], &expanded, skip, level);
         if stop.is_none() {
-            // The successor that failed to be admitted was generated.
-            if let Some(Early::Admit(..)) = early {
+            // The successor that failed to be admitted was generated, and
+            // so was one not completely specified, as TLC counts them.
+            if let Some(
+                Early::Admit(..)
+                | Early::Failed(
+                    _,
+                    EvalError::NotSpecified {
+                        which: "Successor", ..
+                    },
+                ),
+            ) = early
+            {
                 self.out.generated += 1;
             }
             stop = early.and_then(|e| early_stop(e, batch));
@@ -1993,6 +2003,29 @@ impl Search<'_, '_, '_> {
     }
 
     /// The first successor of `from`, by action, that `matches`.
+    /// A successor not completely specified, as TLC reports it: with the
+    /// label of the action that made it, the first in TLC's order that
+    /// leaves a variable without a value from the trace's last state.
+    fn label_unspecified(&self, verdict: &mut Verdict) {
+        let Verdict::Error(EvalError::NotSpecified {
+            which: "Successor",
+            action,
+            ..
+        }) = verdict
+        else {
+            return;
+        };
+        let Some(from) = self.out.trace.last().map(|s| s.state) else {
+            return;
+        };
+        set_level(self.out.trace.len() as u64);
+        *action = self.plan.actions.iter().find_map(|a| {
+            let arena = Bump::new();
+            let made = self.model.action_states(a, from, &arena, &mut |_| Ok(()));
+            matches!(made, Err(EvalError::NotSpecified { .. })).then(|| a.trace_label())
+        });
+    }
+
     fn successor(&self, from: State, matches: impl Fn(&[Value<'_>]) -> bool) -> Option<Step> {
         for action in &self.plan.actions {
             let arena = Bump::new();
@@ -2245,7 +2278,9 @@ pub fn check(
                 }
                 _ => search.trace(stop.at, stop.then),
             };
-            search.out.verdict = stop.verdict;
+            let mut verdict = stop.verdict;
+            search.label_unspecified(&mut verdict);
+            search.out.verdict = verdict;
         }
         Ok(()) => search.check_liveness(events),
     }

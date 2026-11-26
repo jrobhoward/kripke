@@ -692,6 +692,14 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A state the initial predicate or the next-state action leaves
+  incomplete is reported as TLC 2026.02.28 reports it: a successor names
+  every variable without a value (`The following variables are not
+  defined: y, z.`), the trace ends with it, `null` for those, and it
+  counts as generated; an initial state is `current state is not a legal
+  state` with the state, without the counts, exit 255. kripke named the
+  first variable only, left the successor out of the trace and the
+  counts, and exited with 75 for both.
 - An assumption or `POSTCONDITION` using an operator kripke does not
   evaluate yet is refused as such (`Error: not supported: ...`, exit 75,
   as in `Init`), where since the assumptions' change of 2026-11-25 it was

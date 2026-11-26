@@ -21,7 +21,7 @@ mod stdlib;
 mod temporal;
 mod tlc;
 
-pub use error::EvalError;
+pub use error::{EvalError, partial_state};
 pub use model::{Behavior, Model, State, config_texts};
 pub use split::Action;
 pub use temporal::{Live, OfNext, Pred};

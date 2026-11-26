@@ -4,7 +4,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kripke_eval::{EvalError, Model};
+use kripke_eval::{EvalError, Model, partial_state};
 
 use crate::search::{LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
@@ -27,6 +27,10 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
         Verdict::TemporalPrefixViolated(_) => 12,
         // TLC's status for a false `Assert`.
         Verdict::Error(EvalError::AssertFailed { .. }) => 14,
+        // TLC's "current state is not a legal state".
+        Verdict::Error(EvalError::NotSpecified {
+            which: "Initial", ..
+        }) => 255,
         Verdict::Error(_) => 75,
         // TLC's status for a run that did not finish.
         Verdict::Stopped | Verdict::Failed(_) => 255,
@@ -276,6 +280,34 @@ pub fn result_lines(
             out.push("Error: Deadlock reached.".to_owned());
             behavior(&mut out);
         }
+        Verdict::Error(
+            e @ EvalError::NotSpecified {
+                which: "Successor",
+                state,
+                action,
+            },
+        ) => {
+            // TLC's blank line, and the successor after the trace, its
+            // variables without a value as `null`.
+            out.push(format!("Error: {e}"));
+            out.push(String::new());
+            behavior(&mut out);
+            out.push(format!(
+                "State {}: {}",
+                outcome.trace.len() + 1,
+                action.as_deref().unwrap_or("<?>")
+            ));
+            out.push(partial_state(state));
+            out.push(String::new());
+        }
+        Verdict::Error(
+            e @ EvalError::NotSpecified {
+                which: "Initial", ..
+            },
+        ) => {
+            out.push(format!("Error: {e}"));
+            out.push(String::new());
+        }
         Verdict::Error(e) => {
             out.push(format!("Error: {e}"));
             if !outcome.trace.is_empty() {
@@ -299,7 +331,12 @@ pub fn result_lines(
     goal_lines(model, outcome, &mut out);
     if !matches!(
         outcome.verdict,
-        Verdict::AssumptionFalse(_) | Verdict::AssumptionFailed(..)
+        Verdict::AssumptionFalse(_)
+            | Verdict::AssumptionFailed(..)
+            | Verdict::Error(EvalError::NotSpecified {
+                which: "Initial",
+                ..
+            })
     ) {
         out.push(format!(
             "{} states generated, {} distinct states found, {} states left on queue.",

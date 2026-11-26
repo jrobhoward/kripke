@@ -885,6 +885,64 @@ fn masked(o: &Output) -> String {
         .join("\n")
 }
 
+/// Checks `module` (its text, module `name`) with `INIT Init` and `NEXT
+/// Next`, through kripke's own front end.
+fn kripke_text(name: &str, module: &str) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join(format!("{name}.tla"));
+    std::fs::write(&spec, module).unwrap();
+    std::fs::write(
+        dir.path().join(format!("{name}.cfg")),
+        "INIT Init\nNEXT Next\n",
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-metadir")
+        .arg(dir.path().join("meta"))
+        .arg(&spec)
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn kripke____successor_not_completely_specified____is_reported_with_the_state_as_tlc_does() {
+    let module = "---- MODULE W ----\nEXTENDS Naturals\nVARIABLES x, y, z\n\
+                  Init == x = 0 /\\ y = 0 /\\ z = 0\nNext == x' = (x + 1) % 3\n====\n";
+
+    let got = kripke_text("W", module);
+
+    // TLC 2026.02.28's lines, word for word.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(75), "{text}");
+    let expected = "Error: Successor state is not completely specified by the next-state action. \
+                    The following variables are not defined: y, z.\n\n\
+                    Error: The behavior up to this point is:\n\
+                    State 1: <Initial predicate>\n/\\ x = 0\n/\\ y = 0\n/\\ z = 0\n\n\
+                    State 2: <Next line 5, col 9 to line 5, col 24 of module W>\n\
+                    /\\ x = 1\n/\\ y = null\n/\\ z = null\n\n\
+                    2 states generated, 1 distinct states found, 0 states left on queue.";
+    assert!(text.contains(expected), "{text}");
+}
+
+#[test]
+fn kripke____initial_state_not_completely_specified____is_not_a_legal_state_as_in_tlc() {
+    let module = "---- MODULE NI ----\nVARIABLES x, y, z\nInit == x = 0\n\
+                  Next == UNCHANGED <<x, y, z>>\n====\n";
+
+    let got = kripke_text("NI", module);
+
+    // TLC 2026.02.28: the state, no counts, exit 255.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    let expected = "Error: current state is not a legal state\n\
+                    While working on the initial state:\n\
+                    /\\ x = 0\n/\\ y = null\n/\\ z = null\n\n";
+    assert!(text.contains(expected), "{text}");
+    assert!(!text.contains("states generated"), "{text}");
+}
+
 #[test]
 fn kripke____assumption_kripke_does_not_evaluate____is_refused_not_reported_false() {
     let dir = tempfile::tempdir().unwrap();

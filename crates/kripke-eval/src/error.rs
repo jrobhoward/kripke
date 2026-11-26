@@ -6,6 +6,47 @@ use kripke_ir::Loc;
 use kripke_value::ValueError;
 use thiserror::Error;
 
+/// TLC's message of a state not completely specified.
+fn not_specified(which: &str, state: &[(String, Option<String>)]) -> String {
+    if which == "Initial" {
+        return format!(
+            "current state is not a legal state\nWhile working on the initial state:\n{}",
+            partial_state(state)
+        );
+    }
+    let missing: Vec<&str> = state
+        .iter()
+        .filter(|(_, v)| v.is_none())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let (noun, verb) = if missing.len() == 1 {
+        ("variable", "is")
+    } else {
+        ("variables", "are")
+    };
+    format!(
+        "Successor state is not completely specified by the next-state action. The following {noun} {verb} not defined: {}.",
+        missing.join(", ")
+    )
+}
+
+/// A state as TLC prints it, a variable without a value as `null`: `/\ x
+/// = 1` per variable, or `x = 1` for a state of one variable.
+#[must_use]
+pub fn partial_state(state: &[(String, Option<String>)]) -> String {
+    let shown = |(name, value): &(String, Option<String>)| {
+        format!("{name} = {}", value.as_deref().unwrap_or("null"))
+    };
+    if let [one] = state {
+        return shown(one);
+    }
+    state
+        .iter()
+        .map(|v| format!("/\\ {}", shown(v)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Where an error happened, if known, for messages.
 fn at(loc: &Option<Loc>) -> String {
     loc.as_ref().map_or_else(String::new, |l| format!(" ({l})"))
@@ -119,13 +160,20 @@ pub enum EvalError {
         shown: String,
     },
     /// A state the initial predicate or the next-state action does not
-    /// give every variable a value in.
-    #[error("{which} state is not completely specified: {variable} has no value")]
+    /// give every variable a value in, in TLC's words: an initial one with
+    /// the state, its variables without a value as `null`; a successor
+    /// naming them (the search prints the state after the trace).
+    #[error("{}", not_specified(which, state))]
     NotSpecified {
         /// "Initial" or "Successor".
         which: &'static str,
-        /// The first variable without a value.
-        variable: String,
+        /// Each variable, in TLC's order, with its value as TLC prints it
+        /// in a state, or `None` without one.
+        state: Vec<(String, Option<String>)>,
+        /// The label of the action that made a successor, `<Next line 5,
+        /// col 9 to line 5, col 24 of module M>`, once the search has
+        /// found it.
+        action: Option<String>,
     },
 }
 
