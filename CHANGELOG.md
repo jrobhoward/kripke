@@ -504,6 +504,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `kripke-oracle compare` takes a difference in depth as a note when the
+  checkers ran with several workers, even after a complete search: TLC's
+  depth with several workers is not exact (bulkhead's `L1_Links`: 11 with
+  one worker, 12 with twelve). Distinct states still must match.
 - Under `SYMMETRY` a variable no permutation can change is hashed once,
   not once a permutation, and a successor takes the hashes of the
   variables it leaves unchanged from its parent's images, hashed once for

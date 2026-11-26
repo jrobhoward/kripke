@@ -87,13 +87,23 @@ fn compare____violated_name_differs____is_different() {
 }
 
 #[test]
-fn compare____complete_search_with_many_workers____compares_distinct_and_depth() {
+fn compare____complete_search_with_many_workers____compares_distinct_depth_a_note() {
     let reference = outcome(Verdict::Pass, 2728, 18, None, 9000);
     let candidate = outcome(Verdict::Pass, 2727, 17, None, 9000);
 
     let got = compare(&reference, &candidate, 12);
 
-    assert_eq!(fields(&got).0, vec![Field::Distinct, Field::Depth]);
+    assert_eq!(fields(&got), (vec![Field::Distinct], vec![Field::Depth]));
+}
+
+#[test]
+fn compare____complete_search_with_one_worker____compares_depth() {
+    let reference = outcome(Verdict::Pass, 2728, 18, None, 9000);
+    let candidate = outcome(Verdict::Pass, 2728, 17, None, 9000);
+
+    let got = compare(&reference, &candidate, 1);
+
+    assert_eq!(fields(&got).0, vec![Field::Depth]);
 }
 
 #[test]

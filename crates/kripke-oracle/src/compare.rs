@@ -1,10 +1,12 @@
 //! Compares a candidate's outcome with a reference's.
 //!
-//! The verdict (with the violated name) must be equal. Distinct states and
-//! depth must be equal for a complete search, and for any search with one
+//! The verdict (with the violated name) must be equal. Distinct states
+//! must be equal for a complete search, and for any search with one
 //! worker; after a violation with several workers TLC's own counts and
 //! depth are racy (tlx's `docs/compat.md`, D-3), so a difference there is a
-//! note. The counterexample's length must be equal for a safety violation
+//! note. Depth must be equal with one worker only: TLC's with several is
+//! not exact even for a complete search (bulkhead's `L1_Links`, 2026-11-26:
+//! 11 with one worker, 12 with twelve), so there a difference is a note. The counterexample's length must be equal for a safety violation
 //! found with one worker, where breadth-first search makes it a shortest
 //! one. Generated states are always a note: checkers count re-evaluated
 //! successors differently. A run that timed out is not compared.
@@ -115,6 +117,7 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
     // Counts and depth are exact for a complete search, and for any search
     // with one worker; after an early stop with several, they are racy.
     let exact_counts = workers == 1 || reference.verdict == Verdict::Pass;
+    let exact_depth = workers == 1;
     let shortest_trace = workers == 1 && reference.verdict.is_safety_violation();
     for (field, strict, r, c) in [
         (
@@ -123,7 +126,7 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
             reference.distinct,
             candidate.distinct,
         ),
-        (Field::Depth, exact_counts, reference.depth, candidate.depth),
+        (Field::Depth, exact_depth, reference.depth, candidate.depth),
         (
             Field::TraceLength,
             shortest_trace,
