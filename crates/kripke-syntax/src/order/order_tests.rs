@@ -4,6 +4,7 @@
 
 use super::lexer::{Kind, tokenize};
 use super::tlc_string_order;
+use crate::error::OrderError;
 
 fn position(order: &[String], text: &str) -> usize {
     order
@@ -68,7 +69,10 @@ fn tlc_string_order____missing_module____is_an_error() {
 
     assert_eq!(
         got,
-        Err("Cannot find source file for module Nowhere imported in module M.".to_owned())
+        Err(OrderError::NotFound {
+            module: "Nowhere".to_owned(),
+            importer: "M".to_owned(),
+        })
     );
 }
 

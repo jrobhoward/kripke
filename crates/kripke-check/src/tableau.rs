@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
+use crate::error::TemporalError;
 use crate::liveness::{Cond, Nnf};
 
 /// The most nodes a tableau may have.
@@ -70,12 +71,13 @@ impl Tableau {
     ///
     /// # Errors
     ///
-    /// A message when it would have more than [`MAX_NODES`] nodes.
+    /// [`TemporalError::TableauTooLarge`] when it would have more than
+    /// [`MAX_NODES`] nodes.
     pub(crate) fn new(
         formulas: &[Nnf],
         action: &dyn Fn(usize) -> bool,
         intern: &mut dyn FnMut(Cond) -> usize,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, TemporalError> {
         // A node is what it holds and what it promises: two ways may hold
         // the same and promise differently.
         let mut ids: HashMap<Particle, usize> = HashMap::new();
@@ -86,12 +88,12 @@ impl Tableau {
                          held: &mut Vec<BTreeSet<Nnf>>,
                          promised: &mut Vec<BTreeSet<Nnf>>,
                          queue: &mut VecDeque<usize>|
-         -> Result<usize, String> {
+         -> Result<usize, TemporalError> {
             if let Some(&id) = ids.get(&p) {
                 return Ok(id);
             }
             if held.len() >= MAX_NODES {
-                return Err(format!("a tableau of more than {MAX_NODES} nodes"));
+                return Err(TemporalError::TableauTooLarge(MAX_NODES));
             }
             let id = held.len();
             ids.insert(p.clone(), id);

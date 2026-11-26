@@ -18,6 +18,7 @@ mod strings;
 
 use std::collections::{HashMap, HashSet};
 
+use crate::error::OrderError;
 use lexer::{Kind, Token, tokenize};
 
 /// The standard modules a spec may ship its own file of, which SANY reads
@@ -68,7 +69,7 @@ pub fn tlc_string_order(
     source: &str,
     config_texts: &[String],
     load: &mut dyn FnMut(&str) -> Option<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, OrderError> {
     let mut order = Order::default();
     config_texts.iter().for_each(|text| order.intern(text));
     strings::TLC_STARTUP_STRINGS
@@ -178,7 +179,7 @@ impl<'a> Modules<'a> {
     fn new(
         source: &'a str,
         load: &'a mut dyn FnMut(&str) -> Option<String>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, OrderError> {
         let mut modules = Self {
             source,
             load,
@@ -190,7 +191,7 @@ impl<'a> Modules<'a> {
         Ok(modules)
     }
 
-    fn file(&mut self, name: Option<&str>) -> Result<Unit, String> {
+    fn file(&mut self, name: Option<&str>) -> Result<Unit, OrderError> {
         let key = name.map(str::to_owned);
         if let Some(unit) = self.units.get(&key) {
             return Ok(unit.clone());
@@ -238,7 +239,7 @@ impl<'a> Modules<'a> {
         Ok(unit)
     }
 
-    fn unit(&mut self, name: Option<&str>) -> Result<Unit, String> {
+    fn unit(&mut self, name: Option<&str>) -> Result<Unit, OrderError> {
         if let Some(unit) = name.and_then(|name| self.nested.get(name)) {
             return Ok(unit.clone());
         }
@@ -246,12 +247,12 @@ impl<'a> Modules<'a> {
     }
 
     /// Whether SANY found a source for a module: its file has a token.
-    fn is_found(&mut self, name: Option<&str>) -> Result<bool, String> {
+    fn is_found(&mut self, name: Option<&str>) -> Result<bool, OrderError> {
         let unit = self.unit(name)?;
         Ok(!self.files[unit.file].is_empty())
     }
 
-    fn tokens(&mut self, name: Option<&str>) -> Result<Vec<Token>, String> {
+    fn tokens(&mut self, name: Option<&str>) -> Result<Vec<Token>, OrderError> {
         let unit = self.unit(name)?;
         Ok(self.files[unit.file][unit.start..unit.end].to_vec())
     }
@@ -449,7 +450,7 @@ impl Parse {
         &mut self,
         modules: &mut Modules<'_>,
         name: Option<&str>,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, OrderError> {
         let key = name.map(str::to_owned);
         if let Some(&id) = self.by_unit.get(&key) {
             return Ok(id);
@@ -468,7 +469,7 @@ impl Parse {
         Ok(id)
     }
 
-    fn referenced(&mut self, modules: &mut Modules<'_>, name: &str) -> Result<usize, String> {
+    fn referenced(&mut self, modules: &mut Modules<'_>, name: &str) -> Result<usize, OrderError> {
         match self.inner_modules.get(name) {
             Some(&id) => Ok(id),
             None => self.unit_references(modules, Some(name)),
@@ -490,7 +491,7 @@ impl Parse {
         module: usize,
         visited: &mut HashSet<String>,
         is_instance: bool,
-    ) -> Result<Option<(usize, String)>, String> {
+    ) -> Result<Option<(usize, String)>, OrderError> {
         if !visited.insert(self.references[module].key.clone()) {
             return Ok(None);
         }
@@ -520,7 +521,7 @@ impl Parse {
         Ok(None)
     }
 
-    fn run(&mut self, modules: &mut Modules<'_>, order: &mut Order) -> Result<(), String> {
+    fn run(&mut self, modules: &mut Modules<'_>, order: &mut Order) -> Result<(), OrderError> {
         let root_tokens = modules.tokens(None)?;
         for (index, text) in parsed_texts(&root_tokens).iter().enumerate() {
             if index == 3 {
@@ -555,9 +556,10 @@ impl Parse {
                         .get(2)
                         .map_or_else(String::new, |token| token.text.clone())
                 });
-                return Err(format!(
-                    "Cannot find source file for module {name} imported in module {importer}."
-                ));
+                return Err(OrderError::NotFound {
+                    module: name,
+                    importer,
+                });
             }
             let tokens = modules.tokens(Some(&name))?;
             parsed_texts(&tokens)
@@ -578,7 +580,7 @@ impl Parse {
         dependencies: &HashMap<Option<String>, Vec<String>>,
         analyzed: &mut HashSet<Option<String>>,
         order: &mut Order,
-    ) -> Result<(), String> {
+    ) -> Result<(), OrderError> {
         if !analyzed.insert(name.clone()) {
             return Ok(());
         }

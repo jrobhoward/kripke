@@ -5,7 +5,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{CheckError, StoreError};
+use super::{CheckError, StoreError, SymmetryError, TemporalError};
 
 #[test]
 fn display____each_kind____is_the_message_it_always_was() {
@@ -73,4 +73,33 @@ fn check_error____a_checkpoint_that_cannot_be_recovered____says_so_before_the_ca
         error.to_string(),
         "cannot recover the checkpoint: no checkpoint in run"
     );
+}
+
+#[test]
+fn display____refusals_of_properties_and_symmetry____are_the_messages_they_always_were() {
+    let temporal = [
+        (
+            TemporalError::Property {
+                name: "Live".to_owned(),
+                why: Box::new(TemporalError::ActionForm),
+            },
+            "PROPERTY Live: Temporal formulas containing actions must be of forms <>[]A or []<>A.",
+        ),
+        (
+            TemporalError::TooManyCases(65_536),
+            "more than 65536 cases to check",
+        ),
+        (
+            TemporalError::TableauTooLarge(4_096),
+            "a tableau of more than 4096 nodes",
+        ),
+    ];
+
+    let shown: Vec<String> = temporal.iter().map(|(e, _)| e.to_string()).collect();
+    let symmetry = SymmetryError::NotModelValues.to_string();
+
+    for (got, (_, expected)) in shown.iter().zip(&temporal) {
+        assert_eq!(got, expected);
+    }
+    assert_eq!(symmetry, "permutations must be of model values");
 }

@@ -492,6 +492,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Refusals that were strings are types, their messages unchanged:
+  `kripke_check::TemporalError` (a temporal property kripke does not
+  check), `SymmetryError` (a `SYMMETRY` set), `kripke_syntax::OrderError`
+  (TLC's string order not computed), and the standard modules' operators'
+  errors inside `kripke-eval`.
 - `-help` lists `-help` and `-version` with the other options, and says
   that `-xml FILE` reads SANY's export instead of kripke's own front end
   or SANY.

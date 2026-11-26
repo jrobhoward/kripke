@@ -5,6 +5,8 @@
 
 use kripke_value::{Bump, LazySet, Pairs, Value, Values, cardinality, elements, tlc_eq};
 
+use crate::error::StdError;
+
 /// A standard-module operator kripke evaluates natively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StdOp {
@@ -105,28 +107,28 @@ impl StdOp {
     }
 }
 
-fn int(v: &Value<'_>) -> Result<i32, String> {
+fn int(v: &Value<'_>) -> Result<i32, StdError> {
     match v {
         Value::Int(n) => Ok(*n),
-        other => Err(format!("expected an integer, found a {}", other.kind())),
+        other => Err(StdError::NotInteger(other.kind())),
     }
 }
 
-fn seq<'v>(v: &Value<'v>) -> Result<&'v [Value<'v>], String> {
+fn seq<'v>(v: &Value<'v>) -> Result<&'v [Value<'v>], StdError> {
     match *v {
         Value::Tuple(items) => Ok(items),
-        other => Err(format!("expected a sequence, found a {}", other.kind())),
+        other => Err(StdError::NotSequence(other.kind())),
     }
 }
 
-fn overflow<T>(r: Option<T>, what: &str) -> Result<T, String> {
-    r.ok_or_else(|| format!("integer overflow in {what} (TLC's integers are 32-bit)"))
+fn overflow<T>(r: Option<T>, what: &'static str) -> Result<T, StdError> {
+    r.ok_or(StdError::Overflow(what))
 }
 
-fn length(n: usize) -> Result<Value<'static>, String> {
+fn length(n: usize) -> Result<Value<'static>, StdError> {
     i32::try_from(n)
         .map(Value::Int)
-        .map_err(|_| "length past TLC's 32-bit integers".to_owned())
+        .map_err(|_| StdError::LengthOverflow)
 }
 
 /// Floor division, as TLC's `\div`.
@@ -147,8 +149,8 @@ pub(crate) fn apply<'v>(
     args: &[Value<'v>],
     arena: &'v Bump,
     print: &mut dyn FnMut(&[Value<'v>]),
-) -> Result<Value<'v>, String> {
-    let a = |i: usize| args.get(i).ok_or_else(|| "missing argument".to_owned());
+) -> Result<Value<'v>, StdError> {
+    let a = |i: usize| args.get(i).ok_or(StdError::MissingArgument);
     let tuple = |items: &[Value<'v>]| Value::Tuple(arena.alloc_slice_copy(items));
     Ok(match op {
         StdOp::Plus => Value::Int(overflow(int(a(0)?)?.checked_add(int(a(1)?)?), "+")?),
@@ -158,9 +160,9 @@ pub(crate) fn apply<'v>(
             let (base, exp) = (int(a(0)?)?, int(a(1)?)?);
             // TLC's `Integers.Exp`: an error, not 1.
             if base == 0 && exp == 0 {
-                return Err("0^0 is undefined".to_owned());
+                return Err(StdError::ZeroToZero);
             }
-            let exp = u32::try_from(exp).map_err(|_| format!("negative exponent {exp} in ^"))?;
+            let exp = u32::try_from(exp).map_err(|_| StdError::NegativeExponent(exp))?;
             Value::Int(overflow(base.checked_pow(exp), "^")?)
         }
         StdOp::Lt => Value::Bool(int(a(0)?)? < int(a(1)?)?),
@@ -170,16 +172,14 @@ pub(crate) fn apply<'v>(
         StdOp::Mod => {
             let (x, y) = (int(a(0)?)?, int(a(1)?)?);
             if y <= 0 {
-                return Err(format!(
-                    "the second argument of % should be a positive number, but is {y}"
-                ));
+                return Err(StdError::ModNotPositive(y));
             }
             Value::Int(x.rem_euclid(y))
         }
         StdOp::Div => {
             let (x, y) = (int(a(0)?)?, int(a(1)?)?);
             if y == 0 {
-                return Err("division by zero in \\div".to_owned());
+                return Err(StdError::DivisionByZero);
             }
             Value::Int(overflow(floor_div(x, y), "\\div")?)
         }
@@ -203,14 +203,11 @@ pub(crate) fn apply<'v>(
             items.push(*a(1)?);
             Value::tuple(items)
         }
-        StdOp::Head => seq(a(0)?)?
-            .first()
-            .copied()
-            .ok_or_else(|| "Head of the empty sequence".to_owned())?,
+        StdOp::Head => seq(a(0)?)?.first().copied().ok_or(StdError::HeadOfEmpty)?,
         StdOp::Tail => {
             let items = seq(a(0)?)?;
             if items.is_empty() {
-                return Err("Tail of the empty sequence".to_owned());
+                return Err(StdError::TailOfEmpty);
             }
             tuple(&items[1..])
         }
@@ -222,7 +219,7 @@ pub(crate) fn apply<'v>(
             } else {
                 let len = i64::try_from(items.len()).unwrap_or(i64::MAX);
                 if m < 1 || i64::from(n) > len {
-                    return Err(format!("SubSeq({m}, {n}) of a sequence of length {len}"));
+                    return Err(StdError::SubSeq { m, n, len });
                 }
                 let (lo, hi) = (
                     usize::try_from(m - 1).unwrap_or(0),
@@ -233,26 +230,25 @@ pub(crate) fn apply<'v>(
         }
         StdOp::IsFiniteSet => Value::Bool(cardinality(a(0)?).is_ok_and(|n| n.is_some())),
         StdOp::Cardinality => {
-            let n = cardinality(a(0)?)
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("Cardinality of a {}", a(0).map_or("value", Value::kind)))?;
+            let n = cardinality(a(0)?)?
+                .ok_or_else(|| StdError::Cardinality(a(0).map_or("value", Value::kind)))?;
             length(usize::try_from(n).unwrap_or(usize::MAX))?
         }
         StdOp::SingletonFn => {
             let mut pairs = Pairs::with_capacity_in(1, arena);
             pairs.push((*a(0)?, *a(1)?));
-            Value::function(pairs).map_err(|e| e.to_string())?
+            Value::function(pairs)?
         }
         StdOp::Merge => {
             let (f, g) = (a(0)?, a(1)?);
             let (Some(first), Some(more)) = (f.pairs(), g.pairs()) else {
-                return Err("@@ of values that are not functions".to_owned());
+                return Err(StdError::MergeNotFunctions);
             };
             let mut pairs = Pairs::from_iter_in(first, arena);
             for (k, v) in more {
                 let mut present = false;
                 for (existing, _) in pairs.iter() {
-                    if tlc_eq(existing, &k, arena).map_err(|e| e.to_string())? {
+                    if tlc_eq(existing, &k, arena)? {
                         present = true;
                         break;
                     }
@@ -261,7 +257,7 @@ pub(crate) fn apply<'v>(
                     pairs.push((k, v));
                 }
             }
-            Value::function(pairs).map_err(|e| e.to_string())?
+            Value::function(pairs)?
         }
         StdOp::Print => {
             print(&[*a(0)?, *a(1)?]);
@@ -273,10 +269,10 @@ pub(crate) fn apply<'v>(
         }
         StdOp::TlcEval => *a(0)?,
         StdOp::Permutations => {
-            let items = elements(a(0)?, arena).map_err(|e| e.to_string())?;
+            let items = elements(a(0)?, arena)?;
             let mut perms = Values::new_in(arena);
             permute(items, &mut (0..items.len()).collect(), 0, &mut perms)?;
-            Value::set(perms).map_err(|e| e.to_string())?
+            Value::set(perms)?
         }
         StdOp::Assert
         | StdOp::SelectSeq
@@ -291,7 +287,7 @@ pub(crate) fn apply<'v>(
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents
         | StdOp::Unsupported => {
-            return Err("internal: operator needs the evaluator".to_owned());
+            return Err(StdError::NeedsEvaluator);
         }
     })
 }
@@ -302,11 +298,11 @@ fn permute<'v>(
     order: &mut Vec<usize>,
     k: usize,
     out: &mut Values<'v>,
-) -> Result<(), String> {
+) -> Result<(), StdError> {
     if k == order.len() {
         let mut pairs = Pairs::with_capacity_in(items.len(), out.bump());
         pairs.extend(items.iter().copied().zip(order.iter().map(|&i| items[i])));
-        out.push(Value::function(pairs).map_err(|e| e.to_string())?);
+        out.push(Value::function(pairs)?);
         return Ok(());
     }
     for i in k..order.len() {

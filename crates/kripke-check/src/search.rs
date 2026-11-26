@@ -25,7 +25,7 @@ use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
 
 use crate::checkpoint::{self, At, Checkpointing, Writer};
-use crate::error::{CheckError, StoreError};
+use crate::error::{CheckError, StoreError, SymmetryError};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::fpstore::{FPMEM, table_bits};
 use crate::fpstore::{FpStore, Seen};
@@ -559,7 +559,8 @@ fn plan<'a>(model: &'a Model, config: &Config, options: &Options) -> Result<Plan
             .iter()
             .map(|f| model.temporal(f))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut live = Liveness::new(liveness, fairness).map_err(CheckError::Unsupported)?;
+        let mut live = Liveness::new(liveness, fairness)
+            .map_err(|e| CheckError::Unsupported(e.to_string()))?;
         if let Some(next) = behavior.next {
             live.mark_next(model, next);
         }
@@ -714,10 +715,11 @@ where
 ///
 /// # Errors
 ///
-/// A message when a permutation maps a model value to something else.
+/// [`SymmetryError::NotModelValues`] when a permutation maps a model
+/// value to something else.
 fn subgroup(
     generators: &[Vec<(Symbol, Value<'static>)>],
-) -> Result<Vec<Vec<(Symbol, Value<'static>)>>, String> {
+) -> Result<Vec<Vec<(Symbol, Value<'static>)>>, SymmetryError> {
     type Perm = BTreeMap<Symbol, Symbol>;
     // Each image's value, to give the group's permutations back as values.
     let mut values: BTreeMap<Symbol, Value<'static>> = BTreeMap::new();
@@ -726,7 +728,7 @@ fn subgroup(
         let mut perm = Perm::new();
         for (from, to) in g {
             let Value::Model { name, .. } = to else {
-                return Err("permutations must be of model values".to_owned());
+                return Err(SymmetryError::NotModelValues);
             };
             values.insert(*name, *to);
             if from != name {

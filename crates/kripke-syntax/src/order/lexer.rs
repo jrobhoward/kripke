@@ -7,6 +7,8 @@
 //! Copyright (c) 2026 chenglong (LICENSES/tla-rs-MIT.txt), itself a port
 //! of tla-ts's `lexer.ts`.
 
+use crate::error::OrderError;
+
 /// A token's kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -312,8 +314,9 @@ impl Lexer<'_> {
         }
     }
 
-    fn error(&self, message: &str) -> String {
-        format!("{message} at line {}, column {}", self.line, self.column())
+    /// `kind` of error, here.
+    fn error(&self, kind: fn(usize, usize) -> OrderError) -> OrderError {
+        kind(self.line, self.column())
     }
 
     /// A based numeral such as `\b101`, `\o17`, or `\hFF`, as typed.
@@ -355,11 +358,11 @@ impl Lexer<'_> {
     }
 
     /// Skips a `(* ... *)` comment, counting nested ones.
-    fn block_comment(&mut self) -> Result<(), String> {
+    fn block_comment(&mut self) -> Result<(), OrderError> {
         let mut depth = 0;
         loop {
             if self.index >= self.source.len() {
-                return Err(self.error("Unterminated comment"));
+                return Err(self.error(OrderError::UnterminatedComment));
             }
             if self.starts_with("(*", self.index) {
                 depth += 1;
@@ -377,13 +380,13 @@ impl Lexer<'_> {
     }
 
     /// A string literal, its contents unescaped.
-    fn string(&mut self) -> Result<(), String> {
+    fn string(&mut self) -> Result<(), OrderError> {
         let (line, column) = (self.line, self.column());
         let mut contents = String::new();
         self.advance(1);
         while self.source.get(self.index) != Some(&'"') {
             match self.source.get(self.index) {
-                None | Some('\n' | '\r') => return Err(self.error("Unterminated string")),
+                None | Some('\n' | '\r') => return Err(self.error(OrderError::UnterminatedString)),
                 Some('\\') => {
                     let escaped = match self.source.get(self.index + 1) {
                         Some('n') => '\n',
@@ -391,7 +394,7 @@ impl Lexer<'_> {
                         Some('r') => '\r',
                         Some('f') => '\u{c}',
                         Some(&escaped @ ('\\' | '"')) => escaped,
-                        _ => return Err(self.error("Invalid escape in string")),
+                        _ => return Err(self.error(OrderError::InvalidEscape)),
                     };
                     contents.push(escaped);
                     self.advance(2);
@@ -524,10 +527,9 @@ fn module_header(source: &[char]) -> Option<usize> {
 }
 
 /// SANY's tokens of a module and the modules nested in it, up to the end of the first module.
-pub(super) fn tokenize(text: &str) -> Result<Vec<Token>, String> {
+pub(super) fn tokenize(text: &str) -> Result<Vec<Token>, OrderError> {
     let source: Vec<char> = text.chars().collect();
-    let header = module_header(&source)
-        .ok_or_else(|| "Expected a module header such as ---- MODULE Name ----".to_owned())?;
+    let header = module_header(&source).ok_or(OrderError::NoHeader)?;
     let line = 1 + source[..header]
         .iter()
         .filter(|&&char| char == '\n')
@@ -582,7 +584,11 @@ pub(super) fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         } else if let Some((text, length)) = lexer.operator() {
             lexer.push(Kind::Operator, text, length);
         } else {
-            return Err(lexer.error(&format!("Unexpected character {char:?}")));
+            return Err(OrderError::UnexpectedCharacter(
+                char,
+                lexer.line,
+                lexer.column(),
+            ));
         }
     }
     Ok(lexer.tokens)

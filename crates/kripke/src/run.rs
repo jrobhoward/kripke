@@ -846,6 +846,7 @@ fn string_order(spec: &Path, config: &kripke_cfg::Config, out: &mut Out) -> Vec<
                     .find_map(|d| std::fs::read_to_string(d.join(format!("{name}.tla"))).ok())
             };
             kripke_syntax::tlc_string_order(&source, &kripke_eval::config_texts(config), &mut load)
+                .map_err(|e| e.to_string())
         });
     computed.unwrap_or_else(|e| {
         out.line(format!(

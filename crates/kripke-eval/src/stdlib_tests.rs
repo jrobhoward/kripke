@@ -16,7 +16,7 @@ fn arena() -> &'static Bump {
 }
 
 fn run(op: StdOp, args: &[Value<'static>]) -> Result<Value<'static>, String> {
-    apply(op, args, arena(), &mut |_| {})
+    apply(op, args, arena(), &mut |_| {}).map_err(|e| e.to_string())
 }
 
 fn int(n: i32) -> Value<'static> {

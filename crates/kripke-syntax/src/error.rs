@@ -76,3 +76,34 @@ pub enum LowerError {
     #[error("not lowered yet: {0}")]
     Unsupported(String),
 }
+
+/// Why TLC's string order is not computed: where SANY would fail to read a
+/// module, in SANY's words.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum OrderError {
+    /// A comment `(*` not closed, from its line and column.
+    #[error("Unterminated comment at line {0}, column {1}")]
+    UnterminatedComment(usize, usize),
+    /// A string not closed on its line.
+    #[error("Unterminated string at line {0}, column {1}")]
+    UnterminatedString(usize, usize),
+    /// A `\` in a string that is no escape.
+    #[error("Invalid escape in string at line {0}, column {1}")]
+    InvalidEscape(usize, usize),
+    /// A character that starts no token.
+    #[error("Unexpected character {0:?} at line {1}, column {2}")]
+    UnexpectedCharacter(char, usize, usize),
+    /// No `---- MODULE` line.
+    #[error("Expected a module header such as ---- MODULE Name ----")]
+    NoHeader,
+    /// A module that is neither beside the specification, in the library,
+    /// among the standard modules nor inside the file.
+    #[error("Cannot find source file for module {module} imported in module {importer}.")]
+    NotFound {
+        /// The module looked for.
+        module: String,
+        /// The module that names it.
+        importer: String,
+    },
+}

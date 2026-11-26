@@ -8,6 +8,41 @@ use std::path::{Path, PathBuf};
 use kripke_eval::EvalError;
 use thiserror::Error;
 
+/// Why kripke does not check a temporal property: put into
+/// [`CheckError::Unsupported`] where the search is planned.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum TemporalError {
+    /// An action predicate inside a temporal formula other than as `<>[]A`
+    /// or `[]<>A`, in TLC's words (`EC.TLC_LIVE_WRONG_FORMULA_FORMAT`).
+    #[error("Temporal formulas containing actions must be of forms <>[]A or []<>A.")]
+    ActionForm,
+    /// More cases in the property's normal form than kripke checks.
+    #[error("more than {0} cases to check")]
+    TooManyCases(usize),
+    /// A tableau of more nodes than kripke builds.
+    #[error("a tableau of more than {0} nodes")]
+    TableauTooLarge(usize),
+    /// One of the others, in the property named.
+    #[error("PROPERTY {name}: {why}")]
+    Property {
+        /// The property's name.
+        name: String,
+        /// Why it is not checked.
+        why: Box<TemporalError>,
+    },
+}
+
+/// Why a `SYMMETRY` set is refused: put into [`CheckError::Config`] with
+/// the set's name.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum SymmetryError {
+    /// A permutation maps a model value to something else.
+    #[error("permutations must be of model values")]
+    NotModelValues,
+}
+
 /// A model kripke cannot check as configured.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]

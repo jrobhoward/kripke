@@ -11,6 +11,70 @@ fn at(loc: &Option<Loc>) -> String {
     loc.as_ref().map_or_else(String::new, |l| format!(" ({l})"))
 }
 
+/// Why a standard module's operator fails on its arguments: reported as
+/// [`EvalError::Eval`] where it was applied, in these words.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub(crate) enum StdError {
+    /// A value of another kind where an integer is needed.
+    #[error("expected an integer, found a {0}")]
+    NotInteger(&'static str),
+    /// A value of another kind where a sequence is needed.
+    #[error("expected a sequence, found a {0}")]
+    NotSequence(&'static str),
+    /// A result past TLC's 32-bit integers, of the operator named.
+    #[error("integer overflow in {0} (TLC's integers are 32-bit)")]
+    Overflow(&'static str),
+    /// A length or cardinality past TLC's 32-bit integers.
+    #[error("length past TLC's 32-bit integers")]
+    LengthOverflow,
+    /// `0^0`.
+    #[error("0^0 is undefined")]
+    ZeroToZero,
+    /// A negative exponent.
+    #[error("negative exponent {0} in ^")]
+    NegativeExponent(i32),
+    /// `x % y` with `y` not positive.
+    #[error("the second argument of % should be a positive number, but is {0}")]
+    ModNotPositive(i32),
+    /// `x \div 0`.
+    #[error("division by zero in \\div")]
+    DivisionByZero,
+    /// `Head(<<>>)`.
+    #[error("Head of the empty sequence")]
+    HeadOfEmpty,
+    /// `Tail(<<>>)`.
+    #[error("Tail of the empty sequence")]
+    TailOfEmpty,
+    /// `SubSeq(s, m, n)` outside `s`.
+    #[error("SubSeq({m}, {n}) of a sequence of length {len}")]
+    SubSeq {
+        /// The first index.
+        m: i32,
+        /// The last index.
+        n: i32,
+        /// The sequence's length.
+        len: i64,
+    },
+    /// `Cardinality` of a set that cannot be counted, or of another kind
+    /// of value.
+    #[error("Cardinality of a {0}")]
+    Cardinality(&'static str),
+    /// `@@` of values that are not functions.
+    #[error("@@ of values that are not functions")]
+    MergeNotFunctions,
+    /// An operator applied to fewer arguments than it takes.
+    #[error("missing argument")]
+    MissingArgument,
+    /// An operator that takes an operator or the evaluator's state, given
+    /// here by mistake.
+    #[error("internal: operator needs the evaluator")]
+    NeedsEvaluator,
+    /// A value that cannot be compared, made or listed.
+    #[error("{0}")]
+    Value(#[from] ValueError),
+}
+
 /// An error TLC would report while binding the configuration or
 /// evaluating the specification. It is a result, never a panic.
 #[derive(Debug, Clone, PartialEq, Error)]

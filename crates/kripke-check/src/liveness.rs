@@ -28,6 +28,7 @@ use kripke_eval::{EvalError, Live, Model, OfNext, Pred};
 use kripke_ir::Expr;
 use kripke_value::{Bump, Value};
 
+use crate::error::TemporalError;
 use crate::fingerprint::Fingerprint;
 use crate::tableau::Tableau;
 use crate::tracelog::Place;
@@ -35,10 +36,6 @@ use crate::tracelog::Place;
 /// The most disjuncts a property's normal form may have (strong
 /// fairness doubles them: `SF` is a disjunction).
 const MAX_DISJUNCTS: usize = 1 << 16;
-
-/// TLC's refusal of an action predicate elsewhere than `[]<>A` and
-/// `<>[]A` (`EC.TLC_LIVE_WRONG_FORMULA_FORMAT`).
-const ACTION_FORMAT: &str = "Temporal formulas containing actions must be of forms <>[]A or []<>A.";
 
 /// A boolean combination of predicates, by index; `true` is positive.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -217,11 +214,11 @@ impl<'a> Liveness<'a> {
     ///
     /// # Errors
     ///
-    /// A message naming what kripke does not check yet.
+    /// What kripke does not check yet, in the property named.
     pub(crate) fn new(
         properties: Vec<(String, Live<'a>)>,
         fairness: Vec<Live<'a>>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, TemporalError> {
         let mut out = Self {
             preds: Vec::new(),
             conds: Vec::new(),
@@ -264,12 +261,18 @@ impl<'a> Liveness<'a> {
             parts.push(out.nnf(&p, true));
             let dnf = out
                 .dnf(&Nnf::And(parts))
-                .map_err(|why| format!("PROPERTY {name}: {why}"))?;
+                .map_err(|why| TemporalError::Property {
+                    name: name.clone(),
+                    why: Box::new(why),
+                })?;
             let mut disjuncts = Vec::with_capacity(dnf.len());
             for items in dnf {
                 disjuncts.push(
                     out.disjunct(&items)
-                        .map_err(|why| format!("PROPERTY {name}: {why}"))?,
+                        .map_err(|why| TemporalError::Property {
+                            name: name.clone(),
+                            why: Box::new(why),
+                        })?,
                 );
             }
             out.properties.push(Property { name, disjuncts });
@@ -304,7 +307,7 @@ impl<'a> Liveness<'a> {
     }
 
     /// A disjunct of its items, its tableau built.
-    fn disjunct(&mut self, items: &[Item]) -> Result<Disjunct, String> {
+    fn disjunct(&mut self, items: &[Item]) -> Result<Disjunct, TemporalError> {
         let (mut init, mut always, mut ae, mut ea, mut left) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for item in items {
@@ -360,20 +363,20 @@ impl<'a> Liveness<'a> {
     }
 
     /// `n` left to a tableau, which, as TLC's, takes no action predicate.
-    fn tableau_item(&mut self, n: &Nnf) -> Result<Vec<Vec<Item>>, String> {
+    fn tableau_item(&mut self, n: &Nnf) -> Result<Vec<Vec<Item>>, TemporalError> {
         if n.reads_step(&self.preds) {
-            return Err(ACTION_FORMAT.to_owned());
+            return Err(TemporalError::ActionForm);
         }
         self.formulas.push(n.clone());
         Ok(vec![vec![Item::Tableau(self.formulas.len() - 1)]])
     }
 
     /// The disjunctive normal form of `n`, each disjunct its items.
-    fn dnf(&mut self, n: &Nnf) -> Result<Vec<Vec<Item>>, String> {
+    fn dnf(&mut self, n: &Nnf) -> Result<Vec<Vec<Item>>, TemporalError> {
         if n.temporal_free() {
             let c = self.cond(n);
             if self.conds[c].reads_step(&self.preds) {
-                return Err(ACTION_FORMAT.to_owned());
+                return Err(TemporalError::ActionForm);
             }
             return Ok(vec![vec![Item::Init(c)]]);
         }
@@ -389,7 +392,7 @@ impl<'a> Liveness<'a> {
                         }
                     }
                     if next.len() > MAX_DISJUNCTS {
-                        return Err(format!("more than {MAX_DISJUNCTS} cases to check"));
+                        return Err(TemporalError::TooManyCases(MAX_DISJUNCTS));
                     }
                     out = next;
                 }
@@ -401,7 +404,7 @@ impl<'a> Liveness<'a> {
                     out.extend(self.dnf(x)?);
                 }
                 if out.len() > MAX_DISJUNCTS {
-                    return Err(format!("more than {MAX_DISJUNCTS} cases to check"));
+                    return Err(TemporalError::TooManyCases(MAX_DISJUNCTS));
                 }
                 Ok(out)
             }
@@ -411,7 +414,7 @@ impl<'a> Liveness<'a> {
                 }
                 y if y.temporal_free() => {
                     if y.reads_step(&self.preds) {
-                        return Err(ACTION_FORMAT.to_owned());
+                        return Err(TemporalError::ActionForm);
                     }
                     Ok(vec![vec![Item::Always(self.cond(y))]])
                 }

@@ -1190,7 +1190,8 @@ impl Model {
                     .map(|a| self.arg_value(a, env, ctx))
                     .collect::<Result<Vec<_>, _>>()?;
                 let Some(text) = values.first().and_then(|v| v.as_text(&self.symbols)) else {
-                    return stdlib::apply(op, &values, env.arena(), &mut |_| {}).map_err(fail);
+                    return stdlib::apply(op, &values, env.arena(), &mut |_| {})
+                        .map_err(|e| fail(e.to_string()));
                 };
                 let chars: Vec<char> = text.chars().collect();
                 let int = |i: usize| match values.get(i) {
@@ -1236,7 +1237,8 @@ impl Model {
                     (Some(a), Some(b)) => {
                         Ok(Value::text(&format!("{a}{b}"), &self.symbols, env.arena()))
                     }
-                    _ => stdlib::apply(op, &[x, y], env.arena(), &mut |_| {}).map_err(fail),
+                    _ => stdlib::apply(op, &[x, y], env.arena(), &mut |_| {})
+                        .map_err(|e| fail(e.to_string())),
                 }
             }
             StdOp::TlcGet => {
@@ -1454,7 +1456,7 @@ impl Model {
                         stdlib::apply(op, &values, arena, print)
                     }
                 }
-                .map_err(fail)
+                .map_err(|e| fail(e.to_string()))
             }
         }
     }
