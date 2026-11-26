@@ -714,6 +714,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A checkpoint's value that is not in normal form (a set or a function's
+  domain out of TLC's order or with repeats, a function in a tuple's or a
+  record's form, a record's fields out of order) is refused when read,
+  where it was taken as it was and would compare wrongly; found by a new
+  fuzz target, `snapshot`. Only a damaged file that still matched its
+  digest could hold one.
 - A subexpression named by its place (`Init!1`) gives a variable its value
   where it stands in an initial predicate or an action, as TLC walks it,
   where kripke evaluated it and stopped at the unassigned variable

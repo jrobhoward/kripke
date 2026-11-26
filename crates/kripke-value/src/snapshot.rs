@@ -10,8 +10,13 @@
 //! table is the same (a checkpoint records digests of the inputs that
 //! decide it). Lengths and indices are LEB128; integers are 4 bytes.
 
+use std::cmp::Ordering;
+
+use bumpalo::Bump;
+
 use crate::arena::Arena;
 use crate::error::ValueError;
+use crate::order::tlc_cmp;
 use crate::symbol::{Symbol, Symbols};
 use crate::value::{Fcn, LazySet, Value};
 
@@ -237,16 +242,39 @@ pub fn read<'t, A: Arena<'t>>(
             };
             Value::Model { name, typ }
         }
-        SET => Value::Set(to.values(&items(input, symbols, to)?)),
+        SET => {
+            let items = items(input, symbols, to)?;
+            in_order(&items)?;
+            Value::Set(to.values(&items))
+        }
         INTERVAL => Value::Interval(int(input)?, int(input)?),
         TUPLE => Value::Tuple(to.values(&items(input, symbols, to)?)),
-        RECORD => Value::Record(to.fields(&fields_in(input, symbols, to)?)),
+        RECORD => {
+            let fields = fields_in(input, symbols, to)?;
+            if fields.is_empty() {
+                return Err(ValueError::Snapshot(
+                    "an empty record (the empty tuple's form)",
+                ));
+            }
+            fields_in_order(&fields)?;
+            Value::Record(to.fields(&fields))
+        }
         FCN => {
             let n = read_len(input)?;
             let (mut domain, mut values) = (Vec::new(), Vec::new());
             for _ in 0..n {
                 domain.push(read(input, symbols, to)?);
                 values.push(read(input, symbols, to)?);
+            }
+            in_order(&domain)?;
+            let tuple = domain
+                .iter()
+                .enumerate()
+                .all(|(i, k)| matches!(k, Value::Int(n) if i64::from(*n) == i as i64 + 1));
+            if tuple || domain.iter().all(|k| matches!(k, Value::Str(_))) {
+                return Err(ValueError::Snapshot(
+                    "a function in a tuple's or a record's form",
+                ));
             }
             Value::Fcn(to.fcn(Fcn {
                 domain: to.values(&domain),
@@ -263,7 +291,11 @@ pub fn read<'t, A: Arena<'t>>(
             let range = read(input, symbols, to)?;
             lazy(LazySet::Functions { domain, range })
         }
-        RECORDS => lazy(LazySet::Records(to.fields(&fields_in(input, symbols, to)?))),
+        RECORDS => {
+            let fields = fields_in(input, symbols, to)?;
+            fields_in_order(&fields)?;
+            lazy(LazySet::Records(to.fields(&fields)))
+        }
         PRODUCT => lazy(LazySet::Product(to.values(&items(input, symbols, to)?))),
         UNION => lazy(LazySet::Union(read(input, symbols, to)?)),
         UNKEPT => lazy(LazySet::Unkept),
@@ -278,6 +310,52 @@ pub fn read<'t, A: Arena<'t>>(
         }
         _ => return Err(ValueError::Snapshot("an unknown tag")),
     })
+}
+
+/// Checks that `items` are in TLC's order without repeats, as a set's
+/// elements and a function's domain are written: values read from damaged
+/// bytes out of order would compare and be looked up wrongly. Neighbours
+/// that hold a described set or a long interval are not compared, since
+/// comparing them lists them (`Nat` beside `1..2^30`); for those the
+/// file's digest is the check.
+fn in_order(items: &[Value<'_>]) -> Result<(), ValueError> {
+    if items.len() < 2 {
+        return Ok(());
+    }
+    let scratch = Bump::new();
+    for w in items.windows(2) {
+        if heavy(&w[0]) || heavy(&w[1]) {
+            continue;
+        }
+        if tlc_cmp(&w[0], &w[1], &scratch).ok() != Some(Ordering::Less) {
+            return Err(ValueError::Snapshot("a set or a domain not in TLC's order"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether comparing `value` could list a large set: it holds a described
+/// set, or an interval of more than 65,536 numbers.
+fn heavy(value: &Value<'_>) -> bool {
+    match value {
+        Value::Lazy(_) => true,
+        Value::Interval(lo, hi) => i64::from(*hi) - i64::from(*lo) >= 1 << 16,
+        Value::Set(items) | Value::Tuple(items) => items.iter().any(heavy),
+        Value::Record(fields) => fields.iter().any(|(_, v)| heavy(v)),
+        Value::Fcn(f) => f.domain.iter().chain(f.values).any(heavy),
+        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Text(_) | Value::Model { .. } => {
+            false
+        }
+    }
+}
+
+/// Checks that a record's fields are in their order (by symbol), each once.
+fn fields_in_order(fields: &[(Symbol, Value<'_>)]) -> Result<(), ValueError> {
+    if fields.windows(2).all(|w| w[0].0 < w[1].0) {
+        Ok(())
+    } else {
+        Err(ValueError::Snapshot("a record's fields out of order"))
+    }
 }
 
 fn items<'t, A: Arena<'t>>(

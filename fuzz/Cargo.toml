@@ -19,6 +19,7 @@ libfuzzer-sys = "0.4"
 kripke-cfg = { path = "../crates/kripke-cfg" }
 kripke-sany = { path = "../crates/kripke-sany" }
 kripke-syntax = { path = "../crates/kripke-syntax" }
+kripke-value = { path = "../crates/kripke-value" }
 
 [[bin]]
 name = "syntax"
@@ -37,6 +38,13 @@ bench = false
 [[bin]]
 name = "sany_xml"
 path = "fuzz_targets/sany_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot"
+path = "fuzz_targets/snapshot.rs"
 test = false
 doc = false
 bench = false

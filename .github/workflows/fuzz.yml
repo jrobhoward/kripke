@@ -28,6 +28,8 @@ jobs:
             seeds: ../tests/specs
           - target: sany_xml
             seeds: ../crates/kripke-sany/tests/fixtures
+          - target: snapshot
+            seeds: ""
     steps:
       - uses: actions/checkout@v4
 

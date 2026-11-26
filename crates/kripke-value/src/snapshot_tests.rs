@@ -199,3 +199,28 @@ fn read____set_operations_on_infinite_sets____come_back_as_written() {
         assert_eq!(bytes(&got), bytes(&v));
     }
 }
+
+#[test]
+fn read____values_not_in_their_normal_form____are_refused() {
+    let symbols = table();
+    // SET, FCN, RECORD and lazy RECORDS hold what `write` gives only in
+    // normal form; bytes of each out of it (the first found by the
+    // `snapshot` fuzz target: a product of a set with repeats).
+    let order = "a set or a domain not in TLC's order";
+    let form = "a function in a tuple's or a record's form";
+    let cases: [(&[u8], &str); 7] = [
+        (&[17, 1, 5, 5, 0, 0, 0, 0, 0], order),
+        (&[5, 2, 2, 2, 0, 0, 0, 2, 1, 0, 0, 0], order),
+        (&[9, 0], form),
+        (&[9, 2, 2, 1, 0, 0, 0, 0, 2, 2, 0, 0, 0, 1], form),
+        (&[9, 1, 3, 0, 0], form),
+        (&[8, 0], "an empty record (the empty tuple's form)"),
+        (&[8, 2, 1, 0, 0, 0], "a record's fields out of order"),
+    ];
+
+    for (input, message) in cases {
+        let got = read(&mut &input[..], &symbols, &arena());
+
+        assert_eq!(got.unwrap_err(), ValueError::Snapshot(message), "{input:?}");
+    }
+}
