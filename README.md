@@ -199,7 +199,7 @@ kripke -reach Elected,~Quorum -config X.cfg X.tla
 | File | Holds |
 | --- | --- |
 | [docs/DESIGN.md](docs/DESIGN.md) | Goals, architecture, decisions, improvements over TLC, differences from TLC, risks |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | The plan: phases, items, corpora, open decisions |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | The plan: sections by priority, items, corpora, open decisions |
 | [docs/REFERENCES.md](docs/REFERENCES.md) | Other model checkers read as references or run as oracles, and the rules for each |
 | [docs/BASELINE.md](docs/BASELINE.md) | TLC's measured runs on the 16-core machine, and kripke's and manyan's beside them |
 | [docs/tutorials/](docs/tutorials/) | Examples built step by step: [a Sudoku solved by model checking](docs/tutorials/sudoku.md), [a cube solved in the fewest turns](docs/tutorials/cube.md), [the Towers of Hanoi from an existing specification](docs/tutorials/hanoi.md) |
