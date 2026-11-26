@@ -118,6 +118,4 @@ Puzzles as specifications: a search for a state is a model check whose counterex
 
 ## Doc debt
 
-Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done").
-
-- **README's screenshot** (`docs/assets/hanoi-tui.png`) shows the two labels fixed on 2026-11-26 (`running 18s` once ended, a last row `16346 (now)` holding levels 16346 to 16384), and was taken on a shared machine (load 13.4). To retake with the current build on an idle machine, and its caption's time with it.
+Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done"). None open (2026-11-26).

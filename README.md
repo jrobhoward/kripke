@@ -11,7 +11,7 @@ kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
 
 ![kripke's terminal view at the end of a search of the Towers of Hanoi with 14 disks](docs/assets/hanoi-tui.png)
 
-*The terminal view (`-tui`) at the end of a search of the Towers of Hanoi with 14 disks: 4.77 million distinct states in 18 s on 16 workers, the invariant `NotSolved` violated by the shortest solution, 16,383 moves. From the [Hanoi tutorial](docs/tutorials/hanoi.md): `kripke-puzzle hanoi --tui 14`.*
+*The terminal view (`-tui`) at the end of a search of the Towers of Hanoi with 14 disks: 4.77 million distinct states in 14 s on 16 workers, the invariant `NotSolved` violated by the shortest solution, 16,383 moves. From the [Hanoi tutorial](docs/tutorials/hanoi.md): `kripke-puzzle hanoi --tui 14`.*
 
 ## What it does
 
