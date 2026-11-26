@@ -146,27 +146,54 @@ fn floor_div(a: i32, b: i32) -> Option<i32> {
 
 /// Applies a standard operator whose arguments are all values (every one
 /// but `SelectSeq` and `SortSeq`, which take an operator). `print` is
-/// given what `Print` and `PrintT` print; results are made in `arena`.
+/// given what `Print` and `PrintT` print, and `show` gives a value as TLC
+/// prints it, for errors; results are made in `arena`.
 pub(crate) fn apply<'v>(
     op: StdOp,
     args: &[Value<'v>],
     arena: &'v Bump,
     print: &mut dyn FnMut(&[Value<'v>]),
+    show: &dyn Fn(&Value<'v>) -> String,
 ) -> Result<Value<'v>, StdError> {
     let a = |i: usize| args.get(i).ok_or(StdError::MissingArgument);
+    // The argument of `op` as a sequence, else TLC's error naming it.
+    let argument = |v: &Value<'v>, op: &'static str| match *v {
+        Value::Tuple(items) => Ok(items),
+        _ => Err(StdError::ArgumentNotSequence { op, shown: show(v) }),
+    };
+    let form = |v: &Value<'v>, form: &'static str| match *v {
+        Value::Tuple(items) => Ok(items),
+        _ => Err(StdError::FormNotSequence {
+            form,
+            shown: show(v),
+        }),
+    };
+    // `x op y` past 32 bits, as TLC words it.
+    let past = |r: Option<i32>, x: i32, op: &str, y: i32| {
+        r.ok_or_else(|| StdError::OverflowOf(format!("{x}{op}{y}")))
+    };
     let tuple = |items: &[Value<'v>]| Value::Tuple(arena.alloc_slice_copy(items));
     Ok(match op {
-        StdOp::Plus => Value::Int(overflow(int(a(0)?)?.checked_add(int(a(1)?)?), "+")?),
-        StdOp::Minus => Value::Int(overflow(int(a(0)?)?.checked_sub(int(a(1)?)?), "-")?),
-        StdOp::Times => Value::Int(overflow(int(a(0)?)?.checked_mul(int(a(1)?)?), "*")?),
+        StdOp::Plus => {
+            let (x, y) = (int(a(0)?)?, int(a(1)?)?);
+            Value::Int(past(x.checked_add(y), x, "+", y)?)
+        }
+        StdOp::Minus => {
+            let (x, y) = (int(a(0)?)?, int(a(1)?)?);
+            Value::Int(past(x.checked_sub(y), x, "-", y)?)
+        }
+        StdOp::Times => {
+            let (x, y) = (int(a(0)?)?, int(a(1)?)?);
+            Value::Int(past(x.checked_mul(y), x, "*", y)?)
+        }
         StdOp::Exp => {
             let (base, exp) = (int(a(0)?)?, int(a(1)?)?);
             // TLC's `Integers.Exp`: an error, not 1.
             if base == 0 && exp == 0 {
                 return Err(StdError::ZeroToZero);
             }
-            let exp = u32::try_from(exp).map_err(|_| StdError::NegativeExponent(exp))?;
-            Value::Int(overflow(base.checked_pow(exp), "^")?)
+            let power = u32::try_from(exp).map_err(|_| StdError::NegativeExponent(exp))?;
+            Value::Int(past(base.checked_pow(power), base, "^", exp)?)
         }
         StdOp::Lt => Value::Bool(int(a(0)?)? < int(a(1)?)?),
         StdOp::Gt => Value::Bool(int(a(0)?)? > int(a(1)?)?),
@@ -191,24 +218,27 @@ pub(crate) fn apply<'v>(
         StdOp::Int => Value::lazy(LazySet::Int, arena),
         StdOp::Neg => Value::Int(overflow(int(a(0)?)?.checked_neg(), "-")?),
         StdOp::Seq => Value::lazy(LazySet::Seq(*a(0)?), arena),
-        StdOp::Len => length(seq(a(0)?)?.len())?,
+        StdOp::Len => length(argument(a(0)?, "Len")?.len())?,
         StdOp::Concat => {
-            let (x, y) = (seq(a(0)?)?, seq(a(1)?)?);
+            let (x, y) = (form(a(0)?, "s \\o t")?, form(a(1)?, "t \\o s")?);
             let mut items = Values::with_capacity_in(x.len() + y.len(), arena);
             items.extend_from_slice(x);
             items.extend_from_slice(y);
             Value::tuple(items)
         }
         StdOp::Append => {
-            let x = seq(a(0)?)?;
+            let x = form(a(0)?, "Append(s, v)")?;
             let mut items = Values::with_capacity_in(x.len() + 1, arena);
             items.extend_from_slice(x);
             items.push(*a(1)?);
             Value::tuple(items)
         }
-        StdOp::Head => seq(a(0)?)?.first().copied().ok_or(StdError::HeadOfEmpty)?,
+        StdOp::Head => argument(a(0)?, "Head")?
+            .first()
+            .copied()
+            .ok_or(StdError::HeadOfEmpty)?,
         StdOp::Tail => {
-            let items = seq(a(0)?)?;
+            let items = argument(a(0)?, "Tail")?;
             if items.is_empty() {
                 return Err(StdError::TailOfEmpty);
             }
@@ -221,8 +251,16 @@ pub(crate) fn apply<'v>(
                 Value::EMPTY_TUPLE
             } else {
                 let len = i64::try_from(items.len()).unwrap_or(i64::MAX);
-                if m < 1 || i64::from(n) > len {
-                    return Err(StdError::SubSeq { m, n, len });
+                let outside = |which, index| StdError::SubSeq {
+                    which,
+                    shown: a(0).map_or_else(|_| String::new(), show),
+                    index,
+                };
+                if m < 1 || i64::from(m) > len {
+                    return Err(outside("second", m));
+                }
+                if n < 1 || i64::from(n) > len {
+                    return Err(outside("third", n));
                 }
                 let (lo, hi) = (
                     usize::try_from(m - 1).unwrap_or(0),
@@ -233,8 +271,13 @@ pub(crate) fn apply<'v>(
         }
         StdOp::IsFiniteSet => Value::Bool(cardinality(a(0)?).is_ok_and(|n| n.is_some())),
         StdOp::Cardinality => {
-            let n = cardinality(a(0)?)?
-                .ok_or_else(|| StdError::Cardinality(a(0).map_or("value", Value::kind)))?;
+            // Of a value that is no set, or a set that cannot be counted:
+            // TLC's one message.
+            let v = a(0)?;
+            let n = cardinality(v)
+                .ok()
+                .flatten()
+                .ok_or_else(|| StdError::Cardinality(show(v)))?;
             length(usize::try_from(n).unwrap_or(usize::MAX))?
         }
         StdOp::SingletonFn => {

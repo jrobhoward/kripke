@@ -66,6 +66,26 @@ pub(crate) enum StdError {
     /// A result past TLC's 32-bit integers, of the operator named.
     #[error("integer overflow in {0} (TLC's integers are 32-bit)")]
     Overflow(&'static str),
+    /// `a + b`, `a - b`, `a * b` or `a ^ b` past TLC's 32-bit integers,
+    /// as TLC words it (`2147483647+1`).
+    #[error("Overflow when computing {0}")]
+    OverflowOf(String),
+    /// `Len`, `Head` or `Tail` of a value that is not a sequence (shown).
+    #[error("The argument of {op} should be a sequence, but instead it is:\n{shown}")]
+    ArgumentNotSequence {
+        /// The operator.
+        op: &'static str,
+        /// The value, as TLC prints it.
+        shown: String,
+    },
+    /// `Append(s, v)` or `s \o t` with `s` not a sequence (shown).
+    #[error("Evaluating an expression of the form {form} when s is not a sequence:\n{shown}")]
+    FormNotSequence {
+        /// The form: `Append(s, v)` or `s \o t`.
+        form: &'static str,
+        /// The value, as TLC prints it.
+        shown: String,
+    },
     /// A length or cardinality past TLC's 32-bit integers.
     #[error("length past TLC's 32-bit integers")]
     LengthOverflow,
@@ -76,31 +96,34 @@ pub(crate) enum StdError {
     #[error("negative exponent {0} in ^")]
     NegativeExponent(i32),
     /// `x % y` with `y` not positive.
-    #[error("the second argument of % should be a positive number, but is {0}")]
+    #[error("The second argument of % should be a positive number, but instead it is:\n{0}")]
     ModNotPositive(i32),
     /// `x \div 0`.
-    #[error("division by zero in \\div")]
+    #[error("The second argument of \\div is 0.")]
     DivisionByZero,
     /// `Head(<<>>)`.
-    #[error("Head of the empty sequence")]
+    #[error("Attempted to apply Head to the empty sequence.")]
     HeadOfEmpty,
     /// `Tail(<<>>)`.
-    #[error("Tail of the empty sequence")]
+    #[error("Attempted to apply Tail to the empty sequence.")]
     TailOfEmpty,
-    /// `SubSeq(s, m, n)` outside `s`.
-    #[error("SubSeq({m}, {n}) of a sequence of length {len}")]
+    /// `SubSeq(s, m, n)` with `m` or `n` outside `s`'s domain, as TLC
+    /// words it.
+    #[error(
+        "The {which} argument of SubSeq must be in the domain of its first argument:\n{shown}\n, but instead it is\n{index}"
+    )]
     SubSeq {
-        /// The first index.
-        m: i32,
-        /// The last index.
-        n: i32,
-        /// The sequence's length.
-        len: i64,
+        /// `second` or `third`.
+        which: &'static str,
+        /// The sequence, as TLC prints it.
+        shown: String,
+        /// The index outside it.
+        index: i32,
     },
     /// `Cardinality` of a set that cannot be counted, or of another kind
-    /// of value.
-    #[error("Cardinality of a {0}")]
-    Cardinality(&'static str),
+    /// of value (shown), as TLC words it.
+    #[error("Attempted to compute cardinality of the value\n{0}")]
+    Cardinality(String),
     /// `@@` of values that are not functions.
     #[error("@@ of values that are not functions")]
     MergeNotFunctions,

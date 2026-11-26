@@ -507,6 +507,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Evaluation errors of integer overflow, `\div` and `%`, `Head`, `Tail`,
+  `Len`, `Append`, `\o`, `SubSeq`, `Cardinality`, a function applied outside
+  its domain and `CHOOSE` with no element are worded as TLC 2026.02.28 words
+  them (probed), the offending value on a line of its own; kripke still
+  adds where it happened.
 - Under `SYMMETRY` the queue's tables keep each value's hash under each
   permutation, so a state taken off the queue brings its images and its
   successors' fingerprints need not hash it again (`MultiPaxos_MC_small` at

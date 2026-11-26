@@ -60,40 +60,52 @@ const FAILS: &[(&str, &str)] = &[
     ("-TRUE = 1", "expected an integer, found a boolean"),
     ("1 < \"a\"", "expected an integer, found a string"),
     ("1..TRUE = {}", "expected an integer, found a boolean"),
+    ("2147483647 + 1 = 0", "Overflow when computing 2147483647+1"),
     (
-        "2147483647 + 1 = 0",
-        "integer overflow in + (TLC's integers are 32-bit)",
+        "(-2147483647) - 2 = 0",
+        "Overflow when computing -2147483647-2",
     ),
-    ("(-2147483647) - 2 = 0", "integer overflow in -"),
-    ("65536 * 65536 = 0", "integer overflow in *"),
-    ("2 ^ 31 = 0", "integer overflow in ^"),
+    ("65536 * 65536 = 0", "Overflow when computing 65536*65536"),
+    ("2 ^ 31 = 0", "Overflow when computing 2^31"),
     ("2 ^ (-1) = 0", "negative exponent -1 in ^"),
     ("0 ^ 0 = 1", "0^0 is undefined"),
-    ("1 \\div 0 = 0", "division by zero in \\div"),
+    ("1 \\div 0 = 0", "The second argument of \\div is 0."),
     (
         "1 % 0 = 0",
-        "the second argument of % should be a positive number, but is 0",
+        "The second argument of % should be a positive number, but instead it is:\n0",
     ),
     (
         "1 % (-1) = 0",
-        "the second argument of % should be a positive number, but is -1",
+        "The second argument of % should be a positive number, but instead it is:\n-1",
     ),
     // Sequences
-    ("Head(<<>>) = 1", "Head of the empty sequence"),
-    ("Tail(<<>>) = <<>>", "Tail of the empty sequence"),
-    ("Len(3) = 1", "expected a sequence, found a integer"),
+    (
+        "Head(<<>>) = 1",
+        "Attempted to apply Head to the empty sequence.",
+    ),
+    (
+        "Tail(<<>>) = <<>>",
+        "Attempted to apply Tail to the empty sequence.",
+    ),
+    (
+        "Len(3) = 1",
+        "The argument of Len should be a sequence, but instead it is:\n3",
+    ),
     (
         "Append(3, 1) = <<>>",
-        "expected a sequence, found a integer",
+        "Evaluating an expression of the form Append(s, v) when s is not a sequence:\n3",
     ),
-    ("<<1>> \\o 3 = <<>>", "expected a sequence, found a integer"),
+    (
+        "<<1>> \\o 3 = <<>>",
+        "Evaluating an expression of the form t \\o s when s is not a sequence:\n3",
+    ),
     (
         "SubSeq(<<1, 2>>, 1, 5) = <<>>",
-        "SubSeq(1, 5) of a sequence of length 2",
+        "The third argument of SubSeq must be in the domain of its first argument:\n<<1, 2>>\n, but instead it is\n5",
     ),
     (
         "SubSeq(<<1, 2>>, 0, 1) = <<>>",
-        "SubSeq(0, 1) of a sequence of length 2",
+        "The second argument of SubSeq must be in the domain of its first argument:\n<<1, 2>>\n, but instead it is\n0",
     ),
     (
         "SelectSeq(3, LAMBDA x : TRUE) = <<>>",
@@ -102,9 +114,12 @@ const FAILS: &[(&str, &str)] = &[
     // Sets
     (
         "Cardinality(Nat) = 0",
-        "cannot enumerate the infinite set Nat",
+        "Attempted to compute cardinality of the value\nNat",
     ),
-    ("Cardinality(3) = 0", "Cardinality of a integer"),
+    (
+        "Cardinality(3) = 0",
+        "Attempted to compute cardinality of the value\n3",
+    ),
     ("1 = \"a\"", "attempted to compare integer with string"),
     (
         "{1, \"a\"} = {}",
@@ -166,13 +181,16 @@ const FAILS: &[(&str, &str)] = &[
     // Functions and records
     (
         "<<1, 2>>[3] = 1",
-        "attempted to apply the function <<1, 2>> to 3, which is not in its domain",
+        "Attempted to apply function:\n<<1, 2>>\nto argument 3, which is not in the domain of the function.",
     ),
     (
         "[x \\in {1, 2} |-> x][5] = 1",
-        "to 5, which is not in its domain",
+        "to argument 5, which is not in the domain of the function.",
     ),
-    ("(1 :> 2)[2] = 0", "to 2, which is not in its domain"),
+    (
+        "(1 :> 2)[2] = 0",
+        "to argument 2, which is not in the domain of the function.",
+    ),
     ("3[1] = 1", "attempted to apply 3, which is not a function"),
     (
         "[a |-> 1].b = 1",
@@ -196,7 +214,7 @@ const FAILS: &[(&str, &str)] = &[
     ),
     (
         "(CHOOSE x \\in {1, 2} : x > 5) = 1",
-        "attempted to compute the value of CHOOSE x \\in S : P, but no element of S satisfies P",
+        "Attempted to compute the value of an expression of form\nCHOOSE x \\in S: P, but no element of S satisfied P.",
     ),
     (
         "(CHOOSE x : x = 1) = 1",
@@ -284,5 +302,8 @@ fn result____an_assumption_that_fails____is_assumption_failed_in_the_json() {
         name.starts_with("line 3, col 8 to line 3, col 19 of module E: "),
         "{name}"
     );
-    assert!(name.contains("division by zero"), "{name}");
+    assert!(
+        name.contains("The second argument of \\div is 0."),
+        "{name}"
+    );
 }

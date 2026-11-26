@@ -16,7 +16,7 @@ fn arena() -> &'static Bump {
 }
 
 fn run(op: StdOp, args: &[Value<'static>]) -> Result<Value<'static>, String> {
-    apply(op, args, arena(), &mut |_| {}).map_err(|e| e.to_string())
+    apply(op, args, arena(), &mut |_| {}, &|v| format!("{v:?}")).map_err(|e| e.to_string())
 }
 
 fn int(n: i32) -> Value<'static> {
@@ -94,7 +94,7 @@ fn apply____overflow____is_an_error_as_in_tlc() {
 
     let got = run(StdOp::Plus, &args);
 
-    assert!(got.unwrap_err().contains("overflow"));
+    assert_eq!(got.unwrap_err(), "Overflow when computing 2147483647+1");
 }
 
 #[test]

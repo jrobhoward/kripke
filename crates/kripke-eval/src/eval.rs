@@ -1242,8 +1242,10 @@ impl Model {
                     .map(|a| self.arg_value(a, env, ctx))
                     .collect::<Result<Vec<_>, _>>()?;
                 let Some(text) = values.first().and_then(|v| v.as_text(&self.symbols)) else {
-                    return stdlib::apply(op, &values, env.arena(), &mut |_| {})
-                        .map_err(|e| fail(e.to_string()));
+                    return stdlib::apply(op, &values, env.arena(), &mut |_| {}, &|v| {
+                        self.show_value(v)
+                    })
+                    .map_err(|e| fail(e.to_string()));
                 };
                 let chars: Vec<char> = text.chars().collect();
                 let int = |i: usize| match values.get(i) {
@@ -1289,8 +1291,10 @@ impl Model {
                     (Some(a), Some(b)) => {
                         Ok(Value::text(&format!("{a}{b}"), &self.symbols, env.arena()))
                     }
-                    _ => stdlib::apply(op, &[x, y], env.arena(), &mut |_| {})
-                        .map_err(|e| fail(e.to_string())),
+                    _ => stdlib::apply(op, &[x, y], env.arena(), &mut |_| {}, &|v| {
+                        self.show_value(v)
+                    })
+                    .map_err(|e| fail(e.to_string())),
                 }
             }
             StdOp::SelectSeq | StdOp::SortSeq => {
@@ -1581,17 +1585,18 @@ impl Model {
             let shown: Vec<String> = vs.iter().map(|v| self.show_value(v)).collect();
             crate::output::print(&shown.join("  "));
         };
+        let show = &|v: &Value<'v>| self.show_value(v);
         let v = |a| self.arg_value(a, env, ctx);
         // Most operators take one to three arguments: on the stack,
         // not collected into a vector.
         match args {
-            [] => stdlib::apply(op, &[], arena, print),
-            [a] => stdlib::apply(op, &[v(a)?], arena, print),
-            [a, b] => stdlib::apply(op, &[v(a)?, v(b)?], arena, print),
-            [a, b, c] => stdlib::apply(op, &[v(a)?, v(b)?, v(c)?], arena, print),
+            [] => stdlib::apply(op, &[], arena, print, show),
+            [a] => stdlib::apply(op, &[v(a)?], arena, print, show),
+            [a, b] => stdlib::apply(op, &[v(a)?, v(b)?], arena, print, show),
+            [a, b, c] => stdlib::apply(op, &[v(a)?, v(b)?, v(c)?], arena, print, show),
             _ => {
                 let values = args.iter().map(v).collect::<Result<Vec<_>, _>>()?;
-                stdlib::apply(op, &values, arena, print)
+                stdlib::apply(op, &values, arena, print, show)
             }
         }
         .map_err(|e| fail(e.to_string()))
@@ -1843,7 +1848,7 @@ impl Model {
                     f.show(&self.symbols)
                 ),
                 _ => format!(
-                    "attempted to apply the function {} to {}, which is not in its domain",
+                    "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
                     f.show(&self.symbols),
                     arg.show(&self.symbols)
                 ),
@@ -2751,7 +2756,7 @@ impl Model {
                     return Ok(v);
                 }
                 return Err(EvalError::eval(
-                    "attempted to compute the value of CHOOSE x \\in S : P, but no element of S satisfies P",
+                    "Attempted to compute the value of an expression of form\nCHOOSE x \\in S: P, but no element of S satisfied P.",
                     loc,
                 ));
             }
