@@ -75,6 +75,32 @@ pub enum LowerError {
     /// What the lowering does not do yet.
     #[error("not lowered yet: {0}")]
     Unsupported(String),
+    /// Every semantic error found, in order of place, as SANY reports
+    /// them: an unknown name, an operator given the wrong number of
+    /// arguments.
+    #[error("{}", sany_report(.0))]
+    Semantic(Vec<SemanticError>),
+}
+
+/// One semantic error, in SANY's words, where SANY places it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticError {
+    /// Where.
+    pub at: Option<kripke_ir::Loc>,
+    /// What, as SANY words it (`Unknown operator: `y'.`).
+    pub message: String,
+}
+
+/// SANY's report of semantic errors, as TLC prints it before
+/// `Parsing or semantic analysis failed.`
+fn sany_report(errors: &[SemanticError]) -> String {
+    let mut out = format!("Semantic errors:\n\n*** Errors: {}\n\n", errors.len());
+    for e in errors {
+        let at = e.at.as_ref().map(ToString::to_string).unwrap_or_default();
+        out.push_str(&format!("{at}\n\n{}\n\n\n", e.message));
+    }
+    out.push('\n');
+    out
 }
 
 /// Why TLC's string order is not computed: where SANY would fail to read a

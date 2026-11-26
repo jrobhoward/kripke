@@ -837,8 +837,14 @@ fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
         texts.push_str(&text);
         kripke_syntax::parse(&text).ok()
     };
-    let ir =
-        kripke_syntax::lower(&root, &mut load).map_err(|e| format!("{}: {e}", spec.display()))?;
+    let ir = kripke_syntax::lower(&root, &mut load).map_err(|e| match e {
+        // SANY's report of every semantic error, then TLC's line after it.
+        kripke_syntax::LowerError::Semantic(_) => {
+            print!("{e}");
+            "Parsing or semantic analysis failed.".to_owned()
+        }
+        other => format!("{}: {other}", spec.display()),
+    })?;
     Ok((texts, ir))
 }
 

@@ -507,6 +507,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Semantic errors are reported as SANY reports them: every unknown name
+  (`Unknown operator: `y'.`) and every operator given the wrong number of
+  arguments (`The operator F requires 2 arguments.`, a check kripke did not
+  make) at SANY's places, in SANY's layout, then TLC's `Error: Parsing or
+  semantic analysis failed.` (exit 150), where kripke stopped at the first
+  unknown name.
 - `-tui`'s levels are exact: the search reports the end of each level
   (`Event::LevelDone`), so each row of the levels table is a level, with
   the queue at its start, and levels quicker than a second share a row whose

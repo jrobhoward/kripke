@@ -19,7 +19,7 @@ use kripke_ir::{
 
 use crate::ast::{Bound, Definition, Expr, ExprKind, Module, PathStep, Span, Unit};
 use crate::context::declarations;
-use crate::error::LowerError;
+use crate::error::{LowerError, SemanticError};
 use crate::parser::canonical;
 
 type R<T> = Result<T, LowerError>;
@@ -39,6 +39,26 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
     let mut l = Lowering::default();
     for m in &modules {
         l.module(m, load, HashMap::new())?;
+    }
+    if !l.errors.is_empty() {
+        // In order of place within each module, the modules in the order
+        // they were read.
+        let mut errors = std::mem::take(&mut l.errors);
+        let mut modules: Vec<Option<String>> = Vec::new();
+        for e in &errors {
+            let m = e.at.as_ref().map(|a| a.module.to_string());
+            if !modules.contains(&m) {
+                modules.push(m);
+            }
+        }
+        errors.sort_by_key(|e| {
+            let m = e.at.as_ref().map(|a| a.module.to_string());
+            (
+                modules.iter().position(|x| *x == m),
+                e.at.as_ref().map(|a| (a.begin_line, a.begin_column)),
+            )
+        });
+        return Err(LowerError::Semantic(errors));
     }
     let root_id = ModuleId::new(
         l.modules
@@ -177,6 +197,9 @@ struct Lowering {
     locals: Vec<(String, Local)>,
     /// The function and path `@` stands for, innermost last.
     at: Vec<(IrExpr, IrExpr)>,
+    /// The semantic errors found so far: lowering goes on past each, as
+    /// SANY does, so that all of them are reported together.
+    errors: Vec<SemanticError>,
 }
 
 /// SANY's built-in for an infix operator.
@@ -830,14 +853,20 @@ impl Lowering {
     #[allow(clippy::too_many_lines)]
     /// `e` lowered; an unknown name in it placed at the innermost
     /// expression that uses it.
+    /// An unknown name is recorded, in SANY's words, and the expression
+    /// lowered as a placeholder, so that the rest is read and its errors
+    /// found too ([`LowerError::Semantic`]).
     fn expr(&mut self, e: &Expr) -> R<IrExpr> {
-        self.expr_unplaced(e).map_err(|err| match err {
-            LowerError::Undefined { name, at: None } => LowerError::Undefined {
-                name,
-                at: self.loc(e.span),
-            },
+        match self.expr_unplaced(e) {
+            Err(LowerError::Undefined { name, at }) => {
+                self.errors.push(SemanticError {
+                    at: at.or_else(|| self.loc(e.span)),
+                    message: format!("Unknown operator: `{name}'."),
+                });
+                Ok(self.node(IrKind::Num(0), e.span))
+            }
             other => other,
-        })
+        }
     }
 
     fn expr_unplaced(&mut self, e: &Expr) -> R<IrExpr> {
@@ -888,10 +917,33 @@ impl Lowering {
                 {
                     built(b, Vec::new())
                 } else {
-                    let (op, _) = self.lookup(name).ok_or_else(|| LowerError::Undefined {
+                    // An unknown name placed at the name itself, as SANY
+                    // places it, not at its application.
+                    let width = u32::try_from(name.chars().count()).unwrap_or(0);
+                    let (op, arity) = self.lookup(name).ok_or_else(|| LowerError::Undefined {
                         name: name.clone(),
-                        at: None,
+                        at: self.loc(Span {
+                            end_line: span.line,
+                            end_col: span.col + width.saturating_sub(1),
+                            ..span
+                        }),
                     })?;
+                    if arity != args.len() {
+                        // As SANY places it: the arguments in parentheses,
+                        // or the name used without them.
+                        let at = if args.is_empty() {
+                            span
+                        } else {
+                            Span {
+                                col: span.col + width,
+                                ..span
+                            }
+                        };
+                        self.errors.push(SemanticError {
+                            at: self.loc(at),
+                            message: format!("The operator {name} requires {arity} arguments."),
+                        });
+                    }
                     let args = args
                         .iter()
                         .map(|a| self.argument(a))

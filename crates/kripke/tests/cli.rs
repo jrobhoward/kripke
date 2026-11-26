@@ -1074,6 +1074,44 @@ fn kripke____vector_clocks_causal_order____is_refused_by_name() {
 }
 
 #[test]
+fn kripke____semantic_errors____are_all_reported_as_sany_reports_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("U.tla");
+    std::fs::write(
+        &spec,
+        "---- MODULE U ----\nEXTENDS Naturals\nVARIABLE x\nF(a, b) == a + b\nInit == x = 0\nNext == x' = F(x) + y\n====\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("U.cfg"), "INIT Init\nNEXT Next\n").unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("U.cfg"))
+        .arg(&spec)
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28's text and status for the same file.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(150), "{text}");
+    assert!(
+        text.contains(
+            "Semantic errors:\n\n*** Errors: 2\n\nline 6, col 15 to line 6, col 17 of module U\n\nThe operator F requires 2 arguments.\n\n\nline 6, col 21 to line 6, col 21 of module U\n\nUnknown operator: `y'.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("Error: Parsing or semantic analysis failed."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
     // What kripke-syntax does not lower yet: refused by name.
