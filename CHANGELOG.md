@@ -494,6 +494,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Times print in the machine's time zone, as TLC prints them (`Starting...`,
+  progress, `Finished ... at`, the run directory's name), where they were
+  UTC; `TZ` is honoured. Through jiff (Unlicense OR MIT).
 - A checkpoint writes its states file and behaviour graph a megabyte at
   a time, their digests taken as they go, where each was first built
   whole in memory (the queue's size again at a large checkpoint); the

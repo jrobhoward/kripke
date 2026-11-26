@@ -4,23 +4,28 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::{elapsed, exit_status, grouped, initial_line, run_dir_name, timestamp};
+use jiff::tz::{Offset, TimeZone};
+
+use super::{elapsed, exit_status, grouped, initial_line, run_dir_name, timestamp, timestamp_in};
 use crate::search::Verdict;
 
 #[test]
 fn run_dir_name____an_instant____is_tlcs_states_directory_name() {
-    let got = run_dir_name(UNIX_EPOCH + Duration::from_secs(1_795_374_468));
+    let at = UNIX_EPOCH + Duration::from_secs(1_795_374_468);
 
-    assert_eq!(got, "26-11-22-19-07-48");
+    let got = run_dir_name(at);
+
+    assert_eq!(got, timestamp(at)[2..].replace([' ', ':'], "-"));
+    assert_eq!(got.len(), "26-11-22-19-07-48".len());
 }
 
 #[test]
-fn timestamp____known_instants____give_utc_dates() {
+fn timestamp_in____utc____gives_utc_dates() {
     let instants = [0, 951_782_400, 1_795_374_468];
 
     let got: Vec<String> = instants
         .iter()
-        .map(|&s| timestamp(UNIX_EPOCH + Duration::from_secs(s)))
+        .map(|&s| timestamp_in(UNIX_EPOCH + Duration::from_secs(s), &TimeZone::UTC))
         .collect();
 
     assert_eq!(
@@ -30,6 +35,24 @@ fn timestamp____known_instants____give_utc_dates() {
             "2000-02-29 00:00:00",
             "2026-11-22 19:07:48"
         ]
+    );
+}
+
+#[test]
+fn timestamp_in____six_hours_behind_utc____gives_the_local_time_and_date() {
+    let zone = TimeZone::fixed(Offset::constant(-6));
+
+    let got = (
+        timestamp_in(UNIX_EPOCH + Duration::from_secs(1_795_374_468), &zone),
+        timestamp_in(UNIX_EPOCH + Duration::from_secs(3600), &zone),
+    );
+
+    assert_eq!(
+        got,
+        (
+            "2026-11-22 13:07:48".to_owned(),
+            "1969-12-31 19:00:00".to_owned()
+        )
     );
 }
 

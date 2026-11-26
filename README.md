@@ -84,7 +84,7 @@ echo $?
 grep -E 'is violated|No error has been found|distinct states found' X.out
 ```
 
-The output is plain text: no colours, no cursor movement, a progress line a minute. A counterexample is printed as TLC prints it (`State 1: <Initial predicate>`, `State 2: <Next line 13, col 9 to line 13, col 39 of module X>`, each state's variables as `/\ x = 1`). What differs from TLC's text is in DESIGN.md, "Differences from TLC": the first line is `kripke 0.1.0`, times are UTC, and there are no `Parsing file` lines.
+The output is plain text: no colours, no cursor movement, a progress line a minute. A counterexample is printed as TLC prints it (`State 1: <Initial predicate>`, `State 2: <Next line 13, col 9 to line 13, col 39 of module X>`, each state's variables as `/\ x = 1`). What differs from TLC's text is in DESIGN.md, "Differences from TLC": the first line is `kripke 0.1.0`, and there are no `Parsing file` lines.
 
 | Exit status | Meaning |
 | --- | --- |

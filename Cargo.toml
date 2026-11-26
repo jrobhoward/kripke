@@ -64,6 +64,10 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # Apache-2.0 OR MIT; already built for crossterm. SIGTERM, SIGINT and
 # SIGHUP while the terminal view holds the terminal.
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+# Unlicense OR MIT. The machine's time zone (`TZ`, `/etc/localtime`, the
+# zoneinfo database; a bundled copy on Windows), so that times print in
+# local time as TLC's do (decided 2026-11-26).
+jiff = "1"
 
 kripke-cfg = { path = "crates/kripke-cfg" }
 kripke-syntax = { path = "crates/kripke-syntax" }

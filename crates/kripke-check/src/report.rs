@@ -1,8 +1,11 @@
 //! TLC's messages for a run, so scripts that read TLC's output read
 //! kripke's (`tlc2.output.MP`), and TLC's exit statuses
-//! (`tlc2.output.EC.ExitStatus`). Times are printed in UTC.
+//! (`tlc2.output.EC.ExitStatus`). Times are printed in the machine's time zone, as TLC prints them.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 use kripke_eval::{EvalError, Model, partial_state};
 
@@ -37,7 +40,7 @@ pub fn exit_status(verdict: &Verdict) -> u8 {
     }
 }
 
-/// TLC's name for a run's directory, `yy-MM-dd-HH-mm-ss`, in UTC.
+/// TLC's name for a run's directory, `yy-MM-dd-HH-mm-ss`, in local time.
 #[must_use]
 pub fn run_dir_name(at: SystemTime) -> String {
     timestamp(at)
@@ -46,27 +49,19 @@ pub fn run_dir_name(at: SystemTime) -> String {
         .replace([' ', ':'], "-")
 }
 
-/// `YYYY-MM-DD HH:MM:SS` in UTC.
+/// `YYYY-MM-DD HH:MM:SS` in the machine's time zone, as TLC prints times
+/// (UTC where the zone cannot be found).
 #[must_use]
 pub fn timestamp(at: SystemTime) -> String {
-    let secs = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (days, rest) = (secs / 86_400, secs % 86_400);
-    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-    let z = i64::try_from(days).unwrap_or(0) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
+    timestamp_in(at, &TimeZone::system())
+}
+
+/// `YYYY-MM-DD HH:MM:SS` in `zone`.
+#[must_use]
+pub fn timestamp_in(at: SystemTime, zone: &TimeZone) -> String {
+    zone.to_datetime(Timestamp::try_from(at).unwrap_or(Timestamp::UNIX_EPOCH))
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string()
 }
 
 /// TLC's form of a run's length: `00s`, `03min 12s`, `16h 02min`.

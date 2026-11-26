@@ -11,6 +11,7 @@ publish.workspace = true
 
 [dependencies]
 bumpalo = { workspace = true }
+jiff = { workspace = true }
 kripke-cfg = { workspace = true }
 kripke-eval = { workspace = true }
 kripke-ir = { workspace = true }
