@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A filter over a set that cannot be listed (`{n \in Nat : n > x'}`) reading
+  the state being built, inside a set of records or functions
+  (`[a : {n \in Nat : n > x'}]`), tested as TLC tests it, where kripke tried
+  to list it.
 - Operators given point by point in the configuration (`F(0) = 7`, `F(1) = 8`,
   `G(a, "s") = 0`), declared constants and definitions alike, refused until
   now: a table of the points, applied as TLC applies it, with TLC's error

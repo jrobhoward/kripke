@@ -787,35 +787,37 @@ impl Model {
     }
 
     /// The predicate of `{bound : body}` as a value's test, with the frames
-    /// and states of `env` and `ctx` copied into the arena; `None` while
-    /// an action is being walked (a next state given in part).
+    /// and states of `env` and `ctx` (a next state given in part too)
+    /// copied into the arena.
     fn set_filter<'a, 'v>(
         &'a self,
         bound: &'a Bound,
         body: &'a Arg,
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
-    ) -> Option<&'v (dyn FilterTest + 'v)>
+    ) -> &'v (dyn FilterTest + 'v)
     where
         'a: 'v,
     {
         let arena = env.arena();
-        // A filter of constants reads no state, so one being built (in
-        // `Init` or an action) does not stop it.
+        // A filter of constants reads no state. One that reads a state
+        // being built (in `Init` or an action) reads it as it is now: TLC's
+        // `SetPredValue` keeps the state itself, which differs only for a
+        // variable given a value between the filter's making and its test.
         let constant = matches!(body, Arg::Expr(e) if e.level == Some(Level::Constant))
             && bound
                 .domain
                 .as_ref()
                 .is_some_and(|d| d.level == Some(Level::Constant));
         let copy = |vars: Vars<'_, 'v>| match vars {
-            _ if constant => Some(None),
-            Vars::Full(values) => Some(Some(&*arena.alloc_slice_copy(values))),
-            Vars::Absent => Some(None),
-            Vars::Partial(_) => None,
+            _ if constant => Kept::Absent,
+            Vars::Full(values) => Kept::Full(arena.alloc_slice_copy(values)),
+            Vars::Partial(values) => Kept::Partial(arena.alloc_slice_copy(values)),
+            Vars::Absent => Kept::Absent,
         };
-        let (cur, next) = (copy(ctx.cur)?, copy(ctx.next)?);
+        let (cur, next) = (copy(ctx.cur), copy(ctx.next));
         let links = arena.alloc_slice_copy(&env.frames.links(env.top));
-        Some(arena.alloc(SetFilter {
+        arena.alloc(SetFilter {
             model: self,
             bound,
             body,
@@ -824,7 +826,7 @@ impl Model {
             cur,
             next,
             primed: ctx.primed,
-        }))
+        })
     }
 
     /// `elem \in {x \in S : P}` as TLC's `SetPredValue` tests it, without
@@ -2858,8 +2860,8 @@ impl Model {
                 // TLC's keeps its elements once listed.
                 if let Value::Lazy(_) = set
                     && cardinality(&set).is_err()
-                    && let Some(test) = self.set_filter(bound, body, env, ctx)
                 {
+                    let test = self.set_filter(bound, body, env, ctx);
                     return Ok(Value::lazy(LazySet::Filter { domain: set, test }, arena));
                 }
                 // Each element whose binding satisfies the predicate: a
@@ -3019,9 +3021,27 @@ struct SetFilter<'a, 'v> {
     body: &'a Arg,
     links: &'v [Link<'a, 'v>],
     top: u32,
-    cur: Option<&'v [Value<'v>]>,
-    next: Option<&'v [Value<'v>]>,
+    cur: Kept<'v>,
+    next: Kept<'v>,
     primed: bool,
+}
+
+/// A state as a set filter read it when made: whole, being built, or none.
+#[derive(Clone, Copy)]
+enum Kept<'v> {
+    Full(&'v [Value<'v>]),
+    Partial(&'v [Option<Value<'v>>]),
+    Absent,
+}
+
+impl<'v> Kept<'v> {
+    fn vars(self) -> Vars<'v, 'v> {
+        match self {
+            Self::Full(values) => Vars::Full(values),
+            Self::Partial(values) => Vars::Partial(values),
+            Self::Absent => Vars::Absent,
+        }
+    }
 }
 
 impl fmt::Debug for SetFilter<'_, '_> {
@@ -3040,8 +3060,8 @@ impl<'a: 'v, 'v> FilterTest for SetFilter<'a, 'v> {
         frames.restore(self.links);
         let env = Env::new(&frames, self.top);
         let ctx = Ctx {
-            cur: self.cur.map_or(Vars::Absent, Vars::Full),
-            next: self.next.map_or(Vars::Absent, Vars::Full),
+            cur: self.cur.vars(),
+            next: self.next.vars(),
             primed: self.primed,
         };
         self.model

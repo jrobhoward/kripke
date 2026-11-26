@@ -52,7 +52,6 @@ What `examples` and `bulkhead` use that kripke refuses, in the order X2's counts
 Exit: every `examples` model in exhaustive mode without liveness properties gives TLC's result, except those using a feature this phase records as not planned, with the reason.
 
 - **E2 Language** (L). What is left, in about the order X2 meets them:
-  - set filters over infinite sets as values that read the state being built (a filter of constants is kept as a description, TLC's `SetPredValue`, in any state since 2026-11-25, so `f \in [S -> {n \in Nat : n > 0}]` holds in `Init` as in an invariant);
   - `TLCGet("spec")`, `"action"` (in TLC a placeholder while successors are computed, meaningful in `ALIAS`), `"all"` and named registers; `POSTCONDITION` after a simulation has `TLCGet("stats")` without the record's `behavior` and `actions`, and without its counts during the simulation;
   - operator arguments of constant level passed by name as TLC passes them: kripke evaluates them when the operator is applied, keeping one whose evaluation fails as a thunk, so an unused argument's `Print` or endless recursion still differs;
   - lazy functions held in a variable or a record (`[x \in Nat |-> e]` applied where written, by a definition's name, or as an operator's argument, is done);

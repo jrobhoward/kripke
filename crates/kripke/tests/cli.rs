@@ -226,6 +226,19 @@ fn kripke____operators_given_point_by_point____are_tables_as_in_tlc() {
 }
 
 #[test]
+fn kripke____filters_reading_the_state_being_built____are_tested_as_in_tlc() {
+    let got = kripke("FilterBuilt", "FilterBuilt", &[]);
+
+    // TLC 2026.02.28: no error, 3 distinct states.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("3 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____view_with_symmetry____is_the_view_of_the_least_image_as_in_tlc() {
     // TLC 2026.02.28: 55 generated, and each configuration's distinct
     // states and depth; the greatest image instead gives 7 and 4 distinct.
