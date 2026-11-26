@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use xxhash_rust::xxh3::Xxh3Default;
 
+use crate::error::StoreError;
 use crate::fingerprint::Fingerprint;
 
 /// A state's place in the trace log.
@@ -34,8 +35,8 @@ pub(crate) const LOG: &str = "log.bin";
 /// Entries kept in memory before they are written: 4 million, 96 MB.
 pub const LOG_MEM: usize = 1 << 22;
 
-fn io_error(path: &Path, e: &io::Error) -> String {
-    format!("{}: {e}", path.display())
+fn io_error(path: &Path, e: &io::Error) -> StoreError {
+    StoreError::io(path, e)
 }
 
 fn encode(fp: Fingerprint, parent: Place, out: &mut Vec<u8>) {
@@ -112,12 +113,10 @@ impl TraceLog {
     ///
     /// A message when the entries could not be written, or the log has no
     /// place left.
-    pub(crate) fn push(&mut self, fp: Fingerprint, parent: Place) -> Result<Place, String> {
+    pub(crate) fn push(&mut self, fp: Fingerprint, parent: Place) -> Result<Place, StoreError> {
         let place = self.len();
         if place >= ROOT {
-            return Err(format!(
-                "more than {ROOT} distinct states, the trace log's limit"
-            ));
+            return Err(StoreError::LogFull { limit: ROOT });
         }
         self.fps.push(fp);
         self.parents.push(parent);
@@ -146,7 +145,7 @@ impl TraceLog {
     /// # Errors
     ///
     /// A message naming the file that could not be written.
-    pub(crate) fn persist(&mut self) -> Result<(u64, u128), String> {
+    pub(crate) fn persist(&mut self) -> Result<(u64, u128), StoreError> {
         self.write_out()?;
         let path = self.path()?;
         let file = self.open()?;
@@ -154,15 +153,15 @@ impl TraceLog {
         Ok((self.on_disk, self.digest.digest128()))
     }
 
-    fn path(&self) -> Result<PathBuf, String> {
+    fn path(&self) -> Result<PathBuf, StoreError> {
         self.dir
             .as_ref()
             .map(|d| d.join(LOG))
-            .ok_or_else(|| "the trace log has no directory".to_owned())
+            .ok_or(StoreError::NoDirectory)
     }
 
     /// `log.bin`, made empty in the run's directory the first time.
-    fn open(&mut self) -> Result<&mut File, String> {
+    fn open(&mut self) -> Result<&mut File, StoreError> {
         let path = self.path()?;
         if self.file.is_none() {
             if let Some(dir) = &self.dir {
@@ -182,7 +181,7 @@ impl TraceLog {
     }
 
     /// Appends the entries in memory to the file.
-    fn write_out(&mut self) -> Result<(), String> {
+    fn write_out(&mut self) -> Result<(), StoreError> {
         let path = self.path()?;
         let mut bytes = Vec::with_capacity(self.fps.len() * ENTRY);
         for (&fp, &parent) in self.fps.iter().zip(&self.parents) {
@@ -212,7 +211,7 @@ impl TraceLog {
         digest: u128,
         cap: usize,
         each: &mut dyn FnMut(Fingerprint),
-    ) -> Result<Self, String> {
+    ) -> Result<Self, StoreError> {
         let path = dir.join(LOG);
         let length = entries * ENTRY as u64;
         let file = OpenOptions::new()
@@ -222,9 +221,9 @@ impl TraceLog {
             .map_err(|e| io_error(&path, &e))?;
         let size = file.metadata().map_err(|e| io_error(&path, &e))?.len();
         if size < length {
-            return Err(format!(
-                "{}: shorter than the checkpoint says ({size} bytes, not {length})",
-                path.display()
+            return Err(StoreError::damaged(
+                &path,
+                format!("shorter than the checkpoint says ({size} bytes, not {length})"),
             ));
         }
         file.set_len(length).map_err(|e| io_error(&path, &e))?;
@@ -239,9 +238,9 @@ impl TraceLog {
             each(decode(&entry).0);
         }
         if sum.digest128() != digest {
-            return Err(format!(
-                "{}: its digest does not match the checkpoint",
-                path.display()
+            return Err(StoreError::damaged(
+                &path,
+                "its digest does not match the checkpoint",
             ));
         }
         drop(reader);

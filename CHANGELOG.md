@@ -489,6 +489,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `kripke-check`: errors of the run's directory are a type, `StoreError`
+  (the system's error with its kind, so that a full disk is told from a
+  damaged file; a file not as it was written; no checkpoint; a checkpoint
+  of another run; the trace log's limit), where they were strings.
+  `CheckError::Checkpoint`, `Verdict::Failed` and `Event::CheckpointFailed`
+  carry it. The messages printed are the same.
 - A run without the view that writes checkpoints takes SIGINT and SIGTERM
   as a stop (Unix): it ends at its next batch boundary with a checkpoint of
   there, the line saying where it is and exit status 255, where the signal

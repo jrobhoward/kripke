@@ -206,7 +206,7 @@ fn verdict_name(v: &Verdict) -> (&'static str, Option<String>) {
         Verdict::TemporalPrefixViolated(n) => ("temporal_prefix_violated", Some(n.clone())),
         Verdict::Deadlock => ("deadlock", None),
         Verdict::Stopped => ("stopped", None),
-        Verdict::Failed(m) => ("failed", Some(m.clone())),
+        Verdict::Failed(e) => ("failed", Some(e.to_string())),
         Verdict::GoalsReached => ("goals_reached", None),
         Verdict::PostconditionFalse(at) => ("postcondition_false", Some(at.clone())),
         Verdict::PostconditionFailed(at, m) => ("postcondition_failed", Some(format!("{at}: {m}"))),

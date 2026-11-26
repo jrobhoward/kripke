@@ -1,0 +1,76 @@
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use super::{CheckError, StoreError};
+
+#[test]
+fn display____each_kind____is_the_message_it_always_was() {
+    let path = Path::new("run/fp-3.bin");
+    let cases = [
+        (
+            StoreError::io(
+                path,
+                &io::Error::new(io::ErrorKind::StorageFull, "no space left"),
+            ),
+            "run/fp-3.bin: no space left",
+        ),
+        (
+            StoreError::damaged(path, "block 7 damaged"),
+            "run/fp-3.bin: block 7 damaged",
+        ),
+        (
+            StoreError::NoCheckpoint(PathBuf::from("run")),
+            "no checkpoint in run",
+        ),
+        (
+            StoreError::Mismatch(
+                "the configuration changed since the checkpoint was written".to_owned(),
+            ),
+            "the configuration changed since the checkpoint was written",
+        ),
+        (
+            StoreError::LogFull {
+                limit: 1_099_511_627_775,
+            },
+            "more than 1099511627775 distinct states, the trace log's limit",
+        ),
+        (StoreError::NoDirectory, "the trace log has no directory"),
+    ];
+
+    for (error, message) in cases {
+        assert_eq!(error.to_string(), message);
+    }
+}
+
+#[test]
+fn kind____the_systems_error____is_told_from_a_damaged_file_by_kind() {
+    let path = Path::new("run/log.bin");
+    let full = StoreError::io(
+        path,
+        &io::Error::new(io::ErrorKind::StorageFull, "no space left"),
+    );
+    let denied = StoreError::io(
+        path,
+        &io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+    );
+    let damaged = StoreError::damaged(path, "its digest does not match the checkpoint");
+
+    assert_eq!(full.kind(), Some(io::ErrorKind::StorageFull));
+    assert_eq!(denied.kind(), Some(io::ErrorKind::PermissionDenied));
+    assert_eq!(damaged.kind(), None);
+    assert!(matches!(damaged, StoreError::Damaged { .. }));
+}
+
+#[test]
+fn check_error____a_checkpoint_that_cannot_be_recovered____says_so_before_the_cause() {
+    let error = CheckError::Checkpoint(StoreError::NoCheckpoint(PathBuf::from("run")));
+
+    assert_eq!(
+        error.to_string(),
+        "cannot recover the checkpoint: no checkpoint in run"
+    );
+}

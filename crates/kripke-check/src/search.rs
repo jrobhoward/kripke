@@ -23,9 +23,9 @@ use kripke_eval::{
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Herd, Symbol, Value, elements};
 use rayon::prelude::*;
-use thiserror::Error;
 
 use crate::checkpoint::{self, At, Checkpointing, Writer};
+use crate::error::{CheckError, StoreError};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::fpstore::{FPMEM, table_bits};
 use crate::fpstore::{FpStore, Seen};
@@ -144,7 +144,7 @@ pub enum Verdict {
     PostconditionFailed(String, String),
     /// The search could not go on: a file it needed could not be
     /// written, or it has more states than it can place.
-    Failed(String),
+    Failed(StoreError),
 }
 
 /// TLC's buckets of the outdegree histogram ([`Outcome::outdegree`]).
@@ -264,7 +264,7 @@ pub enum Event {
     CheckpointWritten,
     /// The checkpoint could not be written; the search goes on, and the
     /// checkpoint before stays the one in the directory.
-    CheckpointFailed(String),
+    CheckpointFailed(StoreError),
     /// A checkpoint is recovered: distinct states so far, and states to
     /// expand.
     Recovered {
@@ -296,34 +296,6 @@ pub enum Event {
         /// The cases of the properties' normal form, TLC's branches.
         branches: usize,
     },
-}
-
-/// A model kripke cannot check as configured.
-#[derive(Debug, Clone, PartialEq, Error)]
-#[non_exhaustive]
-pub enum CheckError {
-    /// The configuration does not fit the specification.
-    #[error("{0}")]
-    Config(String),
-    /// Something kripke does not check yet.
-    #[error("not supported: {0}")]
-    Unsupported(String),
-    /// An error before the search started (binding constants, finding
-    /// the next-state action, the symmetry set).
-    #[error("{0}")]
-    Eval(EvalError),
-    /// A checkpoint that cannot be recovered.
-    #[error("cannot recover the checkpoint: {0}")]
-    Checkpoint(String),
-}
-
-impl From<EvalError> for CheckError {
-    fn from(e: EvalError) -> Self {
-        match e {
-            EvalError::Config(m) => Self::Config(m),
-            other => Self::Eval(other),
-        }
-    }
 }
 
 /// The `[A]_v` of a property `[][A]_v`.
@@ -918,7 +890,7 @@ struct Rare {
     /// successor turns out new in TLC's order.
     invariant: Option<Result<String, EvalError>>,
     /// An error reading the set of seen states' runs on disk.
-    store_error: Option<String>,
+    store_error: Option<StoreError>,
 }
 
 impl Succ {
@@ -938,7 +910,7 @@ impl Succ {
         self.rare.as_ref()?.invariant.as_ref()
     }
 
-    fn store_error(&self) -> Option<&String> {
+    fn store_error(&self) -> Option<&StoreError> {
         self.rare.as_ref()?.store_error.as_ref()
     }
 }
@@ -1553,9 +1525,9 @@ impl Search<'_, '_, '_> {
     }
 
     /// The search cannot go on: the trace log could not be written.
-    fn failed(message: String) -> Stop {
+    fn failed(error: StoreError) -> Stop {
         Stop {
-            verdict: Verdict::Failed(message),
+            verdict: Verdict::Failed(error),
             at: None,
             then: None,
         }
@@ -2207,7 +2179,7 @@ pub fn check(
                 }
                 let h = fingerprints
                     .variables(model, std::slice::from_ref(v), &Bump::new())
-                    .map_err(|e| CheckError::Checkpoint(e.to_string()))?;
+                    .map_err(|e| CheckError::Checkpoint(StoreError::Mismatch(e.to_string())))?;
                 Ok(h.first().copied().unwrap_or(0))
             };
             search.tables = Tables::from_snapshot(r.values, &herd, &hash)?;
@@ -2222,10 +2194,10 @@ pub fn check(
             // properties goes on with.
             if plan.live.is_some() {
                 search.graph = r.graph.ok_or_else(|| {
-                    CheckError::Checkpoint(
+                    CheckError::Checkpoint(StoreError::Mismatch(
                         "the checkpoint holds no behaviour graph (it was taken without liveness properties)"
                             .to_owned(),
-                    )
+                    ))
                 })?;
             }
             search.writer = Some(r.writer);
@@ -2236,9 +2208,9 @@ pub fn check(
             Some((r.level, r.rest))
         }
         (None, true) => {
-            return Err(CheckError::Checkpoint(
+            return Err(CheckError::Checkpoint(StoreError::Mismatch(
                 "no checkpoint directory given".to_owned(),
-            ));
+            )));
         }
         (Some(cfg), false) => {
             search.writer = Some(Writer::new(cfg.clone()));

@@ -11,6 +11,7 @@
 
 pub mod checkpoint;
 mod eliasfano;
+mod error;
 mod fingerprint;
 mod fpstore;
 mod liveness;
@@ -21,10 +22,11 @@ mod tableau;
 mod tracelog;
 
 pub use checkpoint::Checkpointing;
+pub use error::{CheckError, StoreError};
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use fpstore::{FPMEM, table_bits};
 pub use search::{
-    BATCH, CheckError, Event, LassoEnd, Options, Outcome, Progress, SimProgress, Simulate,
-    Simulation, Spilled, Step, Verdict, check,
+    BATCH, Event, LassoEnd, Options, Outcome, Progress, SimProgress, Simulate, Simulation, Spilled,
+    Step, Verdict, check,
 };
 pub use tracelog::LOG_MEM;

@@ -42,6 +42,7 @@ use std::sync::{PoisonError, RwLock};
 
 use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
+use crate::error::StoreError;
 use crate::fingerprint::{Fingerprint, Folded};
 
 /// Bits of a fingerprint kept in a slot past its home slot's.
@@ -75,8 +76,8 @@ pub fn table_bits(memory: u64, fraction: f64) -> u32 {
     (bytes / 8).max(1).ilog2().clamp(MIN_BITS, 40)
 }
 
-fn io_error(path: &Path, e: &io::Error) -> String {
-    format!("{}: {e}", path.display())
+fn io_error(path: &Path, e: &io::Error) -> StoreError {
+    StoreError::io(path, e)
 }
 
 /// Where a fingerprint was found.
@@ -234,9 +235,9 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
 
 impl Run {
     /// Block `b`'s bytes and its number of keys.
-    fn block(&self, b: usize) -> Result<(Vec<u8>, usize), String> {
+    fn block(&self, b: usize) -> Result<(Vec<u8>, usize), StoreError> {
         let (Some(&start), Some(&end)) = (self.offsets.get(b), self.offsets.get(b + 1)) else {
-            return Err(format!("{}: no block {b}", self.path.display()));
+            return Err(StoreError::damaged(&self.path, format!("no block {b}")));
         };
         let size = usize::try_from(end.saturating_sub(start)).unwrap_or(0);
         let mut bytes = vec![0u8; size];
@@ -246,18 +247,18 @@ impl Run {
 
     /// Every key of the run, in order.
     #[cfg(test)]
-    fn keys(&self) -> Result<Vec<u128>, String> {
+    fn keys(&self) -> Result<Vec<u128>, StoreError> {
         let mut out = Vec::with_capacity(self.len);
         for (b, &first) in self.index.iter().enumerate() {
             let (bytes, n) = self.block(b)?;
             let keys = crate::eliasfano::keys(&bytes, first, n)
-                .ok_or_else(|| format!("{}: block {b} damaged", self.path.display()))?;
+                .ok_or_else(|| StoreError::damaged(&self.path, format!("block {b} damaged")))?;
             out.extend(keys);
         }
         Ok(out)
     }
 
-    fn contains(&self, key: u128) -> Result<bool, String> {
+    fn contains(&self, key: u128) -> Result<bool, StoreError> {
         let bits = self.bloom.len() as u64 * 64;
         for p in probes(key, bits) {
             if self.bloom[(p / 64) as usize] & (1 << (p % 64)) == 0 {
@@ -270,7 +271,7 @@ impl Run {
         };
         let (bytes, n) = self.block(block)?;
         crate::eliasfano::contains(&bytes, self.index[block], n, key)
-            .ok_or_else(|| format!("{}: block {block} damaged", self.path.display()))
+            .ok_or_else(|| StoreError::damaged(&self.path, format!("block {block} damaged")))
     }
 }
 
@@ -295,7 +296,7 @@ struct RunWriter {
 impl RunWriter {
     /// A writer for a run of `expected` keys, whose Bloom filter is sized
     /// for them.
-    fn create(path: PathBuf, bits: u32, expected: usize) -> Result<Self, String> {
+    fn create(path: PathBuf, bits: u32, expected: usize) -> Result<Self, StoreError> {
         let file = File::create(&path).map_err(|e| io_error(&path, &e))?;
         Ok(Self {
             out: BufWriter::with_capacity(1 << 20, file),
@@ -312,7 +313,7 @@ impl RunWriter {
     }
 
     /// Codes and writes the block being filled.
-    fn flush_block(&mut self) -> Result<(), String> {
+    fn flush_block(&mut self) -> Result<(), StoreError> {
         let Some(&first) = self.block.first() else {
             return Ok(());
         };
@@ -329,7 +330,7 @@ impl RunWriter {
         Ok(())
     }
 
-    fn push(&mut self, key: u128) -> Result<(), String> {
+    fn push(&mut self, key: u128) -> Result<(), StoreError> {
         self.block.push(key);
         if self.block.len() == BLOCK {
             self.flush_block()?;
@@ -342,7 +343,7 @@ impl RunWriter {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Run, String> {
+    fn finish(mut self) -> Result<Run, StoreError> {
         self.flush_block()?;
         self.offsets.push(self.written);
         // On disk before a checkpoint can name it: the run, its sidecar,
@@ -496,7 +497,7 @@ impl FpStore {
     /// # Errors
     ///
     /// A message naming a run that could not be read.
-    pub(crate) fn seen(&self, fp: Fingerprint) -> Result<Seen, String> {
+    pub(crate) fn seen(&self, fp: Fingerprint) -> Result<Seen, StoreError> {
         if self.in_memory(fp) {
             return Ok(Seen::Memory);
         }
@@ -520,7 +521,7 @@ impl FpStore {
     /// # Errors
     ///
     /// A message naming a run that could not be read.
-    pub(crate) fn on_disk_since(&self, fp: Fingerprint, runs: usize) -> Result<bool, String> {
+    pub(crate) fn on_disk_since(&self, fp: Fingerprint, runs: usize) -> Result<bool, StoreError> {
         let later = self.runs.get(runs..).unwrap_or(&[]);
         if later.is_empty() {
             return Ok(false);
@@ -556,7 +557,7 @@ impl FpStore {
     /// # Errors
     ///
     /// A message naming a run that could not be written.
-    pub(crate) fn between_batches(&mut self) -> Result<(), String> {
+    pub(crate) fn between_batches(&mut self) -> Result<(), StoreError> {
         let slots = 1usize << self.bits;
         let small: usize = self.small.iter_mut().map(|s| write(s).len()).sum();
         if self.table.is_none() && small >= slots / 4 {
@@ -646,7 +647,7 @@ impl FpStore {
 
     /// Writes the table and the fingerprints beside it as a run, and
     /// empties them.
-    fn spill(&mut self) -> Result<(), String> {
+    fn spill(&mut self) -> Result<(), StoreError> {
         let Some(dir) = self.dir.clone() else {
             return Ok(());
         };
@@ -772,7 +773,7 @@ fn write_sidecar(
     len: usize,
     (index, offsets, digests): (&[u128], &[u64], &[u64]),
     bloom: &[u64],
-) -> Result<(), String> {
+) -> Result<(), StoreError> {
     let side = sidecar_path(path);
     let mut body = Vec::with_capacity(
         48 + index.len() * 16 + (offsets.len() + digests.len() + bloom.len()) * 8,

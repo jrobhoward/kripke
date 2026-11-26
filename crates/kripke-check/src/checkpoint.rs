@@ -36,6 +36,7 @@ use kripke_value::{Herd, Value, snapshot};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_128;
 
+use crate::error::StoreError;
 use crate::fingerprint::Fingerprint;
 use crate::fpstore::sync_dir;
 use crate::liveness::{Graph, read_graph, write_graph};
@@ -142,8 +143,8 @@ fn hex(d: u128) -> String {
     format!("{d:032x}")
 }
 
-fn io_error(path: &Path, e: &io::Error) -> String {
-    format!("{}: {e}", path.display())
+fn io_error(path: &Path, e: &io::Error) -> StoreError {
+    StoreError::io(path, e)
 }
 
 /// Writes a run's checkpoints into one directory.
@@ -199,7 +200,7 @@ impl Writer {
         tables: &Tables<'_>,
         (rest, next): (&[Block], &[Block]),
         graph: Option<&Graph>,
-    ) -> Result<(), String> {
+    ) -> Result<(), StoreError> {
         let dir = self.cfg.dir.clone();
         fs::create_dir_all(&dir).map_err(|e| io_error(&dir, &e))?;
 
@@ -294,7 +295,8 @@ impl Writer {
         };
         let manifest_path = dir.join(MANIFEST);
         let tmp = dir.join(format!("{MANIFEST}.tmp"));
-        let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&manifest)
+            .map_err(|e| StoreError::damaged(&manifest_path, e.to_string()))?;
         let replaced = (|| -> io::Result<()> {
             let mut file = File::create(&tmp)?;
             file.write_all(text.as_bytes())?;
@@ -349,40 +351,45 @@ pub(crate) fn recover<'h>(
     cap: usize,
     herd: &'h Herd,
     each: &mut dyn FnMut(Fingerprint),
-) -> Result<Recovered<'h>, String> {
+) -> Result<Recovered<'h>, StoreError> {
     let dir = cfg.dir.clone();
     let manifest_path = dir.join(MANIFEST);
     let text = fs::read_to_string(&manifest_path).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
-            format!("no checkpoint in {}", dir.display())
+            StoreError::NoCheckpoint(dir.clone())
         } else {
             io_error(&manifest_path, &e)
         }
     })?;
-    let m: Manifest = serde_json::from_str(&text)
-        .map_err(|e| format!("{}: not a kripke checkpoint: {e}", manifest_path.display()))?;
+    let m: Manifest = serde_json::from_str(&text).map_err(|e| {
+        StoreError::damaged(&manifest_path, format!("not a kripke checkpoint: {e}"))
+    })?;
     if m.format != FORMAT {
-        return Err(format!(
+        return Err(StoreError::Mismatch(format!(
             "the checkpoint is of format {}; this kripke reads format {FORMAT}",
             m.format
-        ));
+        )));
     }
     if m.kripke != env!("CARGO_PKG_VERSION") {
-        return Err(format!(
+        return Err(StoreError::Mismatch(format!(
             "the checkpoint was written by kripke {}; this is kripke {}",
             m.kripke,
             env!("CARGO_PKG_VERSION")
-        ));
+        )));
     }
     for (name, digest) in &cfg.inputs {
         match m.inputs.iter().find(|(n, _)| n == name) {
             Some((_, d)) if *d == hex(*digest) => {}
             Some(_) => {
-                return Err(format!(
+                return Err(StoreError::Mismatch(format!(
                     "the {name} changed since the checkpoint was written"
-                ));
+                )));
             }
-            None => return Err(format!("the checkpoint does not record the {name}")),
+            None => {
+                return Err(StoreError::Mismatch(format!(
+                    "the checkpoint does not record the {name}"
+                )));
+            }
         }
     }
     if let Some((name, _)) = m
@@ -390,20 +397,20 @@ pub(crate) fn recover<'h>(
         .iter()
         .find(|(n, _)| !cfg.inputs.iter().any(|(c, _)| c == n))
     {
-        return Err(format!(
+        return Err(StoreError::Mismatch(format!(
             "the checkpoint records a {name} this run does not give"
-        ));
+        )));
     }
 
     // The log, as far as the checkpoint counts it.
     let digest = u128::from_str_radix(&m.log_digest, 16)
-        .map_err(|_| format!("{}: a log digest that is not one", manifest_path.display()))?;
+        .map_err(|_| StoreError::damaged(&manifest_path, "a log digest that is not one"))?;
     let log = TraceLog::recover(&dir, m.log_entries, digest, cap, each)?;
 
     // The tables and the states.
     let states_path = dir.join(&m.states);
     let data = fs::read(&states_path).map_err(|e| io_error(&states_path, &e))?;
-    let corrupt = |what: &str| format!("{}: {what}", states_path.display());
+    let corrupt = |what: &str| StoreError::damaged(&states_path, what);
     let (body, trailer) = data
         .split_last_chunk::<16>()
         .ok_or_else(|| corrupt("cut short"))?;
@@ -458,7 +465,7 @@ pub(crate) fn recover<'h>(
         (Some(name), Some(want)) => {
             let path = dir.join(name);
             let data = fs::read(&path).map_err(|e| io_error(&path, &e))?;
-            let corrupt = |what: &str| format!("{}: {what}", path.display());
+            let corrupt = |what: &str| StoreError::damaged(&path, what);
             let (body, trailer) = data
                 .split_last_chunk::<16>()
                 .ok_or_else(|| corrupt("cut short"))?;

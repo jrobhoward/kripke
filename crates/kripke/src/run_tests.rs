@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use kripke_check::Verdict;
+use kripke_check::{StoreError, Verdict};
 
 use super::{Ended, LOG_FILE, Log, recover_hint, summary};
 
@@ -148,7 +148,7 @@ fn ended____each_verdict____passes_violates_stops_or_fails() {
         (Verdict::TemporalViolated(name()), Ended::Violated),
         (Verdict::Deadlock, Ended::Violated),
         (Verdict::Stopped, Ended::Stopped),
-        (Verdict::Failed(name()), Ended::Failed),
+        (Verdict::Failed(StoreError::NoDirectory), Ended::Failed),
     ];
 
     let got: Vec<Ended> = verdicts.iter().map(|(v, _)| Ended::of(v)).collect();

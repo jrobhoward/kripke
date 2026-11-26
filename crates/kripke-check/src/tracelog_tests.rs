@@ -6,6 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 
 use super::{ENTRY, LOG, ROOT, TraceLog};
+use crate::error::StoreError;
 
 fn entry(i: u64) -> (u128, u64) {
     (
@@ -119,7 +120,9 @@ fn recover____changed_bytes____is_refused() {
 
     let got = TraceLog::recover(&dir, entries, digest, 100, &mut |_| {});
 
-    assert!(got.unwrap_err().contains("digest"));
+    let error = got.unwrap_err();
+    assert!(matches!(error, StoreError::Damaged { .. }), "{error}");
+    assert!(error.to_string().contains("digest"), "{error}");
 }
 
 #[test]
@@ -133,5 +136,7 @@ fn recover____shorter_than_the_checkpoint____is_refused() {
 
     let got = TraceLog::recover(&dir, 6, digest, 100, &mut |_| {});
 
-    assert!(got.unwrap_err().contains("shorter"));
+    let error = got.unwrap_err();
+    assert!(matches!(error, StoreError::Damaged { .. }), "{error}");
+    assert!(error.to_string().contains("shorter"), "{error}");
 }

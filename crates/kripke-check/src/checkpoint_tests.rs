@@ -13,7 +13,8 @@ use kripke_cfg::Config;
 use kripke_eval::Model;
 
 use super::Checkpointing;
-use crate::search::{CheckError, Event, Options, Outcome, Verdict, check};
+use crate::error::{CheckError, StoreError};
+use crate::search::{Event, Options, Outcome, Verdict, check};
 use crate::tracelog::LOG_MEM;
 
 fn repo() -> &'static Path {
@@ -438,7 +439,7 @@ fn recover____log_grown_by_an_unfinished_checkpoint____drops_the_extra_entries()
     assert_eq!(summary(&model, &got), expected);
 }
 
-fn recover_error(dir: &Path, inputs: u128) -> String {
+fn recover_error(dir: &Path, inputs: u128) -> StoreError {
     let (model, config) = model("Walk", "Walk");
     let options = Options {
         check_deadlock: false,
@@ -447,7 +448,7 @@ fn recover_error(dir: &Path, inputs: u128) -> String {
         ..Options::default()
     };
     match check(&model, &config, &options, &mut |_| {}) {
-        Err(CheckError::Checkpoint(message)) => message,
+        Err(CheckError::Checkpoint(error)) => error,
         other => panic!("expected a refusal, got {other:?}"),
     }
 }
@@ -466,7 +467,9 @@ fn recover____changed_input____is_refused_naming_it() {
 
     assert_eq!(
         got,
-        "the configuration changed since the checkpoint was written"
+        StoreError::Mismatch(
+            "the configuration changed since the checkpoint was written".to_owned()
+        )
     );
 }
 
@@ -481,9 +484,12 @@ fn recover____damaged_states_file____is_refused() {
 
     let got = recover_error(&dir, 7);
 
-    assert!(
-        got.ends_with("its digest does not match the checkpoint"),
-        "{got}"
+    assert_eq!(
+        got,
+        StoreError::Damaged {
+            path: states,
+            what: "its digest does not match the checkpoint".to_owned()
+        }
     );
 }
 
@@ -493,7 +499,7 @@ fn recover____empty_directory____is_refused() {
 
     let got = recover_error(&dir, 7);
 
-    assert!(got.starts_with("no checkpoint in "), "{got}");
+    assert_eq!(got, StoreError::NoCheckpoint(dir));
 }
 
 #[test]
