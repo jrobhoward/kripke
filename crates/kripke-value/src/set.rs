@@ -320,7 +320,9 @@ fn search<'v>(elements: &[Value<'v>], element: &Value<'v>, arena: &'v Bump) -> O
 ///
 /// [`ValueError::Incomparable`] when `set` is not a set or `element`
 /// cannot be compared with its elements (an untyped model value is simply
-/// not a member), and the errors of enumerating a set that must be
+/// not a member, except of `SUBSET S`), [`ValueError::NotMember`] when a
+/// set kept as a description holds values of another kind than `element`
+/// (as TLC's `member`), and the errors of enumerating a set that must be
 /// enumerated.
 pub fn contains<'v>(
     set: &Value<'v>,
@@ -329,7 +331,8 @@ pub fn contains<'v>(
 ) -> Result<bool, ValueError> {
     // An untyped model value is in no set of other values (TLC's
     // comparison is false, not an error); the operations on sets decide
-    // from their operands, which may hold it (`Int \cup {NULL}`).
+    // from their operands, which may hold it (`Int \cup {NULL}`), and
+    // TLC's `SubsetValue.member` refuses anything that is not a set.
     if let Value::Model { typ: None, .. } = element
         && !matches!(
             set,
@@ -340,6 +343,7 @@ pub fn contains<'v>(
                         | LazySet::Diff(..)
                         | LazySet::Union(_)
                         | LazySet::Filter { .. }
+                        | LazySet::Subset(_)
                 )
         )
     {
@@ -378,6 +382,19 @@ pub fn contains<'v>(
     }
 }
 
+/// [`ValueError::NotMember`]: `element`, of another kind than `set`'s
+/// elements.
+fn not_member(element: &Value<'_>, set: &'static str) -> ValueError {
+    ValueError::NotMember {
+        element: element.kind(),
+        set,
+    }
+}
+
+/// Membership in a set kept as a description, as TLC's `member` of each
+/// kind of set decides it: a value of another kind than the elements is
+/// an error, not false (an untyped model value is decided in
+/// [`contains`]).
 fn lazy_contains<'v>(
     lazy: &LazySet<'v>,
     element: &Value<'v>,
@@ -388,12 +405,21 @@ fn lazy_contains<'v>(
             Ok(contains(domain, element, arena)? && test.holds(element, arena)?)
         }
         LazySet::Unkept => Err(ValueError::Unkept),
-        LazySet::Nat => Ok(matches!(element, Value::Int(n) if *n >= 0)),
-        LazySet::Int => Ok(matches!(element, Value::Int(_))),
-        LazySet::Strings => Ok(matches!(element, Value::Str(_) | Value::Text(_))),
+        LazySet::Nat => match element {
+            Value::Int(n) => Ok(*n >= 0),
+            other => Err(not_member(other, "Nat")),
+        },
+        LazySet::Int => match element {
+            Value::Int(_) => Ok(true),
+            other => Err(not_member(other, "Int")),
+        },
+        LazySet::Strings => match element {
+            Value::Str(_) | Value::Text(_) => Ok(true),
+            other => Err(not_member(other, "STRING")),
+        },
         LazySet::Seq(s) => {
             let Value::Tuple(items) = element else {
-                return Ok(false);
+                return Err(not_member(element, "a set of sequences"));
             };
             for item in items.iter() {
                 if !contains(s, item, arena)? {
@@ -404,7 +430,7 @@ fn lazy_contains<'v>(
         }
         LazySet::Subset(s) => {
             if !element.is_set() {
-                return Ok(false);
+                return Err(not_member(element, "a set of subsets"));
             }
             for e in elements(element, arena)? {
                 if !contains(s, e, arena)? {
@@ -415,7 +441,7 @@ fn lazy_contains<'v>(
         }
         LazySet::Functions { domain, range } => {
             let (Some(pairs), Some(n)) = (element.pairs(), element.function_len()) else {
-                return Ok(false);
+                return Err(not_member(element, "a set of functions"));
             };
             let domain = elements(domain, arena)?;
             if n != domain.len() {
@@ -429,8 +455,11 @@ fn lazy_contains<'v>(
             Ok(true)
         }
         LazySet::Records(fields) => {
-            let Value::Record(actual) = element else {
-                return Ok(false);
+            let actual = match element {
+                Value::Record(actual) => actual,
+                // The empty function is the empty record too.
+                Value::Tuple([]) => return Ok(false),
+                other => return Err(not_member(other, "a set of records")),
             };
             if actual.len() != fields.len() {
                 return Ok(false);
@@ -455,7 +484,7 @@ fn lazy_contains<'v>(
         LazySet::Diff(a, b) => Ok(contains(a, element, arena)? && !contains(b, element, arena)?),
         LazySet::Product(sets) => {
             let Value::Tuple(components) = element else {
-                return Ok(false);
+                return Err(not_member(element, "a Cartesian product"));
             };
             if components.len() != sets.len() {
                 return Ok(false);

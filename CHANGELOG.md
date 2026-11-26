@@ -677,6 +677,17 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Membership of a value of another kind than a set's elements is an
+  error, as in TLC, where kripke answered FALSE: in `Nat`, `Int` and
+  `STRING` (`"a" \in Nat`, a typed model value), `Seq(S)`, `SUBSET S` (an
+  untyped model value too), `[S -> T]`, `[f : S]` and `S \X T`, and in a
+  filter, union, intersection or difference made from one. `\cup`, `\cap`
+  and `\` with one finite operand are made as TLC makes them, so the same
+  test fails: a union tests its finite operand first (`"a" \in Nat \cup
+  {"a"}` holds, `"a" \in Nat \cup {"b"}` fails), an intersection, or a
+  difference from a finite set, lists the finite set, and `{} \cup Nat` is
+  `Nat`. A `TypeOK` meant to catch a value of the wrong kind now stops with
+  TLC's evaluation error and exit status, not "invariant violated".
 - An `ASSUME` whose evaluation fails is reported as TLC reports it:
   `Error: Evaluating assumption <place> failed.`, the error, and exit status
   10, a false `Assert` among them. kripke printed the error alone and exited

@@ -240,10 +240,136 @@ fn contains____seq____checks_each_element() {
         contains(&seqs, &vtuple(vec![]), arena()).unwrap(),
         contains(&seqs, &vtuple(vec![int(0), int(2)]), arena()).unwrap(),
         contains(&seqs, &vtuple(vec![int(3)]), arena()).unwrap(),
-        contains(&seqs, &int(1), arena()).unwrap(),
     ];
 
-    assert_eq!(got, [true, true, false, false]);
+    assert_eq!(got, [true, true, false]);
+}
+
+/// Sets kept as descriptions, each with a value of another kind than its
+/// elements; TLC 2026.02.28 fails on each (`"a" \in Nat`, `1 \in SUBSET
+/// {1}`, `<<1>> \in [a : {1}]`, `[a |-> 1] \in {1} \X {1}`).
+fn other_kinds(symbols: &mut Symbols) -> Vec<(Value<'static>, Value<'static>)> {
+    let a = Value::string(symbols, "a");
+    let field = symbols.intern("a");
+    let one = set(vec![int(1)]);
+    let record = vrecord(vec![(field, int(1))]).unwrap();
+    vec![
+        (vlazy(LazySet::Nat), a),
+        (vlazy(LazySet::Int), one),
+        (vlazy(LazySet::Strings), int(1)),
+        (vlazy(LazySet::Seq(one)), one),
+        (vlazy(LazySet::Seq(one)), record),
+        (vlazy(LazySet::Subset(one)), int(1)),
+        (vlazy(LazySet::Subset(one)), vtuple(vec![int(1)])),
+        (
+            vlazy(LazySet::Functions {
+                domain: one,
+                range: one,
+            }),
+            int(1),
+        ),
+        (
+            vlazy(LazySet::Records(arena().alloc_slice_copy(&[(field, one)]))),
+            vtuple(vec![int(1)]),
+        ),
+        (
+            vlazy(LazySet::Product(arena().alloc_slice_copy(&[one, one]))),
+            record,
+        ),
+    ]
+}
+
+#[test]
+fn contains____value_of_another_kind____is_an_error_as_in_tlc() {
+    let mut symbols = Symbols::new();
+    let cases = other_kinds(&mut symbols);
+
+    let got: Vec<_> = cases.iter().map(|(s, e)| contains(s, e, arena())).collect();
+
+    for (r, (s, e)) in got.iter().zip(&cases) {
+        assert!(
+            matches!(r, Err(ValueError::NotMember { .. })),
+            "{e:?} in {s:?}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn contains____typed_model_value____is_an_error_as_in_tlc() {
+    let mut symbols = Symbols::new();
+    let t = Value::model(&mut symbols, "t_a");
+    let sets = [
+        vlazy(LazySet::Nat),
+        vlazy(LazySet::Strings),
+        vlazy(LazySet::Seq(vlazy(LazySet::Nat))),
+        vlazy(LazySet::Subset(set(vec![int(1)]))),
+    ];
+
+    let got: Vec<_> = sets.iter().map(|s| contains(s, &t, arena())).collect();
+
+    assert!(
+        got.iter()
+            .all(|r| matches!(r, Err(ValueError::NotMember { .. }))),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn contains____untyped_model_value____is_in_no_description_but_an_error_in_subset() {
+    let mut symbols = Symbols::new();
+    let m = Value::model(&mut symbols, "m");
+    let one = set(vec![int(1)]);
+    let sets = [
+        vlazy(LazySet::Nat),
+        vlazy(LazySet::Strings),
+        vlazy(LazySet::Seq(one)),
+        vlazy(LazySet::Functions {
+            domain: one,
+            range: one,
+        }),
+        vlazy(LazySet::Product(arena().alloc_slice_copy(&[one]))),
+    ];
+
+    let got: Vec<_> = sets.iter().map(|s| contains(s, &m, arena())).collect();
+    let in_subset = contains(&vlazy(LazySet::Subset(one)), &m, arena());
+
+    assert!(got.iter().all(|r| *r == Ok(false)), "{got:?}");
+    assert!(matches!(in_subset, Err(ValueError::NotMember { .. })));
+}
+
+#[test]
+fn contains____empty_tuple_in_records____is_false_as_in_tlc() {
+    let mut symbols = Symbols::new();
+    let field = symbols.intern("a");
+    let records = vlazy(LazySet::Records(
+        arena().alloc_slice_copy(&[(field, set(vec![int(1)]))]),
+    ));
+
+    let got = contains(&records, &vtuple(vec![]), arena());
+
+    assert_eq!(got, Ok(false));
+}
+
+#[test]
+fn contains____union____tests_its_left_operand_first() {
+    let mut symbols = Symbols::new();
+    let (a, b) = (
+        Value::string(&mut symbols, "a"),
+        Value::string(&mut symbols, "b"),
+    );
+    let holds_a = vlazy(LazySet::Cup(set(vec![a]), vlazy(LazySet::Nat)));
+    let holds_b = vlazy(LazySet::Cup(set(vec![b]), vlazy(LazySet::Nat)));
+    let nat_first = vlazy(LazySet::Cup(vlazy(LazySet::Nat), set(vec![a])));
+
+    let got = (
+        contains(&holds_a, &a, arena()),
+        contains(&holds_b, &a, arena()),
+        contains(&nat_first, &a, arena()),
+    );
+
+    assert_eq!(got.0, Ok(true));
+    assert!(matches!(got.1, Err(ValueError::NotMember { .. })));
+    assert!(matches!(got.2, Err(ValueError::NotMember { .. })));
 }
 
 #[test]

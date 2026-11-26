@@ -2237,10 +2237,18 @@ impl Model {
 
     /// A built-in operator's value: the common ones here, each a few
     /// calls, the rest in [`Model::builtin_rest`].
-    /// `a \cup s`, `a \cap s` or `a \ s`. With an operand that is a
-    /// description itself (`Nat \ {0}`, `S \cup [D -> R]`), a description,
-    /// whose membership is decided without listing it, as TLC's
-    /// `SetCupValue`, `SetCapValue` and `SetDiffValue`.
+    /// `a \cup s`, `a \cap s` or `a \ s`, made as TLC's `Tool` and its
+    /// `Reducible` sets make them, since which operand's membership is
+    /// tested first decides whether a test across kinds is an error
+    /// (`"a" \in Nat \cup {"a"}` holds, `"a" \in Nat \cup {"b"}` fails).
+    /// With a description (`Nat`, `[D -> R]`) and a finite set: the union
+    /// is a description testing the finite set first (the description
+    /// alone when the finite set is empty), the intersection the finite
+    /// set's elements in the description, the difference of a finite set
+    /// its elements outside the description; the difference of a
+    /// description, and any operation on two, a description, whose
+    /// membership is decided without listing it, as TLC's `SetCupValue`,
+    /// `SetCapValue` and `SetDiffValue`.
     fn set_op<'v>(
         &self,
         b: BuiltIn,
@@ -2249,14 +2257,39 @@ impl Model {
         loc: Option<&Loc>,
         arena: &'v Bump,
     ) -> Result<Value<'v>, Fail> {
-        if matches!(a, Value::Lazy(_)) || matches!(s, Value::Lazy(_)) {
-            let set = match b {
-                BuiltIn::Cup => LazySet::Cup(a, s),
-                BuiltIn::Cap => LazySet::Cap(a, s),
-                _ => LazySet::Diff(a, s),
-            };
-            return Ok(Value::lazy(set, arena));
+        let finite = |v: &Value<'v>| match *v {
+            Value::Set(items) => Some(items.is_empty()),
+            Value::Interval(lo, hi) => Some(lo > hi),
+            _ => None,
+        };
+        if !matches!(a, Value::Lazy(_)) && !matches!(s, Value::Lazy(_)) {
+            return self.set_listed(b, a, s, loc, arena);
         }
+        // TLC's `Reducible.cup`, `cap` and `diff` of the finite operand
+        // (the left one first), or a description of the two.
+        let set = match (b, finite(&a), finite(&s)) {
+            (BuiltIn::Cup, Some(true), _) => return Ok(s),
+            (BuiltIn::Cup, _, Some(true)) => return Ok(a),
+            (BuiltIn::Cup, None, Some(false)) => LazySet::Cup(s, a),
+            (BuiltIn::Cup, ..) => LazySet::Cup(a, s),
+            (_, Some(_), _) => return self.set_listed(b, a, s, loc, arena),
+            (BuiltIn::Cap, None, Some(_)) => return self.set_listed(b, s, a, loc, arena),
+            (BuiltIn::Cap, None, None) => LazySet::Cap(a, s),
+            _ => LazySet::Diff(a, s),
+        };
+        Ok(Value::lazy(set, arena))
+    }
+
+    /// `a \cup s`, `a \cap s` or `a \ s` listed: the elements of `a` (and
+    /// of `s` for the union), or those `s` holds or does not hold.
+    fn set_listed<'v>(
+        &self,
+        b: BuiltIn,
+        a: Value<'v>,
+        s: Value<'v>,
+        loc: Option<&Loc>,
+        arena: &'v Bump,
+    ) -> Result<Value<'v>, Fail> {
         let left = self.elements_of(&a, loc, arena)?;
         let mut out = Values::new_in(arena);
         if b == BuiltIn::Cup {

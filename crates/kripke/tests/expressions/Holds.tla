@@ -74,6 +74,7 @@ ASSUME {<<x, y>> \in {1, 2} \X {3} : x = 1} = {<<1, 3>>}
 ASSUME {x + y : x \in {1, 2}, y \in {10}} = {11, 12}
 ASSUME BOOLEAN = {TRUE, FALSE}
 ASSUME "a" \in STRING
+ASSUME "a" \in Nat \cup {"a"} /\ "a" \in {"a"} \cup Nat /\ {} \cup Nat = Nat
 
 ASSUME {1, 2} \in SUBSET {1, 2, 3} /\ {4} \notin SUBSET {1, 2, 3}
 ASSUME <<1, "a">> \in {1} \X {"a"}

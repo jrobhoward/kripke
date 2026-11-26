@@ -17,6 +17,16 @@ pub enum ValueError {
         /// The right value's kind.
         right: &'static str,
     },
+    /// A value tested for membership in a set whose elements are of
+    /// another kind (`"a" \in Nat`, `1 \in SUBSET S`, `1 \in [S -> T]`),
+    /// which TLC's `member` refuses rather than answering false.
+    #[error("attempted to check if a value of kind {element} is an element of {set}")]
+    NotMember {
+        /// The value's kind.
+        element: &'static str,
+        /// The set, as TLC names it or by its form.
+        set: &'static str,
+    },
     /// A set that cannot be enumerated (`Nat`, `Int`, `STRING`, or a set
     /// built from one).
     #[error("cannot enumerate the infinite set {0}")]

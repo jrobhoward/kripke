@@ -111,6 +111,47 @@ const FAILS: &[(&str, &str)] = &[
         "attempted to compare integer with string",
     ),
     ("3 \\in 4", "attempted to compare set with integer"),
+    // Membership across kinds (TLC: "Attempted to check if the value:
+    // \"a\" is an element of Nat" and the like); a union tests its finite
+    // operand first, an intersection lists it.
+    (
+        "\"a\" \\in Nat",
+        "attempted to check if a value of kind string is an element of Nat",
+    ),
+    ("{1} \\in Int", "a value of kind set is an element of Int"),
+    (
+        "1 \\in STRING",
+        "a value of kind integer is an element of STRING",
+    ),
+    (
+        "1 \\in Seq({1})",
+        "a value of kind integer is an element of a set of sequences",
+    ),
+    (
+        "1 \\in SUBSET {1}",
+        "a value of kind integer is an element of a set of subsets",
+    ),
+    (
+        "1 \\in [{1} -> Nat]",
+        "a value of kind integer is an element of a set of functions",
+    ),
+    (
+        "<<1>> \\in [a : {1}]",
+        "a value of kind tuple is an element of a set of records",
+    ),
+    (
+        "[a |-> 1] \\in {1} \\X {1}",
+        "a value of kind record is an element of a Cartesian product",
+    ),
+    (
+        "\"a\" \\in Nat \\cup {\"b\"}",
+        "a value of kind string is an element of Nat",
+    ),
+    (
+        "\"a\" \\in {x \\in Nat : x > 1}",
+        "a value of kind string is an element of Nat",
+    ),
+    ("\"a\" \\in Nat \\cap {1, 2}", "attempted to compare"),
     ("{1} \\cup 3 = {}", "attempted to compare set with integer"),
     ("UNION 3 = {}", "attempted to compare set with integer"),
     ("SUBSET 3 = {}", "attempted to compare set with integer"),
