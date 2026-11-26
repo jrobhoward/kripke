@@ -168,6 +168,15 @@ pub(crate) fn apply<'v>(
             shown: show(v),
         }),
     };
+    // An operand of a comparison as an integer, else TLC's error naming it.
+    let compared = |v: &Value<'v>, which: &'static str, op: &'static str| match *v {
+        Value::Int(n) => Ok(n),
+        _ => Err(StdError::ComparedNotInteger {
+            which,
+            op,
+            shown: show(v),
+        }),
+    };
     // `x op y` past 32 bits, as TLC words it.
     let past = |r: Option<i32>, x: i32, op: &str, y: i32| {
         r.ok_or_else(|| StdError::OverflowOf(format!("{x}{op}{y}")))
@@ -195,10 +204,14 @@ pub(crate) fn apply<'v>(
             let power = u32::try_from(exp).map_err(|_| StdError::NegativeExponent(exp))?;
             Value::Int(past(base.checked_pow(power), base, "^", exp)?)
         }
-        StdOp::Lt => Value::Bool(int(a(0)?)? < int(a(1)?)?),
-        StdOp::Gt => Value::Bool(int(a(0)?)? > int(a(1)?)?),
-        StdOp::Leq => Value::Bool(int(a(0)?)? <= int(a(1)?)?),
-        StdOp::Geq => Value::Bool(int(a(0)?)? >= int(a(1)?)?),
+        StdOp::Lt => Value::Bool(compared(a(0)?, "first", "<")? < compared(a(1)?, "second", "<")?),
+        StdOp::Gt => Value::Bool(compared(a(0)?, "first", ">")? > compared(a(1)?, "second", ">")?),
+        StdOp::Leq => {
+            Value::Bool(compared(a(0)?, "first", "<=")? <= compared(a(1)?, "second", "<=")?)
+        }
+        StdOp::Geq => {
+            Value::Bool(compared(a(0)?, "first", ">=")? >= compared(a(1)?, "second", ">=")?)
+        }
         StdOp::Mod => {
             let (x, y) = (int(a(0)?)?, int(a(1)?)?);
             if y <= 0 {

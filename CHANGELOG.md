@@ -511,7 +511,10 @@ All notable changes are recorded here. The format follows
   `Len`, `Append`, `\o`, `SubSeq`, `Cardinality`, a function applied outside
   its domain and `CHOOSE` with no element are worded as TLC 2026.02.28 words
   them (probed), the offending value on a line of its own; kripke still
-  adds where it happened.
+  adds where it happened. So are a non-function applied, `DOMAIN` and
+  `EXCEPT` of one, a missing record field, an `IF` whose condition is no
+  boolean (placed at the `IF`), `CASE` with no true guard, and `<`, `>`,
+  `<=`, `>=` of a non-integer.
 - Under `SYMMETRY` the queue's tables keep each value's hash under each
   permutation, so a state taken off the queue brings its images and its
   successors' fingerprints need not hash it again (`MultiPaxos_MC_small` at

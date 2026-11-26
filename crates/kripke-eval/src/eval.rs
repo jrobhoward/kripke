@@ -495,6 +495,27 @@ impl Model {
         }
     }
 
+    /// An `IF`'s condition `e`, with TLC's words for one that is no
+    /// boolean, placed at the `IF` (`at`) as TLC places it.
+    pub(crate) fn condition<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        at: Option<&Loc>,
+    ) -> Result<bool, Fail> {
+        match self.eval(e, env, ctx)? {
+            Value::Bool(b) => Ok(b),
+            other => Err(EvalError::eval(
+                format!(
+                    "A non-boolean expression ({}) was used as the condition of an IF.",
+                    a_kind(&other)
+                ),
+                at,
+            )),
+        }
+    }
+
     fn arg_bool<'a, 'v>(
         &'a self,
         arg: &'a Arg,
@@ -1843,7 +1864,7 @@ impl Model {
             let message = match (f, arg) {
                 // TLC's message for a record's missing field.
                 (Value::Record(_), Value::Str(field)) => format!(
-                    "attempted to select nonexistent field \"{}\" from the record {}",
+                    "Attempted to select nonexistent field \"{}\" from the record\n{}",
                     self.symbols.text(*field),
                     f.show(&self.symbols)
                 ),
@@ -1910,10 +1931,7 @@ impl Model {
             }
             _ if f.is_function() => Err(missing()),
             _ => Err(EvalError::eval(
-                format!(
-                    "attempted to apply {}, which is not a function",
-                    f.show(&self.symbols)
-                ),
+                format!("A non-function ({}) was applied as a function.", a_kind(f)),
                 loc,
             )),
         }
@@ -2016,7 +2034,7 @@ impl Model {
             }
             _ => Err(EvalError::eval(
                 format!(
-                    "EXCEPT of {}, which is not a function",
+                    "Attempted to apply EXCEPT construct to the value {}.",
                     f.show(&self.symbols)
                 ),
                 loc,
@@ -2546,7 +2564,7 @@ impl Model {
                 Ok(Value::Bool(found == (b == BuiltIn::In)))
             }
             BuiltIn::IfThenElse => {
-                if boolean(0)? {
+                if self.condition(arg_expr(operand(0)?)?, env, ctx, loc)? {
                     value(1)
                 } else {
                     value(2)
@@ -2664,8 +2682,8 @@ impl Model {
                         let pairs = f.pairs().ok_or_else(|| {
                             EvalError::eval(
                                 format!(
-                                    "DOMAIN of {}, which is not a function",
-                                    f.show(&self.symbols)
+                                    "Attempted to apply the operator DOMAIN to a non-function\n({})",
+                                    a_kind(&f)
                                 ),
                                 loc,
                             )
@@ -2881,7 +2899,7 @@ impl Model {
                     Some(v) => self.arg_value(v, env, ctx)?,
                     None => {
                         return Err(EvalError::eval(
-                            "CASE: no arm's guard is true and there is no OTHER",
+                            "Attempted to evaluate a CASE with no conditions true.",
                             loc,
                         ));
                     }
@@ -3113,4 +3131,16 @@ impl<'v> Graph<'v> {
         }
         Ok(())
     }
+}
+
+/// A value's kind with its article, as TLC names it in errors (`an
+/// integer`, `a set`).
+fn a_kind(v: &Value<'_>) -> String {
+    let kind = v.kind();
+    let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {kind}")
 }

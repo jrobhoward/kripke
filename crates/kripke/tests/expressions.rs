@@ -58,7 +58,10 @@ const FAILS: &[(&str, &str)] = &[
     // Integers
     ("1 + TRUE = 2", "expected an integer, found a boolean"),
     ("-TRUE = 1", "expected an integer, found a boolean"),
-    ("1 < \"a\"", "expected an integer, found a string"),
+    (
+        "1 < \"a\"",
+        "The second argument of < should be an integer, but instead it is:\n\"a\"",
+    ),
     ("1..TRUE = {}", "expected an integer, found a boolean"),
     ("2147483647 + 1 = 0", "Overflow when computing 2147483647+1"),
     (
@@ -191,26 +194,32 @@ const FAILS: &[(&str, &str)] = &[
         "(1 :> 2)[2] = 0",
         "to argument 2, which is not in the domain of the function.",
     ),
-    ("3[1] = 1", "attempted to apply 3, which is not a function"),
+    (
+        "3[1] = 1",
+        "A non-function (an integer) was applied as a function.",
+    ),
     (
         "[a |-> 1].b = 1",
-        "attempted to select nonexistent field \"b\" from the record [a |-> 1]",
+        "Attempted to select nonexistent field \"b\" from the record\n[a |-> 1]",
     ),
-    ("DOMAIN 3 = {}", "DOMAIN of 3, which is not a function"),
+    (
+        "DOMAIN 3 = {}",
+        "Attempted to apply the operator DOMAIN to a non-function\n(an integer)",
+    ),
     (
         "[3 EXCEPT ![1] = 2] = 3",
-        "EXCEPT of 3, which is not a function",
+        "Attempted to apply EXCEPT construct to the value 3.",
     ),
     // Logic and choice
     (
         "IF 3 THEN TRUE ELSE FALSE",
-        "expected a boolean, found the integer 3",
+        "A non-boolean expression (an integer) was used as the condition of an IF.",
     ),
     ("3 /\\ TRUE", "expected a boolean, found the integer 3"),
     ("~ 3", "expected a boolean, found the integer 3"),
     (
         "CASE 1 = 2 -> TRUE",
-        "CASE: no arm's guard is true and there is no OTHER",
+        "Attempted to evaluate a CASE with no conditions true.",
     ),
     (
         "(CHOOSE x \\in {1, 2} : x > 5) = 1",

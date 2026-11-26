@@ -620,7 +620,7 @@ impl Model {
                     OpRef::BuiltIn(BuiltIn::IfThenElse),
                     [Arg::Expr(c), Arg::Expr(t), Arg::Expr(f)],
                 ) => {
-                    let branch = if self.eval_bool(c, env, Self::ctx(mode, part))? {
+                    let branch = if self.condition(c, env, Self::ctx(mode, part), loc)? {
                         t
                     } else {
                         f
@@ -778,7 +778,7 @@ impl Model {
         match other {
             Some(body) => self.action(body, env, mode, part, k),
             None => Err(EvalError::eval(
-                "CASE: no arm's guard is true and there is no OTHER",
+                "Attempted to evaluate a CASE with no conditions true.",
                 loc,
             )),
         }

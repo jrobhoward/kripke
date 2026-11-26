@@ -70,6 +70,16 @@ pub(crate) enum StdError {
     /// as TLC words it (`2147483647+1`).
     #[error("Overflow when computing {0}")]
     OverflowOf(String),
+    /// An operand of `<`, `>`, `<=` or `>=` that is not an integer (shown).
+    #[error("The {which} argument of {op} should be an integer, but instead it is:\n{shown}")]
+    ComparedNotInteger {
+        /// `first` or `second`.
+        which: &'static str,
+        /// The operator, as TLC spells it.
+        op: &'static str,
+        /// The value, as TLC prints it.
+        shown: String,
+    },
     /// `Len`, `Head` or `Tail` of a value that is not a sequence (shown).
     #[error("The argument of {op} should be a sequence, but instead it is:\n{shown}")]
     ArgumentNotSequence {
