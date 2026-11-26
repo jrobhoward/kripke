@@ -17,7 +17,9 @@
 use std::hash::{BuildHasherDefault, Hasher};
 
 use kripke_eval::Model;
-use kripke_value::{Bump, Symbol, Value, ValueError, encode, permute};
+use std::cmp::Ordering;
+
+use kripke_value::{Bump, Symbol, Value, ValueError, encode, permute, tlc_cmp};
 use xxhash_rust::xxh3::xxh3_128_with_seed;
 
 /// A state's fingerprint.
@@ -126,6 +128,46 @@ impl Fingerprinter {
     ) -> Result<Fingerprint, ValueError> {
         let mut buf = Vec::with_capacity(256);
         self.variable(model, value, arena, &mut buf)
+    }
+
+    /// The state that stands for `state`'s images under `SYMMETRY` when
+    /// a `VIEW` is fingerprinted, as TLC chooses it: the least image,
+    /// variables compared in order by TLC's value ordering, `state`
+    /// itself unless an image is strictly less (TLC's
+    /// `TLCStateMut.fingerPrint`). A variable no permutation changes is
+    /// not permuted. Without `SYMMETRY`, `state` itself.
+    ///
+    /// # Errors
+    ///
+    /// The errors of permuting or comparing a value (TLC's comparison of
+    /// values of different kinds is an error too).
+    pub fn least_state<'v>(
+        &self,
+        state: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<Vec<Value<'v>>, ValueError> {
+        let mut least = state.to_vec();
+        for perm in &self.perms {
+            let mut image = Vec::with_capacity(state.len());
+            for v in state {
+                image.push(if self.touched(v) {
+                    permute(v, perm, arena)?
+                } else {
+                    *v
+                });
+            }
+            let mut cmp = Ordering::Equal;
+            for (a, b) in image.iter().zip(&least) {
+                cmp = tlc_cmp(a, b, arena)?;
+                if cmp != Ordering::Equal {
+                    break;
+                }
+            }
+            if cmp == Ordering::Less {
+                least = image;
+            }
+        }
+        Ok(least)
     }
 
     /// The fingerprint of `state`; `arena` holds what encoding and

@@ -12,7 +12,8 @@ use crate::tracelog::{Place, ROOT};
 
 use super::*;
 
-/// The fingerprint of `state` under `VIEW`: of the value `view` gives it.
+/// The fingerprint of `state` under `VIEW`: of the value `view` gives it,
+/// under `SYMMETRY` of the state TLC takes for `state`'s images.
 pub(super) fn view_fingerprint<'v>(
     model: &Model,
     plan: &Plan<'_>,
@@ -20,6 +21,18 @@ pub(super) fn view_fingerprint<'v>(
     state: &[Value<'v>],
     arena: &'v Bump,
 ) -> Result<Fingerprint, EvalError> {
+    // Under SYMMETRY, the view of the state TLC takes for the state's
+    // images (`Fingerprinter::least_state`).
+    let least;
+    let state = if plan.fingerprints.symmetric() {
+        least = plan
+            .fingerprints
+            .least_state(state, arena)
+            .map_err(|e| eval_value_error(&e))?;
+        &least[..]
+    } else {
+        state
+    };
     let value = model.value_of(view, state, None, arena)?;
     plan.fingerprints
         .of_view(model, &value, arena)

@@ -213,10 +213,6 @@ pub(super) fn plan<'a>(
     options: &Options,
 ) -> Result<Plan<'a>, CheckError> {
     for (present, what) in [
-        (
-            config.view.is_some() && config.symmetry.is_some(),
-            "VIEW with SYMMETRY",
-        ),
         (config.periodic.is_some(), "_PERIODIC"),
         (config.rl_reward.is_some(), "_RL_REWARD"),
         (!config.possible.is_empty(), "_POSSIBLE"),

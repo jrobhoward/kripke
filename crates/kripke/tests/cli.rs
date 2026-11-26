@@ -184,6 +184,35 @@ fn kripke____view____tells_states_apart_by_the_view_alone() {
 }
 
 #[test]
+fn kripke____view_with_symmetry____is_the_view_of_the_least_image_as_in_tlc() {
+    // TLC 2026.02.28: 55 generated, and each configuration's distinct
+    // states and depth; the greatest image instead gives 7 and 4 distinct.
+    let cases = [
+        ("ViewedSymmetric", "4 distinct states found", 4),
+        ("ViewedSymmetricXY", "3 distinct states found", 2),
+    ];
+
+    for (cfg, distinct, depth) in cases {
+        for workers in ["1", "4"] {
+            let got = kripke("ViewedSymmetric", cfg, &["-workers", workers]);
+
+            let text = stdout(&got);
+            assert_eq!(got.status.code(), Some(0), "{cfg} {workers}: {text}");
+            assert!(
+                text.contains(&format!("55 states generated, {distinct}")),
+                "{cfg} {workers}: {text}"
+            );
+            assert!(
+                text.contains(&format!(
+                    "The depth of the complete state graph search is {depth}."
+                )),
+                "{cfg} {workers}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn kripke____replaced_operators_through_an_instance____are_walked_and_valued() {
     let got = kripke("Replaced", "Replaced", &[]);
 

@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `VIEW` with `SYMMETRY`, refused until now: the view is evaluated of the
+  least of a state's images by TLC's value ordering, the image TLC takes, so
+  the counts are TLC's even for a view that names one element of a
+  symmetric set.
 - `kripke-oracle --filter =NAME` selects the model named exactly `NAME`,
   where a filter otherwise selects every model whose name contains it
   (`ewd998.EWD998` also selects `ewd998.EWD998Chan`).
