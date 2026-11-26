@@ -8,7 +8,11 @@
 //! variable's hash from the parent instead of encoding it again. Under
 //! `SYMMETRY` a state's fingerprint is the least fingerprint of its images
 //! under the permutations, so that symmetric states count once, as TLC
-//! does with its own fingerprints.
+//! does with its own fingerprints. Each image's variables are hashed one
+//! by one ([`Fingerprinter::images`]): a variable holding no model value a
+//! permutation moves is hashed once for all of them, and a successor takes
+//! the hashes of the variables it leaves unchanged from its parent's
+//! images, so only its changed variables are permuted and encoded.
 
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -26,13 +30,40 @@ pub struct Fingerprinter {
     /// The symmetry permutations, as renamings of model values; empty
     /// without `SYMMETRY`.
     perms: Vec<Vec<(Symbol, Value<'static>)>>,
+    /// The model values some permutation renames.
+    moved: Vec<Symbol>,
 }
 
 impl Fingerprinter {
     /// Fingerprints seeded with `seed`, reduced by `perms`.
     #[must_use]
     pub fn new(seed: u64, perms: Vec<Vec<(Symbol, Value<'static>)>>) -> Self {
-        Self { seed, perms }
+        let mut moved: Vec<Symbol> = perms
+            .iter()
+            .flatten()
+            .filter(|(from, to)| !matches!(to, Value::Model { name, .. } if name == from))
+            .map(|(from, _)| *from)
+            .collect();
+        moved.sort_unstable_by_key(|s| s.index());
+        moved.dedup();
+        Self { seed, perms, moved }
+    }
+
+    /// Whether some permutation can change `value`: it holds a model value
+    /// one renames, or is a described set (not looked into).
+    fn touched(&self, value: &Value<'_>) -> bool {
+        match *value {
+            Value::Model { name, .. } => self.moved.contains(&name),
+            Value::Bool(_)
+            | Value::Int(_)
+            | Value::Str(_)
+            | Value::Text(_)
+            | Value::Interval(..) => false,
+            Value::Set(items) | Value::Tuple(items) => items.iter().any(|v| self.touched(v)),
+            Value::Record(fields) => fields.iter().any(|(_, v)| self.touched(v)),
+            Value::Fcn(f) => f.domain.iter().chain(f.values).any(|v| self.touched(v)),
+            Value::Lazy(_) => true,
+        }
     }
 
     /// Whether fingerprints are reduced by symmetry, which rules out
@@ -112,23 +143,72 @@ impl Fingerprinter {
         if self.perms.is_empty() {
             return Ok(self.combine(&self.variables(model, state, arena)?));
         }
-        let mut least = None;
-        for perm in &self.perms {
-            let image: Vec<Value<'v>> = state
-                .iter()
-                .map(|v| permute(v, perm, arena))
-                .collect::<Result<_, _>>()?;
-            let fp = self.combine(&self.variables(model, &image, arena)?);
-            least = Some(least.map_or(fp, |l: Fingerprint| l.min(fp)));
+        let images = self.images(model, state, None, arena)?;
+        Ok(self.least(&images, state.len()))
+    }
+
+    /// Under symmetry, the hash of each variable of each of `state`'s
+    /// images, one row of `state.len()` a permutation, in the
+    /// permutations' order. A variable no permutation changes is hashed
+    /// once; with `parent` (its state and its images), a variable `state`
+    /// holds unchanged keeps the parent's hashes.
+    ///
+    /// # Errors
+    ///
+    /// The errors of encoding or permuting a value.
+    pub fn images<'v>(
+        &self,
+        model: &Model,
+        state: &[Value<'v>],
+        parent: Option<(&[Value<'v>], &[u128])>,
+        arena: &'v Bump,
+    ) -> Result<Vec<u128>, ValueError> {
+        let n = state.len();
+        let rows = self.perms.len();
+        let parent = parent.filter(|(p, h)| p.len() == n && h.len() == rows * n);
+        let mut out = vec![0; rows * n];
+        let mut buf = Vec::with_capacity(256);
+        for (i, v) in state.iter().enumerate() {
+            if let Some((p, h)) = parent
+                && Value::same(v, &p[i])
+            {
+                for k in 0..rows {
+                    out[k * n + i] = h[k * n + i];
+                }
+            } else if self.touched(v) {
+                for (k, perm) in self.perms.iter().enumerate() {
+                    let image = permute(v, perm, arena)?;
+                    out[k * n + i] = self.variable(model, &image, arena, &mut buf)?;
+                }
+            } else {
+                let h = self.variable(model, v, arena, &mut buf)?;
+                for k in 0..rows {
+                    out[k * n + i] = h;
+                }
+            }
         }
-        Ok(least.unwrap_or_default())
+        Ok(out)
+    }
+
+    /// The least of the images' fingerprints, rows of `n` hashes.
+    fn least(&self, images: &[u128], n: usize) -> Fingerprint {
+        if n == 0 {
+            return self.combine(&[]);
+        }
+        images
+            .chunks(n)
+            .map(|row| self.combine(row))
+            .min()
+            .unwrap_or_default()
     }
 
     /// The fingerprint of `state`, a successor of `parent` whose variables'
     /// hashes are `parent_hashes`: a variable `state` holds unchanged
     /// (the same value, [`Value::same`]) keeps its hash. Equal to
-    /// [`Fingerprinter::of`]; under symmetry it is that. `hashes` receives
-    /// `state`'s variables' hashes, and stays empty under symmetry.
+    /// [`Fingerprinter::of`]. Under symmetry `parent_hashes` are the
+    /// parent's [`Fingerprinter::images`] (or empty, and each variable is
+    /// hashed again); `hashes` receives `state`'s variables' hashes, and
+    /// stays empty under symmetry.
     ///
     /// # Errors
     ///
@@ -143,7 +223,11 @@ impl Fingerprinter {
         arena: &'v Bump,
     ) -> Result<Fingerprint, ValueError> {
         hashes.clear();
-        if self.symmetric() || parent_hashes.len() != state.len() {
+        if self.symmetric() {
+            let images = self.images(model, state, Some((parent, parent_hashes)), arena)?;
+            return Ok(self.least(&images, state.len()));
+        }
+        if parent_hashes.len() != state.len() {
             return self.of(model, state, arena);
         }
         let mut buf = Vec::with_capacity(256);

@@ -504,6 +504,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Under `SYMMETRY` a variable no permutation can change is hashed once,
+  not once a permutation, and a successor takes the hashes of the
+  variables it leaves unchanged from its parent's images, hashed once for
+  all its successors. The fingerprints are the same, so counts and
+  `reached_digest` are unchanged (14 of the 16 `examples` models with
+  `SYMMETRY`, at 1 and 16 workers); `FastPaxos` at 1 worker took 185 s where it took 294.
 - `kripke-puzzle --tui` without `--keep` keeps the run's directory under
   `~/.cache/kripke-puzzle/` and prints its path, where it was a scratch
   directory removed before the view's `Full output:` path could be read.

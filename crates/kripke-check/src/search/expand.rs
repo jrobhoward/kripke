@@ -212,8 +212,8 @@ where
     'h: 'v,
 {
     // The parent's indices, and its variables' hashes for successors that
-    // keep some variables unchanged (not used under symmetry), from the
-    // queue's tables rather than encoded again.
+    // keep some variables unchanged, from the queue's tables rather than
+    // encoded again (under symmetry, its images' hashes, below).
     let (mut ids, mut parent_hashes) = (Vec::new(), Vec::new());
     let Ok(state) = tables.decode(row, &mut ids, &mut parent_hashes, arena) else {
         return Expanded::Failed(EvalError::Eval {
@@ -233,6 +233,15 @@ where
     });
     if let Err(e) = found {
         return Expanded::Failed(e);
+    }
+    // Under symmetry, the parent's images hashed once for all its
+    // successors, which take the hashes of their unchanged variables from
+    // them; if they fail, each successor is hashed whole and reports it.
+    if plan.view.is_none() && plan.fingerprints.symmetric() && !successors.is_empty() {
+        parent_hashes = plan
+            .fingerprints
+            .images(model, state, None, arena)
+            .unwrap_or_default();
     }
     let succs: Vec<Succ> = successors
         .iter()
