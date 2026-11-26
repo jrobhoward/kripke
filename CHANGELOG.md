@@ -724,6 +724,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The number of branches in `Implied-temporal checking--satisfiability
+  problem has N branches` and in the line that starts the liveness check is
+  TLC's: a case's `[]` of a state predicate counts with its tableau, as in
+  TLC (`CoffeeCan1000Beans` 5, `ACP_NB_TLC` 2, where kripke said 1). The
+  same as TLC on all 85 `examples` models whose configurations name
+  properties.
 - IOUtils' operators that run a process or read or write a file
   (`IOExec`, `IOEnvExec` and their templates, `IOSerialize`,
   `IODeserialize`, `Serialize`, `Deserialize`) and CSV's are refused by

@@ -434,12 +434,17 @@ impl<'a> Liveness<'a> {
     }
 
     /// TLC's number of branches (`OrderOfSolution`s): the distinct tableau
-    /// formulas of the cases, those without one counting as one.
+    /// formulas of the cases, those without one counting as one, a case's
+    /// `[]` of a state predicate counted with its tableau formula, as TLC
+    /// keeps it there (kripke checks it apart, as `always`).
     pub(crate) fn branches(&self) -> usize {
-        let mut seen: Vec<&Option<Nnf>> = Vec::new();
+        let mut seen: Vec<(&Option<Nnf>, Vec<usize>)> = Vec::new();
         for d in self.properties.iter().flat_map(|p| &p.disjuncts) {
-            if !seen.contains(&&d.tf) {
-                seen.push(&d.tf);
+            let mut always = d.always.clone();
+            always.sort_unstable();
+            let key = (&d.tf, always);
+            if !seen.contains(&key) {
+                seen.push(key);
             }
         }
         seen.len()

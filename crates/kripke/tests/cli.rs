@@ -1031,6 +1031,25 @@ fn kripke____a_community_operator_that_writes_a_file____is_refused_by_name() {
 }
 
 #[test]
+fn kripke____properties_tlc_splits____count_tlcs_branches() {
+    let got = (
+        kripke("Branches", "Branches", &[]),
+        kripke_own("Branches", "Branches"),
+    );
+
+    // TLC 2026.02.28: 5 branches; 4 generated, 3 distinct, depth 3.
+    for out in [got.0, got.1] {
+        let text = stdout(&out);
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        assert!(
+            text.contains("Implied-temporal checking--satisfiability problem has 5 branches."),
+            "{text}"
+        );
+        assert!(text.contains("3 distinct states found"), "{text}");
+    }
+}
+
+#[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
     // What kripke-syntax does not lower yet: refused by name.
