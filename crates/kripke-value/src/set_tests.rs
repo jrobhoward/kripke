@@ -533,3 +533,112 @@ fn contains____finite_sets____agrees_with_a_scan_for_members_and_others() {
         }
     }
 }
+
+/// `{p \in domain : p[1] is even}` for a filter over a description.
+#[derive(Debug)]
+struct FirstEven;
+
+impl crate::value::FilterTest for FirstEven {
+    fn holds<'x>(&self, element: &Value<'x>, _arena: &'x bumpalo::Bump) -> Result<bool, ValueError>
+    where
+        Self: 'x,
+    {
+        Ok(matches!(element, Value::Tuple([Value::Int(n), ..]) if n % 2 == 0))
+    }
+}
+
+/// Whether `got` lists exactly `expected`'s elements, in its order.
+fn lists(got: &[Value<'static>], expected: Value<'static>) -> bool {
+    let a = arena();
+    let want = elements(&expected, a).unwrap();
+    got.len() == want.len() && got.iter().zip(want).all(|(g, w)| tlc_eq(g, w, a).unwrap())
+}
+
+#[test]
+fn elements____records____are_each_choice_of_fields_in_tlc_order() {
+    let mut symbols = Symbols::new();
+    let (f, g) = (symbols.intern("f"), symbols.intern("g"));
+    let strings = set(vec![
+        Value::Str(symbols.intern("x")),
+        Value::Str(symbols.intern("y")),
+    ]);
+    let fields: &'static [(crate::symbol::Symbol, Value<'static>)] =
+        arena().alloc_slice_copy(&[(f, set(vec![int(2), int(1)])), (g, strings)]);
+    let records = LazySet::Records(fields);
+
+    let got = elements(&vlazy(records), arena()).unwrap();
+
+    assert_eq!(got.len(), 4);
+    made_in_order(LazySet::Records(fields));
+    for r in got {
+        assert!(contains(&vlazy(LazySet::Records(fields)), r, arena()).unwrap());
+    }
+}
+
+#[test]
+fn elements____union_intersection_and_difference_of_finite_sets____are_the_finite_result() {
+    let (s, t) = (set(vec![int(1), int(2), int(3)]), set(vec![int(3), int(4)]));
+    let cases = [
+        (
+            LazySet::Cup(s, t),
+            set(vec![int(1), int(2), int(3), int(4)]),
+        ),
+        (LazySet::Cap(s, t), set(vec![int(3)])),
+        (LazySet::Diff(s, t), set(vec![int(1), int(2)])),
+        (
+            LazySet::Union(set(vec![s, t, set(vec![])])),
+            set(vec![int(1), int(2), int(3), int(4)]),
+        ),
+    ];
+
+    let got: Vec<_> = cases
+        .iter()
+        .map(|(lazy, _)| elements(&vlazy(*lazy), arena()).unwrap())
+        .collect();
+
+    for (listed, (_, expected)) in got.iter().zip(&cases) {
+        assert!(lists(listed, *expected), "{listed:?}");
+    }
+}
+
+#[test]
+fn elements____filter_over_a_description____keeps_the_elements_that_hold() {
+    let product: &'static [Value<'static>] =
+        arena().alloc_slice_copy(&[set(vec![int(1), int(2), int(3), int(4)]), set(vec![int(0)])]);
+    let filter = LazySet::Filter {
+        domain: vlazy(LazySet::Product(product)),
+        test: arena().alloc(FirstEven),
+    };
+
+    let got = elements(&vlazy(filter), arena()).unwrap();
+
+    let expected = set(vec![
+        vtuple(vec![int(2), int(0)]),
+        vtuple(vec![int(4), int(0)]),
+    ]);
+    assert!(lists(got, expected), "{got:?}");
+}
+
+#[test]
+fn elements____infinite_descriptions____are_errors_not_lists() {
+    let nat = vlazy(LazySet::Nat);
+    let infinite = [
+        LazySet::Nat,
+        LazySet::Int,
+        LazySet::Strings,
+        LazySet::Seq(set(vec![int(1)])),
+        LazySet::Cup(nat, set(vec![int(1)])),
+        LazySet::Union(set(vec![nat])),
+        LazySet::Functions {
+            domain: set(vec![int(1)]),
+            range: nat,
+        },
+    ];
+
+    let got: Vec<bool> = infinite
+        .iter()
+        .map(|lazy| elements(&vlazy(*lazy), arena()).is_err())
+        .collect();
+
+    assert!(got.iter().all(|e| *e), "{got:?}");
+}
