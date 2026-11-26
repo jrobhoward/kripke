@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org)
 
-A TLA+ model checker in Rust, for model checking on one machine. It reads the same `.tla` and `.cfg` files as [TLC](https://github.com/tlaplus/tlaplus), takes TLC's command line, prints TLC's messages, and is built for runs of billions of states that last hours.
+A TLA+ model checker, designed for fast model checking on a single machine. It reads the same `.tla` and `.cfg` files as [TLC](https://github.com/tlaplus/tlaplus), prints TLC's messages, and is built for runs with billions of states that last hours.
 
 ```bash
 kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
@@ -11,18 +11,20 @@ kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
 
 ![kripke's terminal view at the end of a search of the Towers of Hanoi with 14 disks](docs/assets/hanoi-tui.png)
 
-*The terminal view (`-tui`) at the end of a search of the Towers of Hanoi with 14 disks: 4.77 million distinct states in 14 s on 16 workers, the invariant `NotSolved` violated by the shortest solution, 16,383 moves. From the [Hanoi tutorial](docs/tutorials/hanoi.md): `kripke-puzzle hanoi --tui 14`.*
+*The terminal view (`-tui`) at the end of a search of the Towers of Hanoi with 14 disks: 4.77 million distinct states in 14 s across 16 workers, the invariant `NotSolved` violated by the shortest solution, 16,383 moves. From the [Hanoi tutorial](docs/tutorials/hanoi.md): `kripke-puzzle hanoi --tui 14`.*
 
 ## What it does
 
 - **Checks TLA+ specifications as TLC does.** Invariants, `[][A]_v` properties, deadlock, constraints, `SYMMETRY`, `VIEW`, `ALIAS`, `ASSUME`, `POSTCONDITION`, and temporal properties (`[]`, `<>`, `~>`, `WF`, `SF`) under the specification's fairness, exhaustively or by random simulation (`-simulate`). Its verdicts, counts, depths and counterexamples are TLC's on the models compared so far, with a short list of differences kept on purpose ([DESIGN.md, "Differences from TLC"](docs/DESIGN.md#differences-from-tlc)).
 - **Runs faster than TLC on long runs.** About twice TLC's pace on the long runs measured, in a fraction of its memory ([measured](#measured)).
-- **Survives long runs.** The set of seen states and the trace log go to disk once memory is spent, checkpoints cost a fraction of a second, and `-recover` resumes a run with its uninterrupted results. Fingerprints are wide enough that a run of billions of states need not be repeated with another seed.
-- **Shows the search as it goes.** `-tui` draws the pace, the queue, each level's states and the time it took, memory, disk and CPU, then the result and its counterexample. The shape of the levels is the best estimate of progress a breadth-first search has: a state space that is still widening, or one whose levels are shrinking towards the end.
-- **Fits into scripts and agents written for TLC.** Without `-tui` the output is TLC's text and the exit status TLC's, so `kripke` can stand in for `java -jar tla2tools.jar`. `-result FILE` writes the verdict, counts and counterexample as JSON as well.
+- **Survives long runs.** The set of seen states and the trace log go to disk once memory is spent, checkpoints cost a fraction of a second, and `-recover` resumes a run with its uninterrupted results. Fingerprints are wide enough that a run of billions of states shouldn't need to be repeated with another seed.
+- **Shows search progress.** `-tui` draws the pace, the queue, each level's states and the time it took, memory, disk and CPU, then the result and its counterexample. The shape of the levels is a visualization/estimation of progress during the breadth-first search:
+  - the state space may still be widening as new states are discovered
+  - or it could be shrinking/converging when the end is near
+- **Fits into scripts and agents written for TLC.** Without `-tui` the output is intended to match TLC's text and the exit status. Idea being: `kripke` can stand in for `java -jar tla2tools.jar`.
 - **Needs no Java.** Kripke parses TLA+ with its own front end, which gives the semantic tree SANY gives on every module of the test suites below.
 
-Kripke is named after the Kripke structure, the graph of states and transitions that a model checker explores.
+Kripke is named after the [Kripke structure](https://en.wikipedia.org/wiki/Kripke_structure_(model_checking)) (i.e. [Saul Kripke](https://en.wikipedia.org/wiki/Saul_Kripke), not [Barry Kripke](https://bigbangtheory.fandom.com/wiki/Barry_Kripke)), the graph of states and transitions that a model checker explores.
 
 ### Status
 
@@ -90,7 +92,7 @@ flowchart LR
 ```
 
 - **Native code, profile-guided.** No JVM and no garbage collector. `scripts/pgo.sh` builds from profiles of kripke's own runs, 10 to 12% faster on bulkhead's models.
-- **Values in arenas.** Each worker evaluates a state's successors in a bump arena reset after the state; only values new to the queue's tables outlive it, sharing structure with their parents ([DESIGN.md, "Values in arenas"](docs/DESIGN.md#values-in-arenas)).
+- **Values in arenas.** Each worker evaluates a state's successors in a [bump arena](https://docs.rs/bumpalo/latest/bumpalo/) reset after the state; only values new to the queue's tables outlive it, sharing structure with their parents ([DESIGN.md, "Values in arenas"](docs/DESIGN.md#values-in-arenas)).
 - **Fingerprints per variable.** XXH3-128 of each variable's canonical encoding, then of those hashes; a successor reuses its parent's hash of every variable it leaves unchanged, which with `EXCEPT` and `UNCHANGED` is most of them ([DESIGN.md, "Fingerprints"](docs/DESIGN.md#fingerprints-more-bits-for-the-same-bytes)).
 - **A compact seen set that spills to disk.** A table of kept bits in memory, written when three quarters full as sorted, Elias-Fano coded runs with a block index and a Bloom filter each, so that most lookups never touch the disk.
 - **Small queued states.** A queued state is a row of indices into each variable's table of values, about 40 bytes.
@@ -100,23 +102,23 @@ The queue itself stays in memory; a queue on disk is planned (ROADMAP K3b) for s
 
 ## Why it exists
 
-I am not an academic, and I have no background in model checking. Kripke is a means to an end: a faster way to check the designs I work on.
+I am not an academic with a background in model checking. Kripke (to me) is a means to an end: a faster way to check some designs I occasionally work on.  Since it seemed generally useful, I decided to release/publish it for general consumption.
 
 ### TLA+ and LLMs
 
-For years I dismissed TLA+ as not worth the effort of writing a specification. LLMs changed that. An agent can now write a specification while a design is still on paper, or reverse-engineer one from existing code, and a model checker verifies it, without much of a person's time on either side. The two complement each other: the LLM makes specifications cheap to write, and the checker does not take anything on trust.
+For years I dismissed/ignored TLA+, thinking it was not worth the effort of writing a specification. Recently, LLMs changed that: An agent can write up a spec during design, or it's now practical to reverse-engineer one from existing code. The model checker verifies it (without much of a person's time) and I have more confidence in the model checker's analysis than an LLM. The two complement each other: the LLM makes specifications cheap to write, and the checker doesn't take anything on trust.
 
-It is also a chance to be more disciplined. If the design has a flaw, a race condition say, it does not matter how well the implementation is written. Checking a design before building it is a small amount of insurance. And when a production problem's root cause is unclear, reverse-engineering a model from the code is now practical enough to ask whether the design itself allows the failure.
-
-This makes the checker's speed matter. The faster a specification checks, the more of them get checked, and the larger the configurations that are worth trying.
+It's a chance to be more disciplined. If the design has a flaw (e.g. a race condition), it does not matter how well the implementation is written. Checking a design before building it is a small amount of insurance. Also, when a production problem's root cause is unclear: reverse-engineering a model from the code is now practical enough to ask whether the design itself allows the failure.
 
 ### A day was too long
 
-The specifications of another of my projects, [bulkhead](https://github.com/jrobhoward/bulkhead), include exhaustive runs of billions of states. One took TLC 16 hours; kripke takes about 7. Other native checkers exist, manyan among them and several in Rust, all begun in late 2026, but none fit those runs when I looked: state spaces that outgrow memory, checkpoints for runs that last a day, fingerprints wide enough not to need a second run, and random simulation. [REFERENCES.md](docs/REFERENCES.md) lists them and what each was used for.
+In one of the specs from another of my projects, [bulkhead](https://github.com/jrobhoward/bulkhead), it involved exhaustive runs of billions of states (e.g. 16 hours for TLC).  Kripke takes about 7.
 
-### For fun
+### For "fun"
 
-A model checker also solves puzzles. Write the rules as the next-state relation and "not solved" as an invariant, and the counterexample is the solution, the shortest one when the search is breadth-first. The [tutorials](docs/tutorials/) build three, each with a small front end, `kripke-puzzle`, that turns a puzzle into a model and the counterexample back into an answer:
+A model checker also solves puzzles.  It's not going to win any prizes for being the fastest, but there are classes of puzzles/problems where it is appropriate. 
+
+Write the rules as the next-state relation and "not solved" as an invariant, and the counterexample is the solution, the shortest one when the search is breadth-first. The [tutorials](docs/tutorials/) build three, each with a small front end, `kripke-puzzle`, that turns a puzzle into a model and the counterexample back into an answer:
 
 - **[A Sudoku](docs/tutorials/sudoku.md)**, solved and shown to have only one solution.
 - **[A cube](docs/tutorials/cube.md)**, solved in the fewest turns.
@@ -124,15 +126,15 @@ A model checker also solves puzzles. Write the rules as the next-state relation 
 
 ## Scope and limitations
 
-Kripke is for one machine. I have a workstation, a laptop and a Raspberry Pi, and no specification the workstation cannot run, so there is no distributed mode. Also out of scope:
+Kripke (today) is for one machine. At home I have (a workstation, a laptop and a Raspberry Pi), with no spec the workstation cannot run --so there is no distributed mode. Also out of scope:
 
-- **The Toolbox, PlusCal translation and proofs.** TLC's translator turns PlusCal into TLA+; kripke checks the translation in the file. Proofs are parsed and skipped, as TLC skips them.
+- **The Toolbox, PlusCal translation and proofs.** TLC's translator turns PlusCal into TLA+; kripke checks the translation in the file. Proofs are skipped, as TLC skips them.
 - **Symbolic checking.** That is [Apalache](https://github.com/apalache-mc/apalache)'s territory.
 - **Full parity with TLC.** It is a direction, not a gate. What kripke does not support it refuses by name rather than checking less.
 
 ### Ideas, not plans
 
-Some directions that would fit, none of them planned:
+Here are some directions it could take in the future, but none of this is planned:
 
 - **Distribution.** The search's phases leave room for one ([DESIGN.md, "Room for a distributed search"](docs/DESIGN.md#room-for-a-distributed-search)).
 - **Best-first search.** A heuristic that expands the most promising states first would reach some puzzles' answers sooner. It would give up the shortest counterexample, so it would be an option beside breadth-first, not a replacement.
@@ -294,15 +296,15 @@ Kripke reads modules with its own front end; Java is not needed. It refuses by n
 
 ## Contributing
 
-I mean to maintain kripke, not to widen its scope. What helps most:
+I intend to maintain kripke, but have no plans to widen its scope. What would help most:
 
 - **A specification that TLC checks and kripke does not.** It is refused, it crashes, or it gives another verdict, count or counterexample. Open an issue with the `.tla` and `.cfg` files (or a smaller one that shows the same thing), the command line, and TLC's output beside kripke's. Disagreements with TLC are treated as bugs until their cause is found.
 - **A crash or a wrong result** of any kind, with the same details where possible.
 - **Bug fixes and dependency updates.**
 
-Kripke should build and run on Linux, macOS and Windows, and on FreeBSD. I do not plan to support operating systems or architectures I have no access to, such as RISC-V. A change for one is welcome if it comes with a way to keep it working: a CI job, or someone who runs it and reports breaks.
+Kripke should build and run on Linux, macOS and Windows, and on FreeBSD. I don't plan to support all operating systems or architectures (e.g. RISC-V). A change for one is welcome if it comes with a way to keep it working: a CI job, or someone who runs it and reports breaks.
 
-If kripke gets used and there is real interest in a larger feature, distribution say, open a feature request, or vote for an existing one with a reaction. That is not "never"; it is that I do not need it myself.
+If kripke gets used and there is real interest in a larger feature (e.g. distribution), open a feature request or vote for an existing one with a reaction. I'm not saying I'll "never" expand the project scope; just that I don't have a need for anything else/additional today.
 
 [CLAUDE.md](CLAUDE.md) has the repository's layout, conventions and Definition of Done, for people and agents alike.
 
