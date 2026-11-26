@@ -33,7 +33,6 @@ use crate::liveness::{Graph, Liveness, Steps};
 use crate::queue::{Block, Level, Tables};
 use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
-#[path = "simulate.rs"]
 mod simulate;
 pub use simulate::{SimProgress, Simulate, Simulation};
 
