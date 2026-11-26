@@ -1134,7 +1134,6 @@ impl Model {
         ctx: Ctx<'_, 'v>,
         loc: Option<&Loc>,
     ) -> Result<Value<'v>, Fail> {
-        let fail = |m: String| EvalError::eval(m, loc);
         match op {
             StdOp::Unsupported => Err(EvalError::unsupported(
                 format!(
@@ -1144,6 +1143,34 @@ impl Model {
                 ),
                 loc,
             )),
+            StdOp::AreConnectedIn(_) | StdOp::SimplePath(_) | StdOp::ConnectedComponents => {
+                self.std_graphs(op, args, env, ctx, loc)
+            }
+            StdOp::ToString
+            | StdOp::Len
+            | StdOp::Tail
+            | StdOp::SubSeq
+            | StdOp::Concat
+            | StdOp::SelectSeq
+            | StdOp::SortSeq => self.std_sequences(op, args, env, ctx, loc),
+            StdOp::TlcGet | StdOp::TlcSet | StdOp::Assert => self.std_tlc(op, args, env, ctx, loc),
+            StdOp::RandomElement | StdOp::RandomSubset => self.std_random(op, args, env, ctx, loc),
+            StdOp::IoEnv | StdOp::JsonDeserialize(_) => self.std_io(op, args, env, ctx, loc),
+            _ => self.std_values(op, args, env, ctx, loc),
+        }
+    }
+
+    /// CommunityModules' graph operators (`Graphs`, `UndirectedGraphs`).
+    fn std_graphs<'a, 'v>(
+        &'a self,
+        op: StdOp,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        match op {
             StdOp::AreConnectedIn(undirected) => {
                 let [m, n, g] = args else {
                     return Err(fail("AreConnectedIn takes three arguments".to_owned()));
@@ -1173,6 +1200,23 @@ impl Model {
                 let items = found.map_err(|e| EvalError::value(&e, loc))?;
                 self.set_of(Values::from_iter_in(items, arena), loc)
             }
+            _ => Err(fail(format!(
+                "internal: {op:?} is not among std_graphs's operators"
+            ))),
+        }
+    }
+
+    /// `ToString`, and the sequence operators that take strings or operators (`Len`, `Tail`, `SubSeq`, `\\o`, `SelectSeq`, `SortSeq`).
+    fn std_sequences<'a, 'v>(
+        &'a self,
+        op: StdOp,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        match op {
             // A string made during the search ([`Value::text`]): of a value
             // as TLC prints it, or of two strings joined.
             StdOp::ToString => {
@@ -1241,6 +1285,59 @@ impl Model {
                         .map_err(|e| fail(e.to_string())),
                 }
             }
+            StdOp::SelectSeq | StdOp::SortSeq => {
+                let [s, Arg::Op { op: test, .. }] = args else {
+                    return Err(fail("expected a sequence and an operator".to_owned()));
+                };
+                let Value::Tuple(items) = self.arg_value(s, env, ctx)? else {
+                    return Err(fail("expected a sequence".to_owned()));
+                };
+                let truth = |v: Value<'v>| -> Result<bool, Fail> {
+                    match v {
+                        Value::Bool(b) => Ok(b),
+                        _ => Err(fail("the operator did not give a boolean".to_owned())),
+                    }
+                };
+                let arena = env.arena();
+                if op == StdOp::SelectSeq {
+                    let mut kept = Values::new_in(arena);
+                    for &item in items {
+                        if truth(self.apply_op_values(*test, &[item], env, ctx, loc)?)? {
+                            kept.push(item);
+                        }
+                    }
+                    Ok(Value::tuple(kept))
+                } else {
+                    let mut sorted = Values::from_iter_in(items.iter().copied(), arena);
+                    try_sort(&mut sorted, |&a, &b| -> Result<Ordering, Fail> {
+                        if truth(self.apply_op_values(*test, &[a, b], env, ctx, loc)?)? {
+                            Ok(Ordering::Less)
+                        } else if truth(self.apply_op_values(*test, &[b, a], env, ctx, loc)?)? {
+                            Ok(Ordering::Greater)
+                        } else {
+                            Ok(Ordering::Equal)
+                        }
+                    })?;
+                    Ok(Value::tuple(sorted))
+                }
+            }
+            _ => Err(fail(format!(
+                "internal: {op:?} is not among std_sequences's operators"
+            ))),
+        }
+    }
+
+    /// TLC's own operators that read or change the run: `TLCGet`, `TLCSet`, `Assert`.
+    fn std_tlc<'a, 'v>(
+        &'a self,
+        op: StdOp,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        match op {
             StdOp::TlcGet => {
                 let [k] = args else {
                     return Err(fail("TLCGet takes one argument".to_owned()));
@@ -1295,87 +1392,6 @@ impl Model {
                     )),
                 }
             }
-            StdOp::RandomElement => {
-                let [s] = args else {
-                    return Err(fail("RandomElement takes one argument".to_owned()));
-                };
-                let set = self.arg_value(s, env, ctx)?;
-                let items = self.elements_of(&set, loc, env.arena())?;
-                if items.is_empty() {
-                    return Err(fail("RandomElement of the empty set".to_owned()));
-                }
-                let h = self.draw(&set, 0, env.arena(), loc)?;
-                let i = usize::try_from(h % items.len() as u64).unwrap_or(0);
-                Ok(items[i])
-            }
-            // `IOEnv`: each environment variable's name to its value, both
-            // strings, as TLC's IOUtils gives them.
-            StdOp::IoEnv => {
-                let arena = env.arena();
-                let mut pairs = Pairs::new_in(arena);
-                for (name, value) in std::env::vars_os() {
-                    let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
-                        continue;
-                    };
-                    pairs.push((
-                        Value::text(name, &self.symbols, arena),
-                        Value::text(value, &self.symbols, arena),
-                    ));
-                }
-                Value::function(pairs).map_err(|e| EvalError::value(&e, loc))
-            }
-            // `JsonDeserialize(file)` and `ndJsonDeserialize(file)`: the
-            // file, relative to the working directory as TLC reads it,
-            // as a value (`json`).
-            StdOp::JsonDeserialize(lines) => {
-                let [f] = args else {
-                    return Err(fail("JsonDeserialize takes one argument".to_owned()));
-                };
-                let name = self.arg_value(f, env, ctx)?;
-                let Some(path) = name.as_text(&self.symbols) else {
-                    return Err(fail(
-                        "the argument of JsonDeserialize must be a string".to_owned(),
-                    ));
-                };
-                let text = std::fs::read_to_string(path).map_err(|e| {
-                    let kind = e.to_string();
-                    let kind = kind.split(" (os error").next().unwrap_or(&kind);
-                    fail(format!("{path} ({kind})"))
-                })?;
-                crate::json::read(&text, lines, &self.symbols, env.arena()).map_err(fail)
-            }
-            // `RandomSubset(k, S)`: `k` elements of `S`, all of them when
-            // it has no more, as TLC; drawn as `RandomElement` draws, a
-            // partial shuffle from the draw.
-            StdOp::RandomSubset => {
-                let [k, s] = args else {
-                    return Err(fail("RandomSubset takes two arguments".to_owned()));
-                };
-                let Value::Int(k) = self.arg_value(k, env, ctx)? else {
-                    return Err(fail(
-                        "the first argument of RandomSubset must be a number".to_owned(),
-                    ));
-                };
-                let set = self.arg_value(s, env, ctx)?;
-                let items = self.elements_of(&set, loc, env.arena())?;
-                let k = usize::try_from(k)
-                    .map_err(|_| fail(format!("RandomSubset of {k} elements")))?
-                    .min(items.len());
-                let mut h = self.draw(&set, k as u64, env.arena(), loc)?;
-                let mut order: Vec<usize> = (0..items.len()).collect();
-                for i in 0..k {
-                    h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
-                    let mut z = h;
-                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-                    z ^= z >> 31;
-                    let j = i + usize::try_from(z % (items.len() - i) as u64).unwrap_or(0);
-                    order.swap(i, j);
-                }
-                let chosen =
-                    Values::from_iter_in(order[..k].iter().map(|&i| items[i]), env.arena());
-                self.set_of(chosen, loc)
-            }
             StdOp::TlcSet => {
                 let [k, v] = args else {
                     return Err(fail("TLCSet takes two arguments".to_owned()));
@@ -1420,65 +1436,157 @@ impl Model {
                     }))
                 }
             }
-            StdOp::SelectSeq | StdOp::SortSeq => {
-                let [s, Arg::Op { op: test, .. }] = args else {
-                    return Err(fail("expected a sequence and an operator".to_owned()));
+            _ => Err(fail(format!(
+                "internal: {op:?} is not among std_tlc's operators"
+            ))),
+        }
+    }
+
+    /// `RandomElement` and Randomization's `RandomSubset`.
+    fn std_random<'a, 'v>(
+        &'a self,
+        op: StdOp,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        match op {
+            StdOp::RandomElement => {
+                let [s] = args else {
+                    return Err(fail("RandomElement takes one argument".to_owned()));
                 };
-                let Value::Tuple(items) = self.arg_value(s, env, ctx)? else {
-                    return Err(fail("expected a sequence".to_owned()));
-                };
-                let truth = |v: Value<'v>| -> Result<bool, Fail> {
-                    match v {
-                        Value::Bool(b) => Ok(b),
-                        _ => Err(fail("the operator did not give a boolean".to_owned())),
-                    }
-                };
-                let arena = env.arena();
-                if op == StdOp::SelectSeq {
-                    let mut kept = Values::new_in(arena);
-                    for &item in items {
-                        if truth(self.apply_op_values(*test, &[item], env, ctx, loc)?)? {
-                            kept.push(item);
-                        }
-                    }
-                    Ok(Value::tuple(kept))
-                } else {
-                    let mut sorted = Values::from_iter_in(items.iter().copied(), arena);
-                    try_sort(&mut sorted, |&a, &b| -> Result<Ordering, Fail> {
-                        if truth(self.apply_op_values(*test, &[a, b], env, ctx, loc)?)? {
-                            Ok(Ordering::Less)
-                        } else if truth(self.apply_op_values(*test, &[b, a], env, ctx, loc)?)? {
-                            Ok(Ordering::Greater)
-                        } else {
-                            Ok(Ordering::Equal)
-                        }
-                    })?;
-                    Ok(Value::tuple(sorted))
+                let set = self.arg_value(s, env, ctx)?;
+                let items = self.elements_of(&set, loc, env.arena())?;
+                if items.is_empty() {
+                    return Err(fail("RandomElement of the empty set".to_owned()));
                 }
+                let h = self.draw(&set, 0, env.arena(), loc)?;
+                let i = usize::try_from(h % items.len() as u64).unwrap_or(0);
+                Ok(items[i])
             }
-            _ => {
-                let arena = env.arena();
-                // `Print(a, b)` prints both, two spaces apart, as TLC.
-                let print = &mut |vs: &[Value<'v>]| {
-                    let shown: Vec<String> = vs.iter().map(|v| self.show_value(v)).collect();
-                    crate::output::print(&shown.join("  "));
+            // `RandomSubset(k, S)`: `k` elements of `S`, all of them when
+            // it has no more, as TLC; drawn as `RandomElement` draws, a
+            // partial shuffle from the draw.
+            StdOp::RandomSubset => {
+                let [k, s] = args else {
+                    return Err(fail("RandomSubset takes two arguments".to_owned()));
                 };
-                let v = |a| self.arg_value(a, env, ctx);
-                // Most operators take one to three arguments: on the stack,
-                // not collected into a vector.
-                match args {
-                    [] => stdlib::apply(op, &[], arena, print),
-                    [a] => stdlib::apply(op, &[v(a)?], arena, print),
-                    [a, b] => stdlib::apply(op, &[v(a)?, v(b)?], arena, print),
-                    [a, b, c] => stdlib::apply(op, &[v(a)?, v(b)?, v(c)?], arena, print),
-                    _ => {
-                        let values = args.iter().map(v).collect::<Result<Vec<_>, _>>()?;
-                        stdlib::apply(op, &values, arena, print)
-                    }
+                let Value::Int(k) = self.arg_value(k, env, ctx)? else {
+                    return Err(fail(
+                        "the first argument of RandomSubset must be a number".to_owned(),
+                    ));
+                };
+                let set = self.arg_value(s, env, ctx)?;
+                let items = self.elements_of(&set, loc, env.arena())?;
+                let k = usize::try_from(k)
+                    .map_err(|_| fail(format!("RandomSubset of {k} elements")))?
+                    .min(items.len());
+                let mut h = self.draw(&set, k as u64, env.arena(), loc)?;
+                let mut order: Vec<usize> = (0..items.len()).collect();
+                for i in 0..k {
+                    h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                    let mut z = h;
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    z ^= z >> 31;
+                    let j = i + usize::try_from(z % (items.len() - i) as u64).unwrap_or(0);
+                    order.swap(i, j);
                 }
-                .map_err(|e| fail(e.to_string()))
+                let chosen =
+                    Values::from_iter_in(order[..k].iter().map(|&i| items[i]), env.arena());
+                self.set_of(chosen, loc)
+            }
+            _ => Err(fail(format!(
+                "internal: {op:?} is not among std_random's operators"
+            ))),
+        }
+    }
+
+    /// What reads the process's environment or files: IOUtils' `IOEnv`, Json's readers.
+    fn std_io<'a, 'v>(
+        &'a self,
+        op: StdOp,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        match op {
+            // `IOEnv`: each environment variable's name to its value, both
+            // strings, as TLC's IOUtils gives them.
+            StdOp::IoEnv => {
+                let arena = env.arena();
+                let mut pairs = Pairs::new_in(arena);
+                for (name, value) in std::env::vars_os() {
+                    let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+                        continue;
+                    };
+                    pairs.push((
+                        Value::text(name, &self.symbols, arena),
+                        Value::text(value, &self.symbols, arena),
+                    ));
+                }
+                Value::function(pairs).map_err(|e| EvalError::value(&e, loc))
+            }
+            // `JsonDeserialize(file)` and `ndJsonDeserialize(file)`: the
+            // file, relative to the working directory as TLC reads it,
+            // as a value (`json`).
+            StdOp::JsonDeserialize(lines) => {
+                let [f] = args else {
+                    return Err(fail("JsonDeserialize takes one argument".to_owned()));
+                };
+                let name = self.arg_value(f, env, ctx)?;
+                let Some(path) = name.as_text(&self.symbols) else {
+                    return Err(fail(
+                        "the argument of JsonDeserialize must be a string".to_owned(),
+                    ));
+                };
+                let text = std::fs::read_to_string(path).map_err(|e| {
+                    let kind = e.to_string();
+                    let kind = kind.split(" (os error").next().unwrap_or(&kind);
+                    fail(format!("{path} ({kind})"))
+                })?;
+                crate::json::read(&text, lines, &self.symbols, env.arena()).map_err(fail)
+            }
+            _ => Err(fail(format!(
+                "internal: {op:?} is not among std_io's operators"
+            ))),
+        }
+    }
+
+    /// The operators of `stdlib` that take their arguments' values.
+    fn std_values<'a, 'v>(
+        &'a self,
+        op: StdOp,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        let arena = env.arena();
+        // `Print(a, b)` prints both, two spaces apart, as TLC.
+        let print = &mut |vs: &[Value<'v>]| {
+            let shown: Vec<String> = vs.iter().map(|v| self.show_value(v)).collect();
+            crate::output::print(&shown.join("  "));
+        };
+        let v = |a| self.arg_value(a, env, ctx);
+        // Most operators take one to three arguments: on the stack,
+        // not collected into a vector.
+        match args {
+            [] => stdlib::apply(op, &[], arena, print),
+            [a] => stdlib::apply(op, &[v(a)?], arena, print),
+            [a, b] => stdlib::apply(op, &[v(a)?, v(b)?], arena, print),
+            [a, b, c] => stdlib::apply(op, &[v(a)?, v(b)?, v(c)?], arena, print),
+            _ => {
+                let values = args.iter().map(v).collect::<Result<Vec<_>, _>>()?;
+                stdlib::apply(op, &values, arena, print)
             }
         }
+        .map_err(|e| fail(e.to_string()))
     }
 
     /// Calls `f` with each binding of `bounds`' variables to elements of
