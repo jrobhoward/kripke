@@ -369,3 +369,21 @@ Moved here from the roadmap's accounts of finished work on 2026-11-26; the runs 
 - **Kripke's own front end (P1).** On tlaplus/Examples it gives the manifest's result on the same 155 models as through SANY (8 workers, 3 minutes each), and on all 36 bulkhead configurations of the determinism check its output is the same as through SANY (12 workers; 2026-11-25).
 - **Simulation (K5).** On bulkhead's `L2_Code`, `L2_Crashes_Code` and `L2_Links_Code`, `-simulate` finds bug 1 (`AtMostOneRunning`) within 20 traces of 400 steps, as TLC's simulation does; tlaplus/Examples' three simulation models give their manifests' results (`EWD687a_anim` and `EWD840_anim` a safety violation, `SmokeEWD998` success; 100 traces, 4 workers; 2026-11-25).
 - **The estimate of the time left (U2).** A geometric fit of the levels, replayed on the second part of phase 2's exit run (`KRIPKE_REPLAY_LOG`): at each tenth of its 225 minutes it said "growing" five times, and otherwise was 59%, 43% and 30% short, and 6% over at 80%. Fitting 16 or 32 levels instead of 8 was worse (97% to 1,835% over in the last half). Replayed on eight finished runs in `~/tla-runs` (seven of TLC's on bulkhead's DR and S20 models, 40 minutes to 16 hours, and the exit run), at each tenth of each run: an estimate at 22 of the 72 points and "growing" at the rest, on models bounded by a constant (`DrF_Apart_TrustDisk`) until the end; 15 of the 22 short, by 27% to 96%, and 7 over, by 6% to 909%; 9 within 50%. The view gives no estimate since (DESIGN.md, "TLC's command line, TLC's output, and a JSON result").
+
+### Three checkers (R9, 2026-11-26)
+
+The 16-core machine (above), 03:30 to 04:30, nothing else running but a 4-core virtual machine and a browser (about 15% of one core together; load 0.01 before the first run; the O1b comparison was not running). TLC 2026.02.28 (rev b9e4b69), `-XX:+UseParallelGC -Xmx24g`; manyan 0.16.1, commit 9d7a3fb, its profile-guided build (REFERENCES.md); kripke's profile-guided build at 376ce76. Each reads the `.tla` files itself (kripke through its own front end), with a fresh `-metadir`; wall time and peak resident memory from `/usr/bin/time -v`. The DR rows are the median of three runs, the checkers alternating within each round (manyan's three runs came after the others', as a first set used its training binary by mistake); the `L2_Crashes_Fixed1` row is one run each.
+
+Every run gave the same verdict. Kripke and manyan gave the same distinct states, depth and states generated as TLC on one worker on every row (`DrR_Vac_Failback` 118,330 at depth 12, `DrF_Vac_Leased` 1,849,568 at depth 40, both an invariant violated; `L2_Crashes_Fixed1` 288,754,513 at depth 340, 445,710,149 generated, no error). TLC at 12 and 16 workers stops at a violation when a worker reports it, so its counts there vary by run (251,503 to 629,391 distinct on `DrR_Vac_Failback`), and its time is to that point.
+
+| Config | Workers | TLC | manyan | kripke |
+| --- | --- | --- | --- | --- |
+| `DrR_Vac_Failback` | 1 | 6.34 s, 1.31 GB | 2.08 s, 16 MB | 2.91 s, 59 MB |
+| `DrR_Vac_Failback` | 12 | 4.25 s, 4.33 GB | 0.23 s, 23 MB | 0.32 s, 109 MB |
+| `DrR_Vac_Failback` | 16 | 4.12 s, 4.28 GB | 0.19 s, 23 MB | 0.26 s, 129 MB |
+| `DrF_Vac_Leased` | 1 | 68.95 s, 8.51 GB | 29.64 s, 211 MB | 37.25 s, 211 MB |
+| `DrF_Vac_Leased` | 12 | 13.04 s, 8.41 GB | 2.79 s, 268 MB | 3.71 s, 336 MB |
+| `DrF_Vac_Leased` | 16 | 11.85 s, 8.35 GB | 2.23 s, 262 MB | 3.03 s, 364 MB |
+| `L2_Crashes_Fixed1` | 16 | 31 min 23 s, 15.43 GB | 6 min 59 s, 31.50 GB | 8 min 20 s, 19.80 GB |
+
+Manyan ran `L2_Crashes_Fixed1` under a 48 GB memory limit and finished inside it. Peak memory a distinct state there: manyan about 117 bytes, kripke about 74, TLC about 57 (within a 24 GB heap). Spread of the three runs: within 4% of the median for kripke and manyan, up to 40% for TLC on the violated models at 12 and 16 workers.

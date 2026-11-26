@@ -32,21 +32,21 @@ Manyan's column is from its README, manual and `docs/optimizations.md` as read o
 
 ### Measured
 
-All on one machine (AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe; [docs/BASELINE.md](docs/BASELINE.md) has every row with its date and load). All three gave the same counts on each model.
+All on one machine (AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe; [docs/BASELINE.md](docs/BASELINE.md) has every row with its date and load). All three gave the same verdict on each model, and the same counts wherever the search does not stop early at many workers.
 
 | Model | Workers | TLC | manyan | kripke |
 | --- | --- | --- | --- | --- |
-| `DrF_Vac_Leased` (bulkhead) | 1 | 67.8 s, 5.9 GB | 29.5 s, 0.22 GB | 36.4 s, 0.21 GB |
-| `DrF_Vac_Leased` | 16 | 13.3 s | 2.20 s | 2.99 s |
-| `L2_Crashes_Fixed1`, 289 million distinct states | 16 | 31 min 29 s | not run | 14 min 55 s |
+| `DrF_Vac_Leased` (bulkhead) | 1 | 68.95 s, 8.51 GB | 29.64 s, 211 MB | 37.25 s, 211 MB |
+| `DrF_Vac_Leased` | 16 | 11.85 s, 8.35 GB | 2.23 s, 262 MB | 3.03 s, 364 MB |
+| `L2_Crashes_Fixed1`, 289 million distinct states | 16 | 31 min 23 s, 15.43 GB | 6 min 59 s, 31.50 GB | 8 min 20 s, 19.80 GB |
 | `DrF_Apart_Site1_Link`, 5.79 billion distinct states | 12 (TLC), 16 (kripke) | 16 h 02 min | not run | 7 h 05 min, a kill and a recovery included |
 
-Kripke's first two rows are the profile-guided build (2026-11-25); TLC's and manyan's are from 2026-11-22, and none of the runs was on an idle machine. On the 5.79 billion state run kripke found 2.2 times as many distinct states a minute as TLC at the same point of the search, on 16 workers to TLC's 12. TLC's estimate of a fingerprint collision on that run was 1.3, kripke's 4.3 × 10⁻⁷. Kripke's disk use peaked at 182 GB, most of it the trace log at 21 bytes a state.
+The first three rows are one session on the idle machine (2026-11-26, the profile-guided builds of kripke and manyan, medians of three runs on `DrF_Vac_Leased`); TLC at 16 workers stops at the violation when a worker reports it, so its time there is to that point. The last row is two runs on a shared machine. On the 5.79 billion state run kripke found 2.2 times as many distinct states a minute as TLC at the same point of the search, on 16 workers to TLC's 12. TLC's estimate of a fingerprint collision on that run was 1.3, kripke's 4.3 × 10⁻⁷. Kripke's disk use peaked at 182 GB, most of it the trace log at 21 bytes a state.
 
 ### Which to use
 
 - **TLC** when the answer has to be the reference's, when a specification uses a part of TLA+ or an option the others refuse, when the check is spread over several machines, or when the Toolbox or the VS Code extension drives it. A result of kripke's or manyan's that matters is worth confirming with TLC where TLC can finish the run.
-- **Manyan** when speed matters most and the state space fits in memory: it was the fastest of the three on every model timed here (about 1.2 to 1.4 times kripke's pace on `DrF_Vac_Leased`), and uses the least memory on small models. It has no checkpoints and documents no disk tier, and its fingerprints are TLC's width.
+- **Manyan** when speed matters most and the state space fits in memory: it was the fastest of the three on every model timed here (about 1.2 to 1.4 times kripke's pace on `DrF_Vac_Leased` and `L2_Crashes_Fixed1`), and uses the least memory on small models, though the most of the three on `L2_Crashes_Fixed1` (31.5 GB to kripke's 19.8 and TLC's 15.4). It has no checkpoints and documents no disk tier, and its fingerprints are TLC's width.
 - **Kripke** for the runs between: state spaces of hundreds of millions to billions of states that outgrow memory and last hours, at about twice TLC's pace, with checkpoints that cost little, a collision estimate small enough to trust one run, and the same counts and counterexample at any number of workers. It is the youngest of the three and has been compared with TLC on two corpora only.
 
 ## Building
