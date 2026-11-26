@@ -1,0 +1,279 @@
+//! Phases 2 and 3 of a batch, on one thread in TLC's order: the
+//! successors phase 1 found, admitted, counted and queued as one worker
+//! would, the batch's stop, and the behaviour graph's steps.
+
+use kripke_eval::EvalError;
+
+use crate::fpstore::FpStore;
+use crate::liveness::Graph;
+use crate::queue::{Block, Level};
+use crate::tracelog::{Place, TraceLog};
+
+use super::*;
+
+/// What phases 2 and 3 write, in TLC's order, beside the next batch's
+/// phase 1, which reads only the model, the plan, the queue's tables and
+/// the set of seen states.
+pub(super) struct InOrder<'s, 'p> {
+    pub(super) plan: &'s Plan<'p>,
+    pub(super) seen: &'s FpStore,
+    pub(super) graph: &'s mut Graph,
+    pub(super) log: &'s mut TraceLog,
+    pub(super) next: &'s mut Level,
+    pub(super) out: &'s mut Outcome,
+    pub(super) goal_at: &'s mut Vec<Option<Place>>,
+}
+
+impl InOrder<'_, '_> {
+    /// A new state into the trace log, its digest and the goals it
+    /// reaches: its place in the log.
+    fn record(&mut self, s: &Succ, parent: Place) -> Result<Place, Stop> {
+        self.out.reached = self.out.reached.wrapping_add(s.fp);
+        let place = self.log.push(s.fp, parent).map_err(Search::failed)?;
+        if s.goals != 0 {
+            reach(self.goal_at, self.plan, s.goals, place);
+        }
+        Ok(place)
+    }
+
+    /// Phases 2 and 3 of a batch whose phase 1 is `done`, `after` more
+    /// frontier states behind it: in TLC's order, which successors are
+    /// new; in TLC's order, the first violation, with the counts as of
+    /// that moment. The batch is then freed, by `pool`'s workers if given.
+    /// The result is that of one worker taking the states in turn.
+    pub(super) fn finish(
+        &mut self,
+        batch: &Block,
+        done: Ahead,
+        level: u64,
+        after: usize,
+        pool: Option<&rayon::ThreadPool>,
+    ) -> Result<(), Stop> {
+        let (plan, seen) = (self.plan, self.seen);
+        let Ahead {
+            expanded,
+            exits,
+            runs,
+        } = done;
+
+        let mut kept: Vec<Kept> = Vec::new();
+        let mut early = None;
+        'states: for (i, ex) in expanded.iter().enumerate() {
+            let succs = match ex {
+                Expanded::Failed(e) => {
+                    early = Some(Early::Failed(i, e.clone()));
+                    break;
+                }
+                Expanded::Successors(succs, ..) => succs,
+            };
+            if succs.is_empty() && plan.check_deadlock {
+                early = Some(Early::Deadlock(i));
+                break;
+            }
+            for (j, s) in succs.iter().enumerate() {
+                if let Some(e) = s.admit_error() {
+                    early = Some(Early::Admit(i, e.clone()));
+                    break 'states;
+                }
+                if let Some(e) = s.store_error() {
+                    return Err(Search::failed(e.clone()));
+                }
+                // On disk since phase 1 looked, if runs were written in
+                // between: then not in memory, and not to be inserted.
+                let later_on_disk = !s.on_disk
+                    && s.in_model
+                    && seen.on_disk_since(s.fp, runs).map_err(Search::failed)?;
+                let unseen = !s.in_model || (!s.on_disk && !later_on_disk && seen.insert(s.fp));
+                let recorded = if s.in_model && unseen {
+                    Some(self.record(s, batch.parent(i))?)
+                } else {
+                    None
+                };
+                kept.push(Kept {
+                    i,
+                    j,
+                    unseen,
+                    recorded,
+                });
+                if s.property().is_some() {
+                    early = Some(Early::Property(kept.len() - 1));
+                    break 'states;
+                }
+            }
+            // `TLCSet("exit", TRUE)` in this state's expansion: it is done,
+            // and the search stops.
+            if exits.get(i).copied().unwrap_or(false) {
+                early = Some(Early::Exit(i));
+                break;
+            }
+        }
+
+        let succ = |k: &Kept| expanded[k.i].get(k.j).map(|(s, _)| s);
+
+        // The first violation in TLC's order: an invariant of a kept
+        // successor, then a property of the same one, then whatever
+        // stopped phase 2 after the kept ones. `counted` kept successors
+        // are counted; `skip`, violating an invariant, is not queued.
+        let mut stop = None;
+        let (mut counted, mut skip) = (kept.len(), None);
+        for (k, item) in kept.iter().enumerate() {
+            let parent = batch.parent(item.i);
+            let s = succ(item);
+            let state = || s.and_then(|s| s.state);
+            if item.unseen
+                && let Some(found) = s.and_then(Succ::invariant).cloned()
+            {
+                stop = Some((
+                    item.i,
+                    Stop {
+                        verdict: match found {
+                            Ok(name) => Verdict::InvariantViolated(name),
+                            Err(e) => Verdict::Error(e),
+                        },
+                        at: item.recorded.or(Some(parent)),
+                        then: if item.recorded.is_none() {
+                            state()
+                        } else {
+                            None
+                        },
+                    },
+                ));
+                (counted, skip) = (k + 1, Some(k));
+                break;
+            }
+            if let Some(Early::Property(at)) = early
+                && at == k
+            {
+                let property = s.and_then(Succ::property).cloned();
+                stop = Some((
+                    item.i,
+                    Stop {
+                        verdict: match property {
+                            Some(Ok(name)) => Verdict::ActionPropertyViolated(name),
+                            Some(Err(e)) => Verdict::Error(e),
+                            None => Verdict::Pass,
+                        },
+                        at: Some(parent),
+                        then: state(),
+                    },
+                ));
+                // TLC checks a successor's implied actions before queueing
+                // it, and queues none that violates one.
+                (counted, skip) = (k + 1, Some(k));
+                break;
+            }
+        }
+        // The behaviour graph's steps of each state expanded, in TLC's
+        // order, with TLC's early liveness check: after the state's
+        // successors' invariants and its deadlock, before the states after
+        // it. A run that stops records no more.
+        let mut expanded = expanded;
+        let other = graph_cut(stop.as_ref().map(|(i, _)| *i), early.as_ref());
+        if let Some((i, name)) = self.graph_steps(batch, &mut expanded, other) {
+            stop = Some((
+                i,
+                Stop {
+                    verdict: Verdict::TemporalPrefixViolated(name),
+                    at: None,
+                    then: None,
+                },
+            ));
+            counted = kept.iter().take_while(|k| k.i <= i).count();
+            skip = None;
+        }
+        self.count(&kept[..counted], &expanded, skip, level);
+        if stop.is_none() {
+            // The successor that failed to be admitted was generated, and
+            // so was one not completely specified, as TLC counts them.
+            if let Some(
+                Early::Admit(..)
+                | Early::Failed(
+                    _,
+                    EvalError::NotSpecified {
+                        which: "Successor", ..
+                    },
+                ),
+            ) = early
+            {
+                self.out.generated += 1;
+            }
+            stop = early.and_then(|e| early_stop(e, batch));
+        }
+        // The batch's successors, freed by the workers when they are not
+        // busy with the next batch: one thread freeing them, and each
+        // finished level, was more than a quarter of a 12-worker run of
+        // `DrF_Vac_Leased` before E5 (BASELINE.md).
+        match pool {
+            Some(pool) => pool.install(|| {
+                free(expanded);
+                free(kept);
+            }),
+            None => drop((expanded, kept)),
+        }
+        match stop {
+            Some((i, stop)) => {
+                self.out.left = (batch.len() - i - 1 + after + self.next.len()) as u64;
+                Err(stop)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Into the behaviour graph, the steps of the batch's states before
+    /// `other` (the first to stop the run otherwise), with TLC's early
+    /// liveness check: the first state whose steps settle a violation, and
+    /// the property.
+    fn graph_steps(
+        &mut self,
+        batch: &Block,
+        expanded: &mut [Expanded],
+        other: usize,
+    ) -> Option<(usize, String)> {
+        let live = self.plan.live.as_ref()?;
+        let log = &*self.log;
+        for (i, ex) in expanded.iter_mut().enumerate().take(other) {
+            let Expanded::Successors(_, _, steps) = ex else {
+                continue;
+            };
+            let Some(steps) = steps.take() else {
+                continue;
+            };
+            let fp_of = |p: Place| log.get(p).map(|(fp, _)| fp);
+            if let Some(name) =
+                self.graph
+                    .add_steps(batch.parent(i), *steps, live, log.len(), &fp_of)
+            {
+                return Some((i, name));
+            }
+        }
+        None
+    }
+
+    /// Counts the kept successors as generated, the recorded ones as
+    /// distinct, and queues the recorded ones except `skip`.
+    fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
+        self.out.generated += kept.len() as u64;
+        // Each expanded state's new successors, TLC's outdegree sample.
+        let mut new = vec![0usize; expanded.len()];
+        for (k, item) in kept.iter().enumerate() {
+            let Some(idx) = item.recorded else { continue };
+            if let Some(n) = new.get_mut(item.i) {
+                *n += 1;
+            }
+            self.out.distinct += 1;
+            self.out.depth = self.out.depth.max(level + 1);
+            // A recorded state was not seen before the batch, so phase 1
+            // wrote its row.
+            if Some(k) != skip
+                && let Some((_, Some(row))) = expanded[item.i].get(item.j)
+            {
+                self.next.push(idx, row);
+            }
+        }
+        if let Some(buckets) = &mut self.out.outdegree {
+            for n in new {
+                buckets[n.min(OUTDEGREE_BUCKETS - 1)] += 1;
+            }
+        }
+    }
+}
