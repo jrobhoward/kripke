@@ -398,3 +398,7 @@ impl Model {
         held.map_err(|e| *e)
     }
 }
+
+#[cfg(test)]
+#[path = "temporal_tests.rs"]
+mod temporal_tests;
