@@ -346,12 +346,16 @@ fn draw____finished_on_80_by_24____shows_the_result_below_the_levels() {
     );
     assert!(got.contains("q or Enter: close the view"), "{got}");
     assert!(got.contains("finished"), "{got}");
+    assert!(got.contains("took 1m 20s"), "{got}");
+    assert!(!got.contains("running"), "{got}");
     // The final counts, not the last report's, and no pace.
     assert!(got.contains("65,000"), "{got}");
     assert!(!got.contains("generated/min"), "{got}");
     assert!(!got.contains("time left"), "{got}");
     // The levels table stays readable above the result.
-    assert!(row("4 (now)").unwrap() < row(" Result ").unwrap(), "{got}");
+    // The rows since the last report up to the depth found, not "(now)".
+    assert!(row("4-5").unwrap() < row(" Result ").unwrap(), "{got}");
+    assert!(!got.contains("(now)"), "{got}");
     assert!(row("51,000           45s").is_some(), "{got}");
 }
 

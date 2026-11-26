@@ -743,6 +743,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `-tui` once the search has ended: the header says how long the run
+  took (`took 18s`) where it said `running`, and the levels table's last row
+  is the levels since the last progress report up to the depth found
+  (`16346-16384`), where it was labelled as one level still being expanded
+  (`16346 (now)`) while holding all of them.
 - Reading a checkpoint's behavior graph sized a vector from a count in
   the file, so bytes with a huge count aborted the process instead of being
   refused; the count is now capped by what the bytes can hold. Only a

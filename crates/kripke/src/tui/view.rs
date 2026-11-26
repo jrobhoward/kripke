@@ -136,7 +136,18 @@ fn header_widget(app: &App, now: Duration) -> Paragraph<'static> {
         app.title.clone().bold(),
         "  ·  ".into(),
         Span::styled(phase, style),
-        format!("  ·  running {}", duration(now)).into(),
+        // The run's length: still going, or what it took once ended (the
+        // view then shows the time it ended at).
+        format!(
+            "  ·  {} {}",
+            if app.phase == Phase::Finished {
+                "took"
+            } else {
+                "running"
+            },
+            duration(now)
+        )
+        .into(),
     ]))
     .block(Block::bordered().title(format!(" kripke {} ", env!("CARGO_PKG_VERSION"))))
 }
@@ -348,9 +359,16 @@ fn draw_levels(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let mut rows = Vec::new();
     if let Some((level, found, took)) = app.history.current() {
         let queue = app.history.latest().map_or(0, |s| s.progress.left);
+        // Once ended, the last report's level up to the depth found: the
+        // levels since that report, not one level still being expanded.
+        let label = match (app.phase, app.depth) {
+            (Phase::Finished, Some(depth)) if depth > level => format!("{level}-{depth}"),
+            (Phase::Finished, _) => level.to_string(),
+            _ => format!("{level} (now)"),
+        };
         rows.push(
             Row::new(vec![
-                format!("{level} (now)"),
+                label,
                 count(found),
                 duration(took),
                 per_minute(found, took),
