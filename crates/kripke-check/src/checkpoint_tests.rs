@@ -42,7 +42,7 @@ const CONFIGS: [(&str, &str, bool); 11] = [
     ("Symmetric", "Symmetric", true),
     ("Symmetric", "SymmetricFull", true),
     ("Strings", "Strings", true),
-    // Liveness: the behaviour graph and the early check go on from the
+    // Liveness: the behavior graph and the early check go on from the
     // checkpoint.
     ("Live", "LiveCycle", false),
     ("Live", "LiveFair", false),

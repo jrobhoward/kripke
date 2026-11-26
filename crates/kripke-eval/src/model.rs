@@ -569,7 +569,7 @@ impl Model {
                 vars: None,
                 fairness: Vec::new(),
             }),
-            // Without variables there is no behaviour to name: the
+            // Without variables there is no behavior to name: the
             // assumptions are checked, and no state is found, as in TLC.
             (None, None) if self.variables.is_empty() => Ok(Behavior {
                 init: Vec::new(),

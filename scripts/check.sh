@@ -26,7 +26,7 @@
 #                the tests do not
 #   test         cargo test --workspace --all-features
 #   doc          rustdoc with warnings as errors
-#   deny         cargo-deny: licences, bans, sources, advisories, of this
+#   deny         cargo-deny: licenses, bans, sources, advisories, of this
 #                workspace's lock file and examples/'s (with this deny.toml)
 #   msrv         cargo check on the workspace's rust-version, in its own
 #                target directory (target/msrv)

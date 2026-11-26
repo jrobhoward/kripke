@@ -1,4 +1,4 @@
-//! The view's colours: the terminal's named colours only, so they follow
+//! The view's colors: the terminal's named colors only, so they follow
 //! its theme, and none when `NO_COLOR` is set to anything
 //! (<https://no-color.org>); bold and dim stay.
 
@@ -18,19 +18,19 @@ const DISK_LOW: f64 = 0.1;
 /// Free disk below this share of the filesystem is a danger.
 const DISK_VERY_LOW: f64 = 0.05;
 
-/// The colours the view draws with.
+/// The colors the view draws with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     color: bool,
 }
 
 impl Palette {
-    /// Colours, unless `NO_COLOR` is set to a value that is not empty.
+    /// Colors, unless `NO_COLOR` is set to a value that is not empty.
     pub fn from_env() -> Self {
         Self::new(env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()))
     }
 
-    /// Colours when `color`, otherwise plain text.
+    /// Colors when `color`, otherwise plain text.
     pub fn new(color: bool) -> Self {
         Self { color }
     }

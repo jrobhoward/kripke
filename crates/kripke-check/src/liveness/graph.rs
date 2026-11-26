@@ -1,4 +1,4 @@
-//! The behaviour graph the search records in TLC's order (each distinct
+//! The behavior graph the search records in TLC's order (each distinct
 //! state's steps and their conditions' values), and TLC's early check of
 //! a case a finite behavior settles during the search.
 
@@ -10,7 +10,7 @@ use crate::tracelog::Place;
 
 use super::*;
 
-/// The behaviour graph, by place in the trace log.
+/// The behavior graph, by place in the trace log.
 #[derive(Debug, Default)]
 pub(crate) struct Graph {
     pub(super) steps: Vec<Option<Box<[Recorded]>>>,

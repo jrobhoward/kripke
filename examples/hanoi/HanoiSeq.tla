@@ -7,7 +7,7 @@
 \* Version:   commit 334c3983a2f44ac78fce89d1d20aa79ceb3e6987 (2026-11-09)
 \* Authors:   Markus Kuppe and Alexander Niederbuhl, as that repository's
 \*            README lists the example's authors
-\* Licence:   MIT. Copyright (c) 2016: The TLA+ project and other contributors
+\* License:   MIT. Copyright (c) 2016: The TLA+ project and other contributors
 \*            (https://github.com/tlaplus/Examples/graphs/contributors); the
 \*            licence's text is LICENSES/tlaplus-examples-MIT.txt in this
 \*            repository.

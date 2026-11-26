@@ -38,7 +38,7 @@ pub(crate) fn parts<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
 
 /// The digest of what a model's result depends on: its configuration and
 /// every `.tla` file in its specification's directory (a module may extend
-/// or instantiate its neighbours), by name and contents, in name order.
+/// or instantiate its neighbors), by name and contents, in name order.
 pub(crate) fn inputs(model: &Model) -> Result<String, OracleError> {
     let mut files = vec![(
         String::from("cfg"),

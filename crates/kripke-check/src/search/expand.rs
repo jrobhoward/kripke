@@ -95,7 +95,7 @@ impl Succ {
 /// Phase 1's result for one frontier state.
 pub(super) enum Expanded {
     /// Its successors, their rows for the queue end to end, and its steps
-    /// in the behaviour graph when there are liveness properties.
+    /// in the behavior graph when there are liveness properties.
     Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>),
     Failed(EvalError),
 }
@@ -142,7 +142,7 @@ pub(super) enum Early {
     Exit(usize),
 }
 
-/// The first frontier state whose steps the behaviour graph does not
+/// The first frontier state whose steps the behavior graph does not
 /// take: the one a stop is at, or an early stop's (after the state that
 /// set the exit, which has its steps).
 pub(super) fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
@@ -343,7 +343,7 @@ where
             succ
         })
         .collect();
-    // The behaviour graph's steps from this state, to its successors in
+    // The behavior graph's steps from this state, to its successors in
     // the model and stuttering.
     set_level(level);
     let steps = match &plan.live {

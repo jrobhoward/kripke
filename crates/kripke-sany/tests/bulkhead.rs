@@ -1,4 +1,4 @@
-//! Every specification of the `bulkhead` corpus (ROADMAP "Corpora")
+//! Every specification of the `bulkhead` corpus (ROADMAP "Test suites")
 //! exports through SANY and converts, and every definition of its root
 //! module prints. Runs when `KRIPKE_CORPUS_BULKHEAD` names a bulkhead
 //! checkout and `KRIPKE_TLC_JAR` names tla2tools.jar (with `java` on

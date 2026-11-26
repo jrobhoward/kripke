@@ -18,7 +18,7 @@
 //!   holds them, rows of indices into those tables with their parents'
 //!   places in the log, ending with an XXH3-128 digest of what precedes
 //!   it.
-//! - `graph-N.bin`, with liveness properties: the behaviour graph so far
+//! - `graph-N.bin`, with liveness properties: the behavior graph so far
 //!   (`liveness.rs`, `saved`), ending with its XXH3-128 digest.
 //! - `checkpoint.json`: what the checkpoint is (counts, the log's length
 //!   and digest, the states file and its digest, kripke's version and
@@ -84,7 +84,7 @@ pub(crate) struct Recovered<'h> {
     pub(crate) rest: Vec<Block>,
     /// The next level's states found so far.
     pub(crate) next: Vec<Block>,
-    /// The behaviour graph, when the checkpoint holds one.
+    /// The behavior graph, when the checkpoint holds one.
     pub(crate) graph: Option<Graph>,
     pub(crate) writer: Writer,
 }
@@ -121,7 +121,7 @@ struct Manifest {
     states_digest: String,
     rest: u64,
     next: u64,
-    /// The behaviour graph's file and digest, with liveness properties.
+    /// The behavior graph's file and digest, with liveness properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graph: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,7 +297,7 @@ impl Writer {
         })();
         let digest = written.map_err(|e| io_error(&states_path, &e))?;
 
-        // The behaviour graph, with liveness properties.
+        // The behavior graph, with liveness properties.
         let graph_file = match graph {
             None => None,
             Some(g) => {
@@ -515,7 +515,7 @@ pub(crate) fn recover<'h>(
         return Err(corrupt("its counts do not match the checkpoint"));
     }
 
-    // The behaviour graph, when the checkpoint names one.
+    // The behavior graph, when the checkpoint names one.
     let graph = match (&m.graph, &m.graph_digest) {
         (Some(name), Some(want)) => {
             let path = dir.join(name);
@@ -529,12 +529,12 @@ pub(crate) fn recover<'h>(
             }
             let mut input = body;
             if take(&mut input, 8) != Some(&GRAPH_MAGIC[..]) {
-                return Err(corrupt("not a kripke behaviour graph"));
+                return Err(corrupt("not a kripke behavior graph"));
             }
             if take(&mut input, 4).map(u32_of) != Some(FORMAT) {
                 return Err(corrupt("of another format"));
             }
-            Some(read_graph(input).ok_or_else(|| corrupt("not a behaviour graph kripke wrote"))?)
+            Some(read_graph(input).ok_or_else(|| corrupt("not a behavior graph kripke wrote"))?)
         }
         _ => None,
     };

@@ -3,7 +3,7 @@
 //! Not a parser: enough of SANY's lexer to reproduce its intern order.
 //!
 //! Adapted from tla-rs (<https://github.com/bbcvc/tla-rs>),
-//! `crates/tla-tools-resolve/src/order/lexer.rs`, MIT licence,
+//! `crates/tla-tools-resolve/src/order/lexer.rs`, MIT license,
 //! Copyright (c) 2026 chenglong (LICENSES/tla-rs-MIT.txt), itself a port
 //! of tla-ts's `lexer.ts`.
 

@@ -1,7 +1,7 @@
 //! Strings TLC interns as it starts, lists taken from `tla2tools.jar`.
 //!
 //! Adapted from tla-rs (<https://github.com/bbcvc/tla-rs>),
-//! `crates/tla-tools-resolve/src/order/strings.rs`, MIT licence,
+//! `crates/tla-tools-resolve/src/order/strings.rs`, MIT license,
 //! Copyright (c) 2026 chenglong (LICENSES/tla-rs-MIT.txt); tla-rs copied
 //! them from tla-ts `tlc/jar-data.ts`, which copied them from
 //! `tla2tools.jar` (2026.10.24).

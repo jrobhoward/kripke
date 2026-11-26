@@ -85,7 +85,7 @@ pub struct App {
     /// A simulation's latest progress (`-simulate`): traces rather than
     /// levels.
     pub simulation: Option<SimProgress>,
-    /// The colours to draw with.
+    /// The colors to draw with.
     pub palette: Palette,
 }
 

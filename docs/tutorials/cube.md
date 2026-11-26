@@ -25,7 +25,7 @@ Solved in 8 turns, the fewest (903823 states, 0.79 s).
 R' F' U R F2 R F U2
 ```
 
-A position is given in one of two ways. A scramble is the turns made from a solved cube, in the usual notation: a face's letter (`U`, `D`, `F`, `B`, `L`, `R`) for a quarter turn clockwise as seen from outside that face, the letter and `2` for a half turn, the letter and `'` for a quarter turn the other way. A cube as it lies is its six faces, each a letter, a colon and its stickers row by row, any letter or digit a colour:
+A position is given in one of two ways. A scramble is the turns made from a solved cube, in the usual notation: a face's letter (`U`, `D`, `F`, `B`, `L`, `R`) for a quarter turn clockwise as seen from outside that face, the letter and `2` for a half turn, the letter and `'` for a quarter turn the other way. A cube as it lies is its six faces, each a letter, a colon and its stickers row by row, any letter or digit a color:
 
 ```text
 U: YR GR
@@ -71,9 +71,9 @@ The Up face's own stickers go round, and the top row of each face beside it come
 
 ## Only three faces turn
 
-The 2 × 2 × 2 specification has Up, Right and Front, and no Down, Left or Back. A cube without centres has nothing to say which way up it is: turning the Down face clockwise leaves the same cube as turning the Up face clockwise and then turning the whole cube. Three faces that meet at a corner reach every position, and the corner opposite (down, back, left), which none of them moves, holds the cube still. With all six faces the model would hold each position in 24 orientations, and the search would be 24 times the size for the same answers.
+The 2 × 2 × 2 specification has Up, Right and Front, and no Down, Left or Back. A cube without centers has nothing to say which way up it is: turning the Down face clockwise leaves the same cube as turning the Up face clockwise and then turning the whole cube. Three faces that meet at a corner reach every position, and the corner opposite (down, back, left), which none of them moves, holds the cube still. With all six faces the model would hold each position in 24 orientations, and the search would be 24 times the size for the same answers.
 
-"Solved" is then each face of one colour, whichever colour and wherever it ends:
+"Solved" is then each face of one color, whichever color and wherever it ends:
 
 ```tla
 Uniform(face) == \A i \in DOMAIN face : face[i] = face[1]
@@ -160,7 +160,7 @@ Started from the solved cube (`--keep DIR` on an empty scramble leaves a model t
 
 ## The 3 × 3 × 3 cube, and where it stops
 
-`Cube3.tla` is the same model printed for size 3: nine stickers a face, all six faces turning (the centres say which way up the cube is), eighteen actions.
+`Cube3.tla` is the same model printed for size 3: nine stickers a face, all six faces turning (the centers say which way up the cube is), eighteen actions.
 
 ```bash
 target/release/kripke-puzzle cube --size 3 cube/puzzles/three.txt

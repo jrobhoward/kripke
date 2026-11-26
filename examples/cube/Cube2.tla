@@ -19,7 +19,7 @@ Init ==
     /\ left = Start.left
     /\ right = Start.right
 
-\* Only Up, Right and Front turn. Without centres nothing says which way
+\* Only Up, Right and Front turn. Without centers nothing says which way
 \* up the cube is, and turning Down is turning Up and the whole cube, so
 \* these three reach every position; the corner they never move (down,
 \* back, left) holds the cube still.

@@ -1,4 +1,4 @@
-//! The behaviour graph as a checkpoint keeps it (`graph-N.bin`): little
+//! The behavior graph as a checkpoint keeps it (`graph-N.bin`): little
 //! endian, counts before lists, `u64::MAX` for none.
 
 use std::io;

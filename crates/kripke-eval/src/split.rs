@@ -107,7 +107,7 @@ impl Model {
                 args,
                 ..
             } => {
-                // Each disjunct its own action, labelled by where it is
+                // Each disjunct its own action, labeled by where it is
                 // written under the definition's name, as TLC labels it.
                 for a in args {
                     if let Arg::Expr(a) = a {

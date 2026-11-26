@@ -93,7 +93,7 @@ pub enum ExprKind {
         name: String,
         /// Its parameters.
         params: Vec<ParamId>,
-        /// The labelled expression.
+        /// The labeled expression.
         body: Box<Expr>,
     },
     /// `@` in an `EXCEPT` update: `base` at `path`.

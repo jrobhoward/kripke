@@ -1,4 +1,4 @@
-//! The product of the behaviour graph and a case's tableau, its strongly
+//! The product of the behavior graph and a case's tableau, its strongly
 //! connected components (Tarjan's), and within them the cycle a case's
 //! conditions want and the way to it: the lasso of a counterexample.
 
@@ -12,7 +12,7 @@ use super::*;
 /// state conditions.
 pub(super) type Edge<'b> = (usize, &'b [u64], &'b [u64]);
 
-/// The product of the behaviour graph and a tableau: node `s * k + t` is
+/// The product of the behavior graph and a tableau: node `s * k + t` is
 /// state `s` at tableau node `t`, and it steps along each step of `s`
 /// (when `t`'s predicates hold of `s`) to each successor of `t` whose
 /// predicates hold of the step's target, the very successor under

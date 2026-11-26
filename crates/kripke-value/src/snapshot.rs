@@ -314,7 +314,7 @@ pub fn read<'t, A: Arena<'t>>(
 
 /// Checks that `items` are in TLC's order without repeats, as a set's
 /// elements and a function's domain are written: values read from damaged
-/// bytes out of order would compare and be looked up wrongly. Neighbours
+/// bytes out of order would compare and be looked up wrongly. Neighbors
 /// that hold a described set or a long interval are not compared, since
 /// comparing them lists them (`Nat` beside `1..2^30`); for those the
 /// file's digest is the check.

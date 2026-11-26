@@ -1,4 +1,4 @@
-//! Every configuration file of the `bulkhead` corpus (ROADMAP "Corpora")
+//! Every configuration file of the `bulkhead` corpus (ROADMAP "Test suites")
 //! parses. Runs when `KRIPKE_CORPUS_BULKHEAD` names a bulkhead checkout;
 //! skips, saying so, otherwise.
 

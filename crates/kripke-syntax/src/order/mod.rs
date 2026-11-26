@@ -9,7 +9,7 @@
 //! `kripke_eval::Model::new_ordered`.
 //!
 //! Adapted from tla-rs (<https://github.com/bbcvc/tla-rs>),
-//! `crates/tla-tools-resolve/src/order/mod.rs`, MIT licence, Copyright (c)
+//! `crates/tla-tools-resolve/src/order/mod.rs`, MIT license, Copyright (c)
 //! 2026 chenglong (LICENSES/tla-rs-MIT.txt), itself a port of tla-ts's
 //! `tlc/order.ts`.
 
@@ -35,7 +35,7 @@ const SEMANTIC_PRELUDE: &[&str] = &[
 ];
 
 /// TLC's standard modules, as `tla2tools.jar` has them
-/// (`scripts/standard-modules.sh` copies them; TLC's licence is
+/// (`scripts/standard-modules.sh` copies them; TLC's license is
 /// LICENSES/tlaplus-MIT.txt): the text of the one named `name`.
 #[must_use]
 pub fn standard_module(name: &str) -> Option<&'static str> {

@@ -1144,7 +1144,7 @@ impl Lowering {
             if s == ":" {
                 continue;
             }
-            // `Inv!P0`: the expression labelled `P0`, the label kept.
+            // `Inv!P0`: the expression labeled `P0`, the label kept.
             if s.chars()
                 .next()
                 .is_some_and(|c| c.is_alphabetic() || c == '_')
@@ -1212,7 +1212,7 @@ impl Lowering {
     }
 }
 
-/// The expression labelled `name` in `e`, its label kept: the first
+/// The expression labeled `name` in `e`, its label kept: the first
 /// found, outermost first.
 fn labelled(e: &IrExpr, name: &str) -> Option<IrExpr> {
     if let IrKind::Label { name: n, .. } = &e.kind

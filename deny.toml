@@ -1,7 +1,7 @@
 # cargo-deny policy for kripke.
 #
 # This file exists to answer one question on every build:
-#   Is every dependency under a permissive (non-copyleft) licence?
+#   Is every dependency under a permissive (non-copyleft) license?
 #
 # Kripke is MIT OR Apache-2.0, so nothing in the dependency graph may impose
 # reciprocal source-disclosure obligations on it or on its users. The same
@@ -30,7 +30,7 @@ unsound = "workspace"
 ignore = []
 
 [licenses]
-# Permissive only. Every licence below imposes no reciprocal source-disclosure
+# Permissive only. Every license below imposes no reciprocal source-disclosure
 # obligation on downstream users of kripke.
 #
 # Absent on purpose, and the reason this is an allow-list:
@@ -48,7 +48,7 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     # `unicode-ident` (via proc-macro2, under thiserror): a permissive data
-    # licence.
+    # license.
     "Unicode-3.0",
     "Zlib",
     "ISC",
@@ -65,7 +65,7 @@ wildcards = "deny"
 # Path dependencies without a version are fine inside an unpublished
 # workspace.
 allow-wildcard-paths = true
-# Crates whose licences or behaviour are incompatible with kripke, listed by
+# Crates whose licenses or behavior are incompatible with kripke, listed by
 # name so an accidental `cargo add` fails loudly. Empty until one is found.
 deny = []
 

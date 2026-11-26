@@ -1,6 +1,6 @@
 //! Phases 2 and 3 of a batch, on one thread in TLC's order: the
 //! successors phase 1 found, admitted, counted and queued as one worker
-//! would, the batch's stop, and the behaviour graph's steps.
+//! would, the batch's stop, and the behavior graph's steps.
 
 use kripke_eval::EvalError;
 
@@ -163,7 +163,7 @@ impl InOrder<'_, '_> {
                 break;
             }
         }
-        // The behaviour graph's steps of each state expanded, in TLC's
+        // The behavior graph's steps of each state expanded, in TLC's
         // order, with TLC's early liveness check: after the state's
         // successors' invariants and its deadlock, before the states after
         // it. A run that stops records no more.
@@ -219,7 +219,7 @@ impl InOrder<'_, '_> {
         }
     }
 
-    /// Into the behaviour graph, the steps of the batch's states before
+    /// Into the behavior graph, the steps of the batch's states before
     /// `other` (the first to stop the run otherwise), with TLC's early
     /// liveness check: the first state whose steps settle a violation, and
     /// the property.

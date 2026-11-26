@@ -12,7 +12,7 @@ Searched for before writing (2026-11-25): tlaplus/Examples has the Towers of Han
 
 ## Credits
 
-`hanoi/HanoiSeq.tla` is not this repository's work. It is copied from [tlaplus/Examples](https://github.com/tlaplus/Examples) ([`specifications/tower_of_hanoi/HanoiSeq.tla`](https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla), commit `334c398`, 2026-11-09), MIT licence, copyright 2016 the TLA+ project and other contributors; the file's first lines say so, [LICENSES/tlaplus-examples-MIT.txt](../LICENSES/tlaplus-examples-MIT.txt) has the licence's text, and [docs/REFERENCES.md](../docs/REFERENCES.md) records it under "Adapted code". `kripke-puzzle hanoi --keep DIR` writes the same file, notice included. The other specifications here were written for kripke.
+`hanoi/HanoiSeq.tla` is not this repository's work. It is copied from [tlaplus/Examples](https://github.com/tlaplus/Examples) ([`specifications/tower_of_hanoi/HanoiSeq.tla`](https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla), commit `334c398`, 2026-11-09), MIT license, copyright 2016 the TLA+ project and other contributors; the file's first lines say so, [LICENSES/tlaplus-examples-MIT.txt](../LICENSES/tlaplus-examples-MIT.txt) has the license's text, and [docs/REFERENCES.md](../docs/REFERENCES.md) records it under "Adapted code". `kripke-puzzle hanoi --keep DIR` writes the same file, notice included. The other specifications here were written for kripke.
 
 ## Building and running
 

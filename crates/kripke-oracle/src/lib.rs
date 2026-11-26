@@ -2,7 +2,7 @@
 //! with kripke's.
 //!
 //! TLC is the reference; the other checkers listed in docs/REFERENCES.md
-//! give second opinions where TLC's behaviour looks accidental. A corpus
+//! give second opinions where TLC's behavior looks accidental. A corpus
 //! manifest ([`manifest`]) names the models; an [`Oracle`] is a command
 //! line whose output is TLC's ([`tlc_output`]); each run is recorded
 //! ([`Record`]) under the oracle's build, the options and the hashes of

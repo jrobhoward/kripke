@@ -87,7 +87,7 @@ fn kripke____action_argument_of_a_variable____is_evaluated_in_each_state() {
 fn kripke____assumptions_alone____are_checked_and_find_no_state() {
     let got = kripke("Assumptions", "Assumptions", &[]);
 
-    // TLC: no variables and no behaviour named; the assumptions hold, and
+    // TLC: no variables and no behavior named; the assumptions hold, and
     // 0 states are found.
     let text = stdout(&got);
     assert_eq!(got.status.code(), Some(0), "{text}");

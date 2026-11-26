@@ -52,10 +52,10 @@ pub enum PuzzleError {
     )]
     FaceSize(char, usize),
     /// A sticker that is not a letter or a digit.
-    #[error("a colour is a letter or a digit, not {0:?}")]
+    #[error("a color is a letter or a digit, not {0:?}")]
     Colour(char),
-    /// Colours that are not six of as many stickers each.
-    #[error("a cube has six colours with {0} stickers of each")]
+    /// Colors that are not six of as many stickers each.
+    #[error("a cube has six colors with {0} stickers of each")]
     Colours(usize),
     /// A trace whose turns do not solve the cube.
     #[error("kripke's counterexample does not solve the cube: {0}")]

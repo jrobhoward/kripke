@@ -17,7 +17,7 @@
 //! every `I` holds, along steps where every `A` holds, to a cycle of steps
 //! where every `A` and every `EA` holds and every `AE` holds on some step,
 //! all of it running along the tableau's nodes and keeping its promises.
-//! The search records the behaviour graph (each state's steps, a stuttering
+//! The search records the behavior graph (each state's steps, a stuttering
 //! one included, with the conditions' values on each), and the check
 //! looks for such a cycle among the strongly connected components of its
 //! product with the tableau.

@@ -26,7 +26,7 @@ fn buffer(app: &App, width: u16, height: u16) -> Buffer {
     terminal.backend().buffer().clone()
 }
 
-/// The foreground colour where `text` starts on screen.
+/// The foreground color where `text` starts on screen.
 fn colour_of(buffer: &Buffer, text: &str) -> Option<Color> {
     for y in 0..buffer.area.height {
         let row: String = (0..buffer.area.width)

@@ -8,7 +8,7 @@ The [Sudoku](sudoku.md) and [cube](cube.md) tutorials write their specifications
 
 Three pegs; n disks of different sizes on the first, the largest at the bottom. A move takes the top disk of one peg to another peg, never onto a smaller disk. The puzzle is to bring every disk to the last peg.
 
-[`HanoiSeq.tla`](https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla) is not kripke's: it is the TLA+ project's, from [tlaplus/Examples](https://github.com/tlaplus/Examples/tree/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi), by Markus Kuppe and Alexander Niederbühl, under the MIT licence. The copy in `examples/hanoi/` is that file with a notice of its origin above it and nothing changed below. It models each peg as a sequence of the disks on it, the top disk first:
+[`HanoiSeq.tla`](https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla) is not kripke's: it is the TLA+ project's, from [tlaplus/Examples](https://github.com/tlaplus/Examples/tree/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi), by Markus Kuppe and Alexander Niederbühl, under the MIT license. The copy in `examples/hanoi/` is that file with a notice of its origin above it and nothing changed below. It models each peg as a sequence of the disks on it, the top disk first:
 
 ```tla
 CONSTANTS A, B, C
@@ -192,7 +192,7 @@ Twenty disks are 3.5 billion states, about four hours at this pace, and with a t
 
 ## Credits
 
-- **`HanoiSeq.tla`** is from [tlaplus/Examples](https://github.com/tlaplus/Examples), [`specifications/tower_of_hanoi/HanoiSeq.tla`](https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla) at commit `334c398` (2026-11-09): the example's authors are Markus Kuppe and Alexander Niederbühl, as that repository's README lists them; MIT licence, copyright 2016 the TLA+ project and other contributors. The licence's text is in [LICENSES/tlaplus-examples-MIT.txt](../../LICENSES/tlaplus-examples-MIT.txt), and [REFERENCES.md](../REFERENCES.md), "Adapted code", records the copy. The quotations of it above are from that file.
+- **`HanoiSeq.tla`** is from [tlaplus/Examples](https://github.com/tlaplus/Examples), [`specifications/tower_of_hanoi/HanoiSeq.tla`](https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla) at commit `334c398` (2026-11-09): the example's authors are Markus Kuppe and Alexander Niederbühl, as that repository's README lists them; MIT license, copyright 2016 the TLA+ project and other contributors. The license's text is in [LICENSES/tlaplus-examples-MIT.txt](../../LICENSES/tlaplus-examples-MIT.txt), and [REFERENCES.md](../REFERENCES.md), "Adapted code", records the copy. The quotations of it above are from that file.
 - **`Hanoi.tla` and `Bits.tla`**, measured above and not copied, are in [the same directory](https://github.com/tlaplus/Examples/tree/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi).
 - **`HanoiDisks.tla`** was written for this tutorial after `HanoiSeq.tla`: the same puzzle and the same goal with another state. No text is taken from it.
 - **Everything kripke knows about the puzzle** beyond that (3ⁿ states, 2ⁿ − 1 moves, the Frame-Stewart numbers) is from the literature; the proof for four pegs is Thierry Bousch's, "La quatrième tour de Hanoï" (2014).

@@ -39,7 +39,7 @@ const CHECKPOINT_MINUTES: u32 = 30;
 /// The file in the run's directory where a `-tui` run's output goes.
 const LOG_FILE: &str = "kripke.out";
 
-/// How a run ended, for the terminal view's colours.
+/// How a run ended, for the terminal view's colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ended {
     /// No error found.

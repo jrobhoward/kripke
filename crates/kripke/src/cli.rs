@@ -50,7 +50,7 @@ Environment: KRIPKE_TLA_LIBRARY names directories of further modules,
 separated as in PATH; KRIPKE_SANY_JAR names tla2tools.jar, to read modules
 through SANY rather than kripke's own parser, and KRIPKE_JAVA the java to
 run it with (default: java); NO_COLOR, set to anything, draws -tui without
-colours.
+colors.
 ";
 
 /// How many worker threads to search with.

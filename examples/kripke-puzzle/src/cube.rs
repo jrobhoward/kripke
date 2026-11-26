@@ -44,7 +44,7 @@ pub const FACES: [Face; 6] = [
     Face::Right,
 ];
 
-/// A solved cube's colours, a face each in [`FACES`]' order: white on
+/// A solved cube's colors, a face each in [`FACES`]' order: white on
 /// top, yellow below, green in front, blue behind, orange left, red
 /// right.
 pub const COLOURS: [char; 6] = ['W', 'Y', 'G', 'B', 'O', 'R'];
@@ -102,7 +102,7 @@ impl Face {
 }
 
 /// Where sticker `index` of `face` is, in units of half a cubie from the
-/// centre (so that every coordinate is a whole number), and the way it
+/// center (so that every coordinate is a whole number), and the way it
 /// faces.
 fn place(n: usize, face: Face, index: usize) -> (Vector, Vector) {
     let m = n as i32 - 1;
@@ -193,7 +193,7 @@ impl Turn {
         Some(Self { face, quarters })
     }
 
-    /// For each sticker, the sticker whose colour it takes: the turn as
+    /// For each sticker, the sticker whose color it takes: the turn as
     /// a permutation, `[face][index]` to `(face, index)`.
     fn sources(self, n: usize) -> [Vec<(Face, usize)>; 6] {
         let m = n as i32 - 1;
@@ -237,7 +237,7 @@ impl fmt::Display for Turn {
 }
 
 /// The turns the specification of a cube of size `n` has. A 2 × 2 × 2
-/// cube has no centres to say which way up it is, so turning one face is
+/// cube has no centers to say which way up it is, so turning one face is
 /// turning the opposite one and the whole cube: Up, Right and Front
 /// reach every position, with the corner they leave alone holding still.
 #[must_use]
@@ -253,7 +253,7 @@ pub fn turns(n: usize) -> Vec<Turn> {
         .collect()
 }
 
-/// A position: each face's stickers, a colour each.
+/// A position: each face's stickers, a color each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cube {
     /// The cube's size: 2 or 3.
@@ -263,7 +263,7 @@ pub struct Cube {
 }
 
 impl Cube {
-    /// A solved cube in [`COLOURS`].
+    /// A solved cube in [`COLORS`].
     #[must_use]
     pub fn solved(n: usize) -> Self {
         Self {
@@ -272,7 +272,7 @@ impl Cube {
         }
     }
 
-    /// Whether every face is of one colour.
+    /// Whether every face is of one color.
     #[must_use]
     pub fn is_solved(&self) -> bool {
         self.faces
@@ -297,7 +297,7 @@ impl Cube {
     /// Reads a position, in either of two forms. A scramble is turns in
     /// the usual notation (`R U2 F'`), applied to a solved cube of size
     /// `n`. A cube as it lies is six faces, each a letter, a colon and
-    /// its stickers row by row, a character a colour:
+    /// its stickers row by row, a character a color:
     ///
     /// ```text
     /// U: WW WW   D: YY YY   F: GG GG
@@ -310,7 +310,7 @@ impl Cube {
     /// # Errors
     ///
     /// A word that is neither a turn nor a face, a face missing or of
-    /// the wrong size, or colours that are not six of n × n stickers
+    /// the wrong size, or colors that are not six of n × n stickers
     /// each.
     pub fn parse(text: &str, n: usize) -> Result<Self, PuzzleError> {
         let words: Vec<&str> = text
@@ -508,7 +508,7 @@ pub fn spec(n: usize) -> String {
     out.push('\n');
     if n == 2 {
         out.push_str(
-            "\\* Only Up, Right and Front turn. Without centres nothing says which way\n\
+            "\\* Only Up, Right and Front turn. Without centers nothing says which way\n\
              \\* up the cube is, and turning Down is turning Up and the whole cube, so\n\
              \\* these three reach every position; the corner they never move (down,\n\
              \\* back, left) holds the cube still.\n\n",

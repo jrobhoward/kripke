@@ -246,7 +246,7 @@ pub struct Spilled {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LassoEnd {
     /// The last state steps back to the state at this place in the trace
-    /// (from 1), by the action labelled.
+    /// (from 1), by the action labeled.
     Back {
         /// The state gone back to, from 1.
         to: usize,
@@ -310,7 +310,7 @@ pub enum Event {
     /// A simulation's periodic progress report.
     SimulationProgress(SimProgress),
     /// The search is done, and the liveness properties are being checked
-    /// on its behaviour graph.
+    /// on its behavior graph.
     CheckingLiveness {
         /// The depth of the search.
         depth: u64,
@@ -331,7 +331,7 @@ struct Search<'m, 'a, 'h> {
     log: TraceLog,
     /// Each variable's values, for the queue's rows.
     tables: Tables<'h>,
-    /// The behaviour graph, when there are liveness properties.
+    /// The behavior graph, when there are liveness properties.
     graph: Graph,
     /// The next level's states, in TLC's order.
     next: Level,
@@ -412,7 +412,7 @@ impl Search<'_, '_, '_> {
                     .map_err(|e| Self::eval_error(e, recorded))?;
                 reach(&mut self.goal_at, self.plan, bits, place);
             }
-            // Each new initial state into the behaviour graph, as TLC adds
+            // Each new initial state into the behavior graph, as TLC adds
             // them (not a duplicate under `SYMMETRY` or `VIEW`).
             if let Some(live) = &self.plan.live
                 && new
@@ -680,7 +680,7 @@ impl Search<'_, '_, '_> {
     }
 
     /// After a search that found nothing else: the liveness properties
-    /// checked on the behaviour graph; a violation's verdict, its lasso as
+    /// checked on the behavior graph; a violation's verdict, its lasso as
     /// the trace and how the cycle closes.
     fn check_liveness(&mut self, events: &mut dyn FnMut(Event)) {
         if self.plan.live.is_none() {
@@ -925,12 +925,12 @@ pub fn check(
             search.out.depth = r.depth;
             search.out.reached = reached;
             search.out.outdegree = r.outdegree.as_slice().try_into().ok();
-            // The behaviour graph so far, which a run with liveness
+            // The behavior graph so far, which a run with liveness
             // properties goes on with.
             if plan.live.is_some() {
                 search.graph = r.graph.ok_or_else(|| {
                     CheckError::Checkpoint(StoreError::Mismatch(
-                        "the checkpoint holds no behaviour graph (it was taken without liveness properties)"
+                        "the checkpoint holds no behavior graph (it was taken without liveness properties)"
                             .to_owned(),
                     ))
                 })?;

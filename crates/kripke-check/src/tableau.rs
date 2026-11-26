@@ -10,7 +10,7 @@
 //! satisfy at it (an action predicate, the step leaving the state); its
 //! successors are the particles of what it promises. A behavior satisfies
 //! the formula when it runs along nodes from an initial one, every
-//! `<>F` met: a cycle of the product with the behaviour graph keeps every
+//! `<>F` met: a cycle of the product with the behavior graph keeps every
 //! promise when for each `<>F` some node on it lacks `<>F` or holds `F`.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};

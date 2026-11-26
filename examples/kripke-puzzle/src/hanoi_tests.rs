@@ -104,7 +104,7 @@ fn specifications____both____define_what_the_models_name() {
     for part in [
         "https://github.com/tlaplus/Examples/blob/334c3983a2f44ac78fce89d1d20aa79ceb3e6987/specifications/tower_of_hanoi/HanoiSeq.tla",
         "Markus Kuppe and Alexander Niederbuhl",
-        "Licence:   MIT. Copyright (c) 2016: The TLA+ project and other contributors",
+        "License:   MIT. Copyright (c) 2016: The TLA+ project and other contributors",
         "LICENSES/tlaplus-examples-MIT.txt",
     ] {
         assert!(SPEC_SEQ.contains(part), "{part}");

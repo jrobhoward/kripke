@@ -192,10 +192,10 @@ All notable changes are recorded here. The format follows
   modules nested more than 128 deep, rather than overflow the stack.
 - `kripke-syntax`'s parser, to a syntax tree (proofs skipped) whose
   expressions carry SANY's spans (first token's start to last token's
-  end), which reads every module of both corpora, and SANY's order of a module's
+  end), which reads every module of both test suites, and SANY's order of a module's
   constants, variables and definitions, the order TLC prints a state's
   variables in, by simulating the `Hashtable` SANY keeps them in. It
-  agrees with SANY's export on all 438 modules of both corpora SANY
+  agrees with SANY's export on all 438 modules of both test suites SANY
   accepts.
 - `-tui` (ROADMAP U1): a terminal view of the search in place of its
   progress lines: the time running, the counts and their pace a minute,
@@ -212,7 +212,7 @@ All notable changes are recorded here. The format follows
   is printed; the run's whole output, the plain run's line for line, goes
   to `kripke.out` in the run's directory as the run goes, so a run killed
   midway keeps it up to then (appended to on `-recover`). The terminal's
-  own colours mark the result (green, red, yellow), the search's state,
+  own colors mark the result (green, red, yellow), the search's state,
   levels still growing, and memory, disk or load running short;
   `NO_COLOR` set to anything turns them off. Without a terminal `-tui`
   prints TLC's messages as usual. Built with
@@ -222,7 +222,7 @@ All notable changes are recorded here. The format follows
   `[]P`, `P` a state or action predicate (`<<A>>_v` among them), and
   conjunctions, disjunctions, `IF` and quantifiers over them, checked
   under the specification's `WF` and `SF`, as TLC checks them: the
-  behaviour graph recorded by the search, its strongly connected
+  behavior graph recorded by the search, its strongly connected
   components after it. A violation exits with 13 and prints TLC's
   counterexample, a lasso ending in `Back to state n: <action>` or
   `Stuttering`; kripke's is the one nearest an initial state, so it may
@@ -261,7 +261,7 @@ All notable changes are recorded here. The format follows
   keys (`"config"`, `"stats"`, ...) are refused, naming the key.
 - Liveness with a tableau (ROADMAP L2): `~>`, and `[]` and `<>` over
   temporal formulas (`[](P => []Q)`), checked as TLC checks them, with
-  the product of the behaviour graph and the tableau of what is left of
+  the product of the behavior graph and the tableau of what is left of
   each case. A violation settled by a finite behavior whatever follows it
   is reported during the search, as TLC reports it: a finite
   counterexample, exit 12, with TLC's counts. An action predicate
@@ -282,10 +282,10 @@ All notable changes are recorded here. The format follows
   otherwise, and split again), not doubled into the cases. From
   tlaplus/Examples: `ElevatorLivenessLarge` (50,653 states, 10 `SF`s)
   passes in 6.6 s, `ElevatorLivenessMedium` in 1.5 s.
-- Checkpoints of runs with liveness properties: the behaviour graph and
+- Checkpoints of runs with liveness properties: the behavior graph and
   TLC's early check are kept in the checkpoint (`graph-N.bin`), and
   `-recover` goes on with them, giving the uninterrupted run's result.
-- Liveness in less memory: the behaviour graph keeps each distinct set
+- Liveness in less memory: the behavior graph keeps each distinct set
   of conditions' values once, its steps an index into them, and TLC's
   early check is kept only for a tableau that can settle a case (one with
   an accepting node: not `~(P ~> Q)`'s). Bulkhead's spike S12 (2,010,268
@@ -462,7 +462,7 @@ All notable changes are recorded here. The format follows
   `CONSTRAINT`, `ACTION_CONSTRAINT`, deadlock (`-deadlock`,
   `CHECK_DEADLOCK`), `SYMMETRY` and `ASSUME`; 128-bit fingerprints (XXH3,
   `-fp` as seed); counterexamples rebuilt from a log of fingerprints and
-  parents, each step labelled with its action as TLC labels it; TLC's
+  parents, each step labeled with its action as TLC labels it; TLC's
   messages, progress lines and exit statuses (0, 10, 11, 12, 75, 150, 151,
   255). `-result FILE` writes the result as JSON; `-xml FILE` reads a SANY
   export. It refuses liveness properties, `VIEW`, `ALIAS`,
@@ -482,7 +482,7 @@ All notable changes are recorded here. The format follows
   contents in its analysis order), and `Model::new_ordered` interns it
   first; `kripke` does so from the spec's directory. Adapted from tla-rs
   (MIT, docs/REFERENCES.md); TLC's standard modules are embedded from
-  `tla2tools.jar` (`scripts/standard-modules.sh`), licences in
+  `tla2tools.jar` (`scripts/standard-modules.sh`), licenses in
   `LICENSES/`. `CHOOSE` over strings now picks TLC's element
   (`tests/specs/Strings`), and spike S12's six configurations that
   differed now give TLC's counts: 36 bulkhead configurations match TLC.
@@ -507,6 +507,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Documentation, comments, `-help` and kripke's and `kripke-puzzle`'s own
+  messages in US English (color, behavior, license); "test suites" where
+  the documents said "corpora".
 - Evaluation errors of integer overflow, `\div` and `%`, `Head`, `Tail`,
   `Len`, `Append`, `\o`, `SubSeq`, `Cardinality`, a function applied outside
   its domain and `CHOOSE` with no element are worded as TLC 2026.02.28 words
@@ -539,8 +542,8 @@ All notable changes are recorded here. The format follows
   (`EWD998ChanTrace`'s log); bulkhead's run in their own directory as before.
 - Times print in the machine's time zone, as TLC prints them (`Starting...`,
   progress, `Finished ... at`, the run directory's name), where they were
-  UTC; `TZ` is honoured. Through jiff (Unlicense OR MIT).
-- A checkpoint writes its states file and behaviour graph a megabyte at
+  UTC; `TZ` is honored. Through jiff (Unlicense OR MIT).
+- A checkpoint writes its states file and behavior graph a megabyte at
   a time, their digests taken as they go, where each was first built
   whole in memory (the queue's size again at a large checkpoint); the
   files are the same bytes, so earlier checkpoints still recover.
@@ -740,7 +743,7 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
-- Reading a checkpoint's behaviour graph sized a vector from a count in
+- Reading a checkpoint's behavior graph sized a vector from a count in
   the file, so bytes with a huge count aborted the process instead of being
   refused; the count is now capped by what the bytes can hold. Only a
   damaged file that still matched its digest could hold one.
@@ -917,7 +920,7 @@ All notable changes are recorded here. The format follows
 - An assumption is named by the location of what it assumes, as TLC
   names it, not of the whole `ASSUME`.
 - A disjunct of an action written in place (`\/ /\ Trans(t) /\ ...`) is
-  labelled in a counterexample by its own location under the
+  labeled in a counterexample by its own location under the
   definition's name, as TLC labels it, not by the definition's.
 - A successor violating an action property is not queued, as in TLC: the
   states left on the queue at the stop are TLC's.

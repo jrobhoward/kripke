@@ -4,7 +4,7 @@
 //! `HanoiSeq.tla` is not this repository's: it is the TLA+ project's, from
 //! <https://github.com/tlaplus/Examples>
 //! (`specifications/tower_of_hanoi/HanoiSeq.tla`, MIT), copied unchanged
-//! below a notice that names its source, version, authors and licence.
+//! below a notice that names its source, version, authors and license.
 //! Three pegs, each a sequence of the disks on it. Its constants are sequences,
 //! so the model is a generated module that defines them. `HanoiDisks.tla`
 //! holds the peg of each disk, for any number of pegs; its constants are

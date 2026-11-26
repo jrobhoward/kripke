@@ -1,5 +1,5 @@
 // Adapted from TLC's `tlc2.pprint` (`Parse.java`, `Format.java`,
-// `PrettyPrint.java`), https://github.com/tlaplus/tlaplus, MIT licence
+// `PrettyPrint.java`), https://github.com/tlaplus/tlaplus, MIT license
 // (LICENSES/tlaplus-MIT.txt). Copyright (c) 199? HP Corporation,
 // Copyright (c) 2003 Microsoft Corporation, Copyright (c) 2023 Linux
 // Foundation.

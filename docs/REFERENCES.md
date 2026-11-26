@@ -2,12 +2,12 @@
 
 2026-11-22 · Companion to [DESIGN.md](DESIGN.md)
 
-Other model checkers serve kripke in two ways. A **reference** is read: its source and notes show how TLC behaves at an edge case, or how a faster checker gets its speed. An **oracle** is run: it checks the same model and configuration, and its result is compared with kripke's. TLC is the semantic reference for both; the others give second opinions, most useful where TLC's behaviour looks accidental (tlx's `docs/compat.md` lists such cases).
+Other model checkers serve kripke in two ways. A **reference** is read: its source and notes show how TLC behaves at an edge case, or how a faster checker gets its speed. An **oracle** is run: it checks the same model and configuration, and its result is compared with kripke's. TLC is the semantic reference for both; the others give second opinions, most useful where TLC's behavior looks accidental (tlx's `docs/compat.md` lists such cases).
 
 ## Rules
 
-- **Licence decides reading.** Only projects under licences on `deny.toml`'s allow-list (MIT, Apache-2.0, BSD and the like) are read. A project under a copyleft licence (GPL, LGPL, AGPL, MPL) may be run as an oracle, since running a program imposes nothing on kripke, but its source is not opened, and no design is taken from it beyond what its README says.
-- **Adapted code keeps its notice.** Code adapted from a permissive project (more than an idea or an algorithm from a paper) carries a comment at the top of the file naming the project, its URL, its licence and its copyright line, gets a row under "Adapted code" below, and its licence text goes in `LICENSES/` before the first such change lands. Ideas and algorithms need no notice, but a design decision taken from a project names it in DESIGN.md.
+- **License decides reading.** Only projects under licenses on `deny.toml`'s allow-list (MIT, Apache-2.0, BSD and the like) are read. A project under a copyleft license (GPL, LGPL, AGPL, MPL) may be run as an oracle, since running a program imposes nothing on kripke, but its source is not opened, and no design is taken from it beyond what its README says.
+- **Adapted code keeps its notice.** Code adapted from a permissive project (more than an idea or an algorithm from a paper) carries a comment at the top of the file naming the project, its URL, its license and its copyright line, gets a row under "Adapted code" below, and its license text goes in `LICENSES/` before the first such change lands. Ideas and algorithms need no notice, but a design decision taken from a project names it in DESIGN.md.
 - **Oracles run as separate processes.** None is linked or vendored. `kripke-oracle` records each oracle's version with every result.
 - **Disagreement is investigated, not voted on.** When kripke and TLC disagree, the cause is found and recorded (a kripke bug, a TLC quirk kripke follows, or one it chooses not to follow, in DESIGN.md's "Differences from TLC"). A second oracle agreeing with kripke is evidence, not a verdict.
 - **Versions are pinned.** Each oracle's version is recorded in the table below when its results are first used, and a change of version re-runs its recorded results.
@@ -16,7 +16,7 @@ Other model checkers serve kripke in two ways. A **reference** is read: its sour
 
 Surveyed 2026-11-22. Sizes are approximate, from each repository's file sizes.
 
-| Project | Licence | Language | Reference | Oracle | What to read |
+| Project | License | Language | Reference | Oracle | What to read |
 | --- | --- | --- | --- | --- | --- |
 | [TLC](https://github.com/tlaplus/tlaplus) (tla2tools.jar) | MIT | Java | yes | yes, the reference | `tlc2/value/impl` (values, ordering, fingerprints), `tlc2/tool/impl` (enumeration, action splitting), `tlc2/tool/liveness`, `tlc2/tool/fp` (fingerprint sets), `tla2sany/semantic` (levels, the semantic tree), `tla2sany/xml` (the XML export) |
 | [tla-mc](https://github.com/ddalton/tla-mc) | MIT | Rust, about 14k lines | yes | yes | `docs/DESIGN.md`: exact `SYMMETRY` and `VIEW`, the disk-backed seen set (sorted runs, sparse index, Bloom filters), checkpoints at level boundaries, liveness on disk, per-variable fingerprints, where the time went |
@@ -27,7 +27,7 @@ Surveyed 2026-11-22. Sizes are approximate, from each repository's file sizes.
 | [CommunityModules](https://github.com/tlaplus/CommunityModules) | MIT | TLA+, Java | yes | through TLC, on its class path | the modules, and what TLC's Java overrides of them do (`tlc2.overrides`, read from the jar's classes with `javap`, 2026-11-26: `VectorClocks.causalOrder`); probes against TLC decide |
 | [tree-sitter-tlaplus](https://github.com/tlaplus-community/tree-sitter-tlaplus) | MIT | grammar | yes, for the parser (P1) | no | the grammar, its corpus of syntax tests |
 | [Apalache](https://github.com/apalache-mc/apalache) | Apache-2.0 | Scala | later, if ever | later, if ever | symbolic checking; outside kripke's goals for now |
-| [tlaplusplus](https://github.com/zoratu/tlaplusplus) | GPL-3.0 | Rust | no | only if needed | not read (licence). tla-mc's comparison (its README, 2026-10) found it reporting violations that do not exist |
+| [tlaplusplus](https://github.com/zoratu/tlaplusplus) | GPL-3.0 | Rust | no | only if needed | not read (license). tla-mc's comparison (its README, 2026-10) found it reporting violations that do not exist |
 
 [spacejam/tla-rust](https://github.com/spacejam/tla-rust) is a 2017 tutorial on TLA+ for Rust systems, not a checker. joweeba/tla2 and alabsystems/ty were too large to assess (150 to 250 MB of Rust) and are not used.
 
@@ -42,7 +42,7 @@ Surveyed 2026-11-22. Sizes are approximate, from each repository's file sizes.
 
 ## Adapted code
 
-| Kripke file | Source | Licence | Copyright |
+| Kripke file | Source | License | Copyright |
 | --- | --- | --- | --- |
 | `crates/kripke-syntax/src/order/mod.rs` | tla-rs `crates/tla-tools-resolve/src/order/mod.rs` (a port of tla-ts `tlc/order.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
 | `crates/kripke-syntax/src/order/lexer.rs` | tla-rs `crates/tla-tools-resolve/src/order/lexer.rs` (a port of tla-ts `lexer.ts`) | MIT, LICENSES/tla-rs-MIT.txt | 2026 chenglong |
