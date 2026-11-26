@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 
 use kripke_eval::{EvalError, Model, partial_state};
 
-use crate::search::{LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
+use crate::search::{ErrorIn, LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
 /// TLC's exit status for a verdict.
 #[must_use]
@@ -303,12 +303,27 @@ pub fn result_lines(
             out.push(format!("Error: {e}"));
             out.push(String::new());
         }
-        Verdict::Error(e) => {
-            out.push(format!("Error: {e}"));
-            if !outcome.trace.is_empty() {
+        // TLC's frame by where: a header naming the invariant or action
+        // property, and no behavior for an initial state's invariant.
+        Verdict::Error(e) => match &outcome.error_in {
+            Some(ErrorIn::Invariant { initial: true, .. }) => out.push(format!("Error: {e}")),
+            Some(ErrorIn::Invariant { name, .. }) => {
+                out.push(format!("Error: Evaluating invariant {name} failed."));
+                out.push(e.to_string());
                 behavior(&mut out);
             }
-        }
+            Some(ErrorIn::ActionProperty(name)) => {
+                out.push(format!("Error: Evaluating action property {name} failed."));
+                out.push(e.to_string());
+                behavior(&mut out);
+            }
+            _ => {
+                out.push(format!("Error: {e}"));
+                if !outcome.trace.is_empty() {
+                    behavior(&mut out);
+                }
+            }
+        },
         Verdict::Stopped => out.push("The search was stopped before it finished.".to_owned()),
         Verdict::GoalsReached => {
             out.push("Every reachability goal is reached; the search stops there.".to_owned());
@@ -324,10 +339,15 @@ pub fn result_lines(
         }
     }
     goal_lines(model, outcome, &mut out);
+    // TLC prints no counts after a failed assumption, an initial state
+    // that violates an invariant or property, or an initial predicate
+    // that does not give every variable a value.
     if !matches!(
         outcome.verdict,
         Verdict::AssumptionFalse(_)
             | Verdict::AssumptionFailed(..)
+            | Verdict::InvariantViolatedInitial(_)
+            | Verdict::PropertyViolatedInitial(_)
             | Verdict::Error(EvalError::NotSpecified {
                 which: "Initial",
                 ..

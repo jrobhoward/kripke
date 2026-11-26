@@ -519,6 +519,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Evaluation errors are framed as TLC frames them: `Evaluating invariant Inv
+  failed.` or `Evaluating action property P failed.` before the message, no
+  behavior for an invariant that fails to evaluate at an initial state (that
+  state counted as left on the queue), and no counts after an initial state
+  that violates an invariant or property.
 - A variable read before it has a value is reported in TLC's words (`In
   evaluation, the identifier y is either undefined or not an operator.`, its
   place on the next line; in the next-state action inside TLC's report of a

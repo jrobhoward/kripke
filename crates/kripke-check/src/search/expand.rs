@@ -23,10 +23,38 @@ pub(super) enum End {
     Stopped,
 }
 
+/// An error evaluating a named invariant or property (or a goal, unnamed).
+pub(super) type Failed = (Option<String>, EvalError);
+
+/// Where an invariant's result, if an error evaluating it, happened.
+pub(super) fn invariant_error_in(
+    found: &Result<String, Failed>,
+    initial: bool,
+) -> Option<Box<ErrorIn>> {
+    match found {
+        Err((Some(name), _)) => Some(Box::new(ErrorIn::Invariant {
+            name: name.clone(),
+            initial,
+        })),
+        _ => None,
+    }
+}
+
+/// Where an action property's result, if an error evaluating it, happened.
+pub(super) fn property_error_in(found: Option<&Result<String, Failed>>) -> Option<Box<ErrorIn>> {
+    match found {
+        Some(Err((Some(name), _))) => Some(Box::new(ErrorIn::ActionProperty(name.clone()))),
+        _ => None,
+    }
+}
+
 /// Where the search stopped on a violation or an error, for the
 /// counterexample: the recorded state to trace back from, and a last
 /// state not in the log.
 pub(super) struct Stop {
+    /// Where an evaluation error happened, for its report (boxed: rare,
+    /// and `Stop` is every search step's error).
+    pub(super) error_in: Option<Box<ErrorIn>>,
     pub(super) verdict: Verdict,
     pub(super) at: Option<Place>,
     pub(super) then: Option<State>,
@@ -71,11 +99,11 @@ pub(super) struct Rare {
     pub(super) admit_error: Option<EvalError>,
     /// The first property the step violates (`Ok`), or an error
     /// evaluating one (`Err`).
-    pub(super) property: Option<Result<String, EvalError>>,
-    /// The first invariant it violates, or an error evaluating one, when
-    /// it was not seen before this batch; phase 2 uses it only if the
-    /// successor turns out new in TLC's order.
-    pub(super) invariant: Option<Result<String, EvalError>>,
+    pub(super) property: Option<Result<String, Failed>>,
+    /// The first invariant it violates, or an error evaluating one (or a
+    /// goal), when it was not seen before this batch; phase 2 uses it only
+    /// if the successor turns out new in TLC's order.
+    pub(super) invariant: Option<Result<String, Failed>>,
     /// An error reading the set of seen states' runs on disk.
     pub(super) store_error: Option<StoreError>,
 }
@@ -89,11 +117,11 @@ impl Succ {
         self.rare.as_ref()?.admit_error.as_ref()
     }
 
-    pub(super) fn property(&self) -> Option<&Result<String, EvalError>> {
+    pub(super) fn property(&self) -> Option<&Result<String, Failed>> {
         self.rare.as_ref()?.property.as_ref()
     }
 
-    pub(super) fn invariant(&self) -> Option<&Result<String, EvalError>> {
+    pub(super) fn invariant(&self) -> Option<&Result<String, Failed>> {
         self.rare.as_ref()?.invariant.as_ref()
     }
 
@@ -175,6 +203,7 @@ pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
         Early::Deadlock(i) => (
             i,
             Stop {
+                error_in: None,
                 verdict: Verdict::Deadlock,
                 at: at(i),
                 then: None,
@@ -183,6 +212,7 @@ pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
         Early::Exit(i) => (
             i,
             Stop {
+                error_in: None,
                 verdict: Verdict::Pass,
                 at: None,
                 then: None,
@@ -305,7 +335,7 @@ where
                         break;
                     }
                     Err(e) => {
-                        succ.rare().property = Some(Err(e));
+                        succ.rare().property = Some(Err((Some(name.clone()), e)));
                         break;
                     }
                 }
@@ -331,7 +361,7 @@ where
                 if succ.in_model && !plan.goals.is_empty() {
                     match goal_bits(model, plan, arena, t) {
                         Ok(bits) => succ.goals = bits,
-                        Err(e) => succ.rare().invariant = Some(Err(e)),
+                        Err(e) => succ.rare().invariant = Some(Err((None, e))),
                     }
                 }
                 if succ.in_model {
@@ -381,7 +411,7 @@ pub(super) fn invariants<'a, 'v>(
     plan: &Plan<'a>,
     arena: &'v Bump,
     state: &[Value<'v>],
-) -> Option<Result<String, EvalError>>
+) -> Option<Result<String, Failed>>
 where
     'a: 'v,
 {
@@ -389,7 +419,7 @@ where
         match inv.holds(model, state, arena) {
             Ok(true) => {}
             Ok(false) => return Some(Ok(name.clone())),
-            Err(e) => return Some(Err(e)),
+            Err(e) => return Some(Err((Some(name.clone()), e))),
         }
     }
     None

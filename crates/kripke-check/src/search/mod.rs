@@ -37,7 +37,7 @@ mod trace;
 
 use expand::{
     Ahead, Early, End, Expanded, Kept, Stop, Succ, early_stop, eval_value_error, free, graph_cut,
-    invariants, phase1,
+    invariant_error_in, invariants, phase1, property_error_in,
 };
 use in_order::InOrder;
 use plan::{Plan, extended, goal_bits, plan};
@@ -231,6 +231,27 @@ pub struct Outcome {
     /// What the search wrote to its directory, which a run that ends other
     /// than by a stop removes at the end.
     pub spilled: Spilled,
+    /// Where an evaluation error ([`Verdict::Error`]) happened, when TLC
+    /// frames it by where.
+    pub error_in: Option<ErrorIn>,
+}
+
+/// Where an evaluation error happened, for TLC's frame of its report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ErrorIn {
+    /// Evaluating an invariant: TLC heads the error with `Evaluating
+    /// invariant Name failed.`, or, at an initial state, prints no
+    /// behavior and counts the state as left on the queue.
+    Invariant {
+        /// The invariant.
+        name: String,
+        /// Whether at an initial state.
+        initial: bool,
+    },
+    /// Evaluating an action property: `Evaluating action property Name
+    /// failed.`
+    ActionProperty(String),
 }
 
 /// What a search wrote to its directory for `-recover`.
@@ -364,6 +385,7 @@ impl Search<'_, '_, '_> {
     /// The search cannot go on: the trace log could not be written.
     fn failed(error: StoreError) -> Stop {
         Stop {
+            error_in: None,
             verdict: Verdict::Failed(error),
             at: None,
             then: None,
@@ -372,6 +394,7 @@ impl Search<'_, '_, '_> {
 
     fn eval_error(e: EvalError, at: Option<Place>) -> Stop {
         Stop {
+            error_in: None,
             verdict: Verdict::Error(e),
             at,
             then: None,
@@ -433,19 +456,28 @@ impl Search<'_, '_, '_> {
             true
         };
         let found = invariants(self.model, self.plan, arena, state)
-            .map(|f| f.map(Verdict::InvariantViolatedInitial))
+            .map(|f| {
+                let at = invariant_error_in(&f, true);
+                f.map(Verdict::InvariantViolatedInitial)
+                    .map_err(|(_, e)| (at, e))
+            })
             .or_else(|| {
                 self.plan.implied_inits.iter().find_map(|(name, e)| {
                     match e.holds(self.model, state, arena) {
                         Ok(true) => None,
                         Ok(false) => Some(Ok(Verdict::PropertyViolatedInitial(name.clone()))),
-                        Err(e) => Some(Err(e)),
+                        Err(e) => Some(Err((None, e))),
                     }
                 })
             });
         if unseen && let Some(found) = found {
+            let (error_in, verdict) = match found {
+                Ok(v) => (None, v),
+                Err((at, e)) => (at, Verdict::Error(e)),
+            };
             return Err(Stop {
-                verdict: found.unwrap_or_else(Verdict::Error),
+                error_in,
+                verdict,
                 at: recorded,
                 then: recorded.is_none().then(|| self.model.keep(state)),
             });
@@ -620,7 +652,10 @@ impl Search<'_, '_, '_> {
             }
             self.out.generated += 1;
             if let Err(stop) = self.admit_initial(s, &arena) {
-                self.out.left = self.next.len() as u64;
+                // TLC counts the state whose invariant failed to evaluate
+                // as queued; one that violates it, not.
+                let queued = matches!(stop.error_in.as_deref(), Some(ErrorIn::Invariant { .. }));
+                self.out.left = self.next.len() as u64 + u64::from(queued);
                 return Err(stop);
             }
         }
@@ -789,6 +824,7 @@ pub fn check(
         simulation: None,
         outdegree: Some([0; OUTDEGREE_BUCKETS]),
         spilled: Spilled::default(),
+        error_in: None,
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -966,6 +1002,7 @@ pub fn check(
             let mut verdict = stop.verdict;
             search.label_unspecified(&mut verdict);
             search.out.verdict = verdict;
+            search.out.error_in = stop.error_in.map(|b| *b);
         }
         Ok(End::Finished) => search.check_liveness(events),
         Ok(End::GoalsReached) => search.out.verdict = Verdict::GoalsReached,

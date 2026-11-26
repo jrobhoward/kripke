@@ -273,7 +273,7 @@ pub(super) fn simulate(
                     Verdict::InvariantViolatedInitial(name)
                 }
                 Ok(name) => Verdict::PropertyViolatedInitial(name),
-                Err(e) => Verdict::Error(e),
+                Err((_, e)) => Verdict::Error(e),
             };
             return Ok(out);
         }
@@ -493,7 +493,7 @@ fn run_one(
                 if let Some(v) = invariants(model, plan, &arena, t) {
                     let verdict = match v {
                         Ok(name) => Verdict::InvariantViolated(name),
-                        Err(e) => Verdict::Error(e),
+                        Err((_, e)) => Verdict::Error(e),
                     };
                     bad = Some((t, verdict));
                     return Ok(());

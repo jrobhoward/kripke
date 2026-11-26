@@ -1182,6 +1182,66 @@ fn kripke____variable_read_before_it_has_a_value____is_reported_in_tlcs_words() 
 }
 
 #[test]
+fn kripke____evaluation_errors____are_framed_as_tlc_frames_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "---- MODULE F ----\nEXTENDS Naturals, Sequences\nVARIABLE x\n";
+    let step = "Next == x < 2 /\\ x' = x + 1\n";
+    // Each: the module's rest, the configuration's checks, what TLC
+    // 2026.02.28 prints (its nested positions aside), what it does not.
+    let cases = [
+        (
+            format!("Init == x = 0\n{step}Inv == x < 2 \\/ Head(<<>>) = x\n"),
+            "INVARIANT Inv",
+            "Error: Evaluating invariant Inv failed.\nAttempted to apply Head to the empty sequence.",
+            "",
+        ),
+        (
+            format!("Init == x = 0\n{step}Prop == [][x < 1 \\/ Head(<<>>) = 1]_x\n"),
+            "PROPERTY Prop",
+            "Error: Evaluating action property Prop failed.\nAttempted to apply Head to the empty sequence.",
+            "",
+        ),
+        (
+            "Init == x \\in {0, 1, 2}\nNext == x' = x\nInv == x # 1 \\/ Head(<<>>) = x\n"
+                .to_owned(),
+            "INVARIANT Inv",
+            "2 states generated, 2 distinct states found, 2 states left on queue.",
+            "The behavior up to this point",
+        ),
+        (
+            "Init == x \\in {0, 1, 2}\nNext == x' = x\nInv == x # 1\n".to_owned(),
+            "INVARIANT Inv",
+            "Error: Invariant Inv is violated by the initial state:\nx = 1\n",
+            "states generated",
+        ),
+    ];
+
+    for (body, checks, want, not) in cases {
+        std::fs::write(dir.path().join("F.tla"), format!("{head}{body}====\n")).unwrap();
+        std::fs::write(
+            dir.path().join("F.cfg"),
+            format!("INIT Init\nNEXT Next\n{checks}\nCHECK_DEADLOCK FALSE\n"),
+        )
+        .unwrap();
+        let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("F.cfg"))
+            .arg(dir.path().join("F.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap();
+
+        let text = stdout(&got);
+        assert!(text.contains(want), "{body}\n{text}");
+        assert!(not.is_empty() || !text.contains(not), "{body}\n{text}");
+    }
+}
+
+#[test]
 fn kripke____semantic_errors____are_all_reported_as_sany_reports_them() {
     let dir = tempfile::tempdir().unwrap();
     let spec = dir.path().join("U.tla");

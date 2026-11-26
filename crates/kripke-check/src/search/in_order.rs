@@ -126,9 +126,10 @@ impl InOrder<'_, '_> {
                 stop = Some((
                     item.i,
                     Stop {
+                        error_in: invariant_error_in(&found, false),
                         verdict: match found {
                             Ok(name) => Verdict::InvariantViolated(name),
-                            Err(e) => Verdict::Error(e),
+                            Err((_, e)) => Verdict::Error(e),
                         },
                         at: item.recorded.or(Some(parent)),
                         then: if item.recorded.is_none() {
@@ -148,9 +149,10 @@ impl InOrder<'_, '_> {
                 stop = Some((
                     item.i,
                     Stop {
+                        error_in: property_error_in(property.as_ref()),
                         verdict: match property {
                             Some(Ok(name)) => Verdict::ActionPropertyViolated(name),
-                            Some(Err(e)) => Verdict::Error(e),
+                            Some(Err((_, e))) => Verdict::Error(e),
                             None => Verdict::Pass,
                         },
                         at: Some(parent),
@@ -173,6 +175,7 @@ impl InOrder<'_, '_> {
             stop = Some((
                 i,
                 Stop {
+                    error_in: None,
                     verdict: Verdict::TemporalPrefixViolated(name),
                     at: None,
                     then: None,
