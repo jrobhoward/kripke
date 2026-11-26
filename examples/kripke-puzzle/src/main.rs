@@ -500,6 +500,7 @@ fn hanoi(args: &Args) -> Result<(String, bool)> {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let kripke_bin = env::var("KRIPKE_BIN").ok();
+    let mut scratch_view = false;
     let run = match args.split_first() {
         Some((help, _)) if help == "-h" || help == "--help" => Ok((USAGE.to_owned(), true)),
         Some((name, rest)) => {
@@ -511,11 +512,14 @@ fn main() -> ExitCode {
             };
             puzzle.and_then(|puzzle| match parse_args(puzzle, rest, kripke_bin)? {
                 None => Ok((USAGE.to_owned(), true)),
-                Some(args) => match puzzle {
-                    Puzzle::Sudoku => sudoku(&args),
-                    Puzzle::Cube => cube(&args),
-                    Puzzle::Hanoi => hanoi(&args),
-                },
+                Some(args) => {
+                    scratch_view = args.tui && args.keep.is_none() && args.print_spec.is_none();
+                    match puzzle {
+                        Puzzle::Sudoku => sudoku(&args),
+                        Puzzle::Cube => cube(&args),
+                        Puzzle::Hanoi => hanoi(&args),
+                    }
+                }
             })
         }
         None => Err(anyhow::anyhow!(
@@ -523,7 +527,14 @@ fn main() -> ExitCode {
         )),
     };
     match run {
-        Ok((text, solved)) => {
+        Ok((mut text, solved)) => {
+            if scratch_view {
+                // The view's summary names kripke.out in a directory that
+                // is gone by now.
+                text.push_str(
+                    "(kripke's full output was in a scratch directory, removed; --keep DIR keeps it.)\n",
+                );
+            }
             // A reader that stops early (`| head`) is not an error.
             let _ = io::stdout().write_all(text.as_bytes());
             if solved {
