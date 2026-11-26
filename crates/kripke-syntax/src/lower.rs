@@ -20,6 +20,7 @@ use kripke_ir::{
 use crate::ast::{Bound, Definition, Expr, ExprKind, Module, PathStep, Span, Unit};
 use crate::context::declarations;
 use crate::error::{LowerError, SemanticError};
+use crate::lexer::UNICODE_OPERATORS;
 use crate::parser::canonical;
 
 type R<T> = Result<T, LowerError>;
@@ -43,22 +44,24 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
     if !l.errors.is_empty() {
         // In order of place within each module, the modules in the order
         // they were read.
+        // Each error is ordered by its own place, but for an operator
+        // symbol's, by its expression's: SANY reports the symbol, then the
+        // expression it could not resolve.
         let mut errors = std::mem::take(&mut l.errors);
         let mut modules: Vec<Option<String>> = Vec::new();
-        for e in &errors {
+        for (_, e) in &errors {
             let m = e.at.as_ref().map(|a| a.module.to_string());
             if !modules.contains(&m) {
                 modules.push(m);
             }
         }
-        errors.sort_by_key(|e| {
+        errors.sort_by_key(|(key, e)| {
             let m = e.at.as_ref().map(|a| a.module.to_string());
-            (
-                modules.iter().position(|x| *x == m),
-                e.at.as_ref().map(|a| (a.begin_line, a.begin_column)),
-            )
+            (modules.iter().position(|x| *x == m), *key)
         });
-        return Err(LowerError::Semantic(errors));
+        return Err(LowerError::Semantic(
+            errors.into_iter().map(|(_, e)| e).collect(),
+        ));
     }
     let root_id = ModuleId::new(
         l.modules
@@ -199,7 +202,8 @@ struct Lowering {
     at: Vec<(IrExpr, IrExpr)>,
     /// The semantic errors found so far: lowering goes on past each, as
     /// SANY does, so that all of them are reported together.
-    errors: Vec<SemanticError>,
+    /// Each with the place it is ordered by.
+    errors: Vec<((u32, u32), SemanticError)>,
 }
 
 /// SANY's built-in for an infix operator.
@@ -734,6 +738,55 @@ impl Lowering {
         }
     }
 
+    /// A semantic error at `at`, ordered by its place.
+    fn error(&mut self, at: Option<Loc>, message: String) {
+        let key = at
+            .as_ref()
+            .map_or((0, 0), |a| (a.begin_line, a.begin_column));
+        self.errors.push((key, SemanticError { at, message }));
+    }
+
+    /// A user's operator written as a symbol (`+`, `(+)`, `-.`), written
+    /// at `at` in `whole`, a `fix` (prefix, infix or postfix) operator:
+    /// `None` when nothing defines it, after recording SANY's two errors.
+    fn symbol(&mut self, op: &str, at: Span, fix: &str, whole: Span) -> Option<OpRef> {
+        if let Some((r, _)) = self.lookup(canonical(op)) {
+            return Some(r);
+        }
+        // As written: a symbol narrower than its ASCII form was written in
+        // Unicode (`⊂` for `\subset`), each user-definable one in one way.
+        let width = at.end_col.saturating_sub(at.col) + 1;
+        let op = if at.line == at.end_line && width as usize != op.chars().count() {
+            UNICODE_OPERATORS
+                .iter()
+                .find(|(u, a)| *a == op && u.chars().count() == width as usize)
+                .map_or(op, |(u, _)| u)
+        } else {
+            op
+        };
+        // SANY's messages pass the symbol through a format string, which
+        // halves `%%` (`'%'` for `%%`).
+        let op = op.replace("%%", "%");
+        let key = (whole.line, whole.col);
+        let message = format!("Could not find declaration or definition of symbol '{op}'.");
+        self.errors.push((
+            key,
+            SemanticError {
+                at: self.loc(at),
+                message,
+            },
+        ));
+        let message = format!("Couldn't resolve {fix} operator symbol `{op}'.");
+        self.errors.push((
+            key,
+            SemanticError {
+                at: self.loc(whole),
+                message,
+            },
+        ));
+        None
+    }
+
     /// A user's operator written as a symbol (`+`, `\leq`, `-.`).
     fn operator(&self, op: &str) -> R<OpRef> {
         self.lookup(canonical(op))
@@ -859,10 +912,8 @@ impl Lowering {
     fn expr(&mut self, e: &Expr) -> R<IrExpr> {
         match self.expr_unplaced(e) {
             Err(LowerError::Undefined { name, at }) => {
-                self.errors.push(SemanticError {
-                    at: at.or_else(|| self.loc(e.span)),
-                    message: format!("Unknown operator: `{name}'."),
-                });
+                let at = at.or_else(|| self.loc(e.span));
+                self.error(at, format!("Unknown operator: `{name}'."));
                 Ok(self.node(IrKind::Num(0), e.span))
             }
             other => other,
@@ -939,10 +990,11 @@ impl Lowering {
                                 ..span
                             }
                         };
-                        self.errors.push(SemanticError {
-                            at: self.loc(at),
-                            message: format!("The operator {name} requires {arity} arguments."),
-                        });
+                        let at = self.loc(at);
+                        self.error(
+                            at,
+                            format!("The operator {name} requires {arity} arguments."),
+                        );
                     }
                     let args = args
                         .iter()
@@ -967,35 +1019,42 @@ impl Lowering {
                     path: Box::new(path),
                 }
             }
-            ExprKind::Prefix(op, a) => {
-                let a = self.expr(a)?;
-                match prefix_builtin(op) {
-                    Some(b) => built(b, vec![a]),
-                    None => {
-                        let name = if *op == "-" { "-." } else { op };
-                        apply(self.operator(name)?, vec![Arg::Expr(a)], Vec::new())
-                    }
+            ExprKind::Prefix(op, at, a) => match prefix_builtin(op) {
+                Some(b) => built(b, vec![self.expr(a)?]),
+                None => {
+                    let name = if *op == "-" { "-." } else { op };
+                    // SANY reads no further than a symbol it cannot resolve.
+                    let Some(r) = self.symbol(name, *at, "prefix", span) else {
+                        return Ok(self.node(IrKind::Num(0), span));
+                    };
+                    let a = self.expr(a)?;
+                    apply(r, vec![Arg::Expr(a)], Vec::new())
                 }
-            }
-            ExprKind::Postfix(op, a) => {
-                let a = self.expr(a)?;
+            },
+            ExprKind::Postfix(op, at, a) => {
                 if *op == "'" {
-                    built(BuiltIn::Prime, vec![a])
+                    built(BuiltIn::Prime, vec![self.expr(a)?])
                 } else {
-                    apply(self.operator(op)?, vec![Arg::Expr(a)], Vec::new())
+                    let Some(r) = self.symbol(op, *at, "postfix", span) else {
+                        return Ok(self.node(IrKind::Num(0), span));
+                    };
+                    let a = self.expr(a)?;
+                    apply(r, vec![Arg::Expr(a)], Vec::new())
                 }
             }
-            ExprKind::Infix(op, a, b) => {
-                let (a, b) = (self.expr(a)?, self.expr(b)?);
-                match infix_builtin(op) {
-                    Some(builtin) => built(builtin, vec![a, b]),
-                    None => apply(
-                        self.operator(op)?,
-                        vec![Arg::Expr(a), Arg::Expr(b)],
-                        Vec::new(),
-                    ),
+            ExprKind::Infix(op, at, a, b) => match infix_builtin(op) {
+                Some(builtin) => {
+                    let (a, b) = (self.expr(a)?, self.expr(b)?);
+                    built(builtin, vec![a, b])
                 }
-            }
+                None => {
+                    let Some(r) = self.symbol(op, *at, "infix", span) else {
+                        return Ok(self.node(IrKind::Num(0), span));
+                    };
+                    let (a, b) = (self.expr(a)?, self.expr(b)?);
+                    apply(r, vec![Arg::Expr(a), Arg::Expr(b)], Vec::new())
+                }
+            },
             ExprKind::Junction(and, items) => {
                 let items = self.exprs(items)?;
                 built(
@@ -1308,11 +1367,11 @@ fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     match &e.kind {
         ExprKind::Num(_) | ExprKind::Str(_) | ExprKind::At | ExprKind::OpArg(_) => {}
         ExprKind::Name(segs) => segs.iter().for_each(|(_, a)| all(a, f)),
-        ExprKind::Prefix(_, a)
-        | ExprKind::Postfix(_, a)
+        ExprKind::Prefix(_, _, a)
+        | ExprKind::Postfix(_, _, a)
         | ExprKind::Lambda(_, a)
         | ExprKind::Label(_, a) => visit(a, f),
-        ExprKind::Infix(_, a, b)
+        ExprKind::Infix(_, _, a, b)
         | ExprKind::FunctionSet(a, b)
         | ExprKind::Subscript(_, a, b)
         | ExprKind::Fairness(_, a, b) => {

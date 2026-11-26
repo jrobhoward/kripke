@@ -42,9 +42,9 @@ fn sx(e: &Expr) -> String {
             .collect::<Vec<_>>()
             .join("!"),
         ExprKind::Num(n) => n.clone(),
-        ExprKind::Infix(op, a, b) => format!("({op} {} {})", sx(a), sx(b)),
-        ExprKind::Prefix(op, a) => format!("({op} {})", sx(a)),
-        ExprKind::Postfix(op, a) => format!("({op} {})", sx(a)),
+        ExprKind::Infix(op, _, a, b) => format!("({op} {} {})", sx(a), sx(b)),
+        ExprKind::Prefix(op, _, a) => format!("({op} {})", sx(a)),
+        ExprKind::Postfix(op, _, a) => format!("({op} {})", sx(a)),
         ExprKind::Junction(and, items) => {
             format!("({} {})", if *and { "/\\*" } else { "\\/*" }, all(items))
         }
@@ -94,7 +94,10 @@ fn parse____brackets____are_told_apart() {
         body("[f EXCEPT ![1] = @ + 1, !.a = 2]"),
         ExprKind::Except(..)
     ));
-    assert!(matches!(body("[][Next]_vars"), ExprKind::Prefix("[]", _)));
+    assert!(matches!(
+        body("[][Next]_vars"),
+        ExprKind::Prefix("[]", _, _)
+    ));
     assert!(matches!(
         body("<<A>>_<<x, y>>"),
         ExprKind::Subscript(true, ..)
@@ -116,7 +119,7 @@ fn parse____sets____are_told_apart() {
 fn parse____fairness_and_primes____read_their_subscripts() {
     let got = body("WF_vars(Next) /\\ x' = x");
 
-    let ExprKind::Infix("/\\", wf, eq) = got else {
+    let ExprKind::Infix("/\\", _, wf, eq) = got else {
         panic!("{got:?}")
     };
     assert!(matches!(wf.kind, ExprKind::Fairness(false, ..)));

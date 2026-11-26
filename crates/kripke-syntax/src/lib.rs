@@ -8,7 +8,7 @@
 //! use kripke_syntax::{ExprKind, Unit, parse};
 //! let module = parse("---- MODULE M ----\nx == 1 + 2 * 3\n====\n")?;
 //! let Unit::Definition(d) = &module.units[0] else { unreachable!() };
-//! assert!(matches!(&d.body.kind, ExprKind::Infix("+", _, _)));
+//! assert!(matches!(&d.body.kind, ExprKind::Infix("+", _, _, _)));
 //! assert_eq!((d.body.span.col, d.body.span.end_col), (6, 14));
 //! # Ok::<(), kripke_syntax::ParseError>(())
 //! ```

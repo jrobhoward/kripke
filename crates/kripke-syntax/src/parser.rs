@@ -598,8 +598,9 @@ impl Parser {
         while let Some(Tok::Op(op)) = self.tok(0).cloned() {
             self.higher()?;
             if is_postfix(op) {
+                let at = self.span_from(self.pos);
                 self.pos += 1;
-                left = self.wrap(start, ExprKind::Postfix(op, Box::new(left)));
+                left = self.wrap(start, ExprKind::Postfix(op, at, Box::new(left)));
                 continue;
             }
             if op == "[" && min <= 16 {
@@ -631,9 +632,13 @@ impl Parser {
             if lo < min {
                 break;
             }
+            let at = self.span_from(self.pos);
             self.pos += 1;
             let right = self.expr_above(hi + 1)?;
-            left = self.wrap(start, ExprKind::Infix(op, Box::new(left), Box::new(right)));
+            left = self.wrap(
+                start,
+                ExprKind::Infix(op, at, Box::new(left), Box::new(right)),
+            );
         }
         Ok(left)
     }
@@ -661,9 +666,10 @@ impl Parser {
             return Ok(self.wrap(start, list));
         }
         if let Some((op, prec)) = prefix(&t) {
+            let at = self.span_from(self.pos);
             self.pos += 1;
             let operand = self.expr_above(prec + 1)?;
-            return Ok(self.wrap(start, ExprKind::Prefix(op, Box::new(operand))));
+            return Ok(self.wrap(start, ExprKind::Prefix(op, at, Box::new(operand))));
         }
         self.primary()
     }
@@ -973,7 +979,8 @@ impl Parser {
                 };
                 match b.set {
                     Some(s) => {
-                        let member = ExprKind::Infix("\\in", Box::new(lhs), Box::new(s));
+                        let at = lhs.span;
+                        let member = ExprKind::Infix("\\in", at, Box::new(lhs), Box::new(s));
                         elems.push(self.wrap(bstart, member));
                     }
                     None => elems.push(lhs),

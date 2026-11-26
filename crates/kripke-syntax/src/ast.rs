@@ -134,12 +134,13 @@ pub enum ExprKind {
     Str(String),
     /// `@` in an `EXCEPT`.
     At,
-    /// A prefix operator: `~`, `[]`, `ENABLED`, `-`, ...
-    Prefix(&'static str, Box<Expr>),
-    /// An infix operator.
-    Infix(&'static str, Box<Expr>, Box<Expr>),
-    /// A postfix operator: `'`, `^+`, `^*`, `^#`.
-    Postfix(&'static str, Box<Expr>),
+    /// A prefix operator: `~`, `[]`, `ENABLED`, `-`, ..., and where the
+    /// operator is written.
+    Prefix(&'static str, Span, Box<Expr>),
+    /// An infix operator, where it is written, and its operands.
+    Infix(&'static str, Span, Box<Expr>, Box<Expr>),
+    /// A postfix operator: `'`, `^+`, `^*`, `^#`, and where it is written.
+    Postfix(&'static str, Span, Box<Expr>),
     /// A junction list laid out by column: `/\` (true) or `\/` items.
     Junction(bool, Vec<Expr>),
     /// `\A`, `\E`, `\AA` or `\EE` over bounds.

@@ -102,7 +102,7 @@ The queue itself stays in memory; a queue on disk is planned (ROADMAP K3b) for s
 
 ## Why it exists
 
-I am not an academic with a background in model checking. Kripke (to me) is a means to an end: a faster way to check some designs I occasionally work on.  Since it seemed generally useful, I decided to release/publish it for general consumption.
+I am not an academic with a background in model checking. Kripke (to me) is a means to an end: a faster way to check some designs I occasionally work on. Since it seemed generally useful, I decided to release/publish it for general consumption.
 
 ### TLA+ and LLMs
 
@@ -112,11 +112,11 @@ It's a chance to be more disciplined. If the design has a flaw (e.g. a race cond
 
 ### A day was too long
 
-In one of the specs from another of my projects, [bulkhead](https://github.com/jrobhoward/bulkhead), verification involved exhaustive runs of billions of states (e.g. 16 hours for TLC).  Kripke takes about 7.
+In one of the specs from another of my projects, [bulkhead](https://github.com/jrobhoward/bulkhead), verification involved exhaustive runs of billions of states: one took TLC 16 hours; kripke takes about 7.
 
 ### For "fun"
 
-A model checker also solves puzzles.  It's not going to win any prizes for being the fastest, but there are classes of puzzles/problems where it is appropriate. 
+A model checker also solves puzzles. It's not going to win any prizes for being the fastest, but there are classes of puzzles/problems where it is appropriate.
 
 Write the rules as the next-state relation and "not solved" as an invariant, and the counterexample is the solution, the shortest one when the search is breadth-first. The [tutorials](docs/tutorials/) build three, each with a small front end, `kripke-puzzle`, that turns a puzzle into a model and the counterexample back into an answer:
 
@@ -126,7 +126,7 @@ Write the rules as the next-state relation and "not solved" as an invariant, and
 
 ## Scope and limitations
 
-Kripke (today) is for one machine. At home I have {a workstation, a laptop and a Raspberry Pi}, with no spec the workstation cannot run --so there is no distributed mode. Also out of scope:
+Kripke (today) is for one machine. At home I have {a workstation, a laptop and a Raspberry Pi}, with no spec the workstation cannot run, so there is no distributed mode. Also out of scope:
 
 - **The Toolbox, PlusCal translation and proofs.** TLC's translator turns PlusCal into TLA+; kripke checks the translation in the file. Proofs are skipped, as TLC skips them.
 - **Symbolic checking.** That is [Apalache](https://github.com/apalache-mc/apalache)'s territory.

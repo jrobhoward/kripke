@@ -88,3 +88,65 @@ Next == x' = SelectSeq(<<1, 2>>, LAMBDA e : e > 1)
 
     assert!(got.is_ok(), "{got:?}");
 }
+
+#[test]
+fn lower____undefined_operator_symbols____are_reported_twice_as_sany_does() {
+    let source = "---- MODULE W ----
+EXTENDS Naturals
+VARIABLE x
+A == (x ++ y) ** z
+B == -x
+C == x^+
+D == x ⊂ x
+E == x %% 2
+====
+";
+
+    let got = errors(source);
+
+    // The symbol as written, then the expression; nothing inside the
+    // operands of a symbol not resolved (`++`, `y`, `z`); `%%` shown as
+    // SANY's format string shows it.
+    let want = [
+        (
+            4,
+            15,
+            16,
+            "Could not find declaration or definition of symbol '**'.",
+        ),
+        (4, 6, 18, "Couldn't resolve infix operator symbol `**'."),
+        (
+            5,
+            6,
+            6,
+            "Could not find declaration or definition of symbol '-.'.",
+        ),
+        (5, 6, 7, "Couldn't resolve prefix operator symbol `-.'."),
+        (
+            6,
+            7,
+            8,
+            "Could not find declaration or definition of symbol '^+'.",
+        ),
+        (6, 6, 8, "Couldn't resolve postfix operator symbol `^+'."),
+        (
+            7,
+            8,
+            8,
+            "Could not find declaration or definition of symbol '⊂'.",
+        ),
+        (7, 6, 10, "Couldn't resolve infix operator symbol `⊂'."),
+        (
+            8,
+            8,
+            9,
+            "Could not find declaration or definition of symbol '%'.",
+        ),
+        (8, 6, 11, "Couldn't resolve infix operator symbol `%'."),
+    ];
+    let want: Vec<(u32, u32, u32, String)> = want
+        .iter()
+        .map(|&(l, a, b, m)| (l, a, b, m.to_owned()))
+        .collect();
+    assert_eq!(got, want);
+}
