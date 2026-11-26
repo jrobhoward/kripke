@@ -410,3 +410,69 @@ fn sync_dir____a_directory_that_is_not_there____is_an_error_on_unix() {
 
     assert!(super::sync_dir(&tmp.path().join("missing")).is_err());
 }
+
+#[test]
+fn insert____many_threads_racing_on_crowded_homes____each_new_once_and_all_found() {
+    let bits = 12;
+    let rounds = 0..20u64;
+
+    let results: Vec<(usize, usize, u64, u64, bool, bool, bool)> = rounds
+        .map(|round| {
+            let base = round * 1_000_000;
+            let mut store = FpStore::new(bits, None);
+            let first: Vec<u128> = (0..1100).map(|i| fp(base + i)).collect();
+            fill(&mut store, &first, first.len());
+            let crowded: Vec<u128> = (0..1600u64)
+                .map(|i| fp_at(u128::from(i % 16) * 7, bits, base + 500_000 + i))
+                .collect();
+            let absent: Vec<u128> = (0..200).map(|i| fp(base + 900_000 + i)).collect();
+            let news: usize = std::thread::scope(|s| {
+                let (store, crowded, absent) = (&store, &crowded, &absent);
+                for _ in 0..4 {
+                    s.spawn(move || {
+                        for &f in crowded.iter().chain(absent) {
+                            let _ = store.seen(f).unwrap();
+                        }
+                    });
+                }
+                let inserters: Vec<_> = (0..8)
+                    .map(|t| {
+                        s.spawn(move || {
+                            let n = crowded.len();
+                            (0..n)
+                                .filter(|i| store.insert(crowded[(i + t * n / 8) % n]))
+                                .count()
+                        })
+                    })
+                    .collect();
+                inserters.into_iter().map(|h| h.join().unwrap()).sum()
+            });
+            let found = crowded
+                .iter()
+                .chain(&first)
+                .all(|&f| store.seen(f).unwrap() != Seen::No);
+            let none_absent = absent.iter().all(|&f| store.seen(f).unwrap() == Seen::No);
+            let expected = (first.len() + crowded.len()) as u64;
+            (
+                news,
+                crowded.len(),
+                store.len(),
+                expected,
+                found,
+                none_absent,
+                store.has_table(),
+            )
+        })
+        .collect();
+
+    for (news, inserted, len, expected, found, none_absent, table) in results {
+        assert!(table);
+        assert_eq!(
+            news, inserted,
+            "a fingerprint new to more or fewer than one thread"
+        );
+        assert_eq!(len, expected);
+        assert!(found, "an inserted fingerprint not found");
+        assert!(none_absent, "a fingerprint never inserted found");
+    }
+}
