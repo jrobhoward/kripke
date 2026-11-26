@@ -19,11 +19,18 @@ pub type State = &'static [Value<'static>];
 /// constant or a definition, `d`, and the two names as written.
 type ByConstant<'c> = (Option<DeclId>, Option<DefId>, DeclId, &'c Name, &'c Name);
 
+/// One point of an operator given point by point in the configuration
+/// (`F(a, b) = v`): its arguments and its value.
+pub(crate) type Point = (&'static [Value<'static>], Value<'static>);
+
 /// What a constant is bound to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ConstBinding {
     /// `c = v`.
     Value(Value<'static>),
+    /// `F(a) = v`, `F(b) = w`, ...: the points, in the configuration's
+    /// order, as TLC shows them.
+    Table(&'static [Point]),
     /// `c <- d`: the definition `d`.
     Def(DefId),
 }
@@ -33,6 +40,8 @@ pub(crate) enum ConstBinding {
 pub(crate) enum Override {
     /// `Op = v` in the configuration.
     Value(Value<'static>),
+    /// `Op(a) = v`, `Op(b) = w`, ... in the configuration.
+    Table(&'static [Point]),
     /// `Op <- Other`.
     Def(DefId),
 }
@@ -271,6 +280,9 @@ impl Model {
         // `c <- d` with `d` a declared constant (`Leader <- L` beside
         // `L = L`): `c` takes `d`'s binding once every entry is read.
         let mut by_constant: Vec<ByConstant<'_>> = Vec::new();
+        // Operators given point by point, each bound once.
+        let mut tabled: std::collections::HashSet<(&str, Option<&str>)> =
+            std::collections::HashSet::new();
         for entry in &config.constants {
             let (name, module) = match entry {
                 ConstantEntry::Value { name, module, .. }
@@ -309,17 +321,42 @@ impl Model {
                 .find(|&c| self.spec.decl(c).name == name.text);
             let definition = self.spec.find_def(target, &name.text);
             let binding = match entry {
-                ConstantEntry::Value { args, value, .. } => {
-                    if !args.is_empty() {
-                        return Err(*EvalError::unsupported(
-                            format!(
-                                "operator definition {}(...) in the configuration",
-                                name.text
-                            ),
-                            None,
-                        ));
-                    }
+                ConstantEntry::Value { args, value, .. } if args.is_empty() => {
                     ConstBinding::Value(self.cfg_value(value, name)?)
+                }
+                // `F(a) = v`: every point the configuration gives `F`, in
+                // its order, bound at `F`'s first.
+                ConstantEntry::Value { .. } => {
+                    if !tabled
+                        .insert((name.text.as_str(), module.as_ref().map(|m| m.text.as_str())))
+                    {
+                        continue;
+                    }
+                    let mut points = Vec::new();
+                    for other in &config.constants {
+                        let ConstantEntry::Value {
+                            name: n,
+                            args,
+                            module: m,
+                            value,
+                        } = other
+                        else {
+                            continue;
+                        };
+                        if args.is_empty()
+                            || n.text != name.text
+                            || m.as_ref().map(|m| &m.text) != module.as_ref().map(|m| &m.text)
+                        {
+                            continue;
+                        }
+                        let mut at = Vec::with_capacity(args.len());
+                        for a in args {
+                            at.push(self.cfg_value(a, n)?);
+                        }
+                        let at: &'static [Value<'static>] = Box::leak(at.into_boxed_slice());
+                        points.push((at, self.cfg_value(value, n)?));
+                    }
+                    ConstBinding::Table(Box::leak(points.into_boxed_slice()))
                 }
                 ConstantEntry::Replace { with, .. } => {
                     // The replacement is the root module's, or else M's: a
@@ -354,6 +391,7 @@ impl Model {
                 (None, Some(d)) => {
                     let o = match binding {
                         ConstBinding::Value(v) => Override::Value(v),
+                        ConstBinding::Table(t) => Override::Table(t),
                         ConstBinding::Def(other) => Override::Def(other),
                     };
                     // A module's override (`c = [M] v`) holds for the copies
@@ -393,6 +431,7 @@ impl Model {
                 (None, Some(d)) => {
                     self.overrides[d.index()] = Some(match binding {
                         ConstBinding::Value(v) => Override::Value(v),
+                        ConstBinding::Table(t) => Override::Table(t),
                         ConstBinding::Def(other) => Override::Def(other),
                     });
                 }

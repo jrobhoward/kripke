@@ -30,7 +30,7 @@ use kripke_value::{
 };
 
 use crate::error::{EvalError, Fail};
-use crate::model::{ConstBinding, Model, Override};
+use crate::model::{ConstBinding, Model, Override, Point};
 use crate::stdlib::{self, StdOp};
 
 /// What a parameter is bound to.
@@ -953,6 +953,7 @@ impl Model {
                 match &self.constants[d.index()] {
                     Some(ConstBinding::Value(v)) if args.is_empty() => Ok(*v),
                     Some(ConstBinding::Def(other)) => self.apply_def(*other, args, env, ctx, loc),
+                    Some(ConstBinding::Table(t)) => self.apply_table(t, args, env, ctx, loc),
                     Some(ConstBinding::Value(_)) => Err(EvalError::eval(
                         format!("constant {} takes no arguments", decl.name),
                         loc,
@@ -1053,6 +1054,51 @@ impl Model {
         value
     }
 
+    /// An operator given point by point in the configuration (`F(a) = v`)
+    /// applied: the value of the point whose arguments equal `args`', in
+    /// TLC's words when there is none.
+    fn apply_table<'a, 'v>(
+        &'a self,
+        table: &[Point],
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let mut values = Vec::with_capacity(args.len());
+        for a in args {
+            values.push(self.arg_value(a, env, ctx)?);
+        }
+        let arena = env.arena();
+        'points: for (at, v) in table {
+            if at.len() != values.len() {
+                continue;
+            }
+            for (a, b) in at.iter().zip(&values) {
+                if !tlc_eq(a, b, arena).map_err(|e| EvalError::value(&e, loc))? {
+                    continue 'points;
+                }
+            }
+            return Ok(*v);
+        }
+        let points: Vec<String> = table
+            .iter()
+            .map(|(at, v)| {
+                let shown: Vec<String> = at.iter().chain([v]).map(|x| self.show_value(x)).collect();
+                format!("<{}>", shown.join(", "))
+            })
+            .collect();
+        let shown: Vec<String> = values.iter().map(|x| self.show_value(x)).collect();
+        Err(EvalError::eval(
+            format!(
+                "Attempted to apply operator:\n{{ {}}}\nto arguments ({}), which is undefined.",
+                points.join(", "),
+                shown.join(", ")
+            ),
+            loc,
+        ))
+    }
+
     pub(crate) fn apply_def<'a, 'v>(
         &'a self,
         d: DefId,
@@ -1068,6 +1114,7 @@ impl Model {
                     "an overridden definition applied to arguments",
                     loc,
                 )),
+                Override::Table(t) => self.apply_table(t, args, env, ctx, loc),
                 Override::Def(other) => self.apply_def(*other, args, env, ctx, loc),
             };
         }

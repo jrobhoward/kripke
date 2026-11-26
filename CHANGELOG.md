@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Operators given point by point in the configuration (`F(0) = 7`, `F(1) = 8`,
+  `G(a, "s") = 0`), declared constants and definitions alike, refused until
+  now: a table of the points, applied as TLC applies it, with TLC's error
+  (`Attempted to apply operator: ... which is undefined.`) for a point not
+  given.
 - TLA+ written with Unicode symbols (`≜`, `∧`, `∈`, `⟨ ⟩`, `↦`, `□`, and the
   rest of TLA+'s table) is read by kripke's own front end as SANY reads it,
   each symbol as its ASCII form; `ℕ`, `ℤ` and `ℝ` are names, as in SANY.

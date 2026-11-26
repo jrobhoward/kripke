@@ -202,6 +202,30 @@ fn kripke____unicode_symbols____are_read_as_their_ascii_forms() {
 }
 
 #[test]
+fn kripke____operators_given_point_by_point____are_tables_as_in_tlc() {
+    let given = kripke("Pointwise", "Pointwise", &[]);
+    let missing = kripke("Pointwise", "PointwiseMissing", &[]);
+
+    // TLC 2026.02.28: no error, 3 distinct states; and, for a point not
+    // given, its error naming the table, in the configuration's order,
+    // and the arguments (exit 75).
+    let text = stdout(&given);
+    assert_eq!(given.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("3 states generated, 3 distinct states found"),
+        "{text}"
+    );
+    let text = stdout(&missing);
+    assert_eq!(missing.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains(
+            "Error: Attempted to apply operator:\n{ <0, \"s\", 0>, <1, \"s\", 1>, <2, \"s\", 2>}\nto arguments (3, \"s\"), which is undefined."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____view_with_symmetry____is_the_view_of_the_least_image_as_in_tlc() {
     // TLC 2026.02.28: 55 generated, and each configuration's distinct
     // states and depth; the greatest image instead gives 7 and 4 distinct.
