@@ -13,6 +13,9 @@
 //! bits, then the high bits, each from the least significant bit of a
 //! byte up.
 
+// A cast that could lose bits says why it does not.
+#![warn(clippy::cast_possible_truncation)]
+
 /// Distances between the high bits' samples.
 const SAMPLE: usize = 64;
 
@@ -25,7 +28,12 @@ pub(crate) fn encode(keys: &[u128], out: &mut Vec<u8>) {
     let m = rest.len() as u128;
     let largest = rest.last().map_or(0, |&k| k - first);
     let low = low_bits(largest, m);
-    out.push(low as u8);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a block's low bits are fewer than 128, the keys' width"
+    )]
+    let low_byte = low as u8;
+    out.push(low_byte);
     let mut lows = Bits::default();
     for &k in rest {
         lows.push(k - first, low);
@@ -205,6 +213,10 @@ fn read(bytes: &[u8], at: usize, len: u32) -> Option<u128> {
     let mut got = 0u32;
     let mut p = at;
     while got < len {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a bit's place in its byte, below 8"
+        )]
         let shift = (p % 8) as u32;
         let take = (8 - shift).min(len - got);
         let byte = u128::from(*bytes.get(p / 8)? >> shift) & mask(take);
@@ -241,8 +253,16 @@ impl Bits {
             if self.len.is_multiple_of(8) {
                 self.bytes.push(0);
             }
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a bit's place in its byte, below 8"
+            )]
             let shift = (self.len % 8) as u32;
             let take = (8 - shift).min(len - got);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "at most the eight bits the mask keeps"
+            )]
             let part = ((v >> got) & mask(take)) as u8;
             if let Some(last) = self.bytes.last_mut() {
                 *last |= part << shift;

@@ -33,6 +33,9 @@
 //! may miss it, which callers allow for. Moving into the table and
 //! writing runs take `&mut self`.
 
+// A cast that could lose bits says why it does not.
+#![warn(clippy::cast_possible_truncation)]
+
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -72,6 +75,10 @@ pub const FPMEM: f64 = 0.25;
 #[must_use]
 pub fn table_bits(memory: u64, fraction: f64) -> u32 {
     let total = if memory == 0 { 8u64 << 30 } else { memory };
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a share in [0, 1] of a u64, rounded down"
+    )]
     let bytes = (total as f64 * fraction.clamp(0.0, 1.0)) as u64;
     (bytes / 8).max(1).ilog2().clamp(MIN_BITS, 40)
 }
@@ -120,6 +127,10 @@ impl Table {
         (fp >> (128 - self.bits)) as usize
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the low 64 bits, of which REM keeps the 55 the slot holds"
+    )]
     fn rem(&self, fp: Fingerprint) -> u64 {
         (fp >> (128 - self.bits - REM_BITS)) as u64 & REM
     }
@@ -208,6 +219,10 @@ fn mix(mut x: u64) -> u64 {
 
 /// The Bloom filter's bit positions of `key`, in a filter of `bits` bits.
 fn probes(key: u128, bits: u64) -> impl Iterator<Item = u64> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the key's two 64-bit halves"
+    )]
     let h1 = mix(key as u64 ^ mix((key >> 64) as u64));
     let h2 = mix(h1) | 1;
     (0..BLOOM_PROBES).map(move |i| h1.wrapping_add(i.wrapping_mul(h2)) % bits)
@@ -683,6 +698,7 @@ impl FpStore {
             // An entry lies at or past its home slot, or wrapped past the
             // end to before it; slots past the end are read again as the
             // first ones, for the wrapped entries alone.
+            #[expect(clippy::cast_possible_truncation, reason = "DISP_MAX is 255")]
             let reach = (end + DISP_MAX as usize).min(slots + (DISP_MAX as usize).min(slots));
             for j in start..reach {
                 let i = j % slots;

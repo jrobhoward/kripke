@@ -22,6 +22,9 @@
 //! looks for such a cycle among the strongly connected components of its
 //! product with the tableau.
 
+// A cast that could lose bits says why it does not.
+#![warn(clippy::cast_possible_truncation)]
+
 use std::collections::{HashMap, HashSet};
 
 use kripke_eval::{EvalError, Live, Model, OfNext, Pred};
