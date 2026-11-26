@@ -410,3 +410,5 @@ The 16-core machine, 05:20 to 05:49, nothing else running (load 4.6 falling to 1
 | kripke | 8 | 2 min 32 s | 39.33 GB |
 
 `detector_chan96`'s `EnvironmentController` under kripke, 1 worker, 40 GB limit: stopped by the limit 33 s after its one initial state. ROADMAP X2 says why both use so much.
+
+`MultiPaxos_MC` (MultiPaxos-SMR, `SYMMETRY` over 3 replicas and 2 writes), 16 workers, both passing with 37,078,209 distinct states at depth 37, the machine otherwise idle: kripke's profile-guided build at 376ce76, 1,614.8 s (26 min 55 s; through `kripke-oracle`, 05:50, peak not recorded); TLC 2026.02.28, `-Xmx24g`, 7 min 17 s and 10.36 GB peak (06:31, load 7.6 falling from kripke's run). ROADMAP X2 has where kripke's time goes.
