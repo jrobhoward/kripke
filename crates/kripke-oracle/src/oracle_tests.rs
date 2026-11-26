@@ -14,6 +14,7 @@ fn model() -> Model {
         config: PathBuf::from("/corpus/docs/tla/L1_Crashes.cfg"),
         options: vec!["-deadlock".to_owned()],
         expected: None,
+        workdir: None,
     }
 }
 
@@ -102,4 +103,28 @@ fn niced____invocation____runs_under_nice() {
 
     assert!(got.display().starts_with("nice -n 19 /k/kripke -workers 1"));
     assert_eq!(got.cwd, Path::new("/corpus/docs/tla"));
+}
+
+#[test]
+fn invocation____a_working_directory____runs_there_with_the_whole_spec_path() {
+    let oracle = Oracle::Kripke {
+        binary: PathBuf::from("/bin/kripke"),
+    };
+    let model = Model {
+        workdir: Some(PathBuf::from("/examples")),
+        spec: PathBuf::from("/examples/specifications/ewd998/EWD998ChanTrace.tla"),
+        config: PathBuf::from("/examples/specifications/ewd998/EWD998ChanTrace.cfg"),
+        options: Vec::new(),
+        ..model()
+    };
+
+    let got = oracle.invocation(&model, 8, Path::new("/scratch/m1"));
+
+    assert_eq!(got.cwd, Path::new("/examples"));
+    assert_eq!(
+        got.display(),
+        "/bin/kripke -workers 8 -noGenerateSpecTE -metadir /scratch/m1 \
+         -config /examples/specifications/ewd998/EWD998ChanTrace.cfg \
+         /examples/specifications/ewd998/EWD998ChanTrace.tla"
+    );
 }

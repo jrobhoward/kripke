@@ -160,6 +160,7 @@ pub(crate) fn parse(
                 spec: root.join(&module.path),
                 config,
                 options: Vec::new(),
+                workdir: Some(root.to_owned()),
                 expected: ExpectedResult::parse(&model.result).map(|result| Expected {
                     result,
                     distinct: model.distinct_states,

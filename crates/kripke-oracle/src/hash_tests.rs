@@ -18,6 +18,7 @@ fn model_in(dir: &Path) -> Model {
         config: dir.join("A.cfg"),
         options: vec![],
         expected: None,
+        workdir: None,
     }
 }
 

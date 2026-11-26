@@ -66,6 +66,7 @@ fn model(dir: &Path) -> Model {
         config: dir.join("M.cfg"),
         options: vec!["-deadlock".to_owned()],
         expected: None,
+        workdir: None,
     }
 }
 

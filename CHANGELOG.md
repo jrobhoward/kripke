@@ -499,6 +499,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `kripke-oracle` runs tlaplus/Examples' models from the corpus's root,
+  the specification named by its whole path, as that repository's CI runs
+  TLC, so that a file a specification reads by a relative path is found
+  (`EWD998ChanTrace`'s log); bulkhead's run in their own directory as before.
 - Times print in the machine's time zone, as TLC prints them (`Starting...`,
   progress, `Finished ... at`, the run directory's name), where they were
   UTC; `TZ` is honoured. Through jiff (Unlicense OR MIT).

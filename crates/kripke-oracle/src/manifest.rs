@@ -83,6 +83,11 @@ pub struct Model {
     pub options: Vec<String>,
     /// What TLC found, where the corpus records it (`tlaplus-examples`).
     pub expected: Option<Expected>,
+    /// The directory a checker runs in, the specification named by its
+    /// whole path: tlaplus/Examples' root, as its CI runs TLC, so that a
+    /// file a specification reads (`ndJsonDeserialize`) is found where
+    /// it says. Otherwise the specification's own directory.
+    pub workdir: Option<PathBuf>,
 }
 
 /// A corpus with its models resolved against its root.
@@ -186,6 +191,7 @@ pub fn load(manifest: &Path, root: Option<&Path>) -> Result<Corpus, OracleError>
                 config: dir.join(format!("{name}.cfg")),
                 options: group.options.clone(),
                 expected: None,
+                workdir: None,
             });
         }
     }

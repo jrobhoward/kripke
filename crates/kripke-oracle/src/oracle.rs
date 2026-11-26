@@ -135,7 +135,19 @@ impl Oracle {
     /// files in `metadir`.
     #[must_use]
     pub fn invocation(&self, model: &Model, workers: usize, metadir: &Path) -> Invocation {
-        let cwd = model.spec.parent().map(Path::to_owned).unwrap_or_default();
+        let cwd = model
+            .workdir
+            .clone()
+            .unwrap_or_else(|| model.spec.parent().map(Path::to_owned).unwrap_or_default());
+        let spec = if model.workdir.is_some() {
+            model.spec.clone().into_os_string()
+        } else {
+            model
+                .spec
+                .file_name()
+                .map(OsString::from)
+                .unwrap_or_default()
+        };
         if let Self::Manyan { binary } = self {
             let mut args = vec![
                 OsString::from("-workers"),
@@ -147,11 +159,7 @@ impl Oracle {
             args.extend([
                 OsString::from("-config"),
                 model.config.clone().into_os_string(),
-                model
-                    .spec
-                    .file_name()
-                    .map(OsString::from)
-                    .unwrap_or_default(),
+                spec.clone(),
             ]);
             return Invocation {
                 program: binary.clone().into_os_string(),
@@ -203,11 +211,7 @@ impl Oracle {
             .chain([
                 OsString::from("-config"),
                 model.config.clone().into_os_string(),
-                model
-                    .spec
-                    .file_name()
-                    .map(OsString::from)
-                    .unwrap_or_default(),
+                spec,
             ]),
         );
         Invocation { program, args, cwd }
