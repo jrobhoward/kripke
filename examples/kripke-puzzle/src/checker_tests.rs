@@ -12,6 +12,7 @@ fn result() -> String {
     json!({
         "verdict": "invariant_violated",
         "distinct": 7,
+        "depth": 2,
         "seconds": 0.5,
         "trace": [
             {"number": 1, "action": "Initial predicate",
@@ -30,6 +31,8 @@ fn from_result____a_violation____has_the_verdict_counts_and_trace() {
 
     assert_eq!(found.verdict, "invariant_violated");
     assert_eq!(found.distinct, 7);
+    assert_eq!(found.depth, 2);
+    assert_eq!(found.actions(), ["Next"]);
     assert!((found.seconds - 0.5).abs() < 1e-9);
     assert_eq!(found.trace.len(), 2);
 }

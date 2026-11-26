@@ -6,33 +6,41 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::{Args, parse_args, solution};
+use super::{Args, Puzzle, parse_args, solution, turns_of};
 use crate::checker::Found;
+use crate::cube::{Cube, Metric, Turn};
 use crate::sudoku::Order;
 
 fn args(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_owned()).collect()
 }
 
-#[test]
-fn parse_args____a_file_alone____takes_the_defaults() {
-    let got = parse_args(&args(&["p.txt"]), None).unwrap();
-
-    assert_eq!(
-        got,
-        Some(Args {
-            file: "p.txt".to_owned(),
-            unique: false,
-            order: Order::Tightest,
-            kripke: PathBuf::from("kripke"),
-            workers: "auto".to_owned(),
-            keep: None,
-        })
-    );
+fn defaults(file: Option<&str>) -> Args {
+    Args {
+        file: file.map(str::to_owned),
+        kripke: PathBuf::from("kripke"),
+        workers: "auto".to_owned(),
+        keep: None,
+        unique: false,
+        order: Order::Tightest,
+        size: 2,
+        metric: Metric::Face,
+        count: false,
+        print_spec: None,
+    }
 }
 
 #[test]
-fn parse_args____every_option____is_read() {
+fn parse_args____a_file_alone____takes_the_defaults() {
+    for puzzle in [Puzzle::Sudoku, Puzzle::Cube] {
+        let got = parse_args(puzzle, &args(&["p.txt"]), None).unwrap();
+
+        assert_eq!(got, Some(defaults(Some("p.txt"))));
+    }
+}
+
+#[test]
+fn parse_args____every_sudoku_option____is_read() {
     let words = [
         "--unique",
         "--order",
@@ -46,54 +54,157 @@ fn parse_args____every_option____is_read() {
         "-",
     ];
 
-    let got = parse_args(&args(&words), Some("/env".to_owned()))
+    let got = parse_args(Puzzle::Sudoku, &args(&words), Some("/env".to_owned()))
         .unwrap()
         .unwrap();
 
     assert_eq!(
         got,
         Args {
-            file: "-".to_owned(),
             unique: true,
             order: Order::AnyCell,
             kripke: PathBuf::from("/k"),
             workers: "4".to_owned(),
             keep: Some(PathBuf::from("d")),
+            ..defaults(Some("-"))
+        }
+    );
+}
+
+#[test]
+fn parse_args____every_cube_option____is_read() {
+    let solve = parse_args(
+        Puzzle::Cube,
+        &args(&["--size", "3", "--quarter", "c.txt"]),
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    let count = parse_args(Puzzle::Cube, &args(&["--count"]), None)
+        .unwrap()
+        .unwrap();
+    let print = parse_args(Puzzle::Cube, &args(&["--print-spec", "3"]), None)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        solve,
+        Args {
+            size: 3,
+            metric: Metric::Quarter,
+            ..defaults(Some("c.txt"))
+        }
+    );
+    assert_eq!(
+        count,
+        Args {
+            count: true,
+            ..defaults(None)
+        }
+    );
+    assert_eq!(
+        print,
+        Args {
+            print_spec: Some(3),
+            ..defaults(None)
         }
     );
 }
 
 #[test]
 fn parse_args____kripke_bin_in_the_environment____names_the_binary() {
-    let got = parse_args(&args(&["p.txt"]), Some("/env/kripke".to_owned()))
-        .unwrap()
-        .unwrap();
+    let got = parse_args(
+        Puzzle::Sudoku,
+        &args(&["p.txt"]),
+        Some("/env/kripke".to_owned()),
+    )
+    .unwrap()
+    .unwrap();
 
     assert_eq!(got.kripke, PathBuf::from("/env/kripke"));
 }
 
 #[test]
 fn parse_args____help____is_none() {
-    assert_eq!(parse_args(&args(&["--help"]), None).unwrap(), None);
+    assert_eq!(
+        parse_args(Puzzle::Cube, &args(&["--help"]), None).unwrap(),
+        None
+    );
 }
 
 #[test]
 fn parse_args____mistakes____are_errors() {
-    for words in [
-        &[][..],
-        &["--bogus", "p.txt"],
-        &["a.txt", "b.txt"],
-        &["p.txt", "--workers"],
-        &["--order", "last", "p.txt"],
-    ] {
-        assert!(parse_args(&args(words), None).is_err(), "{words:?}");
+    let cases: [(Puzzle, &[&str]); 9] = [
+        (Puzzle::Sudoku, &[]),
+        (Puzzle::Sudoku, &["--bogus", "p.txt"]),
+        (Puzzle::Sudoku, &["a.txt", "b.txt"]),
+        (Puzzle::Sudoku, &["p.txt", "--workers"]),
+        (Puzzle::Sudoku, &["--order", "last", "p.txt"]),
+        // Each puzzle has its own options.
+        (Puzzle::Sudoku, &["--quarter", "p.txt"]),
+        (Puzzle::Cube, &["--unique", "c.txt"]),
+        (Puzzle::Cube, &["--size", "4", "c.txt"]),
+        (Puzzle::Cube, &["--count", "c.txt"]),
+    ];
+
+    for (puzzle, words) in cases {
+        assert!(parse_args(puzzle, &args(words), None).is_err(), "{words:?}");
     }
+}
+
+fn walked(verdict: &str, actions: &[&str]) -> Found {
+    let mut trace = vec![json!({"action": "Initial predicate"})];
+    trace.extend(actions.iter().map(|a| json!({"action": a})));
+    Found {
+        verdict: verdict.to_owned(),
+        distinct: 1,
+        depth: 1,
+        seconds: 0.0,
+        trace,
+    }
+}
+
+#[test]
+fn turns_of____a_violation_whose_actions_solve_the_cube____is_those_turns() {
+    let start = Cube::parse("R U2", 2).unwrap();
+
+    let got = turns_of(
+        &walked("invariant_violated", &["UpHalf", "RightCounter"]),
+        &start,
+    );
+
+    let words: Vec<String> = got.unwrap().unwrap().iter().map(Turn::to_string).collect();
+    assert_eq!(words, ["U2", "R'"]);
+}
+
+#[test]
+fn turns_of____a_solved_start____is_no_turns() {
+    let got = turns_of(&walked("invariant_violated_initial", &[]), &Cube::solved(2));
+
+    assert_eq!(got.unwrap(), Some(Vec::new()));
+}
+
+#[test]
+fn turns_of____a_pass____is_no_solution() {
+    let start = Cube::parse("R", 2).unwrap();
+
+    assert_eq!(turns_of(&walked("pass", &[]), &start).unwrap(), None);
+}
+
+#[test]
+fn turns_of____actions_that_do_not_solve_it_or_are_no_turns____is_an_error() {
+    let start = Cube::parse("R U2", 2).unwrap();
+
+    assert!(turns_of(&walked("invariant_violated", &["UpHalf"]), &start).is_err());
+    assert!(turns_of(&walked("invariant_violated", &["Next"]), &start).is_err());
+    assert!(turns_of(&walked("deadlock", &[]), &start).is_err());
 }
 
 fn found(verdict: &str, grid: serde_json::Value) -> Found {
     Found {
         verdict: verdict.to_owned(),
         distinct: 1,
+        depth: 1,
         seconds: 0.0,
         trace: vec![json!({"variables": [{"name": "grid", "json": grid}]})],
     }
@@ -118,6 +229,7 @@ fn solution____a_pass____is_no_solution() {
     let got = solution(&Found {
         verdict: "pass".to_owned(),
         distinct: 1,
+        depth: 1,
         seconds: 0.0,
         trace: Vec::new(),
     });

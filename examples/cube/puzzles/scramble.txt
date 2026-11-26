@@ -1,0 +1,4 @@
+# A scramble of a solved 2 x 2 x 2 cube: turns in the usual notation, a
+# face's letter for a quarter turn clockwise as seen from outside it, 2
+# for a half turn, ' for a quarter turn counterclockwise.
+R U2 F' U R2 F U' R F2

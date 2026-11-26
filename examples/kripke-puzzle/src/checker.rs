@@ -24,6 +24,9 @@ pub struct Found {
     pub verdict: String,
     /// Distinct states.
     pub distinct: u64,
+    /// The depth of the search, as TLC counts it: the levels reached, the
+    /// initial states' being 1.
+    pub depth: u64,
     /// The run's time in seconds.
     pub seconds: f64,
     /// The counterexample's steps (the result's `trace`), empty without
@@ -46,6 +49,7 @@ impl Found {
         Ok(Self {
             verdict,
             distinct: json["distinct"].as_u64().unwrap_or(0),
+            depth: json["depth"].as_u64().unwrap_or(0),
             seconds: json["seconds"].as_f64().unwrap_or(0.0),
             trace: json["trace"].as_array().cloned().unwrap_or_default(),
         })
@@ -61,6 +65,16 @@ impl Found {
             .iter()
             .find(|v| v["name"] == name)?
             .get("json")
+    }
+
+    /// The trace's actions after the initial state, in order.
+    #[must_use]
+    pub fn actions(&self) -> Vec<&str> {
+        self.trace
+            .iter()
+            .skip(1)
+            .filter_map(|step| step["action"].as_str())
+            .collect()
     }
 }
 

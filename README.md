@@ -201,7 +201,7 @@ kripke -reach Elected,~Quorum -config X.cfg X.tla
 | [docs/ROADMAP.md](docs/ROADMAP.md) | The plan: phases, items, corpora, open decisions |
 | [docs/REFERENCES.md](docs/REFERENCES.md) | Other model checkers read as references or run as oracles, and the rules for each |
 | [docs/BASELINE.md](docs/BASELINE.md) | TLC's measured runs on the 16-core machine, and kripke's and manyan's beside them |
-| [docs/tutorials/](docs/tutorials/) | Examples built step by step: [a Sudoku solved by model checking](docs/tutorials/sudoku.md) |
+| [docs/tutorials/](docs/tutorials/) | Examples built step by step: [a Sudoku solved by model checking](docs/tutorials/sudoku.md), [a cube solved in the fewest turns](docs/tutorials/cube.md) |
 | [examples/](examples/README.md) | The examples' specifications and their front end, `kripke-puzzle` |
 | [CHANGELOG.md](CHANGELOG.md) | What changed |
 | [CLAUDE.md](CLAUDE.md) | Repository layout, conventions and the Definition of Done |

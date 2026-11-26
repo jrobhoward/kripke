@@ -1,0 +1,10 @@
+# One of the 2,644 positions of the 2 x 2 x 2 cube farthest from solved:
+# no fewer than eleven turns solve it. Given as the cube lies, each face
+# row by row as seen from outside (Up with Front below it, Down with
+# Front above it, the others upright).
+U: YR GR
+D: WW YB
+F: WY OO
+B: YG WB
+L: OR OG
+R: BG BR

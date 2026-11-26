@@ -8,6 +8,14 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-puzzle cube FILE` (in `examples/`) solves a 2 x 2 x 2 or
+  3 x 3 x 3 cube in the fewest turns, from a scramble (`R U2 F'`) or the
+  cube's six faces; `--quarter` counts quarter turns, `--count` counts the
+  positions (3,674,160 for the 2 x 2 x 2, the farthest 11 turns from solved,
+  as known), `--print-spec N` prints the specification, whose actions come
+  from the cube's geometry. `docs/tutorials/cube.md` explains the model and
+  measures where the 3 x 3 x 3 stops (seven turns: 104 million states, 89 s,
+  22.6 GB).
 - `examples/`, a workspace of its own: `kripke-puzzle sudoku FILE` writes a
   Sudoku as a TLA+ model, runs `kripke` and draws the solution from the
   counterexample in the `-result` JSON (`--unique` looks for a second

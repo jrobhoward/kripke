@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod checker;
+mod cube;
 mod error;
 mod sudoku;
 
@@ -20,21 +21,38 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 
 use checker::{Checker, Found};
+use cube::{Cube, Metric, Turn};
+use error::PuzzleError;
 use sudoku::{Grid, Order, Question};
 
 const USAGE: &str = "\
 usage: kripke-puzzle sudoku [options] FILE
+       kripke-puzzle cube [options] FILE
+       kripke-puzzle cube --count [--size N] [--quarter]
+       kripke-puzzle cube --print-spec N
 
-Solves the Sudoku in FILE (`-` for standard input): 81 cells in rows, a
-digit each, or `.`, `0` or `_` for an empty one; spaces, `|`, `-`, `+` and
-lines starting with `#` are ignored.
+FILE is the puzzle (`-` for standard input); a line starting with `#` is a
+comment.
 
-Options:
+sudoku: 81 cells in rows, a digit each, or `.`, `0` or `_` for an empty
+one; spaces, `|`, `-` and `+` are ignored.
   --unique        after solving, look for a second solution
   --order ORDER   which empty cell a step fills (the tutorial compares them):
                   tightest  one with the fewest digits that fit (the default)
                   first     the first by rows: more states on hard puzzles
                   any       any: every order of filling, far more states
+
+cube: a scramble of a solved cube (`R U2 F'`), or the cube as it lies, six
+faces each as a letter, a colon and its stickers row by row
+(`U: WW WW  D: YY YY  F: GG GG  B: BB BB  L: OO OO  R: RR RR`). The answer
+is a shortest sequence of turns.
+  --size N        the size of a scrambled cube: 2 (the default) or 3
+  --quarter       count quarter turns: a half turn is two steps
+  --count         solve nothing: count the positions reachable from a solved
+                  cube, and the turns the farthest needs
+  --print-spec N  print the specification of a cube of size N and stop
+
+Both:
   --kripke PATH   the kripke binary (default: KRIPKE_BIN, or kripke on PATH)
   --workers N     kripke's -workers (default: auto)
   --keep DIR      write the model to DIR and leave it there
@@ -43,28 +61,50 @@ Options:
 Exit status: 0 solved, 1 no solution, 2 an error.
 ";
 
+/// Which puzzle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Puzzle {
+    Sudoku,
+    Cube,
+}
+
 /// The command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Args {
-    file: String,
-    unique: bool,
-    order: Order,
+    file: Option<String>,
     kripke: PathBuf,
     workers: String,
     keep: Option<PathBuf>,
+    unique: bool,
+    order: Order,
+    size: usize,
+    metric: Metric,
+    count: bool,
+    print_spec: Option<usize>,
 }
 
-/// Reads the arguments after `sudoku`; `None` for `--help`.
-fn parse_args(args: &[String], kripke_bin: Option<String>) -> Result<Option<Args>> {
+fn size(text: &str) -> Result<usize> {
+    match text {
+        "2" => Ok(2),
+        "3" => Ok(3),
+        other => bail!("a cube's size is 2 or 3, not {other}"),
+    }
+}
+
+/// Reads the arguments after the puzzle's name; `None` for `--help`.
+fn parse_args(puzzle: Puzzle, args: &[String], kripke_bin: Option<String>) -> Result<Option<Args>> {
     let mut out = Args {
-        file: String::new(),
-        unique: false,
-        order: Order::Tightest,
+        file: None,
         kripke: PathBuf::from(kripke_bin.unwrap_or_else(|| "kripke".to_owned())),
         workers: "auto".to_owned(),
         keep: None,
+        unique: false,
+        order: Order::Tightest,
+        size: 2,
+        metric: Metric::Face,
+        count: false,
+        print_spec: None,
     };
-    let mut file = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || {
@@ -72,24 +112,34 @@ fn parse_args(args: &[String], kripke_bin: Option<String>) -> Result<Option<Args
                 .cloned()
                 .with_context(|| format!("{arg} needs a value"))
         };
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(None),
-            "--unique" => out.unique = true,
-            "--order" => {
+        match (puzzle, arg.as_str()) {
+            (_, "-h" | "--help") => return Ok(None),
+            (_, "--kripke") => out.kripke = PathBuf::from(value()?),
+            (_, "--workers") => out.workers = value()?,
+            (_, "--keep") => out.keep = Some(PathBuf::from(value()?)),
+            (Puzzle::Sudoku, "--unique") => out.unique = true,
+            (Puzzle::Sudoku, "--order") => {
                 let name = value()?;
                 out.order = Order::named(&name)
                     .with_context(|| format!("--order {name}: tightest, first or any"))?;
             }
-            "--kripke" => out.kripke = PathBuf::from(value()?),
-            "--workers" => out.workers = value()?,
-            "--keep" => out.keep = Some(PathBuf::from(value()?)),
-            "-" => file = Some(arg.clone()),
-            option if option.starts_with('-') => bail!("unknown option {option}"),
-            _ if file.is_some() => bail!("one FILE, not two"),
-            _ => file = Some(arg.clone()),
+            (Puzzle::Cube, "--size") => out.size = size(&value()?)?,
+            (Puzzle::Cube, "--quarter") => out.metric = Metric::Quarter,
+            (Puzzle::Cube, "--count") => out.count = true,
+            (Puzzle::Cube, "--print-spec") => out.print_spec = Some(size(&value()?)?),
+            (_, "-") => out.file = Some(arg.clone()),
+            (_, option) if option.starts_with('-') => bail!("unknown option {option}"),
+            _ if out.file.is_some() => bail!("one FILE, not two"),
+            _ => out.file = Some(arg.clone()),
         }
     }
-    out.file = file.context("no FILE given")?;
+    let needs_file = !(out.count || out.print_spec.is_some());
+    if needs_file && out.file.is_none() {
+        bail!("no FILE given");
+    }
+    if !needs_file && out.file.is_some() {
+        bail!("--count and --print-spec take no FILE");
+    }
     Ok(Some(out))
 }
 
@@ -108,8 +158,28 @@ fn states(found: &Found) -> String {
     format!("{} state{s}, {:.2} s", found.distinct, found.seconds)
 }
 
+impl Args {
+    fn checker(&self) -> Checker {
+        Checker {
+            kripke: self.kripke.clone(),
+            workers: self.workers.clone(),
+        }
+    }
+
+    /// Runs `work` in `--keep`'s directory, or in one removed afterwards.
+    fn in_dir<T>(&self, work: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+        match &self.keep {
+            Some(dir) => work(dir),
+            None => {
+                let scratch = tempfile::tempdir()?;
+                work(scratch.path())
+            }
+        }
+    }
+}
+
 /// One question to kripke about `given`, in `dir`.
-fn ask(
+fn ask_sudoku(
     checker: &Checker,
     dir: &Path,
     given: &Grid,
@@ -148,40 +218,136 @@ fn solution(found: &Found) -> Result<Option<Grid>> {
     }
 }
 
-/// Solves the puzzle: what to print, and whether it has a solution.
+/// Solves the Sudoku: what to print, and whether it has a solution.
 fn sudoku(args: &Args) -> Result<(String, bool)> {
-    let given = Grid::parse(&read(&args.file)?)?;
-    let checker = Checker {
-        kripke: args.kripke.clone(),
-        workers: args.workers.clone(),
-    };
-    let scratch;
-    let dir = match &args.keep {
-        Some(dir) => dir.as_path(),
-        None => {
-            scratch = tempfile::tempdir()?;
-            scratch.path()
+    let file = args.file.as_deref().context("no FILE given")?;
+    let given = Grid::parse(&read(file)?)?;
+    let checker = args.checker();
+    args.in_dir(|dir| {
+        let mut out = String::new();
+        let found = ask_sudoku(&checker, dir, &given, args.order, Question::Solve)?;
+        let Some(solved) = solution(&found)? else {
+            writeln!(out, "No solution ({}).", states(&found))?;
+            return Ok((out, false));
+        };
+        writeln!(
+            out,
+            "Solved: {} empty cells, {}.\n\n{solved}",
+            given.empty(),
+            states(&found)
+        )?;
+        if args.unique {
+            let again = ask_sudoku(&checker, dir, &given, args.order, Question::Other(solved))?;
+            match solution(&again)? {
+                None => writeln!(out, "It is the only solution ({}).", states(&again))?,
+                Some(other) => {
+                    writeln!(out, "A second solution ({}):\n\n{other}", states(&again))?;
+                }
+            }
         }
-    };
+        if let Some(dir) = &args.keep {
+            writeln!(out, "The model is in {}.", dir.display())?;
+        }
+        Ok((out, true))
+    })
+}
 
+/// The turns a counterexample takes, checked by making them: `None` when
+/// the search ended without solving the cube.
+fn turns_of(found: &Found, start: &Cube) -> Result<Option<Vec<Turn>>> {
+    match found.verdict.as_str() {
+        "invariant_violated" | "invariant_violated_initial" => {
+            let mut cube = start.clone();
+            let mut turns = Vec::new();
+            for action in found.actions() {
+                let turn = Turn::of_action(action)
+                    .ok_or_else(|| PuzzleError::NotASolution(format!("no turn {action}")))?;
+                cube = cube.turned(turn);
+                turns.push(turn);
+            }
+            if !cube.is_solved() {
+                return Err(PuzzleError::NotASolution(format!("it ends in\n{cube}")).into());
+            }
+            Ok(Some(turns))
+        }
+        "pass" => Ok(None),
+        other => bail!("kripke's verdict is {other}"),
+    }
+}
+
+/// Checks `cube`'s model in `dir`, to solve it or to count its positions.
+fn ask_cube(
+    checker: &Checker,
+    dir: &Path,
+    cube: &Cube,
+    metric: Metric,
+    solve: bool,
+) -> Result<Found> {
+    let spec = cube::spec(cube.n);
+    checker.check(
+        dir,
+        cube::MODULE,
+        &[
+            (&format!("{}.tla", cube::spec_name(cube.n)), &spec),
+            (&format!("{}.tla", cube::MODULE), &cube::module(cube)),
+            (
+                &format!("{}.cfg", cube::MODULE),
+                &cube::config(metric, solve),
+            ),
+        ],
+    )
+}
+
+/// Solves the cube, or counts its positions: what to print, and whether
+/// it worked.
+fn cube(args: &Args) -> Result<(String, bool)> {
+    if let Some(n) = args.print_spec {
+        return Ok((cube::spec(n), true));
+    }
+    let unit = match args.metric {
+        Metric::Face => "turn",
+        Metric::Quarter => "quarter turn",
+    };
+    let checker = args.checker();
     let mut out = String::new();
-    let found = ask(&checker, dir, &given, args.order, Question::Solve)?;
-    let Some(solved) = solution(&found)? else {
-        writeln!(out, "No solution ({}).", states(&found))?;
+    if args.count {
+        let found = args
+            .in_dir(|dir| ask_cube(&checker, dir, &Cube::solved(args.size), args.metric, false))?;
+        if found.verdict != "pass" {
+            bail!("kripke's verdict is {}", found.verdict);
+        }
+        writeln!(
+            out,
+            "{} positions; the farthest from solved needs {} {unit}s ({:.2} s).",
+            found.distinct,
+            found.depth.saturating_sub(1),
+            found.seconds
+        )?;
+        return Ok((out, true));
+    }
+    let file = args.file.as_deref().context("no FILE given")?;
+    let start = Cube::parse(&read(file)?, args.size)?;
+    let found = args.in_dir(|dir| ask_cube(&checker, dir, &start, args.metric, true))?;
+    let Some(turns) = turns_of(&found, &start)? else {
+        writeln!(
+            out,
+            "No solution: not a position of a cube ({}).",
+            states(&found)
+        )?;
         return Ok((out, false));
     };
-    writeln!(
-        out,
-        "Solved: {} empty cells, {}.\n\n{solved}",
-        given.empty(),
-        states(&found)
-    )?;
-    if args.unique {
-        let again = ask(&checker, dir, &given, args.order, Question::Other(solved))?;
-        match solution(&again)? {
-            None => writeln!(out, "It is the only solution ({}).", states(&again))?,
-            Some(other) => writeln!(out, "A second solution ({}):\n\n{other}", states(&again))?,
-        }
+    if turns.is_empty() {
+        writeln!(out, "Already solved.")?;
+    } else {
+        let words: Vec<String> = turns.iter().map(Turn::to_string).collect();
+        let s = if turns.len() == 1 { "" } else { "s" };
+        writeln!(
+            out,
+            "Solved in {} {unit}{s}, the fewest ({}).\n\n{}",
+            turns.len(),
+            states(&found),
+            words.join(" ")
+        )?;
     }
     if let Some(dir) = &args.keep {
         writeln!(out, "The model is in {}.", dir.display())?;
@@ -191,16 +357,24 @@ fn sudoku(args: &Args) -> Result<(String, bool)> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let parsed = match args.split_first() {
-        Some((puzzle, rest)) if puzzle == "sudoku" => parse_args(rest, env::var("KRIPKE_BIN").ok()),
-        Some((help, _)) if help == "-h" || help == "--help" => Ok(None),
-        Some((other, _)) => Err(anyhow::anyhow!("unknown puzzle {other}")),
-        None => Err(anyhow::anyhow!("no puzzle named")),
-    };
-    let run = match parsed {
-        Ok(Some(args)) => sudoku(&args),
-        Ok(None) => Ok((USAGE.to_owned(), true)),
-        Err(e) => Err(e),
+    let kripke_bin = env::var("KRIPKE_BIN").ok();
+    let run = match args.split_first() {
+        Some((help, _)) if help == "-h" || help == "--help" => Ok((USAGE.to_owned(), true)),
+        Some((name, rest)) => {
+            let puzzle = match name.as_str() {
+                "sudoku" => Ok(Puzzle::Sudoku),
+                "cube" => Ok(Puzzle::Cube),
+                other => Err(anyhow::anyhow!("unknown puzzle {other}")),
+            };
+            puzzle.and_then(|puzzle| match parse_args(puzzle, rest, kripke_bin)? {
+                None => Ok((USAGE.to_owned(), true)),
+                Some(args) => match puzzle {
+                    Puzzle::Sudoku => sudoku(&args),
+                    Puzzle::Cube => cube(&args),
+                },
+            })
+        }
+        None => Err(anyhow::anyhow!("no puzzle named (sudoku or cube; --help)")),
     };
     match run {
         Ok((text, solved)) => {

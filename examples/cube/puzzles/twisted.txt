@@ -1,0 +1,8 @@
+# Not a position of a cube: a solved 2 x 2 x 2 with one corner twisted in
+# place. No turns solve it, and the search says so after every position.
+U: WW WG
+D: YY YY
+F: GR GG
+B: BB BB
+L: OO OO
+R: WR RR

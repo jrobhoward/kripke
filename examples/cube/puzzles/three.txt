@@ -1,0 +1,2 @@
+# A 3 x 3 x 3 cube six turns from solved (--size 3).
+R U F' L D2 B
