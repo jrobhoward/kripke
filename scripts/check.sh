@@ -34,6 +34,9 @@
 #                (subject____condition____result), tests in *_tests.rs files
 #                registered with #[cfg(test)] #[path], no inline test modules,
 #                the #![allow] header on each test file
+#   examples     examples/, a workspace of its own: fmt, clippy and its tests
+#                (the end-to-end ones use the kripke binary in target/, and
+#                skip without one)
 #   changelog    a change to crates/ also changes CHANGELOG.md, unless a
 #                commit since --base has a line `Changelog: none`
 
@@ -42,7 +45,7 @@ set -uo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-all_checks="fmt clippy build test doc deny msrv secrets conventions changelog"
+all_checks="fmt clippy build test doc deny msrv secrets conventions examples changelog"
 quick_checks="fmt clippy conventions test"
 
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -117,6 +120,13 @@ check_msrv() {
     # build as stable, the two share artifact hashes in target/ and one reads
     # the other's stale metadata.
     CARGO_TARGET_DIR=target/msrv cargo "+$msrv" check --workspace --all-targets --all-features --locked
+}
+
+check_examples() {
+    (cd examples \
+        && cargo fmt --all -- --check \
+        && cargo clippy --all-targets --locked -- -Dwarnings \
+        && cargo test --locked --no-fail-fast)
 }
 
 check_secrets() {

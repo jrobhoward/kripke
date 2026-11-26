@@ -39,7 +39,7 @@ jobs:
 
       - name: Install toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component clippy
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
           rustup default stable
           rustc --version
 
@@ -64,6 +64,11 @@ jobs:
 
       - name: Test
         run: scripts/check.sh test
+
+      # examples/ is a workspace of its own; its end-to-end tests run the
+      # kripke binary the steps above built.
+      - name: Examples
+        run: scripts/check.sh examples
 
   # Guards `rust-version = "1.100.0"`, the stable rustc the dependencies resolve for.
   msrv:

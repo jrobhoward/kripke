@@ -95,6 +95,7 @@ Release builds (`lto = "fat"`, one codegen unit) take longer; use them for timin
 - `corpus/`: corpus manifests for `kripke-oracle` (`bulkhead.toml`, `examples.toml`).
 - `docs/`: design and plan. `scripts/`: `check.sh` and `check-secrets.sh` (each `--help`), `pgo.sh` (the profile-guided build, ROADMAP E4), `remote-check.sh` (build and test over ssh on FreeBSD and the Pi, ROADMAP B2; the targets come from local notes, never from tracked files).
 - `spikes/`: throwaway programs answering design questions, a separate workspace with its own lock file (`cd spikes && cargo build --release`), excluded from the conventions and the Definition of Done; each with a README of what it measured, how to rerun it and what it changed. `s1-fpstore` (the fingerprint store in memory and on disk), `s2-states` (encodings of queued states). Spike code is never copied into `crates/` as is.
+- `examples/`: puzzles as specifications with tutorials (`docs/tutorials/`), a separate workspace with its own lock file: `kripke-puzzle` (a puzzle's text into a model, `kripke` run as a process, its `-result` JSON into the answer) and each puzzle's specification (`sudoku/`). The conventions apply; `scripts/check.sh examples` checks it. Nothing in `crates/` depends on it.
 - `fuzz/`: cargo-fuzz targets, a separate workspace with its own lock file (`syntax`, `cfg`, `sany_xml`; its README says how to run them); `.github/workflows/fuzz.yml` runs each nightly.
 
 A crate depends on another only once it uses it (cargo warns on unused dependencies); DESIGN.md's crate table is the planned graph.
@@ -175,6 +176,7 @@ Each file has one job; keep changes in the right one rather than restating acros
 | `docs/ROADMAP.md` | The single plan: open work in phases, corpora, open decisions, doc debt | Remove items as they land (CHANGELOG records them); add new work here, never in a second plan file |
 | `docs/REFERENCES.md` | Other checkers as references and oracles, the rules, oracle versions in use, adapted code | Update when an oracle is added or its version changes, and with every adaptation |
 | `docs/BASELINE.md` | Measured runs, TLC's and kripke's, with machine and date | Rows are added, never edited |
+| `docs/tutorials/*.md` | One example each, built step by step, with its measurements | Imperatives for the steps; otherwise the style below |
 | `spikes/*/README.md` | What one spike measured, how to rerun it, what it changed | Written once; corrected, not extended |
 | `CHANGELOG.md` | What changed: `Unreleased`, then a section per tagged version | Keep a Changelog format; one line per change |
 | `CLAUDE.md` | Conventions and constraints a contributor needs before editing | Rules, not narrative |

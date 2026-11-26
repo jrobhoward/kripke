@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `examples/`, a workspace of its own: `kripke-puzzle sudoku FILE` writes a
+  Sudoku as a TLA+ model, runs `kripke` and draws the solution from the
+  counterexample in the `-result` JSON (`--unique` looks for a second
+  solution, `--order` compares three next-state actions, `--keep DIR` leaves
+  the model). `docs/tutorials/sudoku.md` builds the specification step by
+  step. `scripts/check.sh examples` checks the workspace.
 - The `-result` JSON has the counterexample: `trace`, each state with TLC's
   label, the label's action, module and location, and each variable as TLC
   prints it (`tla`) and as JSON (`json`: tuples as arrays, records as
