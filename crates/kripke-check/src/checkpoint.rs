@@ -177,6 +177,13 @@ impl Writer {
         self.last.elapsed() >= self.cfg.every
     }
 
+    /// Whether the run writes checkpoints at all: not with an interval of
+    /// [`Duration::MAX`], which a run has that only recovers one
+    /// (`-checkpoint 0 -recover DIR`).
+    pub(crate) fn writes(&self) -> bool {
+        self.cfg.every != Duration::MAX
+    }
+
     /// Writes a checkpoint of a search at a batch boundary.
     ///
     /// # Errors

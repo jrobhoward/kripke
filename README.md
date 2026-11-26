@@ -177,7 +177,7 @@ For a liveness counterexample `lasso` says how the cycle closes: `back_to`, the 
 kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
 ```
 
-`q` or Ctrl-C, then `q` again, stops the search at the next batch boundary; `-recover` then goes on from the last checkpoint written, not from the stop. At the result, `q`, Enter or Esc closes the view. The full output, the plain run's line for line, is written to `kripke.out` in the run's directory as the run goes, and stdout gets a short summary once the view closes. Exit statuses and `-result` are the same. Without a terminal (a pipe, a script) `-tui` prints TLC's messages as a plain run does. `NO_COLOR` draws it without colours.
+`q` or Ctrl-C, then `q` again, stops the search at the next batch boundary and, unless `-checkpoint 0` turned checkpoints off, writes a checkpoint there; the output says where it is, and `-recover` goes on from the stop. At the result, `q`, Enter or Esc closes the view. The full output, the plain run's line for line, is written to `kripke.out` in the run's directory as the run goes, and stdout gets a short summary once the view closes. Exit statuses and `-result` are the same. Without a terminal (a pipe, a script) `-tui` prints TLC's messages as a plain run does. `NO_COLOR` draws it without colours.
 
 ### Long runs, simulation, reachability
 

@@ -489,6 +489,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A search stopped on purpose (`q` in the `-tui` view, or SIGINT, SIGTERM
+  or SIGHUP there) writes a checkpoint at the stop when checkpoints are on,
+  due or not, and says so: `Its checkpoint is in DIR: -recover DIR goes on
+  from it.` It wrote one only if the `-checkpoint` interval happened to be
+  due, so `-recover` repeated up to that interval's work. With
+  `-checkpoint 0` a stop writes none.
 - `-tui`: the Levels pane's chart draws the whole search however many
   levels it has: a column a level while they fit, and otherwise equal ranges
   of levels, the title saying how many a column holds (a search of 16,384

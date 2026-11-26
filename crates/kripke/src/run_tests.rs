@@ -6,7 +6,7 @@ use std::fs;
 
 use kripke_check::Verdict;
 
-use super::{Ended, LOG_FILE, Log, summary};
+use super::{Ended, LOG_FILE, Log, recover_hint, summary};
 
 fn lines(text: &str) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
@@ -155,4 +155,25 @@ fn ended____each_verdict____passes_violates_stops_or_fails() {
 
     let expected: Vec<Ended> = verdicts.iter().map(|(_, e)| *e).collect();
     assert_eq!(got, expected);
+}
+
+#[test]
+fn recover_hint____a_stopped_run_with_a_checkpoint____says_how_to_go_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = recover_hint(&Verdict::Stopped, Some(dir.path()));
+    fs::write(dir.path().join("checkpoint.json"), "{}").unwrap();
+
+    let got = recover_hint(&Verdict::Stopped, Some(dir.path()));
+
+    let shown = dir.path().display();
+    assert_eq!(before, None);
+    assert_eq!(
+        got,
+        Some(format!(
+            "Its checkpoint is in {shown}: -recover {shown} goes on from it."
+        ))
+    );
+    // Only a stop is gone on from, and only with a directory.
+    assert_eq!(recover_hint(&Verdict::Pass, Some(dir.path())), None);
+    assert_eq!(recover_hint(&Verdict::Stopped, None), None);
 }

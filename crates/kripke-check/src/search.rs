@@ -56,8 +56,9 @@ pub struct Options {
     /// Resume the checkpoint in [`Options::checkpoint`]'s directory rather
     /// than start afresh (`-recover`).
     pub recover: bool,
-    /// Stop at the next batch boundary once this is set, after any
-    /// checkpoint due there.
+    /// Stop at the next batch boundary once this is set, after a
+    /// checkpoint written there when the run writes checkpoints, due or
+    /// not.
     pub stop: Option<Arc<AtomicBool>>,
     /// The run's directory (`-metadir`), where the trace log goes once it
     /// outgrows memory; the checkpoints' directory when there is one.
@@ -1745,7 +1746,14 @@ impl Search<'_, '_, '_> {
                         left: (after + self.next.len()) as u64,
                     }));
                 }
-                self.checkpoint_if_due(level, &frontier[b + 1..], events);
+                let stop_asked = || {
+                    options
+                        .stop
+                        .as_ref()
+                        .is_some_and(|s| s.load(Ordering::Relaxed))
+                };
+                let stopping = stop_asked();
+                let written = self.checkpoint_if_due(level, &frontier[b + 1..], stopping, events);
                 if self.goals_done() {
                     self.out.left = (after + self.next.len()) as u64;
                     return Err(Stop {
@@ -1754,11 +1762,13 @@ impl Search<'_, '_, '_> {
                         then: None,
                     });
                 }
-                if options
-                    .stop
-                    .as_ref()
-                    .is_some_and(|s| s.load(Ordering::Relaxed))
-                {
+                // A stop asked for while the checkpoint was written stops
+                // here too, with that checkpoint; one asked for since a
+                // boundary without a checkpoint gets its own.
+                if stopping || stop_asked() {
+                    if !written {
+                        self.checkpoint_if_due(level, &frontier[b + 1..], true, events);
+                    }
                     self.out.left = (after + self.next.len()) as u64;
                     return Err(Stop {
                         verdict: Verdict::Stopped,
@@ -1811,12 +1821,22 @@ impl Search<'_, '_, '_> {
 
     /// A checkpoint, if one is due, with `rest` of level `level` still to
     /// expand.
-    fn checkpoint_if_due(&mut self, level: u64, rest: &[Block], events: &mut dyn FnMut(Event)) {
+    /// Writes a checkpoint at this batch boundary if one is due, or if
+    /// the run is `stopping` there and writes checkpoints: a stopped run
+    /// then goes on with `-recover` from where it stopped, not from its
+    /// last checkpoint, up to an interval back. Whether one was tried.
+    fn checkpoint_if_due(
+        &mut self,
+        level: u64,
+        rest: &[Block],
+        stopping: bool,
+        events: &mut dyn FnMut(Event),
+    ) -> bool {
         let Some(writer) = &mut self.writer else {
-            return;
+            return false;
         };
-        if !writer.due() {
-            return;
+        if !(writer.due() || stopping && writer.writes()) {
+            return false;
         }
         events(Event::CheckpointStarted);
         let at = At {
@@ -1839,6 +1859,8 @@ impl Search<'_, '_, '_> {
             Ok(()) => events(Event::CheckpointWritten),
             Err(e) => events(Event::CheckpointFailed(e)),
         }
+        // Tried, written or not: a failure is not tried again at once.
+        true
     }
 
     /// The states from an initial state to the recorded state `at`, then

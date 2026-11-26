@@ -403,6 +403,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         .as_ref()
         .map(|c| c.dir.display().to_string())
         .unwrap_or_default();
+    let recover_dir = checkpointing.as_ref().map(|c| c.dir.clone());
     // "Computing initial states..." is the search's, after the assumptions
     // hold, as TLC prints it.
     if args.recover.is_some() {
@@ -470,8 +471,13 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
 
     let (lines, summary, status, outcome) = match searched {
         Ok(outcome) => {
-            let lines = report::result_lines(&model, &outcome, took, SystemTime::now());
-            let summary = summary(&lines, &outcome.verdict, outcome.trace.len());
+            let mut lines = report::result_lines(&model, &outcome, took, SystemTime::now());
+            let mut summary = summary(&lines, &outcome.verdict, outcome.trace.len());
+            // A stopped run's checkpoint, written at the stop: how to go on.
+            if let Some(hint) = recover_hint(&outcome.verdict, recover_dir.as_deref()) {
+                lines.insert(1.min(lines.len()), hint.clone());
+                summary.insert(1.min(summary.len()), hint);
+            }
             let status = report::exit_status(&outcome.verdict);
             (lines, summary, status, Some(outcome))
         }
@@ -601,6 +607,16 @@ fn search(
         }
     };
     check(model, config, options, &mut events)
+}
+
+/// After a stopped search whose directory holds a checkpoint: the line
+/// that says how to go on from it.
+fn recover_hint(verdict: &Verdict, dir: Option<&Path>) -> Option<String> {
+    let dir = dir.filter(|d| *verdict == Verdict::Stopped && checkpoint::exists(d))?;
+    Some(format!(
+        "Its checkpoint is in {0}: -recover {0} goes on from it.",
+        dir.display()
+    ))
 }
 
 /// The verdict and the counts from TLC's `lines` at the end of a run

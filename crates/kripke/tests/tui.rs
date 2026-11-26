@@ -383,3 +383,65 @@ fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the
     assert!(!midway.contains("The search was stopped"), "{midway}");
     assert!(log.starts_with(&midway), "{midway}\n---\n{log}");
 }
+
+#[test]
+fn tui____sigterm_with_checkpoints_on____writes_one_at_the_stop_and_says_how_to_go_on() {
+    if !have_script() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let meta = dir.path().join("meta").display().to_string();
+    // Thirty minutes between checkpoints, TLC's default: none is due.
+    let mut args = vec![
+        "-tui".to_owned(),
+        "-deadlock".to_owned(),
+        "-checkpoint".to_owned(),
+        "30".to_owned(),
+        "-metadir".to_owned(),
+        meta.clone(),
+    ];
+    args.extend(model_args("Walk", "WalkWide"));
+
+    let pty = Pty::spawn(&args);
+    assert!(
+        pty.wait_for(ENTER),
+        "the view never opened:\n{}",
+        pty.text()
+    );
+    thread::sleep(Duration::from_millis(1500));
+    let pid = kripke_pid(&meta).expect("kripke's process");
+    let killed = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .unwrap();
+    let (status, text) = pty.wait();
+
+    assert!(killed.success());
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert!(
+        Path::new(&meta).join("checkpoint.json").is_file(),
+        "no checkpoint at the stop"
+    );
+    let hint = format!("Its checkpoint is in {meta}: -recover {meta} goes on from it.");
+    let after = after_view(&text);
+    assert!(after.contains(&hint), "{after}");
+    let log = fs::read_to_string(Path::new(&meta).join("kripke.out")).unwrap();
+    assert!(log.contains(&hint), "{log}");
+
+    // The checkpoint is of the stop: what the summary counted is what a
+    // recovery starts from (`kripke-check`'s tests recover such a run to
+    // the uninterrupted result; this model is too large to finish here).
+    let manifest = fs::read_to_string(Path::new(&meta).join("checkpoint.json")).unwrap();
+    let distinct = after
+        .lines()
+        .find_map(|l| {
+            let (_, rest) = l.split_once(" states generated, ")?;
+            rest.split_once(" distinct states found")
+                .map(|(n, _)| n.to_owned())
+        })
+        .expect("the counts");
+    assert!(
+        manifest.contains(&format!("\"distinct\": {distinct},")),
+        "{distinct} distinct states at the stop:\n{manifest}"
+    );
+}

@@ -325,6 +325,83 @@ fn check____seen_states_on_disk_without_checkpoints____gives_the_in_memory_resul
     assert!(spilled >= 3, "{spilled} configurations wrote runs");
 }
 
+/// Checks `model` with a checkpoint every `every`, stopping at the `k`th
+/// batch boundary: the outcome, and the checkpoints written.
+fn stopped_at(
+    model: &Model,
+    config: &Config,
+    dir: &Path,
+    every: Duration,
+    k: u32,
+) -> (Outcome, u32) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let options = Options {
+        check_deadlock: false,
+        batch: 2,
+        // A report at every batch boundary, to count them.
+        progress_every: Duration::ZERO,
+        checkpoint: Some(Checkpointing {
+            every,
+            ..checkpointing(dir, 7)
+        }),
+        stop: Some(stop.clone()),
+        ..Options::default()
+    };
+    let (mut boundaries, mut written) = (0, 0);
+    let outcome = check(model, config, &options, &mut |event| match event {
+        Event::Progress(_) => {
+            boundaries += 1;
+            if boundaries == k {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+        Event::CheckpointWritten => written += 1,
+        _ => {}
+    })
+    .unwrap();
+    (outcome, written)
+}
+
+#[test]
+fn check____stopped_before_a_checkpoint_is_due____writes_one_and_recovers_from_the_stop() {
+    let (model, config) = model("Walk", "Walk");
+    let plain = Options {
+        check_deadlock: false,
+        ..Options::default()
+    };
+    let expected = summary(
+        &model,
+        &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+    );
+
+    for k in 1..=5 {
+        let (_tmp, dir) = dir();
+        // An hour between checkpoints: none is due in this run.
+        let (first, written) = stopped_at(&model, &config, &dir, Duration::from_secs(3600), k);
+
+        assert_eq!(first.verdict, Verdict::Stopped, "stop {k}");
+        assert_eq!(written, 1, "stop {k}");
+        assert!(super::exists(&dir), "stop {k}");
+        // The recovered run starts where the first stopped: between them
+        // they generate what one run does.
+        let second = run(&model, &config, false, &dir, true, None).unwrap();
+        assert_eq!(summary(&model, &second), expected, "stop {k}");
+    }
+}
+
+#[test]
+fn check____stopped_without_checkpoints____writes_none() {
+    let (model, config) = model("Walk", "Walk");
+    let (_tmp, dir) = dir();
+
+    // The interval of a run that only recovers (`-checkpoint 0`).
+    let (got, written) = stopped_at(&model, &config, &dir, Duration::MAX, 2);
+
+    assert_eq!(got.verdict, Verdict::Stopped);
+    assert_eq!(written, 0);
+    assert!(!super::exists(&dir));
+}
+
 #[test]
 fn check____stopped____says_so_with_what_is_left() {
     let (model, config) = model("Walk", "Walk");
