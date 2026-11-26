@@ -1,6 +1,6 @@
 # Kripke: Design
 
-2026-11-22 · Companion to [ROADMAP.md](ROADMAP.md) and [REFERENCES.md](REFERENCES.md)
+2026-11-22, revised 2026-11-25 · Companion to [ROADMAP.md](ROADMAP.md) and [REFERENCES.md](REFERENCES.md)
 
 Kripke is a TLA+ model checker in Rust for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC, takes TLC's command line, and aims to give TLC's answers (verdict, violated name, distinct states, depth, shortest counterexample) faster and in less memory, on runs of billions of states that last many hours.
 
@@ -40,15 +40,16 @@ kripke-oracle: runs TLC and the other oracles on the same inputs, compares resul
 | Crate | Job | Depends on (planned) |
 | --- | --- | --- |
 | `kripke-ir` | The semantic tree: modules, definitions, resolved expressions, levels, locations | none |
-| `kripke-sany` | SANY's XML export into `kripke-ir` | `kripke-ir`, an XML reader |
+| `kripke-sany` | SANY's XML export into `kripke-ir`; TLC's string order from the `.tla` sources | `kripke-ir`, an XML reader |
+| `kripke-syntax` | Kripke's own front end: lexer, parser, SANY's declaration order and levels, lowering to `kripke-ir` | `kripke-ir`; `kripke-sany` as its oracle in tests |
 | `kripke-cfg` | TLC configuration files | none |
-| `kripke-value` | Values with TLC's equality and ordering; fingerprints | none |
-| `kripke-eval` | Initial states, successors, state and action predicates | `kripke-ir`, `kripke-value` |
-| `kripke-check` | Search, fingerprint store, queue, traces, checkpoints, simulation, liveness | `kripke-eval`, `kripke-cfg`, `kripke-value` |
+| `kripke-value` | Values with TLC's equality and ordering, their canonical encoding and snapshots | none |
+| `kripke-eval` | Initial states, successors, state and action predicates, temporal formulas | `kripke-ir`, `kripke-value`, `kripke-cfg`, `kripke-sany` (the string order) |
+| `kripke-check` | Search, fingerprints and their store, queue, traces, checkpoints, simulation, liveness | `kripke-eval`, `kripke-cfg`, `kripke-ir`, `kripke-value` |
 | `kripke-oracle` | Oracle runs, a result cache, comparison | none of the above; reads kripke's output as it reads TLC's |
-| `kripke` | The command line, and the terminal view (`-tui`) | `kripke-check`, `kripke-sany`, `kripke-cfg`; ratatui with the `tui` feature |
+| `kripke` | The command line, and the terminal view (`-tui`) | `kripke-check`, `kripke-eval`, `kripke-syntax`, `kripke-sany`, `kripke-cfg`; ratatui with the `tui` feature |
 
-A crate gains a dependency on another when it first uses it (cargo warns on unused ones), so the table is the plan, not the manifests.
+The table follows the manifests as of 2026-11-25. `kripke-eval` and `kripke-check` reach `kripke-sany` only for `tlc_string_order`, which reads `.tla` sources and no XML (ROADMAP R4).
 
 ## Decisions
 
@@ -97,7 +98,7 @@ As built in K3c, the set holds whole fingerprints in a `HashSet` until it reache
 
 ### Traces from fingerprints
 
-As built in K1: the search keeps, per distinct state, its fingerprint and its parent's index (24 bytes), not the state. A counterexample walks the parents back to an initial state, then runs the actions again from it, taking at each step the successor whose fingerprint is the next one; each step is labelled with the action that produced it, located at its definition's body as TLC locates it (`<Next line 13, col 9 to line 13, col 39 of module Counter>`). Under `SYMMETRY` a state's fingerprint is the least over the permutations, and the trace shows the states the actions actually reached.
+As built in K1: the search keeps, per distinct state, its fingerprint and its parent's place in the log (21 bytes: "Checkpoints at batch boundaries"), not the state. A counterexample walks the parents back to an initial state, then runs the actions again from it, taking at each step the successor whose fingerprint is the next one; each step is labelled with the action that produced it, located at its definition's body as TLC locates it (`<Next line 13, col 9 to line 13, col 39 of module Counter>`). Under `SYMMETRY` a state's fingerprint is the least over the permutations, and the trace shows the states the actions actually reached.
 
 ### Breadth first, level by level
 
@@ -132,7 +133,7 @@ The search waits while a checkpoint is written: 0.17 s on `DrF_Vac_Leased` at 1.
 
 ### TLC's command line, TLC's output, and a JSON result
 
-Scripts written for TLC (`dr-run.sh` greps `is violated|No error has been found` and `distinct states found`) run unchanged: the same options, messages and exit codes. Each run also writes a JSON result (verdict, violated name, counts, depth, time, collision estimate, workers, machine, kripke's version, hashes of the inputs), so tables such as bulkhead's `VERIFICATION.md` come from data rather than log scraping, with the machine and date the docs require.
+Scripts written for TLC (`dr-run.sh` greps `is violated|No error has been found` and `distinct states found`) run unchanged: the same options, messages and exit codes. With `-result FILE` a run also writes a JSON result (verdict, violated name, counts, depth, a counterexample's length, time, collision estimate, workers and cores, kripke's version, the digest of the reachable set; not yet the counterexample's states, the machine or hashes of the inputs: ROADMAP J1), so tables such as bulkhead's `VERIFICATION.md` come from data rather than log scraping, with the machine and date the docs require.
 
 `-tui`, an option of kripke's own and never a default, is the one exception, and only for a person at a terminal: a view of the search in place of the progress lines, then the result. Its stdout once the view closes is a summary (the verdict, the counterexample's length, the counts, and where the full output is), not TLC's messages; the full output, the plain run's line for line, goes to `kripke.out` in the run's directory as the run goes, so a run killed midway keeps it up to then, and `-recover` appends to it. Exit codes and the JSON result do not change, and without a terminal `-tui` prints TLC's messages as a plain run does. The view lives in the `kripke` crate behind the `tui` cargo feature, fed by the search's progress events through the callback every run has, so `kripke-check` knows nothing of it; the search reports every second for it instead of every minute, which changes no result: a report is taken at a batch boundary and does not move one ("Breadth first, level by level").
 
@@ -191,11 +192,11 @@ Not planned: kripke checks on one machine. A later mode with one coordinating pr
 
 ## Improvements beyond TLC
 
-Planned in the roadmap, each to be measured against TLC on the same machine:
+Each measured against TLC on the same machine (BASELINE.md) or, where it has not been, said so in the roadmap:
 
-- **Wider fingerprints** at TLC's bytes per state (above): no reruns with another `-fp`.
-- **A compact queue** (above): less disk on long runs.
-- **Checkpoints without the pause** (above).
+- **Wider fingerprints** at TLC's bytes per state (above): no reruns with another `-fp`. Built; 85 bits kept on the 5.79 billion state run, a collision estimate of 4.3 × 10⁻⁷ against TLC's 1.3.
+- **A compact queue** (above): rows of about 40 bytes a state, in memory. Built; the queue on disk (ROADMAP K3b) is not, and kripke's trace log is larger than TLC's (21 bytes a state against about 12.5), so on the 5.79 billion state run kripke's disk use was above TLC's.
+- **Checkpoints without the pause** (above). Built.
 - **Several reachability goals in one search.** Bulkhead has dozens of vacuity configurations (`Vac_*`), each a separate run that shows one predicate is reachable. One search checks all of them and gives the shortest trace to each: `-reach P,~Q` (built 2026-11-25), each goal's first state in TLC's order taken in phase 2 from bits phase 1 computed on the workers, the search stopping when all are reached. On bulkhead's `DrR_Vac_DrWrite`, `_Failback`, `_Loss` and `_Ship` (four goals of one model) and `DrF_Vac_Leased` and `_Run` (two), each goal's trace is the counterexample of its configuration run alone.
 - **A digest of the reachable set.** Bulkhead checks that a model with its new switches off has its parent's states by comparing counts. An order-independent digest of every fingerprint reached, `reached_digest` in the JSON result (built 2026-11-25: the wrapping sum of the fingerprints), compares the sets themselves.
 - **The JSON result** (above).
@@ -217,12 +218,13 @@ Each difference kripke keeps on purpose: what TLC does, what kripke does, and wh
 - **The size of the liveness check.** TLC's line before the check, `Checking N branches of temporal properties for the complete state space with M total distinct states`, counts in `M` the nodes of its products with the tableaux; kripke's gives the distinct states and leaves `N branches of` out. Its `Implied-temporal checking--satisfiability problem has N branches.` before the search is TLC's.
 - **No `-nowarning`.** TLC follows some warnings with `(Use the -nowarning option to disable this warning.)`; kripke has no such option and leaves the line out. The other lines around the liveness check are TLC's.
 - **`RandomElement` and `\cdot`.** TLC's `RandomElement` draws at random, from a generator reseeded at each state from its fingerprint and `-seed`; kripke's choice is a function of the set and `-seed`, the same on every worker and in every evaluation, which a specification may not rely on either way. TLC counts the states between the two halves of `A \cdot B` among the states generated; kripke counts only the states `A \cdot B` leads to, so its states generated are fewer (the distinct states and the depth agree).
-- **The first message.** kripke prints `kripke 0.1.0` where TLC prints `TLC2 Version ...`, and no `Parsing file` or `Semantic processing` lines (SANY runs quietly).
+- **The first message.** kripke prints `kripke 0.1.0` where TLC prints `TLC2 Version ...`, and no `Parsing file` or `Semantic processing` lines (its own front end prints none, and SANY, when asked for, runs quietly).
 
 ## Risks
 
 - **TLC's ordering is intricate.** Exact counts under `CHOOSE`, `SYMMETRY` and enumeration order depend on reproducing TLC's value ordering exactly; tla-mc found `SYMMETRY` with `VIEW` needed TLC's internal ordering too. The oracle harness finds the differences; the references explain them.
-- **SANY's XML export has gaps.** F1 found two (above), both worked around. Configuration overrides (`Op <- Other`) are the checker's to apply, by name, and are untested until K1.
-- **SANY's variable order must be reproduced by kripke's parser.** TLC's state printing, and anything else that follows TLC's variable order, depends on it; P1 has to find out how SANY orders declarations.
-- **The fingerprint store is the hardest part to get right and fast.** Spike S1 measured it before the disk tier (above); the store gets property tests against a plain `HashSet`.
+- **SANY's XML export has gaps.** The import found two (above), both worked around. Since kripke's own front end became the command's, the export matters only as that front end's oracle in tests.
+- **SANY's variable order is reproduced by simulating its hash table.** TLC's state printing, and anything else that follows TLC's variable order, depends on it; `kripke-syntax` gives SANY's order on the 438 modules of both corpora, and a module outside them whose context grows the table another way would show as a state printed in another order, not as a wrong count.
+- **The fingerprint store is the hardest part to get right and fast.** Spike S1 measured it before the disk tier (above); the store has property tests against a plain `HashSet`. Its files are not yet written to survive a power loss (ROADMAP R1).
+- **Kripke is days old.** Its results have been compared with TLC on two corpora; a model outside them may meet an evaluator path no test has run (ROADMAP R6). A result that matters is confirmed with TLC where TLC can finish the run.
 - **Others are moving fast.** At least five native TLA+ checkers appeared between September and November 2026 (REFERENCES.md). Kripke's reasons to exist are the improvements above, fit to the user's models, and its conventions; if one of them makes kripke's goals moot, that is worth knowing early.
