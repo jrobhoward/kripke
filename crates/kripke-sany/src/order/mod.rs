@@ -1,4 +1,4 @@
-//! TLC's order of strings (ROADMAP V2).
+//! TLC's order of strings (DESIGN.md, "TLC's string order, reproduced").
 //!
 //! TLC orders strings and model values by when it first interned their
 //! text. Before it checks a spec it interns, in order: the values of the

@@ -4,7 +4,7 @@
 //! rebuild the set of states seen.
 //!
 //! Entries are kept in memory up to a cap, then appended to `log.bin` in
-//! the run's directory, made then (ROADMAP K3d): at 5.79 billion states
+//! the run's directory, made then (DESIGN.md, "Checkpoints at batch boundaries"): at 5.79 billion states
 //! the log is 122 GB, more than the memory of the machines it runs on.
 //! An entry on disk is 21 bytes, the fingerprint (16) and the parent's
 //! place (5), little-endian; 40 bits place 1.1 trillion states, where 32

@@ -492,6 +492,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `-help` lists `-help` and `-version` with the other options, and says
+  that `-xml FILE` reads SANY's export instead of kripke's own front end
+  or SANY.
 - `kripke-check`: errors of the run's directory are a type, `StoreError`
   (the system's error with its kind, so that a full disk is told from a
   damaged file; a file not as it was written; no checkpoint; a checkpoint

@@ -1,6 +1,6 @@
 //! A breadth-first search over `kripke-eval`, for tests: TLC's counts
 //! (initial states, distinct states, states generated, depth) and the
-//! first violation, to compare with TLC's results. ROADMAP K1 builds the
+//! first violation, to compare with TLC's results. `kripke-check` is the
 //! real search; this one is small on purpose.
 
 // Each test crate that includes this module uses only part of it.
@@ -87,7 +87,7 @@ pub fn explore(
         .iter()
         .map(|n| body(model, &n.text))
         .collect();
-    // Only `[][A]_v` properties: liveness is ROADMAP L1's.
+    // Only `[][A]_v` properties: liveness is `kripke-check`'s.
     let properties: Vec<(&str, &Expr)> = config
         .properties
         .iter()

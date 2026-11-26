@@ -77,8 +77,7 @@ kripke-value = { path = "crates/kripke-value" }
 unsafe_op_in_unsafe_fn = "forbid"
 missing_docs = "warn"
 missing_debug_implementations = "warn"
-# cargo-fuzz builds with `--cfg fuzzing`; fuzz/ arrives with the parser
-# (ROADMAP P2).
+# cargo-fuzz builds the targets in fuzz/ with `--cfg fuzzing`.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]

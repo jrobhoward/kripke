@@ -1,4 +1,5 @@
-//! The terminal interface (ROADMAP U1), built with the `tui` feature and
+//! The terminal interface (DESIGN.md, "TLC's command line, TLC's output,
+//! and a JSON result"), built with the `tui` feature and
 //! shown with `-tui`: the time running, the states found per level, the
 //! pace and the queue, memory and disk in use, and the result once the
 //! search ends.

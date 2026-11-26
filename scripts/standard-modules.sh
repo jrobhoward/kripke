@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy TLC's standard modules (Naturals, Sequences, TLC, ...) out of
 # tla2tools.jar into crates/kripke-sany/standard-modules/. kripke-sany's
-# string order reads their tokens as SANY does (ROADMAP V2), so they must be
+# string order reads their tokens as SANY does (docs/DESIGN.md, "TLC's string order, reproduced"), so they must be
 # the files of the jar whose results kripke matches; rerun this, and update
 # docs/REFERENCES.md's oracle versions, when moving to a new jar.
 #

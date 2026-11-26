@@ -65,6 +65,8 @@ Thousand lookups a second (each one block of about 8.7 KB read, decoded and sear
 - **A run on disk costs what DESIGN.md said**: 8.53 bytes a key at 10⁹, about 8.2 at 5.8 × 10⁹ by the same formula (2 + 96 − log₂ n bits), with 0.02 bytes a key of index in memory.
 - **Random lookups from the disk are slow, so K3 must keep most off it.** 93,000 a second on 16 threads from NVMe. A Bloom filter keeps 99.2% of absent keys off the disk for 1.25 bytes a key in memory (7.2 GB at 5.8 × 10⁹); a duplicate of a state whose fingerprint is on disk still costs a read. Whether that is fast enough depends on how many duplicates are of states already spilled, which K3 measures first; if too many, K3 merges a level's candidates against the runs in one sequential pass.
 
+The plan these numbers were taken for, as DESIGN.md gave it then: in memory, the next 62 bits of a fingerprint in an 8-byte slot (one bit marking it taken), filled lock-free by compare-and-swap with linear probing; on disk, sorted runs of 96-bit fingerprints in Elias-Fano blocks of 1,024, an index entry a block and a Bloom filter a run in memory (tla-mc's layout), with lookups or a merge of each level's candidates to be chosen by K3's measurement. K3c built something else in two places: the slot keeps 55 bits and an 8-bit distance from home, and a run's keys are b + 55 bits, b the table's bits (DESIGN.md, "Fingerprints").
+
 ## Rerun
 
 ```bash

@@ -5,7 +5,8 @@
 //! a log of fingerprints and parents. Fingerprints are 128-bit
 //! ([`Fingerprinter`]), reduced by `SYMMETRY`, on several workers, with
 //! the set of seen states and the trace log on disk past memory, and
-//! checkpoints. ROADMAP K5 adds simulation and L1 liveness.
+//! checkpoints. Random simulation (`-simulate`), and liveness after the
+//! search (DESIGN.md, "Liveness").
 
 #![forbid(unsafe_code)]
 

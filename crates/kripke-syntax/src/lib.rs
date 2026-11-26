@@ -1,7 +1,8 @@
-//! kripke's own TLA+ front end (ROADMAP P1), so that kripke can check a
-//! specification without Java: the lexer and the parser to a syntax tree;
-//! name resolution and level checking follow, compared with SANY's
-//! semantic tree.
+//! kripke's own TLA+ front end, so that kripke can check a specification
+//! without Java: the lexer, the parser to a syntax tree, SANY's order of
+//! declarations and definitions, the lowering to `kripke-ir`'s semantic
+//! tree with names resolved, and SANY's levels, compared with SANY's export
+//! (DESIGN.md, "The semantic tree is the front end's boundary").
 //!
 //! ```
 //! use kripke_syntax::{ExprKind, Unit, parse};

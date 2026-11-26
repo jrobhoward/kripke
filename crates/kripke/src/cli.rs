@@ -31,6 +31,8 @@ Options (TLC's spelling and meaning):
                       seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
+  -help               this text
+  -version            the version
 
 Options of kripke's own:
   -result FILE        write the run's result as JSON to FILE
@@ -38,7 +40,8 @@ Options of kripke's own:
                       specification defines, ~ negating one; each reported
                       with its shortest behavior or as not reached, the
                       search stopping once all are reached
-  -xml FILE           read SANY's XML export from FILE instead of running SANY
+  -xml FILE           read SANY's XML export from FILE, instead of kripke's
+                      own front end or SANY
   -tui                a terminal view of the search and its result, with the
                       full output in kripke.out in the run's directory (see
                       -metadir); needs a terminal
@@ -48,8 +51,6 @@ separated as in PATH; KRIPKE_SANY_JAR names tla2tools.jar, to read modules
 through SANY rather than kripke's own parser, and KRIPKE_JAVA the java to
 run it with (default: java); NO_COLOR, set to anything, draws -tui without
 colours.
-  -help               this text
-  -version            the version
 ";
 
 /// How many worker threads to search with.
@@ -102,7 +103,8 @@ pub struct CheckArgs {
     pub seed: Option<i64>,
     /// `-result`: where to write the JSON result.
     pub result: Option<PathBuf>,
-    /// `-xml`: SANY's export to read instead of running SANY.
+    /// `-xml`: SANY's export to read instead of kripke's own front end or
+    /// SANY.
     pub xml: Option<PathBuf>,
     /// `-tui`: show the search in the terminal view.
     pub tui: bool,

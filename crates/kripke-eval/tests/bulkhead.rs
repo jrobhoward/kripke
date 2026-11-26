@@ -4,7 +4,7 @@
 //! worker, 2026-11-22 (kripke-oracle's records). Runs when
 //! `KRIPKE_CORPUS_BULKHEAD` names a bulkhead checkout and `KRIPKE_TLC_JAR`
 //! names tla2tools.jar (with `java` on `PATH`); skips, saying so,
-//! otherwise. Liveness properties are not checked (ROADMAP L1).
+//! otherwise. Liveness properties are not checked here (`kripke-check` does).
 
 #![allow(non_snake_case)]
 #![allow(clippy::unwrap_used)]

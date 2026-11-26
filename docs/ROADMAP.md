@@ -120,8 +120,4 @@ Puzzles as specifications: a search for a state is a model check whose counterex
 
 ## Doc debt
 
-From the review of 2026-11-25; README, DESIGN's crate table and risks, and CLAUDE.md's layout were corrected then.
-
-- **Rustdoc cites roadmap items that are gone.** About 20 comments name finished items (`ROADMAP V2` six times, `K1`, `P2`, `P3`, `U1`, `X1`, `K3d`); they should name the DESIGN.md section instead. `kripke-check`'s crate doc still says "ROADMAP K5 adds simulation and L1 liveness". `Cargo.toml`'s `unexpected_cfgs` comment says `fuzz/` arrives with the parser.
-- **`-help`.** `-xml FILE` reads "instead of running SANY", from before kripke's own front end; `-help` and `-version` are listed after the environment paragraph.
-- **DESIGN.md's "Fingerprints"** gives spike S1's plan (62 kept bits, 96-bit runs) before what was built (55 and b + 55); the plan belongs in the spike's README, the section to what was built.
+Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done"). None open (2026-11-26).

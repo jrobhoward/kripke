@@ -1,4 +1,4 @@
-//! Liveness (ROADMAP L1 and L2; DESIGN.md, "Liveness").
+//! Liveness (DESIGN.md, "Liveness").
 //!
 //! Each property `P` is checked by looking for a behavior that satisfies
 //! the specification's fairness and `~P`. Their conjunction, in negation

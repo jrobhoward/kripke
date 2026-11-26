@@ -7,7 +7,8 @@
 //! TLC's ordering decides what `CHOOSE` returns and the order in which
 //! sets are enumerated, and so the states a model reaches: strings and
 //! model values compare by their [`Symbol`]'s place in a [`Symbols`]
-//! table, which the front end fills in TLC's intern order (ROADMAP V2).
+//! table, which the front end fills in TLC's intern order (DESIGN.md,
+//! "TLC's string order, reproduced").
 //! Comparisons TLC refuses (`1 = "a"`) are errors here too. Constructors
 //! normalize, so that equal values share one representation, and
 //! [`encode`] gives the canonical bytes a fingerprint hashes, independent

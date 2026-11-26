@@ -4,8 +4,8 @@
 //! its intern table (`util.UniqueString.compareTo`): the order in which it
 //! first saw each text while reading the configuration, starting up and
 //! parsing. A [`Symbol`]'s id is its position in a [`Symbols`] table, and
-//! symbols compare by id, so interning texts in TLC's order (ROADMAP V2)
-//! before building values makes every comparison TLC's.
+//! symbols compare by id, so interning texts in TLC's order (DESIGN.md,
+//! "TLC's string order, reproduced") before building values makes every comparison TLC's.
 
 use std::collections::HashMap;
 use std::sync::Arc;

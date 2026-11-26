@@ -1,4 +1,4 @@
-//! The tableau of a temporal formula (ROADMAP L2; DESIGN.md, "Liveness").
+//! The tableau of a temporal formula (DESIGN.md, "Liveness").
 //!
 //! The parts of a case that are not `[]<>c`, `<>[]c`, `[]c` or a condition
 //! of the first state (`~(P ~> Q)`, `<>(P /\ []~Q)`, among them) are

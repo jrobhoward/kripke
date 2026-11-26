@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
-use super::{CheckArgs, Command, Mode, Workers, parse};
+use super::{CheckArgs, Command, Mode, USAGE, Workers, parse};
 use crate::error::CliError;
 
 fn args(line: &str) -> Vec<OsString> {
@@ -262,4 +262,25 @@ fn parse____tui_in_a_build_without_it____is_refused_naming_the_feature() {
     let got = parse(args(line));
 
     assert_eq!(got, Err(CliError::NotBuilt("-tui", "tui")));
+}
+
+#[test]
+fn usage____help_and_version____listed_with_the_options() {
+    let environment = USAGE.find("Environment:").unwrap();
+
+    let help = USAGE.find("  -help ").unwrap();
+    let version = USAGE.find("  -version ").unwrap();
+
+    assert!(help < environment && version < environment, "{USAGE}");
+}
+
+#[test]
+fn usage____xml____replaces_either_front_end() {
+    let text = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let got = text.contains(
+        "-xml FILE read SANY's XML export from FILE, instead of kripke's own front end or SANY",
+    );
+
+    assert!(got, "{USAGE}");
 }

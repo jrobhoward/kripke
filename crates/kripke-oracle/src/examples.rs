@@ -6,8 +6,8 @@
 //! the configuration, how TLC ran it (`mode`), and what it found
 //! (`result`, and for some `distinctStates`, `totalStates` and
 //! `stateDepth`). Only exhaustive searches are models here: `generate` and
-//! `simulate` wait for simulation (ROADMAP K5), and `symbolic` models are
-//! Apalache's. A model is named after its specification's directory and
+//! `simulate` models, random runs, are left out, and `symbolic` models
+//! are Apalache's. A model is named after its specification's directory and
 //! its configuration's path there: `DieHard.DieHard`,
 //! `CarTalkPuzzle.Model_1.MC`.
 

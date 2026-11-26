@@ -344,7 +344,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     };
     let exported = match &args.xml {
         Some(xml) => std::fs::read_to_string(xml).map_err(|e| format!("{}: {e}", xml.display())),
-        // SANY only when asked (ROADMAP P3): `KRIPKE_SANY_JAR` names the
+        // SANY only when asked: `KRIPKE_SANY_JAR` names the
         // jar; `KRIPKE_TLC_JAR`, which the oracle and scripts read, is not
         // asking.
         None => match env::var_os("KRIPKE_SANY_JAR") {
@@ -794,9 +794,6 @@ fn write_result(
     }
 }
 
-/// TLC's string order (ROADMAP V2), from the specification's source and
-/// the modules beside it; without it strings still compare, but not as in
-/// TLC, which a warning says.
 /// The directories `KRIPKE_TLA_LIBRARY` names, as `PATH` does: where
 /// modules are looked for after the specification's directory, as TLC's
 /// `TLA-Library` (the TLAPS library, an unpacked CommunityModules).
@@ -833,6 +830,9 @@ fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
     Ok((texts, ir))
 }
 
+/// TLC's string order (DESIGN.md, "TLC's string order, reproduced"), from
+/// the specification's source and the modules beside it; without it strings
+/// still compare, but not as in TLC, which a warning says.
 fn string_order(spec: &Path, config: &kripke_cfg::Config, out: &mut Out) -> Vec<String> {
     let dir = spec.parent().map(Path::to_owned).unwrap_or_default();
     let mut places = vec![dir];

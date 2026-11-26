@@ -1,4 +1,4 @@
-//! Temporal formulas, for liveness (ROADMAP L1; DESIGN.md, "Liveness").
+//! Temporal formulas, for liveness (DESIGN.md, "Liveness").
 //!
 //! A property or the specification's fairness is expanded into a
 //! [`Live`] tree: predicates of a state or of a step at the leaves, each

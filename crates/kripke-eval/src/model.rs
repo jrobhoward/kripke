@@ -91,8 +91,8 @@ pub struct Model {
 impl Model {
     /// Binds `spec`'s constants and overrides from `config`, and interns
     /// strings: the configuration's first, as TLC does, then the
-    /// specification's literals in definition order (ROADMAP V2 makes the
-    /// rest of the order TLC's).
+    /// specification's literals in definition order ([`Model::new_ordered`]
+    /// takes TLC's whole order instead).
     ///
     /// # Errors
     ///
