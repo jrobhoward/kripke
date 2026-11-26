@@ -25,8 +25,8 @@ defaults:
 jobs:
   # x86-64 and arm64: fingerprints, hashing and the state encoding must give
   # the same results on both. macOS (Apple Silicon) and Windows (x86-64)
-  # too (ROADMAP B1); `tests/tui.rs` skips where util-linux's `script` is
-  # missing, which is both.
+  # too (ROADMAP B1); `tests/tui.rs` runs on util-linux's `script` and
+  # macOS's, and is not built on Windows.
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

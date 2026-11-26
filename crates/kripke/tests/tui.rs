@@ -1,9 +1,9 @@
-//! The terminal view (`-tui`) on a pseudo-terminal, made by util-linux's
-//! `script`: the run's log against the plain run's output, the summary
-//! after the view, the terminal given back, and SIGTERM. Skipped, saying
-//! so, where `script` is not util-linux's.
+//! The terminal view (`-tui`) on a pseudo-terminal, made by `script`
+//! (util-linux's, or the BSDs' and macOS's): the run's log against the
+//! plain run's output, the summary after the view, the terminal given back,
+//! and SIGTERM. Skipped, saying so, where `script` is neither.
 
-#![cfg(all(feature = "tui", target_os = "linux"))]
+#![cfg(all(feature = "tui", unix))]
 #![allow(non_snake_case)]
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
@@ -44,17 +44,65 @@ fn model_args(spec: &str, cfg: &str) -> Vec<String> {
     ]
 }
 
-/// Whether util-linux's `script` is here; says so when it is not.
-fn have_script() -> bool {
-    let found = Command::new("script")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("util-linux"));
-    if !found {
-        eprintln!("skipped: util-linux's script is not installed");
-    }
-    found
+/// The `script` that makes the pseudo-terminal: its options differ.
+#[derive(Clone, Copy)]
+enum Script {
+    /// util-linux's: `script -qfec 'command' /dev/null`.
+    UtilLinux,
+    /// The BSDs' and macOS's: `script -qF /dev/null command...`, whose
+    /// status is always the command's.
+    Bsd,
 }
+
+impl Script {
+    /// The `script` here, if it is one of the two; says so when it is not.
+    fn find() -> Option<Self> {
+        let util_linux = Command::new("script")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("util-linux"));
+        let bsd = cfg!(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly",
+        ));
+        let found = if util_linux {
+            Some(Self::UtilLinux)
+        } else if bsd {
+            Some(Self::Bsd)
+        } else {
+            None
+        };
+        if found.is_none() {
+            eprintln!("skipped: neither util-linux's nor a BSD's script is installed");
+        }
+        found
+    }
+
+    /// The arguments that run the shell command line `command` on a
+    /// pseudo-terminal, its output on `script`'s stdout.
+    fn args(self, command: &str) -> Vec<String> {
+        match self {
+            Self::UtilLinux => vec![
+                "-qfec".to_owned(),
+                command.to_owned(),
+                "/dev/null".to_owned(),
+            ],
+            Self::Bsd => vec![
+                "-qF".to_owned(),
+                "/dev/null".to_owned(),
+                "sh".to_owned(),
+                "-c".to_owned(),
+                command.to_owned(),
+            ],
+        }
+    }
+}
+
+/// What the shell prints before it becomes kripke, with its process id.
+const PID: &str = "kripke-pid ";
 
 /// kripke on a pseudo-terminal of 100 by 30, its output read as it comes.
 struct Pty {
@@ -64,14 +112,18 @@ struct Pty {
 }
 
 impl Pty {
-    fn spawn(args: &[String]) -> Self {
+    fn spawn(script: Script, args: &[String]) -> Self {
         let quoted: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_kripke").to_owned())
             .chain(args.iter().cloned())
             .map(|a| format!("'{}'", a.replace('\'', r"'\''")))
             .collect();
-        let command = format!("stty cols 100 rows 30; exec {}", quoted.join(" "));
+        // `exec` keeps the shell's process id: `$$` is kripke's.
+        let command = format!(
+            "stty cols 100 rows 30; echo {PID}$$; exec {}",
+            quoted.join(" ")
+        );
         let mut child = Command::new("script")
-            .args(["-qfec", &command, "/dev/null"])
+            .args(script.args(&command))
             .env_remove("KRIPKE_TLC_JAR")
             .env_remove("NO_COLOR")
             .stdin(Stdio::piped())
@@ -115,6 +167,15 @@ impl Pty {
         false
     }
 
+    /// kripke's process id, once the shell has printed it.
+    fn pid(&self) -> u32 {
+        assert!(self.wait_for(PID), "no process id:\n{}", self.text());
+        let text = self.text();
+        let (_, rest) = text.split_once(PID).unwrap();
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap()
+    }
+
     fn send(&mut self, keys: &str) {
         self.stdin.write_all(keys.as_bytes()).unwrap();
         self.stdin.flush().unwrap();
@@ -137,21 +198,6 @@ impl Pty {
             thread::sleep(Duration::from_millis(50));
         }
     }
-}
-
-/// The process whose command line is kripke's with `marker` in it.
-fn kripke_pid(marker: &str) -> Option<u32> {
-    let binary = env!("CARGO_BIN_EXE_kripke");
-    fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
-        let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
-        let cmdline = fs::read(entry.path().join("cmdline")).ok()?;
-        let args: Vec<String> = cmdline
-            .split(|&b| b == 0)
-            .map(|a| String::from_utf8_lossy(a).into_owned())
-            .collect();
-        (args.first().map(String::as_str) == Some(binary) && args.iter().any(|a| a == marker))
-            .then_some(pid)
-    })
 }
 
 /// The text with escape sequences taken out.
@@ -228,9 +274,9 @@ fn plain_run(args: &[String]) -> Output {
 
 #[test]
 fn tui____violation_on_a_terminal____logs_the_plain_output_and_prints_a_summary() {
-    if !have_script() {
+    let Some(script) = Script::find() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let meta = dir.path().join("meta");
     let mut args = vec!["-metadir".to_owned(), meta.display().to_string()];
@@ -239,7 +285,7 @@ fn tui____violation_on_a_terminal____logs_the_plain_output_and_prints_a_summary(
     let mut tui_args = vec!["-tui".to_owned()];
     tui_args.extend(args.iter().cloned());
 
-    let mut pty = Pty::spawn(&tui_args);
+    let mut pty = Pty::spawn(script, &tui_args);
     assert!(pty.wait_for(" Result "), "no result:\n{}", pty.text());
     pty.send("q");
     let (status, text) = pty.wait();
@@ -268,9 +314,9 @@ fn tui____violation_on_a_terminal____logs_the_plain_output_and_prints_a_summary(
 
 #[test]
 fn tui____liveness_violation____logs_the_plain_output_and_prints_a_summary() {
-    if !have_script() {
+    let Some(script) = Script::find() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let meta = dir.path().join("meta");
     let mut args = vec!["-metadir".to_owned(), meta.display().to_string()];
@@ -279,7 +325,7 @@ fn tui____liveness_violation____logs_the_plain_output_and_prints_a_summary() {
     let mut tui_args = vec!["-tui".to_owned()];
     tui_args.extend(args.iter().cloned());
 
-    let mut pty = Pty::spawn(&tui_args);
+    let mut pty = Pty::spawn(script, &tui_args);
     assert!(pty.wait_for(" Result "), "no result:\n{}", pty.text());
     pty.send("q");
     let (status, text) = pty.wait();
@@ -301,9 +347,9 @@ fn tui____liveness_violation____logs_the_plain_output_and_prints_a_summary() {
 
 #[test]
 fn tui____specification_printing____logs_its_lines_as_the_plain_run_prints_them() {
-    if !have_script() {
+    let Some(script) = Script::find() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let meta = dir.path().join("meta");
     let mut args = vec![
@@ -317,7 +363,7 @@ fn tui____specification_printing____logs_its_lines_as_the_plain_run_prints_them(
     let mut tui_args = vec!["-tui".to_owned()];
     tui_args.extend(args.iter().cloned());
 
-    let mut pty = Pty::spawn(&tui_args);
+    let mut pty = Pty::spawn(script, &tui_args);
     assert!(pty.wait_for(" Result "), "no result:\n{}", pty.text());
     pty.send("q");
     let (status, text) = pty.wait();
@@ -334,9 +380,9 @@ fn tui____specification_printing____logs_its_lines_as_the_plain_run_prints_them(
 
 #[test]
 fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the_terminal_back() {
-    if !have_script() {
+    let Some(script) = Script::find() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let meta = dir.path().join("meta").display().to_string();
     let mut args = vec![
@@ -349,7 +395,7 @@ fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the
     ];
     args.extend(model_args("Walk", "WalkWide"));
 
-    let pty = Pty::spawn(&args);
+    let pty = Pty::spawn(script, &args);
     assert!(
         pty.wait_for(ENTER),
         "the view never opened:\n{}",
@@ -358,7 +404,7 @@ fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the
     // Let the search start before stopping it.
     thread::sleep(Duration::from_millis(1500));
     let midway = fs::read_to_string(Path::new(&meta).join("kripke.out")).unwrap();
-    let pid = kripke_pid(&meta).expect("kripke's process");
+    let pid = pty.pid();
     let killed = Command::new("kill")
         .args(["-TERM", &pid.to_string()])
         .status()
@@ -386,9 +432,9 @@ fn tui____sigterm_midway____stops_keeps_the_log_written_as_it_went_and_gives_the
 
 #[test]
 fn tui____sigterm_with_checkpoints_on____writes_one_at_the_stop_and_says_how_to_go_on() {
-    if !have_script() {
+    let Some(script) = Script::find() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let meta = dir.path().join("meta").display().to_string();
     // Thirty minutes between checkpoints, TLC's default: none is due.
@@ -402,14 +448,14 @@ fn tui____sigterm_with_checkpoints_on____writes_one_at_the_stop_and_says_how_to_
     ];
     args.extend(model_args("Walk", "WalkWide"));
 
-    let pty = Pty::spawn(&args);
+    let pty = Pty::spawn(script, &args);
     assert!(
         pty.wait_for(ENTER),
         "the view never opened:\n{}",
         pty.text()
     );
     thread::sleep(Duration::from_millis(1500));
-    let pid = kripke_pid(&meta).expect("kripke's process");
+    let pid = pty.pid();
     let killed = Command::new("kill")
         .args(["-TERM", &pid.to_string()])
         .status()

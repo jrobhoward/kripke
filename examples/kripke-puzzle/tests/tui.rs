@@ -1,12 +1,13 @@
 //! `--tui` end to end: kripke's terminal view on a pseudo-terminal made by
-//! util-linux's `script`, closed with a key once the result is written,
-//! and the answer after it. Skipped, saying so, without `script` or a
-//! `kripke` binary (`KRIPKE_BIN`, or the main workspace's build).
+//! `script` (util-linux's, or the BSDs' and macOS's), closed with a key
+//! once the result is written, and the answer after it. Skipped, saying
+//! so, without either `script` or a `kripke` binary (`KRIPKE_BIN`, or the
+//! main workspace's build).
 
 #![allow(non_snake_case)]
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,25 +30,44 @@ fn kripke() -> Option<PathBuf> {
     found
 }
 
-fn has_script() -> bool {
-    let found = Command::new("script")
+/// The arguments of this system's `script` that run the shell command line
+/// `command` on a pseudo-terminal: util-linux's, or the BSDs' and macOS's,
+/// whose options differ. None, saying so, without either.
+fn script_args(command: &str) -> Option<Vec<String>> {
+    let util_linux = Command::new("script")
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
-    if !found {
-        eprintln!("skipped: no `script` (util-linux) to make a terminal");
+    let bsd = cfg!(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    ));
+    if util_linux {
+        Some(vec![
+            "-qec".to_owned(),
+            command.to_owned(),
+            "/dev/null".to_owned(),
+        ])
+    } else if bsd {
+        Some(
+            ["-q", "/dev/null", "sh", "-c", command]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+    } else {
+        eprintln!("skipped: no `script` (util-linux's or a BSD's) to make a terminal");
+        None
     }
-    found
 }
 
 #[test]
 fn tui____on_a_terminal____shows_kripkes_view_then_the_answer() {
     let Some(kripke) = kripke() else { return };
-    if !has_script() {
-        return;
-    }
     let dir = tempfile::tempdir().unwrap();
     let model = dir.path().join("model");
     let command = format!(
@@ -56,8 +76,11 @@ fn tui____on_a_terminal____shows_kripkes_view_then_the_answer() {
         kripke.display(),
         model.display()
     );
+    let Some(args) = script_args(&command) else {
+        return;
+    };
     let mut child = Command::new("script")
-        .args(["-qec", &command, "/dev/null"])
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
