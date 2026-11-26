@@ -112,7 +112,7 @@ It's a chance to be more disciplined. If the design has a flaw (e.g. a race cond
 
 ### A day was too long
 
-In one of the specs from another of my projects, [bulkhead](https://github.com/jrobhoward/bulkhead), it involved exhaustive runs of billions of states (e.g. 16 hours for TLC).  Kripke takes about 7.
+In one of the specs from another of my projects, [bulkhead](https://github.com/jrobhoward/bulkhead), verification involved exhaustive runs of billions of states (e.g. 16 hours for TLC).  Kripke takes about 7.
 
 ### For "fun"
 
@@ -126,7 +126,7 @@ Write the rules as the next-state relation and "not solved" as an invariant, and
 
 ## Scope and limitations
 
-Kripke (today) is for one machine. At home I have (a workstation, a laptop and a Raspberry Pi), with no spec the workstation cannot run --so there is no distributed mode. Also out of scope:
+Kripke (today) is for one machine. At home I have {a workstation, a laptop and a Raspberry Pi}, with no spec the workstation cannot run --so there is no distributed mode. Also out of scope:
 
 - **The Toolbox, PlusCal translation and proofs.** TLC's translator turns PlusCal into TLA+; kripke checks the translation in the file. Proofs are skipped, as TLC skips them.
 - **Symbolic checking.** That is [Apalache](https://github.com/apalache-mc/apalache)'s territory.
