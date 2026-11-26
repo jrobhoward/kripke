@@ -131,7 +131,9 @@ All notable changes are recorded here. The format follows
 - `reached_digest` in the `-result` JSON: the wrapping sum of the
   fingerprints of the states found (of the view under `VIEW`), so that
   two runs reached the same set when their digests are equal; the same at
-  any worker count and across `-recover` (ROADMAP K7).
+  any worker count and across `-recover` (ROADMAP K7). Checked on
+  bulkhead's `DrF_Off1` and `L2_Crashes_Fixed1`, whose states are the same,
+  under one `VIEW` of their shared variables: the same digest.
 - Without `KRIPKE_TLC_JAR` or `-xml`, `kripke` reads the specification
   with its own front end (`kripke-syntax`), standard modules included, so
   no Java is needed; what it does not read yet it refuses by name. On

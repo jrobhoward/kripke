@@ -387,3 +387,14 @@ Every run gave the same verdict. Kripke and manyan gave the same distinct states
 | `L2_Crashes_Fixed1` | 16 | 31 min 23 s, 15.43 GB | 6 min 59 s, 31.50 GB | 8 min 20 s, 19.80 GB |
 
 Manyan ran `L2_Crashes_Fixed1` under a 48 GB memory limit and finished inside it. Peak memory a distinct state there: manyan about 117 bytes, kripke about 74, TLC about 57 (within a 24 GB heap). Spread of the three runs: within 4% of the median for kripke and manyan, up to 40% for TLC on the violated models at 12 and 16 workers.
+
+### Reachable-set digest (K7, 2026-11-26)
+
+The 16-core machine, 04:30 to 04:52, after R9 above, nothing else running (load 4.4 before the first run, from R9's last; the O1b comparison not running). Kripke's profile-guided build at 376ce76, 16 workers, its own front end. `DrF_Off1` and `L2_Crashes_Fixed1` (bulkhead's VERIFICATION.md: DrFailover with its DR switches off has FailoverL2's states exactly), each through a module extending its specification with `VIEW` the tuple of FailoverL2's 29 variables; `DrF_Off1` with `-deadlock`, as its group runs. Neither uses `SYMMETRY`.
+
+| Config | Distinct states | Generated | Depth | `reached_digest` | Time | Peak memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| `L2_Crashes_Fixed1`, `VIEW` | 288,754,513 | 445,710,149 | 340 | `02ad6e522a58b3e59aafb1f6c83b6d73` | 10 min 17 s | 19.81 GB |
+| `DrF_Off1`, `VIEW` | 288,754,513 | 445,710,149 | 340 | `02ad6e522a58b3e59aafb1f6c83b6d73` | 11 min 25 s | 19.97 GB |
+
+The same digest: the two runs reached the same set of views. Under `VIEW`, `L2_Crashes_Fixed1` took 10 min 17 s against 8 min 20 s without it in R9's row.
