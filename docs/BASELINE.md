@@ -412,3 +412,19 @@ The 16-core machine, 05:20 to 05:49, nothing else running (load 4.6 falling to 1
 `detector_chan96`'s `EnvironmentController` under kripke, 1 worker, 40 GB limit: stopped by the limit 33 s after its one initial state. ROADMAP X2 says why both use so much.
 
 `MultiPaxos_MC` (MultiPaxos-SMR, `SYMMETRY` over 3 replicas and 2 writes), 16 workers, both passing with 37,078,209 distinct states at depth 37, the machine otherwise idle: kripke's profile-guided build at 376ce76, 1,614.8 s (26 min 55 s; through `kripke-oracle`, 05:50, peak not recorded); TLC 2026.02.28, `-Xmx24g`, 7 min 17 s and 10.36 GB peak (06:31, load 7.6 falling from kripke's run). ROADMAP X2 has where kripke's time goes.
+
+### Simulation's throughput (K5, 2026-11-26)
+
+The 16-core machine, 16:25 to 16:47, nothing else running but the runs below, one after another (load 15.5 falling at the first, from a run that had just ended; 4 to 5 at the others). Bulkhead's FailoverL2 / `L2_Links_Fixed`, `-simulate` with 100,000 traces of at most 400 steps, `-deadlock`: TLC 2026.02.28 with `num=` divided by the workers (its `num` is per worker; DESIGN.md, "Simulation"), `-XX:+UseParallelGC -Xmx16g`; kripke's profile-guided build of a47b8e9 (`num=100000`). Time and peak memory from `/usr/bin/time`, whole runs.
+
+| Checker | Workers | Time | States checked | Peak memory |
+| --- | --- | --- | --- | --- |
+| TLC | 4 | 345.0 s | 60,976,244 | 3.53 GB |
+| kripke | 4 | 250.5 s | 60,756,802 | 0.28 GB |
+| TLC | 4 | 336.2 s | 60,965,132 | 3.51 GB |
+| kripke | 4 | 244.8 s | 60,764,402 | 0.28 GB |
+| TLC | 16 | 92.0 s | 60,971,628 | 5.73 GB |
+| kripke | 16 | 66.4 s | 60,760,881 | 0.45 GB |
+
+- **Pace:** kripke takes about 0.72 of TLC's time at 4 and at 16 workers, in about a twelfth of its memory.
+- **The same work:** both check about 61 million states for the 100,000 traces (0.3% apart). Each trace of kripke's runs to 400 steps; TLC reports a mean length of 361 at 4 workers and 314 at 16 for the same number of states checked, so its length statistic is not the mean of the traces' lengths, and the two are not compared.
