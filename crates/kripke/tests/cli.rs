@@ -1121,6 +1121,43 @@ fn kripke____vector_clocks_causal_order____is_refused_by_name() {
 }
 
 #[test]
+fn kripke____variable_read_before_it_has_a_value____is_reported_in_tlcs_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "---- MODULE E ----\nEXTENDS Naturals\nVARIABLES x, y\n";
+    let cases = [
+        (
+            "Init == x = y /\\ y = 0\nNext == UNCHANGED <<x, y>>\n",
+            "Error: In evaluation, the identifier y is either undefined or not an operator.\nline 4, col 13 to line 4, col 13 of module E\n",
+        ),
+        (
+            "Init == x = 0 /\\ y = 0\nNext == x' = y' + 1 /\\ y' = 0\n",
+            "Error: TLC threw an unexpected exception.\nThis was probably caused by an error in the spec or model.\nSee the User Output or TLC Console for clues to what happened.\nThe exception was a java.lang.RuntimeException\n: In evaluation, the identifier y is either undefined or not an operator.\nline 5, col 14 to line 5, col 14 of module E\n",
+        ),
+    ];
+    std::fs::write(dir.path().join("E.cfg"), "INIT Init\nNEXT Next\n").unwrap();
+
+    for (body, want) in cases {
+        std::fs::write(dir.path().join("E.tla"), format!("{head}{body}====\n")).unwrap();
+        let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("E.cfg"))
+            .arg(dir.path().join("E.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap();
+
+        // TLC 2026.02.28's text (its nested positions aside) and status.
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(75), "{text}");
+        assert!(text.contains(want), "{text}");
+    }
+}
+
+#[test]
 fn kripke____semantic_errors____are_all_reported_as_sany_reports_them() {
     let dir = tempfile::tempdir().unwrap();
     let spec = dir.path().join("U.tla");

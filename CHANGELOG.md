@@ -514,6 +514,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A variable read before it has a value is reported in TLC's words (`In
+  evaluation, the identifier y is either undefined or not an operator.`, its
+  place on the next line; in the next-state action inside TLC's report of a
+  Java exception, as TLC prints it).
 - Semantic errors are reported as SANY reports them: every unknown name
   (`Unknown operator: `y'.`) and every operator given the wrong number of
   arguments (`The operator F requires 2 arguments.`, a check kripke did not

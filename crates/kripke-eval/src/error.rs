@@ -52,6 +52,26 @@ fn at(loc: &Option<Loc>) -> String {
     loc.as_ref().map_or_else(String::new, |l| format!(" ({l})"))
 }
 
+/// TLC's report of a variable read before it has a value.
+fn unassigned(variable: &str, primed: bool, loc: Option<&Loc>) -> String {
+    let mut out = String::new();
+    if primed {
+        out.push_str(
+            "TLC threw an unexpected exception.\n\
+             This was probably caused by an error in the spec or model.\n\
+             See the User Output or TLC Console for clues to what happened.\n\
+             The exception was a java.lang.RuntimeException\n: ",
+        );
+    }
+    out.push_str(&format!(
+        "In evaluation, the identifier {variable} is either undefined or not an operator."
+    ));
+    if let Some(l) = loc {
+        out.push_str(&format!("\n{l}"));
+    }
+    out
+}
+
 /// Why a standard module's operator fails on its arguments: reported as
 /// [`EvalError::Eval`] where it was applied, in these words.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -176,8 +196,10 @@ pub enum EvalError {
         loc: Option<Loc>,
     },
     /// A variable read before it has a value: an unprimed one in the
-    /// initial predicate, or a primed one in the next-state action.
-    #[error("{}{} is used before it has a value{}", variable, if *primed { "'" } else { "" }, at(loc))]
+    /// initial predicate, or a primed one in the next-state action. In
+    /// TLC's words, its place on the next line; in the next-state action
+    /// inside TLC's report of a Java exception, as TLC prints it.
+    #[error("{}", unassigned(variable, *primed, loc.as_ref()))]
     Unassigned {
         /// The variable.
         variable: String,
