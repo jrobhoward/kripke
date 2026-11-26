@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Json's `JsonDeserialize` and `ndJsonDeserialize` read a file as TLC's
+  Java override does (probed against TLC 2026.02.28): an object is a record,
+  an array a tuple, a number an integer (its fraction cut off, wrapped to 32
+  bits), `null` refused; the path relative to the working directory. Through
+  serde_json in kripke-eval.
 - `scripts/check.sh coverage` runs the tests under cargo-llvm-cov and
   gives each file's share of lines run (`target/check/coverage.txt`) and
   the total; not among the default checks, and no threshold.

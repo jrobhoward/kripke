@@ -50,6 +50,9 @@ pub(crate) enum StdOp {
     RandomSubset,
     /// `IOEnv` of the CommunityModules' IOUtils: the process's environment.
     IoEnv,
+    /// `JsonDeserialize(file)` of module Json, or `ndJsonDeserialize` when
+    /// true: a file's JSON as a value (TLC's Java override).
+    JsonDeserialize(bool),
     TlcSet,
     /// CommunityModules' `AreConnectedIn(m, n, G)`, of `UndirectedGraphs`
     /// when true.
@@ -283,6 +286,7 @@ pub(crate) fn apply<'v>(
         | StdOp::RandomElement
         | StdOp::RandomSubset
         | StdOp::IoEnv
+        | StdOp::JsonDeserialize(_)
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents

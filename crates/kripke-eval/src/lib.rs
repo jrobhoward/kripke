@@ -14,6 +14,7 @@
 mod action;
 mod error;
 mod eval;
+mod json;
 mod model;
 pub mod output;
 mod split;

@@ -711,6 +711,7 @@ dependencies = [
  "kripke-ir",
  "kripke-sany",
  "kripke-value",
+ "serde_json",
  "thiserror",
 ]
 

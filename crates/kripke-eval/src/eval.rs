@@ -1324,6 +1324,26 @@ impl Model {
                 }
                 Value::function(pairs).map_err(|e| EvalError::value(&e, loc))
             }
+            // `JsonDeserialize(file)` and `ndJsonDeserialize(file)`: the
+            // file, relative to the working directory as TLC reads it,
+            // as a value (`json`).
+            StdOp::JsonDeserialize(lines) => {
+                let [f] = args else {
+                    return Err(fail("JsonDeserialize takes one argument".to_owned()));
+                };
+                let name = self.arg_value(f, env, ctx)?;
+                let Some(path) = name.as_text(&self.symbols) else {
+                    return Err(fail(
+                        "the argument of JsonDeserialize must be a string".to_owned(),
+                    ));
+                };
+                let text = std::fs::read_to_string(path).map_err(|e| {
+                    let kind = e.to_string();
+                    let kind = kind.split(" (os error").next().unwrap_or(&kind);
+                    fail(format!("{path} ({kind})"))
+                })?;
+                crate::json::read(&text, lines, &self.symbols, env.arena()).map_err(fail)
+            }
             // `RandomSubset(k, S)`: `k` elements of `S`, all of them when
             // it has no more, as TLC; drawn as `RandomElement` draws, a
             // partial shuffle from the draw.

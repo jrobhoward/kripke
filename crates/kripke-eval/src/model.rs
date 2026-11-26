@@ -160,6 +160,13 @@ impl Model {
                 if module == "IOUtils" && name == "IOEnv" && def.params.is_empty() {
                     return Some(StdOp::IoEnv);
                 }
+                if module == "Json" && def.params.len() == 1 {
+                    match name {
+                        "JsonDeserialize" => return Some(StdOp::JsonDeserialize(false)),
+                        "ndJsonDeserialize" => return Some(StdOp::JsonDeserialize(true)),
+                        _ => {}
+                    }
+                }
                 if let Some(u) = undirected {
                     match (name, def.params.len(), u) {
                         ("AreConnectedIn", 3, _) => return Some(StdOp::AreConnectedIn(u)),

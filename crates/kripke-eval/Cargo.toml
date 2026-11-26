@@ -14,6 +14,7 @@ bumpalo = { workspace = true }
 kripke-cfg = { workspace = true }
 kripke-ir = { workspace = true }
 kripke-value = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
