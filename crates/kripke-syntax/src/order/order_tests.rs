@@ -104,3 +104,34 @@ fn tokenize____operators_comments_and_strings____read_as_sany() {
     );
     assert_eq!(tokens[11].kind, Kind::String);
 }
+
+#[test]
+fn tokenize____any_bytes_in_a_module____never_panics_and_keeps_order() {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    };
+    let pieces = [
+        "x", "\\in", "/\\", "(*", "*)", "\"", "\\", "\\*", "\n", " ", "<<", "1", "\\b1", "'",
+        "MODULE", "----", "====", "\u{2200}", "@", "\t",
+    ];
+    let sources: Vec<String> = (0..2000)
+        .map(|_| {
+            let n = next() % 40;
+            let body: String = (0..n)
+                .map(|_| pieces[(next() % pieces.len() as u64) as usize])
+                .collect();
+            format!("---- MODULE M ----\n{body}\n====\n")
+        })
+        .collect();
+
+    let tokenized: Vec<_> = sources.iter().map(|s| tokenize(s)).collect();
+
+    for got in tokenized.iter().flatten() {
+        let places: Vec<(usize, usize)> = got.iter().map(|t| (t.line, t.column)).collect();
+        assert!(places.windows(2).all(|w| w[0] <= w[1]), "{places:?}");
+    }
+}
