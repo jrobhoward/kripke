@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use kripke_cfg::Config;
 use kripke_eval::Model;
+use xxhash_rust::xxh3::xxh3_128;
 
-use super::Checkpointing;
+use super::{CHUNK, Checkpointing, Hashed};
 use crate::error::{CheckError, StoreError};
 use crate::search::{Event, Options, Outcome, Verdict, check};
 use crate::tracelog::LOG_MEM;
@@ -639,4 +640,26 @@ fn is_run_file____each_kind____only_the_run_files() {
             true, true, true, true, true, true, false, false, false, false, false
         ]
     );
+}
+
+#[test]
+fn hashed____written_in_chunks____is_the_bytes_then_their_digest_as_one_buffer_gave() {
+    let (_tmp, dir) = dir();
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("states-1.bin");
+    let data: Vec<u8> = (0..3 * CHUNK + 12_345)
+        .map(|i| (i * 31 % 251) as u8)
+        .collect();
+    let mut out = Hashed::create(&path).unwrap();
+
+    for piece in data.chunks(4_000) {
+        out.buf().extend_from_slice(piece);
+        out.spill().unwrap();
+    }
+    let digest = out.finish().unwrap();
+
+    let mut expected = data.clone();
+    expected.extend_from_slice(&xxh3_128(&data).to_le_bytes());
+    assert_eq!(digest, xxh3_128(&data));
+    assert_eq!(fs::read(&path).unwrap(), expected);
 }

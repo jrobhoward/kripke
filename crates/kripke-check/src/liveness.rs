@@ -1489,7 +1489,10 @@ fn tarjan(n: usize, succ: impl Fn(usize) -> Vec<usize>) -> Vec<Option<usize>> {
 /// The behaviour graph as a checkpoint keeps it (`graph-N.bin`): little
 /// endian, counts before lists, `u64::MAX` for none.
 mod saved {
+    use std::io;
+
     use super::{Early, Fingerprint, Graph, HashMap, HashSet, Recorded};
+    use crate::checkpoint::Hashed;
 
     const NO: u64 = u64::MAX;
 
@@ -1508,14 +1511,21 @@ mod saved {
         }
     }
 
-    /// The graph, in bytes.
-    pub(crate) fn write(g: &Graph, out: &mut Vec<u8>) {
+    /// The graph, in bytes, into `file` a chunk at a time.
+    ///
+    /// # Errors
+    ///
+    /// The system's.
+    pub(crate) fn write(g: &Graph, file: &mut Hashed) -> io::Result<()> {
+        let out = file.buf();
         put(out, g.table.len() as u64);
         for bits in &g.table {
-            put_bits(out, bits);
+            put_bits(file.buf(), bits);
+            file.spill()?;
         }
-        put(out, g.steps.len() as u64);
+        put(file.buf(), g.steps.len() as u64);
         for s in &g.steps {
+            let out = file.buf();
             match s {
                 None => put(out, NO),
                 Some(steps) => {
@@ -1533,14 +1543,17 @@ mod saved {
                     }
                 }
             }
+            file.spill()?;
         }
-        put(out, g.initial.len() as u64);
+        put(file.buf(), g.initial.len() as u64);
         for (fp, bits) in &g.initial {
-            put_fp(out, *fp);
-            put_bits(out, bits);
+            put_fp(file.buf(), *fp);
+            put_bits(file.buf(), bits);
+            file.spill()?;
         }
-        put(out, g.early.len() as u64);
+        put(file.buf(), g.early.len() as u64);
         for e in &g.early {
+            let out = file.buf();
             put(out, e.property as u64);
             put(out, e.disjunct as u64);
             let mut pred: Vec<_> = e.pred.iter().collect();
@@ -1574,7 +1587,9 @@ mod saved {
                 put(out, s as u64);
                 put(out, t as u64);
             }
+            file.spill()?;
         }
+        Ok(())
     }
 
     struct Input<'a>(&'a [u8]);

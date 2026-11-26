@@ -60,9 +60,13 @@ pub struct Options {
     /// checkpoint written there when the run writes checkpoints, due or
     /// not.
     pub stop: Option<Arc<AtomicBool>>,
-    /// The run's directory (`-metadir`), where the trace log goes once it
-    /// outgrows memory; the checkpoints' directory when there is one.
-    /// `None` keeps the log in memory.
+    /// The run's directory (`-metadir`), where the trace log and the set
+    /// of seen states go once they outgrow memory; the checkpoints'
+    /// directory when there is one. `None` keeps both in memory, for small
+    /// runs and tests: the set's table is then never written out, and once
+    /// it is three quarters full every further state goes to one set
+    /// beside it behind a single lock, slower with many workers and
+    /// bounded only by memory. The command always gives a directory.
     pub metadir: Option<PathBuf>,
     /// Trace log entries kept in memory before they are written to the
     /// run's directory ([`LOG_MEM`]).

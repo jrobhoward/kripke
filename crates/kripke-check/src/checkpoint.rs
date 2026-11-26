@@ -34,7 +34,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use kripke_eval::Model;
 use kripke_value::{Herd, Value, snapshot};
 use serde::{Deserialize, Serialize};
-use xxhash_rust::xxh3::xxh3_128;
+use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
 use crate::error::StoreError;
 use crate::fingerprint::Fingerprint;
@@ -139,6 +139,64 @@ struct Manifest {
     outdegree: Vec<u64>,
 }
 
+/// How much of a checkpoint's file is kept in memory before it is written.
+const CHUNK: usize = 1 << 20;
+
+/// A checkpoint's file written a chunk at a time, its XXH3-128 digest
+/// taken as it goes and written at its end, so that the states file and
+/// the graph's are never whole in memory (about the queue's size again
+/// at a large checkpoint). The bytes are the ones a whole buffer gave.
+pub(crate) struct Hashed {
+    file: File,
+    hasher: Xxh3Default,
+    buf: Vec<u8>,
+}
+
+impl Hashed {
+    /// Creates (or truncates) the file at `path`.
+    fn create(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            file: File::create(path)?,
+            hasher: Xxh3Default::new(),
+            buf: Vec::with_capacity(CHUNK),
+        })
+    }
+
+    /// Where the next bytes go.
+    pub(crate) fn buf(&mut self) -> &mut Vec<u8> {
+        &mut self.buf
+    }
+
+    /// Writes what is buffered, once it is a chunk or more.
+    ///
+    /// # Errors
+    ///
+    /// The system's.
+    pub(crate) fn spill(&mut self) -> io::Result<()> {
+        if self.buf.len() >= CHUNK {
+            self.write_out()?;
+        }
+        Ok(())
+    }
+
+    fn write_out(&mut self) -> io::Result<()> {
+        self.hasher.update(&self.buf);
+        self.file.write_all(&self.buf)?;
+        self.buf.clear();
+        Ok(())
+    }
+
+    /// Writes the rest and the digest after it, and syncs the file: the
+    /// digest.
+    fn finish(mut self) -> io::Result<u128> {
+        self.write_out()?;
+        let digest = self.hasher.digest128();
+        self.file.write_all(&digest.to_le_bytes())?;
+        self.file.sync_all()?;
+        Ok(digest)
+    }
+}
+
 fn hex(d: u128) -> String {
     format!("{d:032x}")
 }
@@ -212,32 +270,32 @@ impl Writer {
         let states_name = format!("states-{sequence}.bin");
         let states_path = dir.join(&states_name);
         let (rest_n, next_n) = (states(rest), states(next));
-        let mut body = Vec::new();
-        body.extend_from_slice(STATES_MAGIC);
-        body.extend_from_slice(&FORMAT.to_le_bytes());
-        body.extend_from_slice(&(model.variables().len() as u64).to_le_bytes());
-        for values in tables.snapshot() {
-            snapshot::write_len(values.len(), &mut body);
-            for v in &values {
-                snapshot::write(v, &mut body);
-            }
-        }
-        for blocks in [rest, next] {
-            snapshot::write_len(blocks.len(), &mut body);
-            for b in blocks {
-                b.write(&mut body);
-            }
-        }
-        let digest = xxh3_128(&body);
         let tmp = dir.join(format!("{states_name}.tmp"));
-        let written = (|| -> io::Result<()> {
-            let mut file = File::create(&tmp)?;
-            file.write_all(&body)?;
-            file.write_all(&digest.to_le_bytes())?;
-            file.sync_all()?;
-            fs::rename(&tmp, &states_path)
+        let written = (|| -> io::Result<u128> {
+            let mut out = Hashed::create(&tmp)?;
+            let body = out.buf();
+            body.extend_from_slice(STATES_MAGIC);
+            body.extend_from_slice(&FORMAT.to_le_bytes());
+            body.extend_from_slice(&(model.variables().len() as u64).to_le_bytes());
+            for values in tables.snapshot() {
+                snapshot::write_len(values.len(), out.buf());
+                for v in &values {
+                    snapshot::write(v, out.buf());
+                    out.spill()?;
+                }
+            }
+            for blocks in [rest, next] {
+                snapshot::write_len(blocks.len(), out.buf());
+                for b in blocks {
+                    b.write(out.buf());
+                    out.spill()?;
+                }
+            }
+            let digest = out.finish()?;
+            fs::rename(&tmp, &states_path)?;
+            Ok(digest)
         })();
-        written.map_err(|e| io_error(&states_path, &e))?;
+        let digest = written.map_err(|e| io_error(&states_path, &e))?;
 
         // The behaviour graph, with liveness properties.
         let graph_file = match graph {
@@ -245,20 +303,17 @@ impl Writer {
             Some(g) => {
                 let name = format!("graph-{sequence}.bin");
                 let path = dir.join(&name);
-                let mut body = Vec::new();
-                body.extend_from_slice(GRAPH_MAGIC);
-                body.extend_from_slice(&FORMAT.to_le_bytes());
-                write_graph(g, &mut body);
-                let digest = xxh3_128(&body);
                 let tmp = dir.join(format!("{name}.tmp"));
-                let written = (|| -> io::Result<()> {
-                    let mut file = File::create(&tmp)?;
-                    file.write_all(&body)?;
-                    file.write_all(&digest.to_le_bytes())?;
-                    file.sync_all()?;
-                    fs::rename(&tmp, &path)
+                let written = (|| -> io::Result<u128> {
+                    let mut out = Hashed::create(&tmp)?;
+                    out.buf().extend_from_slice(GRAPH_MAGIC);
+                    out.buf().extend_from_slice(&FORMAT.to_le_bytes());
+                    write_graph(g, &mut out)?;
+                    let digest = out.finish()?;
+                    fs::rename(&tmp, &path)?;
+                    Ok(digest)
                 })();
-                written.map_err(|e| io_error(&path, &e))?;
+                let digest = written.map_err(|e| io_error(&path, &e))?;
                 Some((name, hex(digest)))
             }
         };

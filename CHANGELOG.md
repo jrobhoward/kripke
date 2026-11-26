@@ -492,6 +492,13 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A checkpoint writes its states file and behaviour graph a megabyte at
+  a time, their digests taken as they go, where each was first built
+  whole in memory (the queue's size again at a large checkpoint); the
+  files are the same bytes, so earlier checkpoints still recover.
+  `kripke_check::Options::metadir` says what a run without a directory
+  does with the set of seen states (keeps it in memory, past three
+  quarters of its table in one overflow set).
 - Refusals that were strings are types, their messages unchanged:
   `kripke_check::TemporalError` (a temporal property kripke does not
   check), `SymmetryError` (a `SYMMETRY` set), `kripke_syntax::OrderError`

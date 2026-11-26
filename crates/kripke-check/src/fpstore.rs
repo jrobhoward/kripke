@@ -415,7 +415,10 @@ impl std::fmt::Debug for FpStore {
 impl FpStore {
     /// An empty set whose table has 2^`bits` slots, written to `dir` as
     /// runs once full. Run files left in `dir` by an earlier run are
-    /// removed when the first is written.
+    /// removed when the first is written. Without `dir` the table is never
+    /// written: past three quarters full, fingerprints go to the overflow
+    /// set behind one lock, which grows until memory ends
+    /// ([`crate::Options::metadir`]).
     pub(crate) fn new(bits: u32, dir: Option<PathBuf>) -> Self {
         Self {
             small: (0..SHARDS).map(|_| RwLock::default()).collect(),
