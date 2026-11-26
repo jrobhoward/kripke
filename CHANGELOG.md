@@ -680,6 +680,14 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A `-tui` run whose terminal goes away (its other side closed) stops as
+  a stop does, at its next batch with a checkpoint when checkpoints are on,
+  its output in `kripke.out`, and exits with 255; it spun at a core and
+  ignored SIGTERM, in a read of the hung-up terminal inside crossterm,
+  which never returns. A read or write error on the terminal also stops
+  the run, where the search went on without the view. One SIGTERM ends
+  the run whatever the view is doing: if the view has not taken it in
+  within five seconds, kripke exits at once.
 - Membership of a value of another kind than a set's elements is an
   error, as in TLC, where kripke answered FALSE: in `Nat`, `Int` and
   `STRING` (`"a" \in Nat`, a typed model value), `Seq(S)`, `SUBSET S` (an

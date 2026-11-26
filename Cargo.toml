@@ -57,7 +57,7 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm",
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; already built for
 # crossterm. The terminal view's free disk space on Unix (statvfs), without
 # unsafe code in kripke.
-rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "event"] }
 # MIT. The terminal view's memory, swap, CPU and load on Linux, macOS and
 # Windows; its `disk` feature, free disk space on Windows only.
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

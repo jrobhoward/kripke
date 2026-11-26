@@ -12,12 +12,14 @@
 mod app;
 mod format;
 mod history;
+mod input;
 mod signals;
 mod style;
 mod system;
 mod view;
 
 use std::io;
+use std::mem;
 use std::panic;
 use std::path::PathBuf;
 use std::process;
@@ -36,6 +38,7 @@ use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind, KeyModifi
 use crate::run::{Ended, say};
 use crate::transcript::Transcript;
 use app::{App, Ending};
+use input::Input;
 use signals::Signals;
 use style::Palette;
 use system::Sampler;
@@ -57,6 +60,7 @@ pub(crate) struct View {
     disk_dir: Option<PathBuf>,
     sampler: Sampler,
     signals: Signals,
+    input: Input,
 }
 
 /// Gives the terminal back and exits after a second signal: the search
@@ -78,15 +82,27 @@ fn restore() {
     let _ = ratatui::try_restore();
 }
 
+/// Lets go of the terminal, after [`restore`]. ratatui's `Drop` shows the
+/// cursor and says with `eprintln!` when it cannot, which panics when
+/// stderr is a terminal that has gone; so the cursor is shown here, and
+/// when that fails the terminal is let go of without its `Drop` (a few
+/// kilobytes of buffers, once).
+fn release(mut terminal: DefaultTerminal) {
+    if terminal.show_cursor().is_err() {
+        mem::forget(terminal);
+    }
+}
+
 impl View {
     /// Takes over the terminal for the run in `run_dir`.
     ///
     /// # Errors
     ///
-    /// The system's, when the signal handlers cannot be installed; the
-    /// terminal's, when it cannot be put in raw mode or switched to its
-    /// alternate screen (it is restored first).
+    /// The system's, when the signal handlers cannot be installed or the
+    /// terminal opened for reading; the terminal's, when it cannot be put in
+    /// raw mode or switched to its alternate screen (it is restored first).
     pub(crate) fn open(title: String, run_dir: String) -> io::Result<Self> {
+        let input = Input::open()?;
         let signals = Signals::install()?;
         let terminal = ratatui::try_init().inspect_err(|_| {
             restore();
@@ -101,14 +117,16 @@ impl View {
             disk_dir: None,
             sampler: Sampler::new(),
             signals,
+            input,
         })
     }
 
     /// Runs the search with the view, and returns its result, TLC's
     /// messages during it (each also given to `log` as it comes), and when
     /// it ended: taken on the search's thread, since the view notices the
-    /// end only at its next frame. A failure of the terminal closes the
-    /// view, says so, and the search goes on.
+    /// end only at its next frame. A failure of the terminal, a hangup
+    /// included, closes the view and stops the search as `q` does: at its
+    /// next batch, with a checkpoint when checkpoints are on.
     pub(crate) fn search(
         &mut self,
         model: &Model,
@@ -157,6 +175,7 @@ impl View {
                 disk_dir: self.disk_dir.as_ref(),
                 sampler: &mut self.sampler,
                 signals: &self.signals,
+                input: &self.input,
                 started: self.started,
             };
             let shown = match &mut self.terminal {
@@ -164,11 +183,16 @@ impl View {
                 None => Ok(()),
             };
             if let Err(e) = shown {
-                self.terminal = None;
                 restore();
+                if let Some(terminal) = self.terminal.take() {
+                    release(terminal);
+                }
+                // The view's terminal gone, or failing, the run has no one
+                // to show it to: it ends as a stop ends it, with its log.
+                ui.stop.store(true, Ordering::Relaxed);
                 if !ui.signals.hung_up() {
                     say(&format!(
-                        "Warning: the terminal view closed ({e}); the search goes on, and its output goes to the run's log."
+                        "Warning: the terminal view closed ({e}); the search stops at its next batch, and its output goes to the run's log."
                     ));
                 }
                 ui.without_view(&rx);
@@ -196,6 +220,7 @@ impl View {
         // whoever sent it wants the run to end, not to wait for a key.
         if self.signals.hung_up() || self.signals.stop_asked() {
             restore();
+            release(terminal);
             self.signals.close();
             return;
         }
@@ -214,16 +239,24 @@ impl View {
         );
         // An error drawing or reading keys ends the wait: the summary is
         // printed when the view closes either way.
-        let _ = finish_loop(&mut terminal, &self.app, self.started, &self.signals);
+        let _ = finish_loop(
+            &mut terminal,
+            &self.app,
+            self.started,
+            &self.signals,
+            &self.input,
+        );
         restore();
+        release(terminal);
         self.signals.close();
     }
 }
 
 impl Drop for View {
     fn drop(&mut self) {
-        if self.terminal.take().is_some() {
+        if let Some(terminal) = self.terminal.take() {
             restore();
+            release(terminal);
         }
         self.signals.close();
     }
@@ -255,6 +288,7 @@ struct Ui<'a> {
     disk_dir: Option<&'a PathBuf>,
     sampler: &'a mut Sampler,
     signals: &'a Signals,
+    input: &'a Input,
     started: Instant,
 }
 
@@ -340,7 +374,7 @@ impl Ui<'_> {
 
     /// Reads a key if one comes within [`FRAME`].
     fn key(&mut self) -> io::Result<()> {
-        if let Some(key) = next_key()?
+        if let Some(key) = next_key(self.input)?
             && is_stop_key(&key)
             && self.app.on_stop_key(self.started.elapsed())
         {
@@ -350,9 +384,11 @@ impl Ui<'_> {
     }
 }
 
-/// A key pressed within [`FRAME`], if any.
-fn next_key() -> io::Result<Option<KeyEvent>> {
-    if !event::poll(FRAME)? {
+/// A key pressed within [`FRAME`], if any; an error once the terminal has
+/// hung up. crossterm reads only once [`Input`] says there is something
+/// to read.
+fn next_key(input: &Input) -> io::Result<Option<KeyEvent>> {
+    if !input.wait(FRAME)? || !event::poll(Duration::ZERO)? {
         return Ok(None);
     }
     Ok(match event::read()? {
@@ -394,6 +430,7 @@ fn finish_loop(
     app: &App,
     started: Instant,
     signals: &Signals,
+    input: &Input,
 ) -> io::Result<()> {
     let ended = started.elapsed();
     loop {
@@ -401,7 +438,7 @@ fn finish_loop(
             return Ok(());
         }
         terminal.draw(|frame| view::draw(frame, app, ended))?;
-        if let Some(key) = next_key()?
+        if let Some(key) = next_key(input)?
             && (is_stop_key(&key) || matches!(key.code, KeyCode::Enter | KeyCode::Esc))
         {
             return Ok(());

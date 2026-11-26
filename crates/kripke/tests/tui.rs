@@ -1,7 +1,8 @@
 //! The terminal view (`-tui`) on a pseudo-terminal, made by `script`
 //! (util-linux's, or the BSDs' and macOS's): the run's log against the
 //! plain run's output, the summary after the view, the terminal given back,
-//! and SIGTERM. Skipped, saying so, where `script` is neither.
+//! SIGTERM, and the terminal closed under the run. Skipped, saying so, where
+//! `script` is neither.
 
 #![cfg(all(feature = "tui", unix))]
 #![allow(non_snake_case)]
@@ -111,19 +112,34 @@ struct Pty {
     output: Arc<Mutex<Vec<u8>>>,
 }
 
+/// `text` quoted for the shell.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// kripke with `args`, as a shell command line.
+fn kripke_command(args: &[String]) -> String {
+    std::iter::once(env!("CARGO_BIN_EXE_kripke"))
+        .chain(args.iter().map(String::as_str))
+        .map(quote)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl Pty {
     fn spawn(script: Script, args: &[String]) -> Self {
-        let quoted: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_kripke").to_owned())
-            .chain(args.iter().cloned())
-            .map(|a| format!("'{}'", a.replace('\'', r"'\''")))
-            .collect();
         // `exec` keeps the shell's process id: `$$` is kripke's.
         let command = format!(
             "stty cols 100 rows 30; echo {PID}$$; exec {}",
-            quoted.join(" ")
+            kripke_command(args)
         );
+        Self::run(script, &command)
+    }
+
+    /// The shell command line `command` on the pseudo-terminal.
+    fn run(script: Script, command: &str) -> Self {
         let mut child = Command::new("script")
-            .args(script.args(&command))
+            .args(script.args(command))
             .env_remove("KRIPKE_TLC_JAR")
             .env_remove("NO_COLOR")
             .stdin(Stdio::piped())
@@ -176,6 +192,12 @@ impl Pty {
         digits.parse().unwrap()
     }
 
+    /// Kills `script`, closing the terminal's other side under kripke.
+    fn close(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+
     fn send(&mut self, keys: &str) {
         self.stdin.write_all(keys.as_bytes()).unwrap();
         self.stdin.flush().unwrap();
@@ -198,6 +220,29 @@ impl Pty {
             thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// Whether process `pid` has gone within `limit`; killed if it has not, so
+/// that a failing test leaves nothing running.
+fn gone_within(pid: u32, limit: Duration) -> bool {
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        if !alive() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    false
 }
 
 /// The text with escape sequences taken out.
@@ -489,5 +534,88 @@ fn tui____sigterm_with_checkpoints_on____writes_one_at_the_stop_and_says_how_to_
     assert!(
         manifest.contains(&format!("\"distinct\": {distinct},")),
         "{distinct} distinct states at the stop:\n{manifest}"
+    );
+}
+
+/// The arguments of a run that the tests stop midway, its log in `meta`.
+fn midway_args(meta: &str) -> Vec<String> {
+    let mut args = vec![
+        "-tui".to_owned(),
+        "-deadlock".to_owned(),
+        "-checkpoint".to_owned(),
+        "0".to_owned(),
+        "-metadir".to_owned(),
+        meta.to_owned(),
+    ];
+    args.extend(model_args("Walk", "WalkWide"));
+    args
+}
+
+#[test]
+fn tui____terminal_closed_under_the_run____stops_as_a_stop_does_and_exits() {
+    let Some(script) = Script::find() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let meta = dir.path().join("meta").display().to_string();
+    let mut pty = Pty::spawn(script, &midway_args(&meta));
+    assert!(
+        pty.wait_for(ENTER),
+        "the view never opened:\n{}",
+        pty.text()
+    );
+    thread::sleep(Duration::from_millis(1500));
+    let pid = pty.pid();
+
+    pty.close();
+    let gone = gone_within(pid, Duration::from_secs(20));
+
+    assert!(gone, "kripke still ran after its terminal closed");
+    let log = fs::read_to_string(Path::new(&meta).join("kripke.out")).unwrap();
+    assert!(
+        log.contains("The search was stopped before it finished."),
+        "{log}"
+    );
+}
+
+#[test]
+fn tui____terminal_closed_without_a_hangup_signal____stops_with_the_stops_status() {
+    let Some(script) = Script::find() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let meta = dir.path().join("meta").display().to_string();
+    let status = dir.path().join("status");
+    // kripke under a shell that outlives the hangup: the session's leader
+    // takes SIGHUP, kripke does not, and the shell records its status.
+    let inner = format!("echo {PID}$$; exec {}", kripke_command(&midway_args(&meta)));
+    let command = format!(
+        "stty cols 100 rows 30; trap '' HUP; sh -c {}; echo $? > {}",
+        quote(&inner),
+        quote(&status.display().to_string())
+    );
+    let mut pty = Pty::run(script, &command);
+    assert!(
+        pty.wait_for(ENTER),
+        "the view never opened:\n{}",
+        pty.text()
+    );
+    thread::sleep(Duration::from_millis(1500));
+    let pid = pty.pid();
+
+    pty.close();
+    let gone = gone_within(pid, Duration::from_secs(20));
+
+    assert!(gone, "kripke still ran after its terminal closed");
+    let start = Instant::now();
+    while !status.is_file() && start.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let code = fs::read_to_string(&status).unwrap();
+    assert_eq!(code.trim(), "255");
+    let log = fs::read_to_string(Path::new(&meta).join("kripke.out")).unwrap();
+    assert!(
+        log.contains("The search was stopped before it finished."),
+        "{log}"
     );
 }
