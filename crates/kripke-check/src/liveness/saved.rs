@@ -165,7 +165,9 @@ fn read_steps(input: &mut Input<'_>) -> Option<Option<Box<[Recorded]>>> {
     if n == NO {
         return Some(None);
     }
-    let mut steps = Vec::with_capacity(usize::try_from(n).ok()?);
+    // Not trusting `n` for the allocation: each step takes 17 bytes at
+    // least (its flag and two numbers).
+    let mut steps = Vec::with_capacity(usize::try_from(n).ok()?.min(input.0.len() / 17));
     for _ in 0..n {
         let to = match input.take(1)?[0] {
             0 => None,
@@ -211,3 +213,7 @@ fn read_early(input: &mut Input<'_>) -> Option<Early> {
         unchecked,
     })
 }
+
+#[cfg(test)]
+#[path = "saved_tests.rs"]
+mod saved_tests;

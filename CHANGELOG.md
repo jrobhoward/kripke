@@ -732,6 +732,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Reading a checkpoint's behaviour graph sized a vector from a count in
+  the file, so bytes with a huge count aborted the process instead of being
+  refused; the count is now capped by what the bytes can hold. Only a
+  damaged file that still matched its digest could hold one.
 - The number of branches in `Implied-temporal checking--satisfiability
   problem has N branches` and in the line that starts the liveness check is
   TLC's: a case's `[]` of a state predicate counts with its tableau, as in
