@@ -39,6 +39,8 @@ Solved: 51 empty cells, 52 states, 0.14 s.
 It is the only solution (52 states, 0.07 s).
 ```
 
+Add `--tui` to watch kripke's terminal view of the search instead of waiting for the answer; on a puzzle this small it is over at once, and the view stays at its result until a key closes it. The hard puzzle and the other tutorials' searches last long enough to watch.
+
 A puzzle file is 81 cells in rows: a digit, or `.`, `0` or `_` for an empty cell. Spaces, `|`, `-`, `+` and lines that start with `#` are ignored, so a grid may be drawn as above or written as one line of 81 characters.
 
 ## The state and the rules

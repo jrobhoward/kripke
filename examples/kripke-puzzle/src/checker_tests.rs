@@ -68,6 +68,7 @@ fn check____a_binary_that_is_not_there____says_how_to_name_it() {
     let checker = Checker {
         kripke: PathBuf::from("/nonexistent/kripke"),
         workers: "1".to_owned(),
+        tui: false,
     };
 
     let got = checker.check(dir.path(), "M", &[("M.tla", ""), ("M.cfg", "")]);

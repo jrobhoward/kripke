@@ -8,6 +8,16 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-puzzle --tui` (in `examples/`) runs each search in kripke's
+  terminal view and prints the answer once a key closes it.
+- `kripke-puzzle hanoi DISKS` (in `examples/`) solves the Towers of Hanoi
+  in the fewest moves with tlaplus/Examples' `HanoiSeq.tla`, unchanged, or
+  with `HanoiDisks.tla` (`--spec disks`: any number of pegs with `--pegs`,
+  a fifteenth of the memory at 16 disks); the moves are read from the
+  counterexample's states and checked against 2^n - 1, or the Frame-Stewart
+  number with more pegs; `--count` checks 3^n states. `docs/tutorials/hanoi.md`
+  measures both to 16 disks and compares with TLC, whose solutions on 16
+  workers are not the shortest.
 - `kripke-puzzle cube FILE` (in `examples/`) solves a 2 x 2 x 2 or
   3 x 3 x 3 cube in the fewest turns, from a scramble (`R U2 F'`) or the
   cube's six faces; `--quarter` counts quarter turns, `--count` counts the

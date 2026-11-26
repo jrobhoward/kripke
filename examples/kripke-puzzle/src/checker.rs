@@ -15,6 +15,10 @@ pub struct Checker {
     pub kripke: PathBuf,
     /// `-workers`: a number or `auto`.
     pub workers: String,
+    /// Run kripke with `-tui`, on this program's terminal: its view of
+    /// the search, then of the result, until a key closes it. Without a
+    /// terminal kripke prints its plain output there instead.
+    pub tui: bool,
 }
 
 /// What a run found.
@@ -100,7 +104,8 @@ impl Checker {
             }
             _ => {}
         }
-        let output = Command::new(&self.kripke)
+        let mut command = Command::new(&self.kripke);
+        command
             .arg("-workers")
             .arg(&self.workers)
             .arg("-metadir")
@@ -109,22 +114,32 @@ impl Checker {
             .arg(&result)
             .arg("-config")
             .arg(dir.join(format!("{module}.cfg")))
-            .arg(dir.join(format!("{module}.tla")))
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| {
-                format!(
-                    "cannot run {} (--kripke PATH or KRIPKE_BIN names the binary)",
-                    self.kripke.display()
-                )
-            })?;
-        let Ok(text) = fs::read_to_string(&result) else {
-            bail!(
-                "kripke wrote no result ({}):\n{}{}",
-                output.status,
+            .arg(dir.join(format!("{module}.tla")));
+        let cannot_run = || {
+            format!(
+                "cannot run {} (--kripke PATH or KRIPKE_BIN names the binary)",
+                self.kripke.display()
+            )
+        };
+        // With the view, kripke has the terminal: its keys, its screen. What
+        // it found comes from the result file either way.
+        let (status, said) = if self.tui {
+            let status = command.arg("-tui").status().with_context(cannot_run)?;
+            (status, String::new())
+        } else {
+            let output = command
+                .stdin(Stdio::null())
+                .output()
+                .with_context(cannot_run)?;
+            let said = format!(
+                ":\n{}{}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
+            (output.status, said)
+        };
+        let Ok(text) = fs::read_to_string(&result) else {
+            bail!("kripke wrote no result ({status}){said}");
         };
         Found::from_result(&text)
     }

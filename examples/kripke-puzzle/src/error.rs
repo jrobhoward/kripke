@@ -55,6 +55,12 @@ pub enum PuzzleError {
     /// A trace whose turns do not solve the cube.
     #[error("kripke's counterexample does not solve the cube: {0}")]
     NotASolution(String),
+    /// A step of a trace that is not a state of the towers.
+    #[error("not a state of the towers: {0}")]
+    NotAState(String),
+    /// A trace that is not a solution of the towers.
+    #[error("kripke's counterexample does not solve the towers: {0}")]
+    NotHanoi(String),
     /// A value of kripke's that is not a grid.
     #[error("not a grid of 9 rows of 9 digits: {0}")]
     NotAGrid(String),

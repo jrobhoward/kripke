@@ -9,6 +9,7 @@
 mod checker;
 mod cube;
 mod error;
+mod hanoi;
 mod sudoku;
 
 use std::env;
@@ -23,6 +24,7 @@ use anyhow::{Context, Result, bail};
 use checker::{Checker, Found};
 use cube::{Cube, Metric, Turn};
 use error::PuzzleError;
+use hanoi::Spec;
 use sudoku::{Grid, Order, Question};
 
 const USAGE: &str = "\
@@ -30,6 +32,7 @@ usage: kripke-puzzle sudoku [options] FILE
        kripke-puzzle cube [options] FILE
        kripke-puzzle cube --count [--size N] [--quarter]
        kripke-puzzle cube --print-spec N
+       kripke-puzzle hanoi [options] DISKS
 
 FILE is the puzzle (`-` for standard input); a line starting with `#` is a
 comment.
@@ -52,9 +55,22 @@ is a shortest sequence of turns.
                   cube, and the turns the farthest needs
   --print-spec N  print the specification of a cube of size N and stop
 
-Both:
+hanoi: the Towers of Hanoi with DISKS disks, solved in the fewest moves.
+  --spec SPEC     the specification (the tutorial compares them):
+                  seq    tlaplus/Examples' HanoiSeq: three pegs, each a
+                         sequence of disks (the default)
+                  disks  HanoiDisks: the peg of each disk, any number of pegs
+  --pegs P        the pegs (default 3); more than 3 needs --spec disks
+  --count         solve nothing: count the states, and the moves the
+                  farthest from the start needs
+  --moves         list the moves however many (by default up to 31)
+
+All:
   --kripke PATH   the kripke binary (default: KRIPKE_BIN, or kripke on PATH)
   --workers N     kripke's -workers (default: auto)
+  --tui           show kripke's terminal view of each search (kripke -tui):
+                  its pace, queue, levels and memory, then its result; a key
+                  closes it, and the answer follows
   --keep DIR      write the model to DIR and leave it there
   -h, --help      this text
 
@@ -66,6 +82,7 @@ Exit status: 0 solved, 1 no solution, 2 an error.
 enum Puzzle {
     Sudoku,
     Cube,
+    Hanoi,
 }
 
 /// The command line.
@@ -75,12 +92,16 @@ struct Args {
     kripke: PathBuf,
     workers: String,
     keep: Option<PathBuf>,
+    tui: bool,
     unique: bool,
     order: Order,
     size: usize,
     metric: Metric,
     count: bool,
     print_spec: Option<usize>,
+    spec: Spec,
+    pegs: u32,
+    moves: bool,
 }
 
 fn size(text: &str) -> Result<usize> {
@@ -98,12 +119,16 @@ fn parse_args(puzzle: Puzzle, args: &[String], kripke_bin: Option<String>) -> Re
         kripke: PathBuf::from(kripke_bin.unwrap_or_else(|| "kripke".to_owned())),
         workers: "auto".to_owned(),
         keep: None,
+        tui: false,
         unique: false,
         order: Order::Tightest,
         size: 2,
         metric: Metric::Face,
         count: false,
         print_spec: None,
+        spec: Spec::Seq,
+        pegs: 3,
+        moves: false,
     };
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -117,6 +142,7 @@ fn parse_args(puzzle: Puzzle, args: &[String], kripke_bin: Option<String>) -> Re
             (_, "--kripke") => out.kripke = PathBuf::from(value()?),
             (_, "--workers") => out.workers = value()?,
             (_, "--keep") => out.keep = Some(PathBuf::from(value()?)),
+            (_, "--tui") => out.tui = true,
             (Puzzle::Sudoku, "--unique") => out.unique = true,
             (Puzzle::Sudoku, "--order") => {
                 let name = value()?;
@@ -125,7 +151,21 @@ fn parse_args(puzzle: Puzzle, args: &[String], kripke_bin: Option<String>) -> Re
             }
             (Puzzle::Cube, "--size") => out.size = size(&value()?)?,
             (Puzzle::Cube, "--quarter") => out.metric = Metric::Quarter,
-            (Puzzle::Cube, "--count") => out.count = true,
+            (Puzzle::Cube | Puzzle::Hanoi, "--count") => out.count = true,
+            (Puzzle::Hanoi, "--spec") => {
+                let name = value()?;
+                out.spec =
+                    Spec::named(&name).with_context(|| format!("--spec {name}: seq or disks"))?;
+            }
+            (Puzzle::Hanoi, "--pegs") => {
+                let text = value()?;
+                out.pegs = text
+                    .parse()
+                    .ok()
+                    .filter(|p| (3..=10).contains(p))
+                    .with_context(|| format!("--pegs {text}: 3 to 10"))?;
+            }
+            (Puzzle::Hanoi, "--moves") => out.moves = true,
             (Puzzle::Cube, "--print-spec") => out.print_spec = Some(size(&value()?)?),
             (_, "-") => out.file = Some(arg.clone()),
             (_, option) if option.starts_with('-') => bail!("unknown option {option}"),
@@ -133,9 +173,19 @@ fn parse_args(puzzle: Puzzle, args: &[String], kripke_bin: Option<String>) -> Re
             _ => out.file = Some(arg.clone()),
         }
     }
-    let needs_file = !(out.count || out.print_spec.is_some());
+    let needs_file = puzzle == Puzzle::Hanoi || !(out.count || out.print_spec.is_some());
     if needs_file && out.file.is_none() {
-        bail!("no FILE given");
+        bail!(if puzzle == Puzzle::Hanoi {
+            "no number of DISKS given"
+        } else {
+            "no FILE given"
+        });
+    }
+    if out.pegs != 3 && out.spec == Spec::Seq {
+        bail!(
+            "HanoiSeq has three pegs; --pegs {} needs --spec disks",
+            out.pegs
+        );
     }
     if !needs_file && out.file.is_some() {
         bail!("--count and --print-spec take no FILE");
@@ -163,6 +213,7 @@ impl Args {
         Checker {
             kripke: self.kripke.clone(),
             workers: self.workers.clone(),
+            tui: self.tui,
         }
     }
 
@@ -355,6 +406,97 @@ fn cube(args: &Args) -> Result<(String, bool)> {
     Ok((out, true))
 }
 
+/// A number with its thousands apart: `14,348,907`.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The most moves listed without `--moves`.
+const MOVES_LISTED: usize = 31;
+
+/// Solves the towers, or counts their states: what to print, and whether
+/// it worked.
+fn hanoi(args: &Args) -> Result<(String, bool)> {
+    let text = args.file.as_deref().context("no number of DISKS given")?;
+    let disks: u32 = text
+        .parse()
+        .ok()
+        .filter(|d| (1..=30).contains(d))
+        .with_context(|| format!("DISKS is a number from 1 to 30, not {text}"))?;
+    let puzzle = hanoi::Puzzle {
+        disks,
+        pegs: args.pegs,
+    };
+    let checker = args.checker();
+    let files = puzzle.model(args.spec, !args.count);
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    let found = args.in_dir(|dir| checker.check(dir, args.spec.module(), &files))?;
+    let mut out = String::new();
+    let known = |n: Option<u64>| n.map_or_else(|| "unknown".to_owned(), grouped);
+    if args.count {
+        if found.verdict != "pass" {
+            bail!("kripke's verdict is {}", found.verdict);
+        }
+        writeln!(
+            out,
+            "{} states ({} pegs to the power of {} disks: {}); the farthest from the start \
+             needs {} moves ({:.2} s).",
+            grouped(found.distinct),
+            puzzle.pegs,
+            puzzle.disks,
+            known(puzzle.states()),
+            grouped(found.depth.saturating_sub(1)),
+            found.seconds
+        )?;
+        return Ok((out, puzzle.states() == Some(found.distinct)));
+    }
+    if found.verdict != "invariant_violated" {
+        bail!("kripke's verdict is {}", found.verdict);
+    }
+    let states = found
+        .trace
+        .iter()
+        .map(|step| hanoi::state(args.spec, step))
+        .collect::<Result<Vec<_>, _>>()?;
+    let moves = hanoi::moves(puzzle, &states)?;
+    let fewest = puzzle.fewest_moves();
+    let formula = if puzzle.pegs == 3 {
+        format!("2^{} - 1", puzzle.disks)
+    } else {
+        "the Frame-Stewart number".to_owned()
+    };
+    let s = if moves.len() == 1 { "" } else { "s" };
+    writeln!(
+        out,
+        "Solved in {} move{s}, the fewest ({formula} = {}; {} states, {:.2} s).",
+        grouped(moves.len() as u64),
+        known(fewest),
+        grouped(found.distinct),
+        found.seconds
+    )?;
+    if args.moves || moves.len() <= MOVES_LISTED {
+        out.push('\n');
+        for m in &moves {
+            writeln!(out, "{m}")?;
+        }
+    }
+    if let Some(dir) = &args.keep {
+        writeln!(out, "The model is in {}.", dir.display())?;
+    }
+    Ok((out, fewest == Some(moves.len() as u64)))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let kripke_bin = env::var("KRIPKE_BIN").ok();
@@ -364,6 +506,7 @@ fn main() -> ExitCode {
             let puzzle = match name.as_str() {
                 "sudoku" => Ok(Puzzle::Sudoku),
                 "cube" => Ok(Puzzle::Cube),
+                "hanoi" => Ok(Puzzle::Hanoi),
                 other => Err(anyhow::anyhow!("unknown puzzle {other}")),
             };
             puzzle.and_then(|puzzle| match parse_args(puzzle, rest, kripke_bin)? {
@@ -371,10 +514,13 @@ fn main() -> ExitCode {
                 Some(args) => match puzzle {
                     Puzzle::Sudoku => sudoku(&args),
                     Puzzle::Cube => cube(&args),
+                    Puzzle::Hanoi => hanoi(&args),
                 },
             })
         }
-        None => Err(anyhow::anyhow!("no puzzle named (sudoku or cube; --help)")),
+        None => Err(anyhow::anyhow!(
+            "no puzzle named (sudoku, cube or hanoi; --help)"
+        )),
     };
     match run {
         Ok((text, solved)) => {

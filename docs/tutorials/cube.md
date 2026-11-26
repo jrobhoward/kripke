@@ -193,5 +193,5 @@ So a model checker solves a 3 × 3 × 3 cube only when it is nearly solved. A ra
 - **A cube in hand.** Hold a 2 × 2 × 2 cube with any face up, write its six faces as above, and solve it. The solution uses Up, Right and Front only; keep the cube as it was held.
 - **A wrong model.** Keep a model (`--keep DIR`), change one index in one action of `Cube2.tla`, and count the positions (remove the `INVARIANT` line and run `kripke` there). The count is then almost never 3,674,160.
 - **All six faces.** Add `DownClockwise` and the rest to the 2 × 2 × 2 model (`--print-spec 3` shows the pattern) and count again: 24 times as many states, the same distances.
-- **Watch it.** `kripke -tui` on a kept 3 × 3 × 3 model of seven turns shows each level thirteen times the one before, and the memory with it.
+- **Watch it.** `kripke-puzzle cube --tui --size 3 FILE` on a scramble of seven turns shows each level thirteen times the one before, and the memory with it; `--tui --count` shows the 2 × 2 × 2 cube's twelve levels rise and fall.
 - **TLC.** The kept directory is plain TLA+, and TLC 2026.02.28 counts the same 3,674,160 positions: at depth 12 (the solved cube and eleven turns) on one worker, in 62 s, and at depth 13 on twelve workers, in 10 s. With several workers TLC's depth depends on timing; kripke's is one worker's at any number (DESIGN.md, "Differences from TLC").

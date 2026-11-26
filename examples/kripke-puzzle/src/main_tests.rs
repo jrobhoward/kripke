@@ -6,9 +6,10 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::{Args, Puzzle, parse_args, solution, turns_of};
+use super::{Args, Puzzle, grouped, parse_args, solution, turns_of};
 use crate::checker::Found;
 use crate::cube::{Cube, Metric, Turn};
+use crate::hanoi::Spec;
 use crate::sudoku::Order;
 
 fn args(words: &[&str]) -> Vec<String> {
@@ -21,12 +22,16 @@ fn defaults(file: Option<&str>) -> Args {
         kripke: PathBuf::from("kripke"),
         workers: "auto".to_owned(),
         keep: None,
+        tui: false,
         unique: false,
         order: Order::Tightest,
         size: 2,
         metric: Metric::Face,
         count: false,
         print_spec: None,
+        spec: Spec::Seq,
+        pegs: 3,
+        moves: false,
     }
 }
 
@@ -149,6 +154,60 @@ fn parse_args____mistakes____are_errors() {
 
     for (puzzle, words) in cases {
         assert!(parse_args(puzzle, &args(words), None).is_err(), "{words:?}");
+    }
+}
+
+#[test]
+fn parse_args____every_hanoi_option____is_read() {
+    let words = [
+        "--spec", "disks", "--pegs", "4", "--count", "--moves", "--tui", "9",
+    ];
+
+    let got = parse_args(Puzzle::Hanoi, &args(&words), None)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        got,
+        Args {
+            spec: Spec::Disks,
+            pegs: 4,
+            count: true,
+            moves: true,
+            tui: true,
+            ..defaults(Some("9"))
+        }
+    );
+}
+
+#[test]
+fn parse_args____hanoi_mistakes____are_errors() {
+    let cases: [&[&str]; 6] = [
+        &[],
+        &["--count"],
+        &["--pegs", "4", "5"],
+        &["--pegs", "2", "--spec", "disks", "5"],
+        &["--spec", "bits", "5"],
+        &["--size", "3", "5"],
+    ];
+
+    for words in cases {
+        assert!(
+            parse_args(Puzzle::Hanoi, &args(words), None).is_err(),
+            "{words:?}"
+        );
+    }
+}
+
+#[test]
+fn grouped____a_number____has_its_thousands_apart() {
+    for (n, text) in [
+        (0, "0"),
+        (999, "999"),
+        (1_000, "1,000"),
+        (14_348_907, "14,348,907"),
+    ] {
+        assert_eq!(grouped(n), text);
     }
 }
 
