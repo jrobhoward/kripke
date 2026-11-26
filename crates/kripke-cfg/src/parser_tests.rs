@@ -313,3 +313,90 @@ fn parse____unclosed_set____is_refused() {
         })
     ));
 }
+
+/// A small deterministic generator (xorshift64*), for inputs no test
+/// writes by hand.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+}
+
+/// Pieces of configuration files, well and badly formed.
+const PIECES: &[&str] = &[
+    "SPECIFICATION",
+    "INIT",
+    "NEXT",
+    "INVARIANT",
+    "INVARIANTS",
+    "PROPERTY",
+    "CONSTANT",
+    "CONSTANTS",
+    "SYMMETRY",
+    "VIEW",
+    "ALIAS",
+    "CONSTRAINT",
+    "ACTION_CONSTRAINT",
+    "POSTCONDITION",
+    "CHECK_DEADLOCK",
+    "TRUE",
+    "FALSE",
+    "Spec",
+    "N",
+    "a",
+    "=",
+    "<-",
+    "[",
+    "]",
+    "{",
+    "}",
+    ",",
+    "!",
+    "3",
+    "-1",
+    "\"s\"",
+    "\"open",
+    "(* c *)",
+    "(* open",
+    "\\* line\n",
+    "\n",
+    " ",
+    "\t",
+    "@",
+    ";",
+];
+
+#[test]
+fn parse____any_sequence_of_pieces_or_bytes____never_panics() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut inputs: Vec<String> = (0..3000)
+        .map(|_| {
+            let n = rng.next() % 30;
+            (0..n)
+                .map(|_| PIECES[(rng.next() % PIECES.len() as u64) as usize])
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    inputs.extend((0..1000).map(|_| {
+        let n = rng.next() % 48;
+        let bytes: Vec<u8> = (0..n).map(|_| (rng.next() % 128) as u8).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }));
+
+    let parsed: usize = inputs
+        .iter()
+        .map(|i| usize::from(super::parse(i).is_ok()))
+        .sum();
+
+    assert!(
+        parsed > 0 && parsed < inputs.len(),
+        "{parsed} of {}",
+        inputs.len()
+    );
+}

@@ -187,3 +187,140 @@ fn lex____every_module_of_the_corpora____lexes() {
         failed.join("\n")
     );
 }
+
+/// A small deterministic generator (xorshift64*), for inputs no test
+/// writes by hand.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[(self.next() % from.len() as u64) as usize]
+    }
+}
+
+/// Pieces of TLA+, well and badly formed, for the generator.
+const PIECES: &[&str] = &[
+    "x",
+    "Next",
+    "a_1",
+    "\\A",
+    "\\in",
+    "/\\",
+    "\\/",
+    "=>",
+    "|->",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "<<",
+    ">>",
+    ",",
+    ":",
+    "==",
+    "=",
+    "'",
+    "42",
+    "1.5",
+    "\\b101",
+    "\\h1F",
+    "\"s\"",
+    "\"a\\\"b\"",
+    "(* c *)",
+    "(* (* nested *) *)",
+    "\\* to the end\n",
+    "LET",
+    "IN",
+    "IF",
+    "THEN",
+    "ELSE",
+    "<1>2",
+    "<*>",
+    "----",
+    "\n",
+    " ",
+    "  ",
+    "\t",
+    "\"open",
+    "(* open",
+    "\\q",
+    "\u{2200}",
+    "@",
+    "~>",
+    "[]",
+    "<>",
+    "WF_",
+    "SF_",
+    "EXCEPT",
+    "!",
+    ".",
+    "..",
+    "\\o",
+    "#",
+    "%",
+];
+
+#[test]
+fn lex____any_sequence_of_pieces____never_panics_and_places_names_where_they_are() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let sources: Vec<String> = (0..2000)
+        .map(|_| {
+            let n = rng.next() % 40;
+            let body: String = (0..n)
+                .map(|_| rng.pick(PIECES))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("---- MODULE M ----\n{body}\n====\n")
+        })
+        .collect();
+
+    let lexed: Vec<_> = sources.iter().map(|s| lex(s)).collect();
+
+    for (src, got) in sources.iter().zip(&lexed) {
+        let Ok(tokens) = got else { continue };
+        let lines: Vec<Vec<char>> = src.lines().map(|l| l.chars().collect()).collect();
+        let mut at = (0, 0);
+        for t in tokens {
+            assert!((t.line, t.col) > at, "tokens out of order in {src:?}");
+            at = (t.line, t.col);
+            if let Tok::Ident(name) = &t.kind {
+                let line = &lines[t.line as usize - 1];
+                let from: String = line[t.col as usize - 1..].iter().collect();
+                assert!(
+                    from.starts_with(name.as_str()),
+                    "{name} not at {}:{} of {src:?}",
+                    t.line,
+                    t.col
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn lex____any_bytes____never_panics() {
+    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let sources: Vec<String> = (0..2000)
+        .map(|_| {
+            let n = rng.next() % 64;
+            let bytes: Vec<u8> = (0..n).map(|_| (rng.next() % 128) as u8).collect();
+            format!(
+                "---- MODULE M ----\n{}\n====\n",
+                String::from_utf8_lossy(&bytes)
+            )
+        })
+        .collect();
+
+    let lexed: usize = sources.iter().map(|s| usize::from(lex(s).is_ok())).sum();
+
+    assert!(lexed <= sources.len());
+}

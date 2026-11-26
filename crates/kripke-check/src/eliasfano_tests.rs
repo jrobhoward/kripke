@@ -76,3 +76,31 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn encode____every_low_bit_width____is_chosen_and_decodes_to_itself() {
+    // A run's keys are at most b + 55 = 95 bits.
+    let widths = 0..=94u32;
+
+    let got: Vec<(u32, u8, bool)> = widths
+        .map(|l| {
+            // As many keys as fit under 2^95 at that spacing, up to a
+            // sample and one.
+            let step = 1u128 << l;
+            let n = (1u128 << (95 - l)).min(65);
+            let first = 7;
+            let keys: Vec<u128> = (0..n).map(|i| first + i * step + i % 2).collect();
+            let bytes = coded(&keys);
+            let round = super::keys(&bytes, first, keys.len()).as_deref() == Some(&keys[..])
+                && keys
+                    .iter()
+                    .all(|&k| contains(&bytes, first, keys.len(), k) == Some(true));
+            (l, bytes[0], round)
+        })
+        .collect();
+
+    for (l, low, round) in got {
+        assert_eq!(u32::from(low), l, "width {l}");
+        assert!(round, "width {l}");
+    }
+}
