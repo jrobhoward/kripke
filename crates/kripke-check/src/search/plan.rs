@@ -1,0 +1,515 @@
+//! The plan of a search: what the configuration asks for, resolved
+//! against the model (initial predicate, actions, invariants, properties
+//! divided as TLC divides them, constraints, symmetry, goals).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kripke_cfg::Config;
+use kripke_eval::{Action, EvalError, Live, Model, Pred};
+use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
+use kripke_value::{Bump, Symbol, Value, elements};
+
+use crate::error::{CheckError, SymmetryError};
+use crate::fingerprint::Fingerprinter;
+use crate::liveness::Liveness;
+
+use super::Options;
+
+/// A part of a property, as TLC divides one (its implied inits,
+/// invariants and actions, and the temporal formulas left), each part
+/// named as TLC names it: the property's name when it is the whole
+/// property, else its location.
+pub(super) enum Part<'a> {
+    /// A state predicate, of the initial states.
+    Init(String, &'a Expr),
+    /// `[]P`, `P` a state predicate: an invariant.
+    Invariant(String, &'a Expr),
+    /// `[][A]_v`: of every step.
+    Step(String, &'a Expr),
+    /// Anything else: for liveness.
+    Temporal(&'a Expr),
+}
+
+/// Where [`split_live`] puts what it divides.
+pub(super) struct LiveParts<'p, 'a> {
+    pub(super) inits: &'p mut Vec<(String, Check<'a>)>,
+    pub(super) invariants: &'p mut Vec<(String, Check<'a>)>,
+    pub(super) steps: &'p mut Vec<(String, Check<'a>)>,
+    pub(super) rest: &'p mut Vec<Live<'a>>,
+}
+
+/// A property's expanded formula divided as [`property_parts`] divides
+/// its expression: a state predicate of the initial states, `[]` of one an
+/// invariant, `[][A]_v` of each step, the rest left to liveness. A part is
+/// named by its location, or by the property's name when it is the whole.
+pub(super) fn split_live<'a>(live: Live<'a>, name: &str, whole: bool, out: &mut LiveParts<'_, 'a>) {
+    let label = |p: &Pred<'_>| {
+        if whole {
+            name.to_owned()
+        } else {
+            p.location().unwrap_or_else(|| p.text.clone())
+        }
+    };
+    match live {
+        Live::And(parts) => {
+            for part in parts {
+                split_live(part, name, false, out);
+            }
+        }
+        Live::Pred(p) if !p.action => out.inits.push((label(&p), Check::Pred(Box::new(p)))),
+        Live::Always(inner) => match *inner {
+            Live::Pred(p) if !p.action => {
+                out.invariants.push((label(&p), Check::Pred(Box::new(p))));
+            }
+            Live::Pred(p) if p.is_square() => out.steps.push((label(&p), Check::Pred(Box::new(p)))),
+            other => out.rest.push(Live::Always(Box::new(other))),
+        },
+        other => out.rest.push(other),
+    }
+}
+
+/// The parts of property `e`, conjunctions and definitions without
+/// parameters looked through, into `out`.
+pub(super) fn property_parts<'a>(
+    model: &'a Model,
+    name: &str,
+    e: &'a Expr,
+    out: &mut Vec<Part<'a>>,
+) {
+    let state_level =
+        |x: &Expr| matches!(x.level, None | Some(ExprLevel::Constant | ExprLevel::State));
+    let label = || name.to_owned();
+    if e.level != Some(ExprLevel::Temporal) {
+        if state_level(e) {
+            out.push(Part::Init(label(), e));
+        } else {
+            out.push(Part::Temporal(e));
+        }
+        return;
+    }
+    match &e.kind {
+        ExprKind::Label { body, .. } => property_parts(model, name, body, out),
+        ExprKind::Apply { op, args, .. } => match (op, args.as_slice()) {
+            (OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), parts) => {
+                for part in parts {
+                    if let Arg::Expr(x) = part {
+                        let at = x
+                            .loc
+                            .as_ref()
+                            .map_or_else(|| name.to_owned(), ToString::to_string);
+                        property_parts(model, &at, x, out);
+                    } else {
+                        out.push(Part::Temporal(e));
+                        return;
+                    }
+                }
+            }
+            (OpRef::BuiltIn(BuiltIn::Always), [Arg::Expr(inner)]) => match inner.as_apply() {
+                Some((OpRef::BuiltIn(BuiltIn::SquareAct), _, _)) => {
+                    out.push(Part::Step(label(), inner));
+                }
+                _ if state_level(inner) => out.push(Part::Invariant(label(), inner)),
+                _ => out.push(Part::Temporal(e)),
+            },
+            (OpRef::Def(d), []) if model.spec().def(*d).params.is_empty() => {
+                property_parts(model, name, &model.spec().def(*d).body, out);
+            }
+            _ => out.push(Part::Temporal(e)),
+        },
+        _ => out.push(Part::Temporal(e)),
+    }
+}
+
+/// A predicate the search checks: an expression of the root module, or
+/// a property's predicate with the environment it was written in (under
+/// an instance's substitutions: `Refines == A!Spec`).
+pub(super) enum Check<'a> {
+    Expr(&'a Expr),
+    Pred(Box<Pred<'a>>),
+}
+
+impl<'a> Check<'a> {
+    pub(super) fn holds<'v>(
+        &'a self,
+        model: &'a Model,
+        s: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<bool, EvalError>
+    where
+        'a: 'v,
+    {
+        match self {
+            Self::Expr(e) => model.holds(e, s, arena),
+            Self::Pred(p) => model.pred_holds(p, s, None, arena),
+        }
+    }
+
+    pub(super) fn holds_on_step<'v>(
+        &'a self,
+        model: &'a Model,
+        s: &[Value<'v>],
+        t: &[Value<'v>],
+        arena: &'v Bump,
+    ) -> Result<bool, EvalError>
+    where
+        'a: 'v,
+    {
+        match self {
+            Self::Expr(e) => model.holds_on_step(e, s, t, arena),
+            Self::Pred(p) => model.pred_holds(p, s, Some(t), arena),
+        }
+    }
+}
+
+/// What the configuration asks for, resolved against the model.
+pub(super) struct Plan<'a> {
+    pub(super) init: Vec<&'a Expr>,
+    pub(super) actions: Vec<Action<'a>>,
+    pub(super) invariants: Vec<(String, Check<'a>)>,
+    /// Properties' state predicates, of the initial states.
+    pub(super) implied_inits: Vec<(String, Check<'a>)>,
+    pub(super) properties: Vec<(String, Check<'a>)>,
+    pub(super) constraints: Vec<&'a Expr>,
+    pub(super) action_constraints: Vec<&'a Expr>,
+    /// `ALIAS`: how a counterexample's states are shown.
+    pub(super) alias: Option<&'a Expr>,
+    /// `VIEW`: what of a state its fingerprint is taken of.
+    pub(super) view: Option<&'a Expr>,
+    /// The liveness properties, if any.
+    pub(super) live: Option<Liveness<'a>>,
+    /// TLC's warning of liveness properties under a specification
+    /// without fairness, naming it.
+    pub(super) unfair: Option<String>,
+    pub(super) fingerprints: Fingerprinter,
+    pub(super) check_deadlock: bool,
+    /// The reachability goals: name as given, predicate, negated.
+    pub(super) goals: Vec<(String, &'a Expr, bool)>,
+    /// `POSTCONDITION`: each name and the body of the definition it names,
+    /// evaluated after a search that found nothing.
+    pub(super) postconditions: Vec<(String, &'a Expr)>,
+    /// The goals not yet reached, a bit each: phase 1 evaluates only
+    /// those. Read while phase 2 of the batch before may still clear
+    /// bits, which only spares evaluating a goal reached earlier in
+    /// TLC's order.
+    pub(super) goals_left: AtomicU64,
+}
+
+pub(super) fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a Expr, CheckError> {
+    model
+        .def(&name.text)
+        .map(|d| &model.spec().def(d).body)
+        .ok_or_else(|| {
+            CheckError::Config(format!(
+                "line {}: no definition {}",
+                name.pos.line, name.text
+            ))
+        })
+}
+
+pub(super) fn plan<'a>(
+    model: &'a Model,
+    config: &Config,
+    options: &Options,
+) -> Result<Plan<'a>, CheckError> {
+    for (present, what) in [
+        (
+            config.view.is_some() && config.symmetry.is_some(),
+            "VIEW with SYMMETRY",
+        ),
+        (config.periodic.is_some(), "_PERIODIC"),
+        (config.rl_reward.is_some(), "_RL_REWARD"),
+        (!config.possible.is_empty(), "_POSSIBLE"),
+    ] {
+        if present {
+            return Err(CheckError::Unsupported(format!(
+                "{what} in the configuration"
+            )));
+        }
+    }
+    let behavior = model.behavior(config)?;
+    // No initial predicate either: a model of assumptions alone.
+    if behavior.next.is_none() && !behavior.init.is_empty() {
+        return Err(CheckError::Unsupported(
+            "a specification without a next-state action".to_owned(),
+        ));
+    }
+    let mut properties = Vec::new();
+    let mut implied_inits = Vec::new();
+    let mut implied_invariants = Vec::new();
+    let mut liveness = Vec::new();
+    for name in &config.properties {
+        let mut parts = Vec::new();
+        property_parts(model, &name.text, body(model, name)?, &mut parts);
+        let mut temporal = Vec::new();
+        let mut lives = Vec::new();
+        for part in parts {
+            match part {
+                Part::Init(n, e) => implied_inits.push((n, Check::Expr(e))),
+                Part::Invariant(n, e) => implied_invariants.push((n, Check::Expr(e))),
+                Part::Step(n, e) => properties.push((n, Check::Expr(e))),
+                Part::Temporal(e) => lives.push(model.temporal(e)?),
+            }
+        }
+        // The same division of what is left, expanded: through an
+        // instance's substitutions (`Refines == A!Spec`), as TLC divides.
+        let whole = lives.len() == 1;
+        for live in lives {
+            split_live(
+                live,
+                &name.text,
+                whole,
+                &mut LiveParts {
+                    inits: &mut implied_inits,
+                    invariants: &mut implied_invariants,
+                    steps: &mut properties,
+                    rest: &mut temporal,
+                },
+            );
+        }
+        match temporal.len() {
+            0 => {}
+            1 => liveness.extend(temporal.into_iter().map(|t| (name.text.clone(), t))),
+            _ => liveness.push((name.text.clone(), Live::And(temporal))),
+        }
+    }
+    let live = if liveness.is_empty() {
+        None
+    } else {
+        let fairness = behavior
+            .fairness
+            .iter()
+            .map(|f| model.temporal(f))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut live = Liveness::new(liveness, fairness)
+            .map_err(|e| CheckError::Unsupported(e.to_string()))?;
+        if let Some(next) = behavior.next {
+            live.mark_next(model, next);
+        }
+        Some(live)
+    };
+    let mut perms = Vec::new();
+    if let Some(name) = &config.symmetry {
+        let arena = Bump::new();
+        let set = model.constant(body(model, name)?, &arena)?;
+        let items = elements(&set, &arena)
+            .map_err(|e| CheckError::Config(format!("SYMMETRY {}: {e}", name.text)))?;
+        for perm in items {
+            let pairs = perm.pairs().ok_or_else(|| {
+                CheckError::Config(format!("SYMMETRY {}: not a set of permutations", name.text))
+            })?;
+            let mut map = Vec::new();
+            for (from, to) in pairs {
+                let Value::Model { name: symbol, .. } = from else {
+                    return Err(CheckError::Config(format!(
+                        "SYMMETRY {}: permutations must be of model values",
+                        name.text
+                    )));
+                };
+                map.push((symbol, model.keep_value(&to)));
+            }
+            perms.push(map);
+        }
+        perms = subgroup(&perms)
+            .map_err(|e| CheckError::Config(format!("SYMMETRY {}: {e}", name.text)))?;
+    }
+    Ok(Plan {
+        init: behavior.init,
+        actions: match behavior.next {
+            Some(next) => model.split(next)?,
+            None => Vec::new(),
+        },
+        // TLC checks the properties' invariants after the configuration's.
+        invariants: config
+            .invariants
+            .iter()
+            .map(|n| Ok((n.text.clone(), Check::Expr(body(model, n)?))))
+            .chain(implied_invariants.into_iter().map(Ok))
+            .collect::<Result<_, CheckError>>()?,
+        implied_inits,
+        properties,
+        constraints: config
+            .constraints
+            .iter()
+            .map(|n| body(model, n))
+            .collect::<Result<_, _>>()?,
+        action_constraints: config
+            .action_constraints
+            .iter()
+            .map(|n| body(model, n))
+            .collect::<Result<_, _>>()?,
+        alias: config.alias.as_ref().map(|n| body(model, n)).transpose()?,
+        view: config.view.as_ref().map(|n| body(model, n)).transpose()?,
+        unfair: match (&live, &config.specification) {
+            (Some(_), Some(name)) if behavior.fairness.is_empty() => {
+                let at = model
+                    .def(&name.text)
+                    .and_then(|d| model.spec().def(d).loc.as_ref())
+                    .map_or_else(|| "?".to_owned(), ToString::to_string);
+                Some(format!(
+                    "Temporal properties (PROPERTY or PROPERTIES) are being verified without a \
+                     fairness constraint conjoined to the behavior specification {n} defined at \
+                     {at}. This may lead to trivial counterexamples in which the system exhibits \
+                     infinite stuttering immediately after the initial state. To avoid this, it \
+                     is recommended to conjoin a suitable fairness constraint to {n} (compare \
+                     Chapter 8, page 87ff of Specifying Systems at \
+                     https://lamport.azurewebsites.net/tla/book.html).",
+                    n = name.text
+                ))
+            }
+            _ => None,
+        },
+        // Under `SYMMETRY` or `VIEW` a state stands for others: a tableau's
+        // predicates are taken of each very successor, as TLC.
+        live: live.map(|mut l| {
+            l.actual_targets = !perms.is_empty() || config.view.is_some();
+            l
+        }),
+        fingerprints: Fingerprinter::new(options.fp_seed, perms),
+        check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
+        goals: goals(model, options)?,
+        postconditions: config
+            .postconditions
+            .iter()
+            .map(|n| Ok((n.text.clone(), body(model, n)?)))
+            .collect::<Result<_, CheckError>>()?,
+        goals_left: AtomicU64::new(match options.goals.len() {
+            64 => u64::MAX,
+            n => (1u64 << n) - 1,
+        }),
+    })
+}
+
+/// The reachability goals, resolved: each name, the predicate it names,
+/// and whether it is negated (`~P`).
+pub(super) fn goals<'a>(
+    model: &'a Model,
+    options: &Options,
+) -> Result<Vec<(String, &'a Expr, bool)>, CheckError> {
+    if options.goals.len() > 64 {
+        return Err(CheckError::Config("-reach: more than 64 goals".to_owned()));
+    }
+    if !options.goals.is_empty() && options.recover {
+        return Err(CheckError::Unsupported("-reach with -recover".to_owned()));
+    }
+    options
+        .goals
+        .iter()
+        .map(|g| {
+            let (negated, name) = match g.strip_prefix('~') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, g.trim()),
+            };
+            let def = model
+                .def(name)
+                .ok_or_else(|| CheckError::Config(format!("-reach: no definition {name}")))?;
+            Ok((g.clone(), &model.spec().def(def).body, negated))
+        })
+        .collect()
+}
+
+/// The goals not yet reached that hold in `state`, a bit each.
+pub(super) fn goal_bits<'a, 'v>(
+    model: &'a Model,
+    plan: &Plan<'a>,
+    arena: &'v Bump,
+    state: &[Value<'v>],
+) -> Result<u64, EvalError>
+where
+    'a: 'v,
+{
+    let left = plan.goals_left.load(Ordering::Relaxed);
+    let mut bits = 0;
+    for (i, (_, p, negated)) in plan.goals.iter().enumerate() {
+        if left & (1 << i) != 0 && model.holds(p, state, arena)? != *negated {
+            bits |= 1 << i;
+        }
+    }
+    Ok(bits)
+}
+
+/// The group the permutations `generators` generate, as TLC's
+/// `MVPerm.permutationSubgroup` makes it: every composition of them, the
+/// identity included, each once. A `SYMMETRY` set need not be a group
+/// (`Permutations(Nodes) \cup Permutations(Values)` lacks the
+/// permutations that move both), and the least fingerprint is taken over
+/// the group.
+///
+/// # Errors
+///
+/// [`SymmetryError::NotModelValues`] when a permutation maps a model
+/// value to something else.
+pub(super) fn subgroup(
+    generators: &[Vec<(Symbol, Value<'static>)>],
+) -> Result<Vec<Vec<(Symbol, Value<'static>)>>, SymmetryError> {
+    type Perm = BTreeMap<Symbol, Symbol>;
+    // Each image's value, to give the group's permutations back as values.
+    let mut values: BTreeMap<Symbol, Value<'static>> = BTreeMap::new();
+    let mut gens: Vec<Perm> = Vec::new();
+    for g in generators {
+        let mut perm = Perm::new();
+        for (from, to) in g {
+            let Value::Model { name, .. } = to else {
+                return Err(SymmetryError::NotModelValues);
+            };
+            values.insert(*name, *to);
+            if from != name {
+                perm.insert(*from, *name);
+            }
+        }
+        gens.push(perm);
+    }
+    let compose = |g: &Perm, p: &Perm| -> Perm {
+        let mut out = Perm::new();
+        for &s in g.keys().chain(p.keys()) {
+            let mid = p.get(&s).copied().unwrap_or(s);
+            let to = g.get(&mid).copied().unwrap_or(mid);
+            if to != s {
+                out.insert(s, to);
+            }
+        }
+        out
+    };
+    let mut group: BTreeSet<Perm> = BTreeSet::from([Perm::new()]);
+    let mut frontier: Vec<Perm> = vec![Perm::new()];
+    while let Some(p) = frontier.pop() {
+        for g in &gens {
+            let q = compose(g, &p);
+            if group.insert(q.clone()) {
+                frontier.push(q);
+            }
+        }
+    }
+    Ok(group
+        .into_iter()
+        .map(|p| {
+            p.into_iter()
+                .filter_map(|(from, to)| Some((from, *values.get(&to)?)))
+                .collect()
+        })
+        .collect())
+}
+
+/// The root module and the modules it extends, directly or not: those
+/// whose assumptions TLC checks. A module only instantiated is not one
+/// (its assumptions are about its own parameters, not the substitutes).
+pub(super) fn extended(spec: &kripke_ir::Spec) -> Vec<&kripke_ir::Module> {
+    let mut out: Vec<&kripke_ir::Module> = Vec::new();
+    let mut todo = vec![spec.root_module()];
+    while let Some(m) = todo.pop() {
+        if out.iter().any(|seen| std::ptr::eq(*seen, m)) {
+            continue;
+        }
+        out.push(m);
+        todo.extend(
+            m.extends
+                .iter()
+                .filter_map(|name| spec.modules.iter().find(|x| &x.name == name)),
+        );
+    }
+    // In the export's order, as before.
+    spec.modules
+        .iter()
+        .filter(|m| out.iter().any(|seen| std::ptr::eq(*seen, *m)))
+        .collect()
+}
