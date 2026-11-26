@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::{load, parse_manifest, select};
+use super::{load, parse_manifest, select, selected};
 use crate::error::OracleError;
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -178,4 +178,19 @@ fn load____examples_format_with_groups____is_refused() {
     let got = load(&manifest, Some(tmp.path()));
 
     assert!(matches!(got, Err(OracleError::Manifest { .. })));
+}
+
+#[test]
+fn selected____filters____match_text_or_with_equals_the_whole_name() {
+    let f = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+
+    let got = [
+        selected("ewd998.EWD998Chan", &f(&[])),
+        selected("ewd998.EWD998Chan", &f(&["EWD998"])),
+        selected("ewd998.EWD998Chan", &f(&["=ewd998.EWD998"])),
+        selected("ewd998.EWD998", &f(&["=ewd998.EWD998"])),
+        selected("ewd998.EWD998", &f(&["Paxos", "=ewd998.EWD998"])),
+    ];
+
+    assert_eq!(got, [true, true, false, true, true]);
 }

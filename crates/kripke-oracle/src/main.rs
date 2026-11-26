@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use kripke_oracle::compare::compare_expected;
+use kripke_oracle::manifest::selected;
 use kripke_oracle::run::{self, Settings};
 use kripke_oracle::{Cache, Comparison, Corpus, Model, Oracle, Record, compare, load};
 
@@ -73,7 +74,8 @@ struct CorpusArgs {
     /// The corpus's root directory, instead of its environment variable.
     #[arg(long)]
     root: Option<PathBuf>,
-    /// Only models whose name contains this text (repeatable; any match).
+    /// Only models whose name contains this text, or is exactly what
+    /// follows a leading `=` (repeatable; any match).
     #[arg(long = "filter")]
     filters: Vec<String>,
     /// Where records are kept (default: KRIPKE_ORACLE_CACHE, else
@@ -194,9 +196,7 @@ impl CorpusArgs {
         let models = corpus
             .models
             .iter()
-            .filter(|m| {
-                self.filters.is_empty() || self.filters.iter().any(|f| m.id.contains(f.as_str()))
-            })
+            .filter(|m| selected(&m.id, &self.filters))
             .cloned()
             .collect();
         let root = match &self.cache {

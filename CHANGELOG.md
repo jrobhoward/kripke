@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-oracle --filter =NAME` selects the model named exactly `NAME`,
+  where a filter otherwise selects every model whose name contains it
+  (`ewd998.EWD998` also selects `ewd998.EWD998Chan`).
 - `kripke-puzzle` (in `examples/`) passes SIGTERM, SIGINT and SIGHUP on to
   the `kripke` it started (with `--tui`, SIGTERM alone) and ends as the
   signal would end it once kripke has, so no kripke is left running alone;

@@ -217,6 +217,18 @@ fn config_names(dir: &Path) -> Result<Vec<String>, OracleError> {
     Ok(names)
 }
 
+/// Whether model `id` is among `filters`: all of them when there are none;
+/// otherwise each filter is text the name contains, or with a leading `=`
+/// the whole name (`=ewd998.EWD998` without `ewd998.EWD998Chan`).
+#[must_use]
+pub fn selected(id: &str, filters: &[String]) -> bool {
+    filters.is_empty()
+        || filters.iter().any(|f| match f.strip_prefix('=') {
+            Some(exact) => id == exact,
+            None => id.contains(f.as_str()),
+        })
+}
+
 #[cfg(test)]
 #[path = "manifest_tests.rs"]
 mod manifest_tests;
