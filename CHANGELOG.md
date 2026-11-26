@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLA+ written with Unicode symbols (`≜`, `∧`, `∈`, `⟨ ⟩`, `↦`, `□`, and the
+  rest of TLA+'s table) is read by kripke's own front end as SANY reads it,
+  each symbol as its ASCII form; `ℕ`, `ℤ` and `ℝ` are names, as in SANY.
 - `VIEW` with `SYMMETRY`, refused until now: the view is evaluated of the
   least of a state's images by TLC's value ordering, the image TLC takes, so
   the counts are TLC's even for a view that names one element of a

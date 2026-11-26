@@ -184,6 +184,24 @@ fn kripke____view____tells_states_apart_by_the_view_alone() {
 }
 
 #[test]
+fn kripke____unicode_symbols____are_read_as_their_ascii_forms() {
+    let got = kripke_own("Unicode", "Unicode");
+
+    // TLC 2026.02.28: the invariant holds and Live is violated (by another
+    // lasso, as DESIGN.md's "Liveness" allows); 9 generated, 6 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains("Error: Temporal properties were violated."),
+        "{text}"
+    );
+    assert!(
+        text.contains("9 states generated, 6 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____view_with_symmetry____is_the_view_of_the_least_image_as_in_tlc() {
     // TLC 2026.02.28: 55 generated, and each configuration's distinct
     // states and depth; the greatest image instead gives 7 and 4 distinct.

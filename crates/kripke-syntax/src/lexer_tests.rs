@@ -324,3 +324,48 @@ fn lex____any_bytes____never_panics() {
 
     assert!(lexed <= sources.len());
 }
+
+#[test]
+fn lex____unicode_operators____read_as_their_ascii_forms() {
+    let mut differ = Vec::new();
+
+    for (unicode, ascii) in super::UNICODE_OPERATORS {
+        // `!!` is no operator the parser reads, in either spelling.
+        if *ascii == "!!" {
+            continue;
+        }
+        if kinds(&format!("a {unicode} b")) != kinds(&format!("a {ascii} b")) {
+            differ.push(*unicode);
+        }
+    }
+
+    assert!(differ.is_empty(), "{differ:?}");
+}
+
+#[test]
+fn lex____blackboard_letters____are_names_as_in_sany() {
+    let got = kinds("x ∈ ℕ ∧ y ∈ ℤ");
+
+    assert_eq!(
+        got,
+        [
+            id("x"),
+            Tok::Op("\\in"),
+            id("ℕ"),
+            Tok::Op("/\\"),
+            id("y"),
+            Tok::Op("\\in"),
+            id("ℤ")
+        ]
+    );
+}
+
+#[test]
+fn lex____unicode_with_no_operator____is_refused_where_it_is() {
+    let got = lex("---- MODULE M ----\nx == a ‼ b\n====\n");
+
+    assert!(
+        matches!(&got, Err(LexError::Unexpected { text, line: 2, col: 8 }) if text == "‼"),
+        "{got:?}"
+    );
+}

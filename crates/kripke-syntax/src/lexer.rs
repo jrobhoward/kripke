@@ -170,6 +170,88 @@ const BACKSLASH_WORDS: &[&str] = &[
 
 /// The symbolic operators and punctuation, longest first, so that the
 /// first that matches is the token.
+/// The Unicode forms of operators, as their ASCII forms (TLA+'s table
+/// of Unicode symbols, which SANY reads), longest first where one starts
+/// another (`⟩_` before `⟩`).
+pub(crate) const UNICODE_OPERATORS: &[(&str, &str)] = &[
+    ("∃", "\\E"),
+    ("∀", "\\A"),
+    ("∷", "::"),
+    ("≜", "=="),
+    ("⟨", "<<"),
+    ("⟩_", ">>_"),
+    ("⟩", ">>"),
+    ("→", "->"),
+    ("←", "<-"),
+    ("↦", "|->"),
+    ("⁺", "^+"),
+    ("¬", "~"),
+    ("□", "[]"),
+    ("◇", "<>"),
+    ("∧", "/\\"),
+    ("∨", "\\/"),
+    ("∈", "\\in"),
+    ("≈", "\\approx"),
+    ("≔", ":="),
+    ("≍", "\\asymp"),
+    ("◯", "\\bigcirc"),
+    ("⩴", "::="),
+    ("●", "\\bullet"),
+    ("∩", "\\cap"),
+    ("⋅", "\\cdot"),
+    ("∘", "\\o"),
+    ("≅", "\\cong"),
+    ("∪", "\\cup"),
+    ("÷", "\\div"),
+    ("≐", "\\doteq"),
+    ("‥", ".."),
+    ("…", "..."),
+    ("≡", "<=>"),
+    ("‼", "!!"),
+    ("≥", ">="),
+    ("≫", "\\gg"),
+    ("⇔", "<=>"),
+    ("⇒", "=>"),
+    ("⫤", "=|"),
+    ("↝", "~>"),
+    ("≤", "<="),
+    ("≪", "\\ll"),
+    ("⊣", "-|"),
+    ("≠", "#"),
+    ("∉", "\\notin"),
+    ("⊙", "\\odot"),
+    ("⊖", "\\ominus"),
+    ("⊕", "\\oplus"),
+    ("⊘", "\\oslash"),
+    ("⊗", "\\otimes"),
+    ("⇸", "-+->"),
+    ("≺", "\\prec"),
+    ("⪯", "\\preceq"),
+    ("∝", "\\propto"),
+    ("⁇", "??"),
+    ("⊨", "|="),
+    ("⊢", "|-"),
+    ("∼", "\\sim"),
+    ("≃", "\\simeq"),
+    ("⊓", "\\sqcap"),
+    ("⊔", "\\sqcup"),
+    ("⊏", "\\sqsubset"),
+    ("⊑", "\\sqsubseteq"),
+    ("⊐", "\\sqsupset"),
+    ("⊒", "\\sqsupseteq"),
+    ("⋆", "\\star"),
+    ("⊂", "\\subset"),
+    ("⊆", "\\subseteq"),
+    ("≻", "\\succ"),
+    ("⪰", "\\succeq"),
+    ("⊃", "\\supset"),
+    ("⊇", "\\supseteq"),
+    ("×", "\\X"),
+    ("⊎", "\\uplus"),
+    ("‖", "||"),
+    ("≀", "\\wr"),
+];
+
 const SYMBOLS: &[&str] = &[
     "(\\X)", "-+->", "-.", ">>_", "<=>", "...", "::=", "|->", "(+)", "(-)", "(.)", "(/)", "]_",
     "<<", ">>", "/\\", "\\/", "=>", "=<", "<=", ">=", "/=", "~>", "[]", "<>", "->", "<-", "==",
@@ -309,6 +391,12 @@ impl Lexer<'_> {
                 '\\' if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()) => {
                     self.backslash()?;
                 }
+                // SANY reads these as names, defined by no standard module.
+                'ℕ' | 'ℤ' | 'ℝ' => {
+                    self.bump();
+                    self.push(Tok::Ident(c.to_string()), line, col);
+                }
+                c if !c.is_ascii() => self.unicode()?,
                 _ => self.symbol()?,
             }
         }
@@ -507,6 +595,28 @@ impl Lexer<'_> {
                 col,
             }),
         }
+    }
+
+    /// An operator in its Unicode form (`∧`, `≜`, `⟨`), read as its ASCII
+    /// form, which the parser knows.
+    fn unicode(&mut self) -> Result<(), LexError> {
+        let (line, col) = (self.line, self.col);
+        let ascii = UNICODE_OPERATORS
+            .iter()
+            .find(|(u, _)| self.starts_with(u))
+            .and_then(|&(u, a)| {
+                let known = SYMBOLS.iter().chain(BACKSLASH_WORDS).find(|s| **s == a)?;
+                Some((u, *known))
+            });
+        let Some((u, known)) = ascii else {
+            let text = self.peek(0).map(String::from).unwrap_or_default();
+            return Err(LexError::Unexpected { text, line, col });
+        };
+        for _ in 0..u.chars().count() {
+            self.bump();
+        }
+        self.push(Tok::Op(known), line, col);
+        Ok(())
     }
 
     fn symbol(&mut self) -> Result<(), LexError> {
