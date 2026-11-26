@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-puzzle` (in `examples/`) passes SIGTERM, SIGINT and SIGHUP on to
+  the `kripke` it started (with `--tui`, SIGTERM alone) and ends as the
+  signal would end it once kripke has, so no kripke is left running alone;
+  through signal-hook, sent on with the system's `kill`. A weekly workflow
+  runs the cube's two ignored tests (not yet run: nothing is pushed).
 - Json's `JsonDeserialize` and `ndJsonDeserialize` read a file as TLC's
   Java override does (probed against TLC 2026.02.28): an object is a record,
   an array a tuple, a number an integer (its fraction cut off, wrapped to 32
@@ -499,6 +504,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `kripke-puzzle --tui` without `--keep` keeps the run's directory under
+  `~/.cache/kripke-puzzle/` and prints its path, where it was a scratch
+  directory removed before the view's `Full output:` path could be read.
 - `kripke-oracle` runs tlaplus/Examples' models from the corpus's root,
   the specification named by its whole path, as that repository's CI runs
   TLC, so that a file a specification reads by a relative path is found

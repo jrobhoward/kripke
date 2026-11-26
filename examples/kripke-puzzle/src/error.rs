@@ -2,6 +2,11 @@
 
 use thiserror::Error;
 
+/// A signal that stopped the run: `kripke` was sent it too and has ended.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("stopped by signal {0}")]
+pub struct Interrupted(pub i32);
+
 /// A puzzle that cannot be read, or that breaks the rules as given.
 #[derive(Debug, Error, PartialEq, Eq)]
 #[non_exhaustive]

@@ -1,0 +1,36 @@
+name: Weekly
+
+# Weekly, plus on demand: the tests too long for every push, which `cargo
+# test` ignores by default. Today the 2 x 2 x 2 cube's two searches of every
+# position (examples/kripke-puzzle/tests/cube.rs), with a release build of
+# kripke.
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+# The jobs only read the repository; the token can do nothing else.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ignored:
+    name: ignored tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build kripke
+        run: cargo build --release -p kripke
+
+      - name: The examples' ignored tests
+        working-directory: examples
+        env:
+          KRIPKE_BIN: ${{ github.workspace }}/target/release/kripke
+        run: cargo test --release -- --ignored

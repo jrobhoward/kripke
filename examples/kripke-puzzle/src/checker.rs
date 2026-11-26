@@ -8,6 +8,9 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde_json::Value as Json;
 
+#[cfg(unix)]
+use crate::error::Interrupted;
+
 /// How to run kripke.
 #[derive(Debug, Clone)]
 pub struct Checker {
@@ -122,21 +125,45 @@ impl Checker {
             )
         };
         // With the view, kripke has the terminal: its keys, its screen. What
-        // it found comes from the result file either way.
-        let (status, said) = if self.tui {
-            let status = command.arg("-tui").status().with_context(cannot_run)?;
-            (status, String::new())
+        // it found comes from the result file either way. Without it, kripke
+        // runs in a process group of its own, so that a signal reaches it
+        // once, passed on by this process.
+        if self.tui {
+            command.arg("-tui");
         } else {
-            let output = command
+            command
                 .stdin(Stdio::null())
-                .output()
-                .with_context(cannot_run)?;
-            let said = format!(
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        let child = command.spawn().with_context(cannot_run)?;
+        #[cfg(unix)]
+        let forwarding = crate::forward::Forwarding::start(
+            child.id(),
+            if self.tui {
+                crate::forward::TERM
+            } else {
+                crate::forward::ALL
+            },
+        )
+        .context("cannot pass signals on to kripke")?;
+        let output = child.wait_with_output().with_context(cannot_run);
+        #[cfg(unix)]
+        if let Some(signal) = forwarding.finish() {
+            return Err(Interrupted(signal).into());
+        }
+        let output = output?;
+        let status = output.status;
+        let said = if self.tui {
+            String::new()
+        } else {
+            format!(
                 ":\n{}{}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
-            );
-            (output.status, said)
+            )
         };
         let Ok(text) = fs::read_to_string(&result) else {
             bail!("kripke wrote no result ({status}){said}");

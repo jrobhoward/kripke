@@ -9,6 +9,8 @@
 mod checker;
 mod cube;
 mod error;
+#[cfg(unix)]
+mod forward;
 mod hanoi;
 mod sudoku;
 
@@ -70,7 +72,8 @@ All:
   --workers N     kripke's -workers (default: auto)
   --tui           show kripke's terminal view of each search (kripke -tui):
                   its pace, queue, levels and memory, then its result; a key
-                  closes it, and the answer follows
+                  closes it, and the answer follows; without --keep, the
+                  run's directory is kept under ~/.cache/kripke-puzzle/
   --keep DIR      write the model to DIR and leave it there
   -h, --help      this text
 
@@ -497,10 +500,32 @@ fn hanoi(args: &Args) -> Result<(String, bool)> {
     Ok((out, fewest == Some(moves.len() as u64)))
 }
 
+/// A new directory for a run of `puzzle` with the view, kept:
+/// `kripke-puzzle/<puzzle>-<seconds since 1970>-<process>` under the user's
+/// cache (`XDG_CACHE_HOME`, or `.cache` in `HOME`).
+fn run_dir(
+    puzzle: &str,
+    cache: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<PathBuf> {
+    let base = match (cache, home) {
+        (Some(c), _) if !c.is_empty() => PathBuf::from(c),
+        (_, Some(h)) if !h.is_empty() => PathBuf::from(h).join(".cache"),
+        _ => bail!("no directory for the run (XDG_CACHE_HOME or HOME), and no --keep DIR"),
+    };
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let dir = base
+        .join("kripke-puzzle")
+        .join(format!("{puzzle}-{secs}-{}", std::process::id()));
+    fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
+    Ok(dir)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let kripke_bin = env::var("KRIPKE_BIN").ok();
-    let mut scratch_view = false;
     let run = match args.split_first() {
         Some((help, _)) if help == "-h" || help == "--help" => Ok((USAGE.to_owned(), true)),
         Some((name, rest)) => {
@@ -512,8 +537,16 @@ fn main() -> ExitCode {
             };
             puzzle.and_then(|puzzle| match parse_args(puzzle, rest, kripke_bin)? {
                 None => Ok((USAGE.to_owned(), true)),
-                Some(args) => {
-                    scratch_view = args.tui && args.keep.is_none() && args.print_spec.is_none();
+                Some(mut args) => {
+                    // The view's summary names kripke.out in the run's
+                    // directory, so a run with it keeps one.
+                    if args.tui && args.keep.is_none() && args.print_spec.is_none() {
+                        args.keep = Some(run_dir(
+                            name,
+                            env::var_os("XDG_CACHE_HOME"),
+                            env::var_os("HOME"),
+                        )?);
+                    }
                     match puzzle {
                         Puzzle::Sudoku => sudoku(&args),
                         Puzzle::Cube => cube(&args),
@@ -527,14 +560,7 @@ fn main() -> ExitCode {
         )),
     };
     match run {
-        Ok((mut text, solved)) => {
-            if scratch_view {
-                // The view's summary names kripke.out in a directory that
-                // is gone by now.
-                text.push_str(
-                    "(kripke's full output was in a scratch directory, removed; --keep DIR keeps it.)\n",
-                );
-            }
+        Ok((text, solved)) => {
             // A reader that stops early (`| head`) is not an error.
             let _ = io::stdout().write_all(text.as_bytes());
             if solved {
@@ -544,6 +570,12 @@ fn main() -> ExitCode {
             }
         }
         Err(e) => {
+            // Stopped by a signal kripke was sent too: ended as it would
+            // have ended this process, the scratch directory removed first.
+            #[cfg(unix)]
+            if let Some(error::Interrupted(signal)) = e.downcast_ref() {
+                forward::end_as(*signal);
+            }
             eprintln!("kripke-puzzle: {e:#}");
             ExitCode::from(2)
         }

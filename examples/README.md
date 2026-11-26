@@ -29,7 +29,7 @@ target/release/kripke-puzzle hanoi 10
 target/release/kripke-puzzle --help
 ```
 
-`--kripke PATH` or `KRIPKE_BIN` names the `kripke` binary; without either, `kripke` is looked for on `PATH`. `--tui` runs each search in kripke's terminal view (`kripke -tui`): the pace, the queue, the levels and the memory as it goes, then the result; a key (`q`, Enter or Esc) closes the view and the answer follows. It needs a terminal; into a pipe, kripke's plain output is printed instead. `--keep DIR` leaves the generated model in `DIR`, where kripke or TLC checks it directly.
+`--kripke PATH` or `KRIPKE_BIN` names the `kripke` binary; without either, `kripke` is looked for on `PATH`. `--tui` runs each search in kripke's terminal view (`kripke -tui`): the pace, the queue, the levels and the memory as it goes, then the result; a key (`q`, Enter or Esc) closes the view and the answer follows. Without `--keep`, the run's directory (the model, kripke's `kripke.out` the view names) is kept under `~/.cache/kripke-puzzle/` (`XDG_CACHE_HOME` if set), and its path printed with the answer. It needs a terminal; into a pipe, kripke's plain output is printed instead. `--keep DIR` leaves the generated model in `DIR`, where kripke or TLC checks it directly. A SIGTERM, SIGINT or SIGHUP that reaches `kripke-puzzle` is passed on to the `kripke` it started (with `--tui`, SIGTERM only: the terminal's signals reach kripke already), and `kripke-puzzle` ends once kripke has.
 
 ## Tests
 
@@ -37,4 +37,4 @@ target/release/kripke-puzzle --help
 cargo test
 ```
 
-The unit tests need nothing. `tests/tui.rs` runs `--tui` on a pseudo-terminal made by `script`, util-linux's or the BSDs' and macOS's, and skips without either. Two tests that search all 3,674,160 positions of the 2 × 2 × 2 cube are ignored by default (`cargo test -- --ignored`, with a release build of kripke). The end-to-end tests (`kripke-puzzle/tests/`) run the binary `KRIPKE_BIN` names, or the main workspace's `target/release/kripke` or `target/debug/kripke`, and skip, saying so, when there is none. `scripts/check.sh examples` runs fmt, clippy and the tests here. The main workspace's conventions (CLAUDE.md) apply.
+The unit tests need nothing. `tests/tui.rs` runs `--tui` on a pseudo-terminal made by `script`, util-linux's or the BSDs' and macOS's, and skips without either. Two tests that search all 3,674,160 positions of the 2 × 2 × 2 cube are ignored by default (`cargo test -- --ignored`, with a release build of kripke); the weekly workflow (`.github/workflows/weekly.yml`) runs them. `tests/signals.rs` stops a search with SIGTERM and checks that its kripke is gone. The end-to-end tests (`kripke-puzzle/tests/`) run the binary `KRIPKE_BIN` names, or the main workspace's `target/release/kripke` or `target/debug/kripke`, and skip, saying so, when there is none. `scripts/check.sh examples` runs fmt, clippy and the tests here. The main workspace's conventions (CLAUDE.md) apply.

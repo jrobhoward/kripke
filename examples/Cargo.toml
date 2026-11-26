@@ -16,6 +16,9 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1"
+# Apache-2.0 OR MIT, as in the main workspace: SIGTERM, SIGINT and SIGHUP
+# passed on to the `kripke` a run started (decided 2026-11-26).
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"

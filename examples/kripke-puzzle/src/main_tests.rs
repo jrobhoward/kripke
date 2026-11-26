@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::{Args, Puzzle, grouped, parse_args, solution, turns_of};
+use super::{Args, Puzzle, grouped, parse_args, run_dir, solution, turns_of};
 use crate::checker::Found;
 use crate::cube::{Cube, Metric, Turn};
 use crate::hanoi::Spec;
@@ -306,4 +306,44 @@ fn solution____a_grid_that_breaks_the_rules_or_another_verdict____is_an_error() 
     assert!(solution(&found("invariant_violated", json!(twice))).is_err());
     assert!(solution(&found("invariant_violated", json!(hole))).is_err());
     assert!(solution(&found("evaluation_error", json!(full()))).is_err());
+}
+
+#[test]
+fn run_dir____the_cache_named____is_under_it_and_made() {
+    let cache = tempfile::tempdir().unwrap();
+
+    let got = run_dir("hanoi", Some(cache.path().into()), None).unwrap();
+
+    assert!(
+        got.starts_with(cache.path().join("kripke-puzzle")),
+        "{}",
+        got.display()
+    );
+    assert!(
+        got.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("hanoi-")
+    );
+    assert!(got.is_dir());
+}
+
+#[test]
+fn run_dir____home_alone____is_under_its_cache() {
+    let home = tempfile::tempdir().unwrap();
+
+    let got = run_dir("cube", Some("".into()), Some(home.path().into())).unwrap();
+
+    assert!(
+        got.starts_with(home.path().join(".cache/kripke-puzzle")),
+        "{}",
+        got.display()
+    );
+}
+
+#[test]
+fn run_dir____neither____is_an_error() {
+    let got = run_dir("cube", None, None);
+
+    assert!(got.is_err());
 }
