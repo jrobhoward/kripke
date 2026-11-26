@@ -702,6 +702,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A subexpression named by its place (`Init!1`) gives a variable its value
+  where it stands in an initial predicate or an action, as TLC walks it,
+  where kripke evaluated it and stopped at the unassigned variable
+  (`EWD998ChanTrace`'s `TraceInit`).
 - A state the initial predicate or the next-state action leaves
   incomplete is reported as TLC 2026.02.28 reports it: a successor names
   every variable without a value (`The following variables are not

@@ -986,6 +986,28 @@ fn kripke____module_later_in_the_specifications_file____is_extended_as_sany_find
 }
 
 #[test]
+fn kripke____a_subexpression_by_its_place____gives_a_variable_its_value() {
+    let got = (
+        kripke("Positional", "Positional", &[]),
+        kripke_own("Positional", "Positional"),
+    );
+
+    // TLC 2026.02.28: 3 generated, 3 distinct, depth 3.
+    for out in [got.0, got.1] {
+        let text = stdout(&out);
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        assert!(
+            text.contains("3 states generated, 3 distinct states found, 0 states left on queue."),
+            "{text}"
+        );
+        assert!(
+            text.contains("The depth of the complete state graph search is 3."),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
     // What kripke-syntax does not lower yet: refused by name.

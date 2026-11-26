@@ -541,6 +541,12 @@ impl Model {
                 (OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), _) => {
                     return self.conj_args(args, env, mode, part, k);
                 }
+                // `Init!1`, a subexpression by its place, walked as the
+                // expression itself, as TLC does (`TraceInit == Init!1
+                // /\ ...` gives a variable its value).
+                (OpRef::BuiltIn(BuiltIn::Nop), [Arg::Expr(inner)]) => {
+                    return self.action(inner, env, mode, part, k);
+                }
                 (OpRef::BuiltIn(BuiltIn::Or | BuiltIn::DisjList), _) => {
                     for a in args {
                         if let Arg::Expr(a) = a {

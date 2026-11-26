@@ -509,6 +509,12 @@ impl Printer<'_, '_, '_> {
                 }
                 Ok(())
             }
+            // `Init!1`: the subexpression it names, which is what it means.
+            (BuiltIn::Nop, [_]) => {
+                write!(self.f, "(")?;
+                self.list(args, ", ")?;
+                write!(self.f, ")")
+            }
             _ => {
                 write!(self.f, "{}(", b.sany_name())?;
                 self.list(args, ", ")?;
