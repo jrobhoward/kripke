@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{EvalError, Model, State, Stats, set_level, set_stats, take_exit};
+use kripke_eval::{EvalError, Model, State, Stats, set_level, set_stats};
 use kripke_ir::Expr;
 use kripke_value::{Bump, Herd, Value};
 use rayon::prelude::*;
@@ -24,16 +24,30 @@ use rayon::prelude::*;
 use crate::checkpoint::{self, At, Checkpointing, Writer};
 use crate::error::{CheckError, StoreError};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
+use crate::fpstore::FpStore;
 use crate::fpstore::{FPMEM, table_bits};
-use crate::fpstore::{FpStore, Seen};
-use crate::liveness::{Graph, Liveness, Steps};
+use crate::liveness::{Graph, Liveness};
 use crate::queue::{Block, Level, Tables};
 use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
+mod expand;
 mod plan;
 mod simulate;
 
+use expand::{
+    Ahead, Early, Expanded, Kept, Stop, Succ, early_stop, eval_value_error, free, graph_cut,
+    invariants, phase1,
+};
 use plan::{Plan, extended, goal_bits, plan};
+
+/// Each worker's stack.
+pub(crate) const WORKER_STACK: usize = 64 << 20;
+
+/// How many frontier states each batch takes by default: enough that the
+/// workers seldom wait at a batch's end (16,384 rather than 4,096 took a
+/// 12-worker run of `DrF_Vac_Leased` from 9.5 s to 9.1 s), few enough
+/// that a batch's successors fit in memory.
+pub const BATCH: usize = 16_384;
 pub use simulate::{SimProgress, Simulate, Simulation};
 
 /// How to check.
@@ -345,411 +359,6 @@ fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
             _ => continue,
         };
         steps[i].alias = Some(shown);
-    }
-}
-
-/// Where the search stopped, for the counterexample: the recorded state
-/// to trace back from, and a last state not in the log.
-struct Stop {
-    verdict: Verdict,
-    at: Option<Place>,
-    then: Option<State>,
-}
-
-/// Each worker's stack.
-pub(crate) const WORKER_STACK: usize = 64 << 20;
-
-/// How many frontier states each batch takes by default: enough that the
-/// workers seldom wait at a batch's end (16,384 rather than 4,096 took a
-/// 12-worker run of `DrF_Vac_Leased` from 9.5 s to 9.1 s), few enough
-/// that a batch's successors fit in memory.
-pub const BATCH: usize = 16_384;
-
-/// Drops `items` in parallel: freeing states allocated on other threads
-/// is most of the cost.
-fn free<T: Send>(items: Vec<T>) {
-    items.into_par_iter().with_min_len(64).for_each(drop);
-}
-
-/// What phase 1 finds for one successor: everything that does not depend
-/// on which states have been seen. Phase 2 reads every successor of a
-/// batch on one thread, so what is seldom set is boxed apart: 64 bytes a
-/// successor, where 288 made reading them most of phase 2 (BASELINE.md,
-/// "Phase 2 in TLC's order").
-struct Succ {
-    /// The state; dropped in phase 1 when its fingerprint was already
-    /// seen and nothing needs it again.
-    state: Option<State>,
-    /// Its fingerprint, when in the model.
-    fp: Fingerprint,
-    /// Its row for the queue, when it was not seen before this batch: a
-    /// range of its frontier state's `rows`.
-    row: Option<(u32, u32)>,
-    /// Every constraint and action constraint holds.
-    in_model: bool,
-    /// In the set of seen states' runs on disk, which do not change
-    /// during a batch, so phase 2 need not read them again.
-    on_disk: bool,
-    /// Errors and violations, when there are any.
-    rare: Option<Box<Rare>>,
-    /// The reachability goals not yet reached that hold in it, a bit
-    /// each, when it was not seen before the batch.
-    goals: u64,
-}
-
-/// What phase 1 seldom finds for a successor.
-#[derive(Default)]
-struct Rare {
-    /// An error deciding the constraints or the fingerprint.
-    admit_error: Option<EvalError>,
-    /// The first property the step violates (`Ok`), or an error
-    /// evaluating one (`Err`).
-    property: Option<Result<String, EvalError>>,
-    /// The first invariant it violates, or an error evaluating one, when
-    /// it was not seen before this batch; phase 2 uses it only if the
-    /// successor turns out new in TLC's order.
-    invariant: Option<Result<String, EvalError>>,
-    /// An error reading the set of seen states' runs on disk.
-    store_error: Option<StoreError>,
-}
-
-impl Succ {
-    fn rare(&mut self) -> &mut Rare {
-        self.rare.get_or_insert_with(Box::default)
-    }
-
-    fn admit_error(&self) -> Option<&EvalError> {
-        self.rare.as_ref()?.admit_error.as_ref()
-    }
-
-    fn property(&self) -> Option<&Result<String, EvalError>> {
-        self.rare.as_ref()?.property.as_ref()
-    }
-
-    fn invariant(&self) -> Option<&Result<String, EvalError>> {
-        self.rare.as_ref()?.invariant.as_ref()
-    }
-
-    fn store_error(&self) -> Option<&StoreError> {
-        self.rare.as_ref()?.store_error.as_ref()
-    }
-}
-
-/// Phase 1's result for one frontier state.
-enum Expanded {
-    /// Its successors, their rows for the queue end to end, and its steps
-    /// in the behaviour graph when there are liveness properties.
-    Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>),
-    Failed(EvalError),
-}
-
-impl Expanded {
-    /// Successor `j` and its row.
-    fn get(&self, j: usize) -> Option<(&Succ, Option<&[u8]>)> {
-        match self {
-            Self::Successors(succs, rows, _) => {
-                let s = succs.get(j)?;
-                let row = s
-                    .row
-                    .and_then(|(start, end)| rows.get(start as usize..end as usize));
-                Some((s, row))
-            }
-            Self::Failed(_) => None,
-        }
-    }
-}
-
-/// A successor that phase 2 kept, in TLC's order.
-struct Kept {
-    /// Its frontier state's place in the batch, and its own among that
-    /// state's successors.
-    i: usize,
-    j: usize,
-    /// Not seen before (or outside the model): its invariants are checked.
-    unseen: bool,
-    /// Its place in the trace log, when new and in the model.
-    recorded: Option<Place>,
-}
-
-/// What stops a batch before phase 4 looks at invariants.
-enum Early {
-    /// Successor generation failed for frontier state `i`.
-    Failed(usize, EvalError),
-    /// Frontier state `i` has no successors.
-    Deadlock(usize),
-    /// Successor `j` of frontier state `i` could not be admitted.
-    Admit(usize, EvalError),
-    /// The kept successor at this place violates a property.
-    Property(usize),
-    /// Frontier state `i`'s expansion set `TLCSet("exit", TRUE)`.
-    Exit(usize),
-}
-
-/// The first frontier state whose steps the behaviour graph does not
-/// take: the one a stop is at, or an early stop's (after the state that
-/// set the exit, which has its steps).
-fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
-    stop.into_iter()
-        .chain(match early {
-            Some(Early::Failed(i, _) | Early::Deadlock(i) | Early::Admit(i, _)) => Some(*i),
-            Some(Early::Exit(i)) => Some(i + 1),
-            _ => None,
-        })
-        .min()
-        .unwrap_or(usize::MAX)
-}
-
-/// What stops phase 2 after the kept successors, as a stop at frontier
-/// state `i`; `None` for a property, which the kept ones stop at.
-fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
-    let at = |i: usize| Some(batch.parent(i));
-    Some(match early {
-        Early::Failed(i, e) | Early::Admit(i, e) => (i, Search::eval_error(e, at(i))),
-        Early::Deadlock(i) => (
-            i,
-            Stop {
-                verdict: Verdict::Deadlock,
-                at: at(i),
-                then: None,
-            },
-        ),
-        Early::Exit(i) => (
-            i,
-            Stop {
-                verdict: Verdict::Pass,
-                at: None,
-                then: None,
-            },
-        ),
-        Early::Property(_) => return None,
-    })
-}
-
-fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
-    EvalError::Eval {
-        message: e.to_string(),
-        loc: None,
-    }
-}
-
-/// Phase 1 for one frontier state: its successors, each with its
-/// constraints, fingerprint and properties, and its invariants unless it
-/// was seen before the batch. The set of states seen does not change
-/// during phase 1, so a successor already in it is not new whatever the
-/// order: its state is dropped here, on the thread that made it, unless
-/// it violates a property (the counterexample ends in it). A successor
-/// not in it may still be a duplicate of an earlier one in the batch; its
-/// invariants then give the same result as that one's, which TLC's order
-/// checks first, so checking them here changes no result.
-fn expand<'a, 'h, 'v>(
-    model: &'a Model,
-    plan: &'a Plan<'a>,
-    arena: &'v Bump,
-    seen: &FpStore,
-    tables: &Tables<'h>,
-    row: &[u8],
-    level: u64,
-) -> Expanded
-where
-    'a: 'v,
-    'h: 'v,
-{
-    // The parent's indices, and its variables' hashes for successors that
-    // keep some variables unchanged (not used under symmetry), from the
-    // queue's tables rather than encoded again.
-    let (mut ids, mut parent_hashes) = (Vec::new(), Vec::new());
-    let Ok(state) = tables.decode(row, &mut ids, &mut parent_hashes, arena) else {
-        return Expanded::Failed(EvalError::Eval {
-            message: "internal: a queued state does not decode".to_owned(),
-            loc: None,
-        });
-    };
-    let mut rows = Vec::new();
-    let mut successors = Vec::new();
-    // `TLCGet("level")` as TLC has it: the expanded state's depth in the
-    // actions and action constraints, the successor's in its constraints
-    // and invariants.
-    set_level(level);
-    let found = model.all_action_states(&plan.actions, state, arena, &mut |t| {
-        successors.push(t);
-        Ok(())
-    });
-    if let Err(e) = found {
-        return Expanded::Failed(e);
-    }
-    let succs: Vec<Succ> = successors
-        .iter()
-        .map(|&t| {
-            let mut succ = Succ {
-                state: None,
-                fp: 0,
-                row: None,
-                in_model: true,
-                on_disk: false,
-                rare: None,
-                goals: 0,
-            };
-            let mut hashes = Vec::new();
-            let admitted = (|| -> Result<(), EvalError> {
-                set_level(level + 1);
-                for c in &plan.constraints {
-                    if !model.holds(c, t, arena)? {
-                        succ.in_model = false;
-                        return Ok(());
-                    }
-                }
-                set_level(level);
-                for c in &plan.action_constraints {
-                    if !model.holds_on_step(c, state, t, arena)? {
-                        succ.in_model = false;
-                        return Ok(());
-                    }
-                }
-                succ.fp = match plan.view {
-                    Some(view) => view_fingerprint(model, plan, view, t, arena)?,
-                    None => plan
-                        .fingerprints
-                        .of_successor(model, state, &parent_hashes, t, &mut hashes, arena)
-                        .map_err(|e| eval_value_error(&e))?,
-                };
-                Ok(())
-            })();
-            if let Err(e) = admitted {
-                succ.rare().admit_error = Some(e);
-                return succ;
-            }
-            set_level(level);
-            for (name, p) in &plan.properties {
-                match p.holds_on_step(model, state, t, arena) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        succ.rare().property = Some(Ok(name.clone()));
-                        break;
-                    }
-                    Err(e) => {
-                        succ.rare().property = Some(Err(e));
-                        break;
-                    }
-                }
-            }
-            let known = succ.in_model
-                && match seen.seen(succ.fp) {
-                    Ok(Seen::No) => false,
-                    Ok(Seen::Memory) => true,
-                    Ok(Seen::Disk) => {
-                        succ.on_disk = true;
-                        true
-                    }
-                    Err(e) => {
-                        succ.rare().store_error = Some(e);
-                        return succ;
-                    }
-                };
-            if !known {
-                set_level(level + 1);
-                if let Some(found) = invariants(model, plan, arena, t) {
-                    succ.rare().invariant = Some(found);
-                }
-                if succ.in_model && !plan.goals.is_empty() {
-                    match goal_bits(model, plan, arena, t) {
-                        Ok(bits) => succ.goals = bits,
-                        Err(e) => succ.rare().invariant = Some(Err(e)),
-                    }
-                }
-                if succ.in_model {
-                    let start = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-                    tables.encode(t, Some(&ids), &hashes, &mut rows);
-                    let end = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-                    succ.row = Some((start, end));
-                }
-            }
-            // Kept, in the model's arena, only to be reported: the
-            // worker's arena is reset when this state is done.
-            if succ.property().is_some() || (!known && succ.invariant().is_some()) {
-                succ.state = Some(model.keep(t));
-            }
-            succ
-        })
-        .collect();
-    // The behaviour graph's steps from this state, to its successors in
-    // the model and stuttering.
-    set_level(level);
-    let steps = match &plan.live {
-        None => None,
-        Some(live) => {
-            let to: Vec<(Fingerprint, &[Value<'_>])> = succs
-                .iter()
-                .zip(&successors)
-                .filter(|(s, _)| s.in_model && s.rare.is_none())
-                .map(|(s, &t)| (s.fp, t))
-                .collect();
-            match live.steps(model, state, &to, Some(&successors), arena) {
-                Ok(steps) => Some(Box::new(steps)),
-                Err(e) => return Expanded::Failed(e),
-            }
-        }
-    };
-    Expanded::Successors(succs, rows, steps)
-}
-
-/// The first invariant a state violates (`Ok`), or an error evaluating
-/// one (`Err`).
-fn invariants<'a, 'v>(
-    model: &'a Model,
-    plan: &Plan<'a>,
-    arena: &'v Bump,
-    state: &[Value<'v>],
-) -> Option<Result<String, EvalError>>
-where
-    'a: 'v,
-{
-    for (name, inv) in &plan.invariants {
-        match inv.holds(model, state, arena) {
-            Ok(true) => {}
-            Ok(false) => return Some(Ok(name.clone())),
-            Err(e) => return Some(Err(e)),
-        }
-    }
-    None
-}
-
-/// Phase 1 of a batch: its successors as [`expand`] finds them, and how
-/// many runs of seen states there were when it looked.
-struct Ahead {
-    expanded: Vec<Expanded>,
-    /// Each state whose expansion evaluated `TLCSet("exit", TRUE)`.
-    exits: Vec<bool>,
-    runs: usize,
-}
-
-/// Phase 1 of `batch`, on `pool`'s workers.
-fn phase1(
-    model: &Model,
-    plan: &Plan<'_>,
-    pool: &rayon::ThreadPool,
-    seen: &FpStore,
-    tables: &Tables<'_>,
-    batch: &Block,
-    level: u64,
-) -> Ahead {
-    let runs = seen.runs_len();
-    let (expanded, exits) = pool.install(|| {
-        (0..batch.len())
-            .into_par_iter()
-            .map_init(Bump::new, |arena, i| {
-                // A state's values are freed together when it is done.
-                arena.reset();
-                // Cleared: an exit set before this state is not its own.
-                let _ = take_exit();
-                let ex = expand(model, plan, arena, seen, tables, batch.row(i), level);
-                (ex, take_exit())
-            })
-            .unzip()
-    });
-    Ahead {
-        expanded,
-        exits,
-        runs,
     }
 }
 
