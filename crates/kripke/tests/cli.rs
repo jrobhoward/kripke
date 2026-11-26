@@ -1008,6 +1008,29 @@ fn kripke____a_subexpression_by_its_place____gives_a_variable_its_value() {
 }
 
 #[test]
+fn kripke____a_community_operator_that_writes_a_file____is_refused_by_name() {
+    let dir = repo().join("crates/kripke/tests/refused");
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Refused.cfg"))
+        .arg(dir.join("Refused.tla"))
+        .current_dir(&dir)
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains("Error: not supported: CSVWrite of module CSV"),
+        "{text}"
+    );
+    assert!(!dir.join("out.csv").exists());
+}
+
+#[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
     // What kripke-syntax does not lower yet: refused by name.

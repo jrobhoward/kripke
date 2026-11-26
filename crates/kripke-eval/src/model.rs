@@ -160,6 +160,12 @@ impl Model {
                 if module == "IOUtils" && name == "IOEnv" && def.params.is_empty() {
                     return Some(StdOp::IoEnv);
                 }
+                // What TLC's Java overrides of IOUtils and CSV do (run a
+                // process, read or write a file), refused by name: their
+                // definitions are placeholders.
+                if REFUSED_COMMUNITY.contains(&(module, name)) {
+                    return Some(StdOp::Unsupported);
+                }
                 if module == "Json" && def.params.len() == 1 {
                     match name {
                         "JsonDeserialize" => return Some(StdOp::JsonDeserialize(false)),
@@ -721,6 +727,24 @@ pub fn config_texts(config: &Config) -> Vec<String> {
     }
     out
 }
+
+/// CommunityModules operators whose TLA+ definitions are placeholders for
+/// TLC's Java overrides that run a process or read or write a file, by
+/// module and name: refused rather than evaluated.
+const REFUSED_COMMUNITY: &[(&str, &str)] = &[
+    ("IOUtils", "IOSerialize"),
+    ("IOUtils", "IODeserialize"),
+    ("IOUtils", "Serialize"),
+    ("IOUtils", "Deserialize"),
+    ("IOUtils", "IOExec"),
+    ("IOUtils", "IOEnvExec"),
+    ("IOUtils", "IOExecTemplate"),
+    ("IOUtils", "IOEnvExecTemplate"),
+    ("CSV", "CSVWrite"),
+    ("CSV", "CSVWriteRecord"),
+    ("CSV", "CSVRead"),
+    ("CSV", "CSVRecords"),
+];
 
 fn intern_cfg(symbols: &mut Symbols, value: &CfgValue) {
     match value {

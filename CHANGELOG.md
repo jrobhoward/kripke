@@ -724,6 +724,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- IOUtils' operators that run a process or read or write a file
+  (`IOExec`, `IOEnvExec` and their templates, `IOSerialize`,
+  `IODeserialize`, `Serialize`, `Deserialize`) and CSV's are refused by
+  name (exit 75), where kripke evaluated their placeholder definitions:
+  `SmokeEWD998_SC` was reported as a failed assumption ("cannot enumerate
+  the infinite set Int"). A refusal of a CommunityModules operator names its
+  module, where it said `?`.
 - A checkpoint's value that is not in normal form (a set or a function's
   domain out of TLC's order or with repeats, a function in a tuple's or a
   record's form, a record's fields out of order) is refused when read,

@@ -1135,14 +1135,22 @@ impl Model {
         loc: Option<&Loc>,
     ) -> Result<Value<'v>, Fail> {
         match op {
-            StdOp::Unsupported => Err(EvalError::unsupported(
-                format!(
-                    "{} of module {}",
-                    self.spec.def(d).name,
-                    self.spec.standard_module(d).unwrap_or("?")
-                ),
-                loc,
-            )),
+            StdOp::Unsupported => {
+                // The module it is written in: a standard module's, or
+                // where its body is (a CommunityModules one).
+                let def = self.spec.def(d);
+                let module = self.spec.standard_module(d).unwrap_or_else(|| {
+                    def.body
+                        .loc
+                        .as_ref()
+                        .map_or(self.spec.module(def.module).name.as_str(), |l| &*l.module)
+                });
+                let name = def.name.rsplit('!').next().unwrap_or(&def.name);
+                Err(EvalError::unsupported(
+                    format!("{name} of module {module}"),
+                    loc,
+                ))
+            }
             StdOp::AreConnectedIn(_) | StdOp::SimplePath(_) | StdOp::ConnectedComponents => {
                 self.std_graphs(op, args, env, ctx, loc)
             }
