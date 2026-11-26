@@ -89,6 +89,30 @@ proptest! {
     }
 
     #[test]
+    fn read____any_bytes____are_a_value_or_an_error_never_a_panic(
+        input in proptest::collection::vec(any::<u8>(), 0..300),
+    ) {
+        let symbols = table();
+        let mut rest = input.as_slice();
+
+        let got = read(&mut rest, &symbols, &arena());
+
+        prop_assert!(got.is_ok() || got.is_err());
+    }
+
+    #[test]
+    fn read____a_written_value_cut_short____is_an_error(v in value(), keep in 0.0f64..1.0) {
+        let symbols = table();
+        let whole = bytes(&v);
+        let cut = ((whole.len() as f64) * keep) as usize;
+        let mut rest = &whole[..cut.min(whole.len().saturating_sub(1))];
+
+        let got = read(&mut rest, &symbols, &arena());
+
+        prop_assert!(got.is_err(), "{:?} read from {} of {} bytes", got, cut, whole.len());
+    }
+
+    #[test]
     fn read_len____what_write_len_wrote____is_the_length(n in any::<u64>()) {
         let n = usize::try_from(n).unwrap();
         let mut out = Vec::new();
