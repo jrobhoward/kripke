@@ -207,8 +207,8 @@ impl Fingerprinter {
     /// (the same value, [`Value::same`]) keeps its hash. Equal to
     /// [`Fingerprinter::of`]. Under symmetry `parent_hashes` are the
     /// parent's [`Fingerprinter::images`] (or empty, and each variable is
-    /// hashed again); `hashes` receives `state`'s variables' hashes, and
-    /// stays empty under symmetry.
+    /// hashed again). `hashes` receives `state`'s variables' hashes, and
+    /// under symmetry its images, for the queue's tables.
     ///
     /// # Errors
     ///
@@ -225,7 +225,9 @@ impl Fingerprinter {
         hashes.clear();
         if self.symmetric() {
             let images = self.images(model, state, Some((parent, parent_hashes)), arena)?;
-            return Ok(self.least(&images, state.len()));
+            let fp = self.least(&images, state.len());
+            *hashes = images;
+            return Ok(fp);
         }
         if parent_hashes.len() != state.len() {
             return self.of(model, state, arena);

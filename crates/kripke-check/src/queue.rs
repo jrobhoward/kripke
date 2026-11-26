@@ -82,6 +82,10 @@ impl<T> Store<T> {
 struct Table<'h> {
     ids: RwLock<(HashMap<u128, u32, Folded>, u32)>,
     values: Store<(Value<'h>, u128)>,
+    /// Under symmetry, each value's hash under each permutation, given
+    /// when the value is first stored ([`Tables::encode_with_images`]); not
+    /// for values a checkpoint brought back.
+    images: Store<Box<[u128]>>,
 }
 
 /// Each variable's table, shared by the workers, its values in `'h`.
@@ -127,6 +131,7 @@ impl<'h> Tables<'h> {
                 .map(|_| Table {
                     ids: RwLock::new((HashMap::default(), 0)),
                     values: Store::new(),
+                    images: Store::new(),
                 })
                 .collect(),
         }
@@ -158,6 +163,7 @@ impl<'h> Tables<'h> {
         value: &Value<'_>,
         hash: u128,
         like: Option<Value<'h>>,
+        images: Option<&dyn Fn() -> Box<[u128]>>,
     ) -> u32 {
         // Keyed by its snapshot, which tells apart forms of one value
         // (`1..3` and `{1, 2, 3}`, whose fingerprint hashes are one): the
@@ -187,6 +193,9 @@ impl<'h> Tables<'h> {
                 let next = *count;
                 *count += 1;
                 table.values.set(next, (kept, hash));
+                if let Some(images) = images {
+                    table.images.set(next, images());
+                }
                 next
             })
         });
@@ -207,6 +216,31 @@ impl<'h> Tables<'h> {
         hashes: &[u128],
         out: &mut Vec<u8>,
     ) {
+        self.encode_rows(state, parent, hashes, None, out);
+    }
+
+    /// [`Tables::encode`] under symmetry: `images` are `state`'s
+    /// [`crate::Fingerprinter::images`], one row of `state.len()` hashes a
+    /// permutation, each new value kept with its column.
+    pub(crate) fn encode_with_images(
+        &self,
+        state: &[Value<'_>],
+        parent: Option<&[u32]>,
+        images: &[u128],
+        out: &mut Vec<u8>,
+    ) {
+        self.encode_rows(state, parent, &[], Some(images), out);
+    }
+
+    fn encode_rows(
+        &self,
+        state: &[Value<'_>],
+        parent: Option<&[u32]>,
+        hashes: &[u128],
+        images: Option<&[u128]>,
+        out: &mut Vec<u8>,
+    ) {
+        let n = state.len();
         self.with_local(|local| {
             for (var, value) in state.iter().enumerate() {
                 let was = parent
@@ -214,13 +248,22 @@ impl<'h> Tables<'h> {
                     .and_then(|&id| Some((id, self.value(var, id)?.0)));
                 let id = match was {
                     Some((id, p)) if Value::same(&p, value) => id,
-                    _ => self.index(
-                        local,
-                        var,
-                        value,
-                        hashes.get(var).copied().unwrap_or(0),
-                        was.map(|(_, p)| p),
-                    ),
+                    _ => {
+                        let column = |images: &[u128]| -> Box<[u128]> {
+                            images.iter().skip(var).step_by(n.max(1)).copied().collect()
+                        };
+                        let column = images
+                            .filter(|i| n > 0 && i.len() % n == 0)
+                            .map(|i| move || column(i));
+                        self.index(
+                            local,
+                            var,
+                            value,
+                            hashes.get(var).copied().unwrap_or(0),
+                            was.map(|(_, p)| p),
+                            column.as_ref().map(|c| c as &dyn Fn() -> Box<[u128]>),
+                        )
+                    }
                 };
                 snapshot::write_len(id as usize, out);
             }
@@ -257,6 +300,29 @@ impl<'h> Tables<'h> {
         } else {
             Err(BadRow)
         }
+    }
+
+    /// Under symmetry, the images of the state whose indices are `ids`
+    /// (as [`crate::Fingerprinter::images`] gives them, a row of
+    /// `ids.len()` a permutation), if each of its values has them.
+    pub(crate) fn images(&self, ids: &[u32]) -> Option<Vec<u128>> {
+        let n = ids.len();
+        let columns: Vec<&Box<[u128]>> = ids
+            .iter()
+            .enumerate()
+            .map(|(var, &id)| self.vars.get(var)?.images.get(id))
+            .collect::<Option<_>>()?;
+        let rows = columns.first().map_or(0, |c| c.len());
+        if columns.iter().any(|c| c.len() != rows) {
+            return None;
+        }
+        let mut out = vec![0; rows * n];
+        for (var, column) in columns.iter().enumerate() {
+            for (k, h) in column.iter().enumerate() {
+                out[k * n + var] = *h;
+            }
+        }
+        Some(out)
     }
 
     /// Each variable's values in index order, for a checkpoint.

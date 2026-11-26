@@ -234,14 +234,16 @@ where
     if let Err(e) = found {
         return Expanded::Failed(e);
     }
-    // Under symmetry, the parent's images hashed once for all its
-    // successors, which take the hashes of their unchanged variables from
-    // them; if they fail, each successor is hashed whole and reports it.
+    // Under symmetry, the parent's images, from the queue's tables or
+    // hashed once for all its successors, which take the hashes of their
+    // unchanged variables from them; if they fail, each successor is
+    // hashed whole and reports it.
     if plan.view.is_none() && plan.fingerprints.symmetric() && !successors.is_empty() {
-        parent_hashes = plan
-            .fingerprints
-            .images(model, state, None, arena)
-            .unwrap_or_default();
+        parent_hashes = tables.images(&ids).unwrap_or_else(|| {
+            plan.fingerprints
+                .images(model, state, None, arena)
+                .unwrap_or_default()
+        });
     }
     let succs: Vec<Succ> = successors
         .iter()
@@ -324,7 +326,11 @@ where
                 }
                 if succ.in_model {
                     let start = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-                    tables.encode(t, Some(&ids), &hashes, &mut rows);
+                    if plan.view.is_none() && plan.fingerprints.symmetric() {
+                        tables.encode_with_images(t, Some(&ids), &hashes, &mut rows);
+                    } else {
+                        tables.encode(t, Some(&ids), &hashes, &mut rows);
+                    }
                     let end = u32::try_from(rows.len()).unwrap_or(u32::MAX);
                     succ.row = Some((start, end));
                 }

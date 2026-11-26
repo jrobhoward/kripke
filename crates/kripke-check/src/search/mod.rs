@@ -446,8 +446,14 @@ impl Search<'_, '_, '_> {
                 then: recorded.is_none().then(|| self.model.keep(state)),
             });
         }
-        let hashes = if self.plan.fingerprints.symmetric() || self.plan.view.is_some() {
+        let symmetric = self.plan.fingerprints.symmetric() && self.plan.view.is_none();
+        let hashes = if self.plan.view.is_some() {
             Vec::new()
+        } else if symmetric {
+            self.plan
+                .fingerprints
+                .images(self.model, state, None, arena)
+                .map_err(|e| Self::eval_error(eval_value_error(&e), None))?
         } else {
             self.plan
                 .fingerprints
@@ -456,8 +462,13 @@ impl Search<'_, '_, '_> {
         };
         if let Some(idx) = recorded {
             let tables = &self.tables;
-            self.next
-                .push_with(idx, |out| tables.encode(state, None, &hashes, out));
+            self.next.push_with(idx, |out| {
+                if symmetric {
+                    tables.encode_with_images(state, None, &hashes, out);
+                } else {
+                    tables.encode(state, None, &hashes, out);
+                }
+            });
         }
         Ok(())
     }

@@ -215,6 +215,6 @@ fn of_successor____symmetric_with_the_parents_images____equals_of() {
             .unwrap();
 
         assert_eq!(got, fp.of(&model, &state, &arena).unwrap());
-        assert!(hashes.is_empty());
+        assert_eq!(hashes, fp.images(&model, &state, None, &arena).unwrap());
     }
 }

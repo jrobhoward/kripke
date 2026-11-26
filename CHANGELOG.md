@@ -504,6 +504,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Under `SYMMETRY` the queue's tables keep each value's hash under each
+  permutation, so a state taken off the queue brings its images and its
+  successors' fingerprints need not hash it again (`MultiPaxos_MC_small` at
+  1 worker: 53 s where it took 79). The same fingerprints and counts;
+  checkpoints are unchanged (values they bring back are hashed as before).
 - `kripke-oracle compare` takes a difference in depth as a note when the
   checkers ran with several workers, even after a complete search: TLC's
   depth with several workers is not exact (bulkhead's `L1_Links`: 11 with

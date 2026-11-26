@@ -198,3 +198,39 @@ fn decode____values_stored_with_hashes____give_them_back() {
 
     assert_eq!(hashes, [11, 22]);
 }
+
+#[test]
+fn images____given_when_encoded____come_back_for_the_row() {
+    let herd = Herd::new();
+    let tables = Tables::new(2, &herd);
+    let s = state(&[1, 2]);
+    // Two permutations' rows of two variables each.
+    let images = [10u128, 20, 11, 21];
+    let mut row = Vec::new();
+
+    tables.encode_with_images(&s, None, &images, &mut row);
+    let mut ids = Vec::new();
+    tables
+        .decode(&row, &mut ids, &mut Vec::new(), arena())
+        .unwrap();
+    let got = tables.images(&ids);
+
+    assert_eq!(got, Some(images.to_vec()));
+}
+
+#[test]
+fn images____values_encoded_without_them____are_none() {
+    let herd = Herd::new();
+    let tables = Tables::new(2, &herd);
+    let s = state(&[1, 2]);
+    let mut row = Vec::new();
+
+    tables.encode(&s, None, &[], &mut row);
+    let mut ids = Vec::new();
+    tables
+        .decode(&row, &mut ids, &mut Vec::new(), arena())
+        .unwrap();
+    let got = tables.images(&ids);
+
+    assert_eq!(got, None);
+}
