@@ -496,6 +496,11 @@ All notable changes are recorded here. The format follows
   title says which way the chart and the rows run. Once the search has ended
   the States pane shows the depth found, the Result pane's, not the last
   report's level.
+- A run that ends other than by a stop removes from its directory what only
+  `-recover` reads: `log.bin`, the fingerprint runs (`fp-N.bin`,
+  `fp-N.idx`) and the checkpoint (`checkpoint.json`, `states-N.bin`,
+  `graph-N.bin`), about 180 GB at 5.79 billion states. A stopped or killed
+  run keeps them. `Outcome::spilled` gives what was written.
 - `-tui` no longer shows an estimate of the time left: replayed on eight
   finished runs it was 27% to 96% short or up to 909% over. The states
   found per level, the pace and the queue show the progress and the work

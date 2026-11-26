@@ -39,7 +39,7 @@ use xxhash_rust::xxh3::xxh3_128;
 use crate::fingerprint::Fingerprint;
 use crate::liveness::{Graph, read_graph, write_graph};
 use crate::queue::{Block, Tables};
-use crate::tracelog::TraceLog;
+use crate::tracelog::{LOG, TraceLog};
 
 /// The version of the files' layout; a checkpoint of another is refused.
 /// 2: the states file holds the queue's tables and rows (K3a). 3: a
@@ -513,6 +513,46 @@ fn u64_of(b: &[u8]) -> u64 {
 #[cfg(test)]
 #[path = "checkpoint_tests.rs"]
 mod checkpoint_tests;
+
+/// Removes what a run's directory holds only for `-recover`: the trace
+/// log, the set of seen states' runs and the checkpoint, once the run has
+/// ended other than by a stop, after which nothing reads them (at 5.79
+/// billion states, 120 GB of log and 60 GB of runs). `kripke.out` and
+/// anything else stay. A file that cannot be removed is noted and left.
+pub(crate) fn remove_run_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(is_run_file) {
+            continue;
+        }
+        let path = entry.path();
+        if let Err(e) = fs::remove_file(&path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            kripke_eval::output::note(&format!("kripke: could not remove {}: {e}", path.display()));
+        }
+    }
+}
+
+/// Whether `name` is one of the files a run writes for `-recover`:
+/// `log.bin`, `checkpoint.json`, `fp-N.bin` and `fp-N.idx`, `states-N.bin`
+/// and `graph-N.bin`.
+fn is_run_file(name: &str) -> bool {
+    let numbered = |prefix: &str, suffix: &str| {
+        name.strip_prefix(prefix)
+            .and_then(|r| r.strip_suffix(suffix))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    name == LOG
+        || name == MANIFEST
+        || numbered("fp-", ".bin")
+        || numbered("fp-", ".idx")
+        || numbered("states-", ".bin")
+        || numbered("graph-", ".bin")
+}
 
 /// The set of seen fingerprints' runs the checkpoint in `dir` records,
 /// each file's name and keys; none when it records none or cannot be read
