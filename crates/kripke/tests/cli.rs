@@ -1050,6 +1050,30 @@ fn kripke____properties_tlc_splits____count_tlcs_branches() {
 }
 
 #[test]
+fn kripke____vector_clocks_causal_order____is_refused_by_name() {
+    let dir = repo().join("crates/kripke/tests/refused");
+    let meta = tempfile::tempdir().unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Sorted.cfg"))
+        .arg(dir.join("Sorted.tla"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains("Error: not supported: CausalOrder of module VectorClocks"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____without_sany____prints_what_it_prints_through_sanys_export() {
     let root = repo();
     // What kripke-syntax does not lower yet: refused by name.

@@ -160,9 +160,9 @@ impl Model {
                 if module == "IOUtils" && name == "IOEnv" && def.params.is_empty() {
                     return Some(StdOp::IoEnv);
                 }
-                // What TLC's Java overrides of IOUtils and CSV do (run a
-                // process, read or write a file), refused by name: their
-                // definitions are placeholders.
+                // What TLC's Java overrides of IOUtils, CSV and VectorClocks
+                // do (run a process, read or write a file, sort a log),
+                // refused by name: their definitions are placeholders.
                 if REFUSED_COMMUNITY.contains(&(module, name)) {
                     return Some(StdOp::Unsupported);
                 }
@@ -729,8 +729,12 @@ pub fn config_texts(config: &Config) -> Vec<String> {
 }
 
 /// CommunityModules operators whose TLA+ definitions are placeholders for
-/// TLC's Java overrides that run a process or read or write a file, by
-/// module and name: refused rather than evaluated.
+/// TLC's Java overrides that run a process or read or write a file, or
+/// whose definition cannot be evaluated as written and whose override's
+/// result kripke does not reproduce (VectorClocks' `CausalOrder`, a
+/// `CHOOSE` over every function from the log's indices to its lines, which
+/// TLC sorts through Java hash maps), by module and name: refused rather
+/// than evaluated.
 const REFUSED_COMMUNITY: &[(&str, &str)] = &[
     ("IOUtils", "IOSerialize"),
     ("IOUtils", "IODeserialize"),
@@ -744,6 +748,7 @@ const REFUSED_COMMUNITY: &[(&str, &str)] = &[
     ("CSV", "CSVWriteRecord"),
     ("CSV", "CSVRead"),
     ("CSV", "CSVRecords"),
+    ("VectorClocks", "CausalOrder"),
 ];
 
 fn intern_cfg(symbols: &mut Symbols, value: &CfgValue) {

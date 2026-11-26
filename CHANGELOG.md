@@ -756,7 +756,8 @@ All notable changes are recorded here. The format follows
   name (exit 75), where kripke evaluated their placeholder definitions:
   `SmokeEWD998_SC` was reported as a failed assumption ("cannot enumerate
   the infinite set Int"). A refusal of a CommunityModules operator names its
-  module, where it said `?`.
+  module, where it said `?`. So is VectorClocks' `CausalOrder`, whose
+  definition cannot be evaluated as written (`EWD998ChanTrace`).
 - A checkpoint's value that is not in normal form (a set or a function's
   domain out of TLC's order or with repeats, a function in a tuple's or a
   record's form, a record's fields out of order) is refused when read,
