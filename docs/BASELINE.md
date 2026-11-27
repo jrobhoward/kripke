@@ -609,4 +609,6 @@ The 16-core machine idle. tlaplus/Examples' MultiPaxos-SMR under its `SYMMETRY`,
 | `MultiPaxos_MC_small`, 16 workers | 2.97 s | 1.82 s | |
 | `MultiPaxos_MC`, 16 workers (37,078,209 distinct states, 101,413,181 generated) | 1,044 s on 2026-11-26, the profile-guided build of 8d45242 ("The idle-machine window"); not run again | 306.7 s, 4.4 GB | 456 s (2026-11-26) |
 
+With `scripts/pgo.sh`'s build of 7c7d3fd (13:40, the machine idle), the build like the one of 2026-11-26's 1,044 s: `MultiPaxos_MC` at 16 workers in 265.8 s and 4.4 GB, 0.58 of TLC's 456 s.
+
 The counts are the manifest's and the same in each pair. That morning's `perf` of `MultiPaxos_MC` (60 s at 16 workers, the build of 8d45242) had `encode` at 35% of the time, `permute` at 23%, `tlc_cmp` at 11%: the images of each successor's changed variables. The 306.7 s is also after the day's other changes (a new state's invariants checked once, constants evaluated once), whose share was not measured apart on this model. Checks: tlaplus/Examples against its manifests (8 workers, 30 s a model) 151 the same, 9 different, 23 not compared: as the build before but for `MCCheckpointCoordination`, under `SYMMETRY` too, which now ends within the 30 s; bulkhead's 60 quick configurations give 7cf55c1's output byte for byte.
