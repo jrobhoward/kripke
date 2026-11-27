@@ -1921,15 +1921,15 @@ impl Model {
                     format!(
                         "Attempted to select nonexistent field \"{}\" from the record\n{}",
                         self.symbols.text(*field),
-                        f.show(&self.symbols)
+                        self.show_value(f)
                     ),
                     Raised::EvaluatorAt,
                 ),
                 _ => (
                     format!(
                         "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
-                        f.show(&self.symbols),
-                        arg.show(&self.symbols)
+                        self.show_value(f),
+                        self.show_value(arg)
                     ),
                     Raised::Evaluator,
                 ),
@@ -2096,7 +2096,7 @@ impl Model {
             _ => Err(EvalError::raised(
                 format!(
                     "Attempted to apply EXCEPT construct to the value {}.",
-                    f.show(&self.symbols)
+                    self.show_value(f)
                 ),
                 loc,
                 Raised::Evaluator,

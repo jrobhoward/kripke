@@ -203,12 +203,20 @@ const FAILS: &[(&str, &str)] = &[
         "Attempted to select nonexistent field \"b\" from the record\n[a |-> 1]",
     ),
     (
+        "[alpha |-> 1000000, beta |-> 2000000, gamma |-> 3000000, delta |-> 4000000, eps |-> 5000000].zeta = 1",
+        "from the record\n[ alpha |-> 1000000,\n  beta |-> 2000000,\n  gamma |-> 3000000,\n  delta |-> 4000000,\n  eps |-> 5000000 ]",
+    ),
+    (
         "DOMAIN 3 = {}",
         "Attempted to apply the operator DOMAIN to a non-function\n(an integer)",
     ),
     (
         "[3 EXCEPT ![1] = 2] = 3",
         "Attempted to apply EXCEPT construct to the value 3.",
+    ),
+    (
+        "[{1000000, 2000000, 3000000, 4000000, 5000000, 6000000, 7000000, 8000000, 9000000, 10000000} EXCEPT ![1] = 2] = 3",
+        "to the value { 1000000,\n  2000000,\n  3000000,\n  4000000,\n  5000000,\n  6000000,\n  7000000,\n  8000000,\n  9000000,\n  10000000 }.",
     ),
     // Logic and choice
     (

@@ -834,6 +834,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The value in TLC's messages of a missing field, of a function applied
+  outside its domain and of `EXCEPT` applied to a non-function is broken
+  over lines when longer than one, as TLC prints it (`[ alpha |-> 1000000,`
+  and a field to a line), where kripke printed it on one line.
 - A `PROPERTY` of action level (`P == x' = x`) is refused before the search
   in TLC's words (`The formula P at ... is an action-level formula`, status
   151), and one of state level is warned of (`... is only checked in the
