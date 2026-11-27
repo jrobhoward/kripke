@@ -821,6 +821,15 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- kripke's own front end reports SANY's level errors among its semantic
+  errors, in SANY's words and places: an argument above what its built-in
+  operator allows (`x''`, `(x' = x) = []P`, `[A]_(x')`: `Level error in
+  applying operator ':`), from SANY's own table, and a temporal formula and
+  an action under one connective (`x' = x /\ []P`: `\land has both
+  temporal formula and action as arguments.`, and the same for `\/`, `=>`,
+  `<=>` and conjunction and disjunction lists), where it read the module and
+  refused or misread the formula later; 31 of 31 probes are SANY's report.
+  SANY's limits on a defined operator's arguments are not checked.
 - The configuration's invariants and constraints are checked before the
   search as TLC checks them: an invariant with primes or temporal operators
   is refused in TLC's words (`The invariant Inv is not a state predicate`)

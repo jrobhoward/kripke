@@ -86,6 +86,10 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
         strings: l.strings,
     };
     crate::levels::assign(&mut spec);
+    let errors = crate::levels::errors(&spec);
+    if !errors.is_empty() {
+        return Err(LowerError::Semantic(errors));
+    }
     Ok(spec)
 }
 

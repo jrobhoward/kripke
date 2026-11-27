@@ -10,6 +10,9 @@
 //! parameters. Formal parameters and bound variables are constants.
 //! `SubstIn` raises its body's level to that of each substitute whose
 //! target the body depends on.
+//!
+//! [`errors`] then gives SANY's level errors of built-in operators, which
+//! the lowering reports with its other semantic errors.
 
 use std::collections::BTreeSet;
 
@@ -244,5 +247,158 @@ impl Levels {
         };
         e.level = Some(level);
         (level, params)
+    }
+}
+
+/// The most a built-in allows each argument (SANY's `ArgMaxLevels`, read
+/// from `BuiltInOperators.Properties` of SANY 2026.02.28, and as SANY
+/// applies it): one level for
+/// every argument of those of any number of arguments; `None` where it
+/// allows any.
+fn max_levels(b: BuiltIn) -> Option<&'static [Level]> {
+    use Level::{Action as A, Constant as C, State as S};
+    Some(match b {
+        // `UNCHANGED`'s 1 is in SANY's table, but SANY accepts `UNCHANGED
+        // x'` (probed).
+        BuiltIn::Prime => &[S],
+        BuiltIn::Enabled
+        | BuiltIn::Subset
+        | BuiltIn::Union
+        | BuiltIn::Domain
+        | BuiltIn::SubsetOf
+        | BuiltIn::UnboundedChoose
+        | BuiltIn::BoundedChoose
+        | BuiltIn::CartesianProd
+        | BuiltIn::Except
+        | BuiltIn::Seq
+        | BuiltIn::SetEnumerate
+        | BuiltIn::SetOfAll
+        | BuiltIn::SetOfFcns
+        | BuiltIn::SetOfRcds
+        | BuiltIn::Tuple => &[A],
+        BuiltIn::Eq
+        | BuiltIn::Neq
+        | BuiltIn::In
+        | BuiltIn::NotIn
+        | BuiltIn::SubsetEq
+        | BuiltIn::SetMinus
+        | BuiltIn::Cap
+        | BuiltIn::Cup
+        | BuiltIn::FcnApply
+        | BuiltIn::Cdot => &[A, A],
+        BuiltIn::SquareAct | BuiltIn::AngleAct => &[A, S],
+        BuiltIn::WeakFair | BuiltIn::StrongFair => &[S, A],
+        BuiltIn::RcdSelect => &[A, C],
+        _ => return None,
+    })
+}
+
+/// SANY's level errors among the specification's definitions and
+/// assumptions, in its words and places, each module's in order of place:
+/// an argument above what its built-in operator allows (`x''`, `(x' = x) =
+/// []P`), and a `/\`, `\/`, `=>` or `<=>`, or a conjunction or disjunction
+/// list, with both a temporal formula and an action among its arguments
+/// (`x' = x /\ []P`). SANY's limits on a defined operator's arguments,
+/// which it derives from the operator's body, are not checked.
+pub(crate) fn errors(spec: &Spec) -> Vec<crate::error::SemanticError> {
+    let mut found = Vec::new();
+    for def in &spec.defs {
+        mixed_in(&def.body, &mut found);
+    }
+    for module in &spec.modules {
+        for assume in &module.assumes {
+            mixed_in(&assume.body, &mut found);
+        }
+    }
+    let module = |e: &crate::error::SemanticError| {
+        e.at.as_ref()
+            .and_then(|l| spec.modules.iter().position(|m| *m.name == *l.module))
+    };
+    found.sort_by_key(|e| {
+        (
+            module(e),
+            e.at.as_ref().map(|l| (l.begin_line, l.begin_column)),
+        )
+    });
+    found
+}
+
+fn mixed_in(e: &Expr, found: &mut Vec<crate::error::SemanticError>) {
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => {}
+        ExprKind::Apply { op, args, bounds } => {
+            if let OpRef::BuiltIn(b) = op
+                && let Some(max) = max_levels(*b)
+            {
+                for (i, a) in args.iter().enumerate() {
+                    let limit = if max.len() == 1 {
+                        max.first()
+                    } else {
+                        max.get(i)
+                    };
+                    if let (Arg::Expr(x), Some(&limit)) = (a, limit)
+                        && x.level.is_some_and(|l| l > limit)
+                    {
+                        found.push(crate::error::SemanticError {
+                            at: e.loc.clone(),
+                            message: format!(
+                                "Level error in applying operator {}:\nThe level of argument {} exceeds the maximum level allowed by the operator.",
+                                b.sany_name(),
+                                i + 1
+                            ),
+                        });
+                    }
+                }
+            }
+            if let OpRef::BuiltIn(b) = op {
+                let name = match b {
+                    BuiltIn::And => Some("\\land"),
+                    BuiltIn::Or => Some("\\lor"),
+                    BuiltIn::Implies => Some("=>"),
+                    BuiltIn::Equiv => Some("\\equiv"),
+                    BuiltIn::ConjList => Some("Conjunction list"),
+                    BuiltIn::DisjList => Some("Disjunction list"),
+                    _ => None,
+                };
+                let has = |level: Level| {
+                    args.iter()
+                        .any(|a| matches!(a, Arg::Expr(x) if x.level == Some(level)))
+                };
+                if let Some(name) = name
+                    && has(Level::Temporal)
+                    && has(Level::Action)
+                {
+                    found.push(crate::error::SemanticError {
+                        at: e.loc.clone(),
+                        message: format!(
+                            "{name} has both temporal formula and action as arguments."
+                        ),
+                    });
+                }
+            }
+            for a in args {
+                if let Arg::Expr(x) = a {
+                    mixed_in(x, found);
+                }
+            }
+            for b in bounds {
+                if let Some(domain) = &b.domain {
+                    mixed_in(domain, found);
+                }
+            }
+        }
+        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => mixed_in(body, found),
+        ExprKind::At { base, path } => {
+            mixed_in(base, found);
+            mixed_in(path, found);
+        }
+        ExprKind::SubstIn { substs, body } => {
+            for s in substs {
+                if let Arg::Expr(x) = &s.with {
+                    mixed_in(x, found);
+                }
+            }
+            mixed_in(body, found);
+        }
     }
 }

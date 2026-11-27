@@ -150,3 +150,93 @@ E == x %% 2
         .collect();
     assert_eq!(got, want);
 }
+
+#[test]
+fn lower____a_temporal_formula_and_an_action_under_one_connective____are_reported_as_sany_does() {
+    let got = errors(
+        "---- MODULE L ----
+EXTENDS Naturals
+VARIABLE x
+G(a) == []a
+A == x' = x /\\ []TRUE
+B == x' = x => <>TRUE
+C == x' = x /\\ G(TRUE)
+D == \\/ x' = x
+     \\/ []TRUE
+E == IF x' = x THEN []TRUE ELSE TRUE
+F == []TRUE /\\ x = 0
+====
+",
+    );
+
+    let want = [
+        (
+            5,
+            6,
+            21,
+            "\\land has both temporal formula and action as arguments.",
+        ),
+        (
+            6,
+            6,
+            21,
+            "=> has both temporal formula and action as arguments.",
+        ),
+        (
+            7,
+            6,
+            22,
+            "\\land has both temporal formula and action as arguments.",
+        ),
+        (
+            8,
+            6,
+            14,
+            "Disjunction list has both temporal formula and action as arguments.",
+        ),
+    ];
+    assert_eq!(
+        got,
+        want.map(|(l, b, e, m)| (l, b, e, m.to_owned())).to_vec()
+    );
+}
+
+#[test]
+fn lower____an_argument_above_its_operators_level____is_reported_as_sany_does() {
+    let got = errors(
+        "---- MODULE M ----
+EXTENDS Naturals
+VARIABLE x
+A == x''
+B == (x' = x) = ([]TRUE)
+C == [x' = 1]_(x')
+D == UNCHANGED x'
+====
+",
+    );
+
+    let want = [
+        (
+            4,
+            6,
+            8,
+            "Level error in applying operator ':\nThe level of argument 1 exceeds the maximum level allowed by the operator.",
+        ),
+        (
+            5,
+            6,
+            24,
+            "Level error in applying operator =:\nThe level of argument 2 exceeds the maximum level allowed by the operator.",
+        ),
+        (
+            6,
+            6,
+            18,
+            "Level error in applying operator $SquareAct:\nThe level of argument 2 exceeds the maximum level allowed by the operator.",
+        ),
+    ];
+    assert_eq!(
+        got,
+        want.map(|(l, b, e, m)| (l, b, e, m.to_owned())).to_vec()
+    );
+}
