@@ -540,6 +540,15 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A variable whose table grows with the states found (half or more of
+  65,536 lookups adding a value) keeps its new values in the queue's rows,
+  with their fingerprint hashes, rather than in its table for the rest of
+  the run, as a specification of one variable already did; the rows leave
+  memory with the queue (on disk past `-queuemem`) and are freed once
+  expanded. tlaplus/Examples' `TLCSailfish2` at one worker held 289 MB where
+  it held 790 MB at the same point (190,000 distinct states), at the same
+  pace. Never under `SYMMETRY`. Checkpoints are of format 6 (a row's entry
+  for a variable is its index plus one, or 0 and the value).
 - An action's `\E x \in SUBSET S` of more than 64 subsets is walked a
   subset at a time, each subset's frames taken off after it, where an
   environment was made for every subset before the first was walked.

@@ -27,12 +27,17 @@
 //! A specification of one variable has no tables: every state would be a
 //! value of its own, kept whole for the rest of the run, so a row holds
 //! the value's snapshot instead, with its hash ([`Tables::whole_states`]).
+//! So does any variable whose table grows with the states found, once it
+//! is seen to (most of its values new to the table, [`INLINE_AFTER`]): its
+//! new values go in the rows, which leave memory with the queue, rather
+//! than in a table kept for the rest of the run. A row's entry for a
+//! variable is its index plus one, or 0 and then its hash and snapshot.
 
 use std::cell::RefCell;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use kripke_value::{Bump, Herd, Symbols, Value, snapshot};
@@ -41,6 +46,11 @@ use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 use crate::error::StoreError;
 use crate::fpstore::read_at;
 use crate::tracelog::Place;
+
+/// A variable's values go in the rows ([`Table::inline`]) once at least
+/// this many of its encodings have looked it up and half or more of them
+/// added a value to its table.
+const INLINE_AFTER: u64 = 1 << 16;
 
 /// Segments of a table's values: segment k holds 2^k values, so 32 hold
 /// every `u32` index.
@@ -218,6 +228,15 @@ struct Table<'h> {
     /// when the value is first stored ([`Tables::encode_with_images`]); not
     /// for values a checkpoint brought back.
     images: Store<Box<[u128]>>,
+    /// Lookups of a value the parent does not hold, and how many of them
+    /// added a value: what tells a variable whose table grows with the
+    /// states found.
+    looked: AtomicU64,
+    added: AtomicU64,
+    /// Whether new values go in the rows rather than the table: set once,
+    /// when `added` is half of `looked` or more after [`INLINE_AFTER`]
+    /// lookups, never under symmetry (whose images the table keeps).
+    inline: AtomicBool,
 }
 
 impl Table<'_> {
@@ -235,6 +254,10 @@ pub(crate) struct Tables<'h> {
     /// For a specification of one variable ([`Tables::whole_states`]): the
     /// strings its rows' values are read back with.
     whole: Option<&'h Symbols>,
+    /// The strings values in rows are read back with
+    /// ([`Tables::whole_states`]); without them no variable's values go in
+    /// the rows.
+    symbols: Option<&'h Symbols>,
 }
 
 thread_local! {
@@ -258,9 +281,13 @@ impl<'h> Tables<'h> {
                     count: AtomicU32::new(0),
                     values: Store::new(),
                     images: Store::new(),
+                    looked: AtomicU64::new(0),
+                    added: AtomicU64::new(0),
+                    inline: AtomicBool::new(false),
                 })
                 .collect(),
             whole: None,
+            symbols: None,
         }
     }
 
@@ -275,7 +302,17 @@ impl<'h> Tables<'h> {
         if self.vars.len() == 1 {
             self.whole = Some(symbols);
         }
+        self.symbols = Some(symbols);
         self
+    }
+
+    /// The variables whose new values go in the rows.
+    #[cfg(test)]
+    pub(crate) fn inline(&self) -> Vec<bool> {
+        self.vars
+            .iter()
+            .map(|t| t.inline.load(Ordering::Relaxed))
+            .collect()
     }
 
     /// Each variable's distinct values so far.
@@ -322,6 +359,7 @@ impl<'h> Tables<'h> {
         // meanwhile leaves this copy unused in the arena.
         let kept = value.copied(&self.herd.get(), like);
         table.ids.get_or_insert(key, &key_of, || {
+            table.added.fetch_add(1, Ordering::Relaxed);
             let next = table.count.fetch_add(1, Ordering::AcqRel);
             table.values.set(next, (kept, hash, key));
             if let Some(images) = images {
@@ -378,14 +416,35 @@ impl<'h> Tables<'h> {
             return;
         }
         let n = state.len();
+        // Values go in rows only with their hashes at hand, and never under
+        // symmetry, whose images the tables keep.
+        let rows_may_hold = self.symbols.is_some() && images.is_none() && hashes.len() == n;
         BUF.with_borrow_mut(|buf| {
             for (var, value) in state.iter().enumerate() {
                 let was = parent
                     .and_then(|ids| ids.get(var))
                     .and_then(|&id| Some((id, self.value(var, id)?.0)));
+                let table = &self.vars[var];
+                if rows_may_hold
+                    && !matches!(was, Some((_, p)) if Value::same(&p, value))
+                    && table.inline.load(Ordering::Relaxed)
+                {
+                    out.push(0);
+                    out.extend_from_slice(&hashes[var].to_le_bytes());
+                    snapshot::write(value, out);
+                    continue;
+                }
                 let id = match was {
                     Some((id, p)) if Value::same(&p, value) => id,
                     _ => {
+                        if rows_may_hold {
+                            let looked = table.looked.fetch_add(1, Ordering::Relaxed) + 1;
+                            if looked.is_multiple_of(INLINE_AFTER)
+                                && table.added.load(Ordering::Relaxed) * 2 >= looked
+                            {
+                                table.inline.store(true, Ordering::Relaxed);
+                            }
+                        }
                         let column = |images: &[u128]| -> Box<[u128]> {
                             images.iter().skip(var).step_by(n.max(1)).copied().collect()
                         };
@@ -402,7 +461,7 @@ impl<'h> Tables<'h> {
                         )
                     }
                 };
-                snapshot::write_len(id as usize, out);
+                snapshot::write_len(id as usize + 1, out);
             }
         });
     }
@@ -436,8 +495,20 @@ impl<'h> Tables<'h> {
         let mut input = row;
         let mut values = bumpalo::collections::Vec::with_capacity_in(self.vars.len(), arena);
         for var in 0..self.vars.len() {
-            let id = u32::try_from(snapshot::read_len(&mut input).map_err(|_| BadRow)?)
-                .map_err(|_| BadRow)?;
+            let entry = snapshot::read_len(&mut input).map_err(|_| BadRow)?;
+            if entry == 0 {
+                // A value in the row: its hash, then its snapshot, read into
+                // `arena`; no index, so the successors' rows take none.
+                let symbols = self.symbols.ok_or(BadRow)?;
+                let (hash, rest) = input.split_first_chunk::<16>().ok_or(BadRow)?;
+                input = rest;
+                let value = snapshot::read(&mut input, symbols, &arena).map_err(|_| BadRow)?;
+                ids.push(u32::MAX);
+                hashes.push(u128::from_le_bytes(*hash));
+                values.push(value);
+                continue;
+            }
+            let id = u32::try_from(entry - 1).map_err(|_| BadRow)?;
             let (value, hash) = self.value(var, id).ok_or(BadRow)?;
             ids.push(id);
             hashes.push(hash);
