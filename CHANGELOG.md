@@ -540,6 +540,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An action's `\E x \in SUBSET S` of more than 64 subsets is walked a
+  subset at a time, each subset's frames taken off after it, where an
+  environment was made for every subset before the first was walked.
 - A quantifier over `SUBSET S` or a filter of one, and a filter
   `{T \in SUBSET S : P}`, of more than 64 subsets, go through the subsets one
   at a time, each tested in a scratch arena emptied after it, where every
