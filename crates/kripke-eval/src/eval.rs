@@ -1252,6 +1252,7 @@ impl Model {
             StdOp::TlcGet | StdOp::TlcSet | StdOp::Assert => self.std_tlc(op, args, env, ctx, loc),
             StdOp::RandomElement | StdOp::RandomSubset => self.std_random(op, args, env, ctx, loc),
             StdOp::IoEnv | StdOp::JsonDeserialize(_) => self.std_io(op, args, env, ctx, loc),
+            StdOp::CausalOrder => self.causal_order(args, env, ctx, loc),
             _ => self.std_values(op, args, env, ctx, loc),
         }
     }
@@ -1443,8 +1444,10 @@ impl Model {
                     return Err(fail("TLCGet takes one argument".to_owned()));
                 };
                 match self.arg_value(k, env, ctx)? {
+                    // Primed, the level of the successor being made, as
+                    // TLC reads it from the next state: one more.
                     Value::Str(s) if self.symbols.text(s) == "level" => {
-                        i32::try_from(crate::tlc::level())
+                        i32::try_from(crate::tlc::level() + u64::from(ctx.primed))
                             .map(Value::Int)
                             .map_err(|_| fail("TLCGet(\"level\") past TLC's integers".to_owned()))
                     }
@@ -1604,6 +1607,140 @@ impl Model {
                 "internal: {op:?} is not among std_random's operators"
             ))),
         }
+    }
+
+    /// VectorClocks' `CausalOrder(log, clock, node, domain)`, as TLC's Java
+    /// override orders the log (`vclock`): each line's node and clock
+    /// evaluated, the nodes visited in the order TLC's hash codes give them
+    /// under the run's `-fp`.
+    fn causal_order<'a, 'v>(
+        &'a self,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        let [
+            log,
+            Arg::Op { op: clock, .. },
+            Arg::Op { op: node, .. },
+            Arg::Op { op: domain, .. },
+        ] = args
+        else {
+            return Err(fail(
+                "CausalOrder takes a sequence and three operators".to_owned(),
+            ));
+        };
+        let arena = env.arena();
+        let log = self.arg_value(log, env, ctx)?;
+        let Some(items) = log.as_seq() else {
+            return Err(fail(format!(
+                "The first argument of CausalOrder must be a sequence, but instead it is\n{}",
+                self.show_value(&log)
+            )));
+        };
+        let hasher = crate::vclock::Fp64::new(crate::tlc::run().fp);
+        let key = |v: &Value<'v>| -> Result<crate::vclock::Key<'_>, Fail> {
+            match v {
+                Value::Bool(b) => Ok(crate::vclock::Key::Bool(*b)),
+                Value::Int(n) => Ok(crate::vclock::Key::Int(*n)),
+                _ => v.as_text(&self.symbols).map(crate::vclock::Key::Str).ok_or_else(|| {
+                    EvalError::unsupported(
+                        format!(
+                            "CausalOrder with a node identifier that is not a string, an integer or a boolean: {}",
+                            self.show_value(v)
+                        ),
+                        loc,
+                    )
+                }),
+            }
+        };
+        let time = |v: Value<'v>| match v {
+            Value::Int(n) => Ok(n),
+            other => Err(fail(format!(
+                "CausalOrder: a vector clock's value is not an integer: {}",
+                self.show_value(&other)
+            ))),
+        };
+        // The nodes in the order their first line comes, with their hash
+        // codes, as the override's map is filled.
+        let mut nodes: Vec<(Value<'v>, i32)> = Vec::new();
+        let find =
+            |nodes: &[(Value<'v>, i32)], v: &Value<'v>, h: i32| -> Result<Option<usize>, Fail> {
+                for (i, (n, nh)) in nodes.iter().enumerate() {
+                    if *nh == h && tlc_eq(n, v, arena).map_err(|e| EvalError::value(&e, loc))? {
+                        return Ok(Some(i));
+                    }
+                }
+                Ok(None)
+            };
+        let mut parts = Vec::with_capacity(items.len());
+        for &item in items {
+            let id = self.apply_op_values(*node, &[item], env, ctx, loc)?;
+            let vc = self.apply_op_values(*clock, &[item], env, ctx, loc)?;
+            let own = time(self.select(&vc, &id, loc, arena)?)?;
+            let hosts = self.apply_op_values(*domain, &[vc], env, ctx, loc)?;
+            let hosts = elements(&hosts, arena).map_err(|e| EvalError::value(&e, loc))?;
+            let h = hasher.hash_code(key(&id)?);
+            let n = match find(&nodes, &id, h)? {
+                Some(n) => n,
+                None => {
+                    nodes.push((id, h));
+                    nodes.len() - 1
+                }
+            };
+            let mut seen = Vec::with_capacity(hosts.len());
+            for host in hosts {
+                seen.push((*host, time(self.select(&vc, host, loc, arena)?)?));
+            }
+            parts.push((n, own, seen));
+        }
+        let mut lines = Vec::with_capacity(parts.len());
+        for (node, own, seen) in parts {
+            let mut clock = Vec::with_capacity(seen.len());
+            for (host, t) in seen {
+                let other = match key(&host) {
+                    Ok(k) => find(&nodes, &host, hasher.hash_code(k))?,
+                    Err(_) => None,
+                };
+                clock.push((other, t));
+            }
+            lines.push(crate::vclock::Line {
+                node,
+                time: own,
+                clock,
+            });
+        }
+        let hashes: Vec<i32> = nodes.iter().map(|&(_, h)| h).collect();
+        let Some(order) = crate::vclock::hash_map_order(&hashes) else {
+            return Err(EvalError::unsupported(
+                "CausalOrder with more than eight node identifiers of one hash bucket",
+                loc,
+            ));
+        };
+        let sorted = crate::vclock::causal_order(&lines, nodes.len(), &order).map_err(|e| {
+            let (line, what) = match e {
+                crate::vclock::OrderError::UnknownNode { line } => {
+                    (line, "names a node that has no line in the log".to_owned())
+                }
+                crate::vclock::OrderError::MissingEvent { line, node, time } => (
+                    line,
+                    format!(
+                        "says node {} reached {time}, which the log has no line for",
+                        self.show_value(&nodes[node].0)
+                    ),
+                ),
+            };
+            fail(format!(
+                "CausalOrder: the vector clock of line {} of the log {what}",
+                line + 1
+            ))
+        })?;
+        Ok(Value::tuple(Values::from_iter_in(
+            sorted.into_iter().map(|i| items[i]),
+            arena,
+        )))
     }
 
     /// What reads the process's environment or files: IOUtils' `IOEnv`, Json's readers.

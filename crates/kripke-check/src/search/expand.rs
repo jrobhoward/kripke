@@ -449,7 +449,7 @@ where
                 }
                 fingerprinting = true;
                 succ.fp = match plan.view {
-                    Some(view) => view_fingerprint(model, plan, view, t, arena)?,
+                    Some(view) => view_fingerprint(model, plan, view, t, level + 1, arena)?,
                     None => plan
                         .fingerprints
                         .of_successor(model, state, &parent_hashes, t, &mut hashes, arena)

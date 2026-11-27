@@ -1179,26 +1179,55 @@ fn kripke____properties_tlc_splits____count_tlcs_branches() {
     }
 }
 
-#[test]
-fn kripke____vector_clocks_causal_order____is_refused_by_name() {
-    let dir = repo().join("crates/kripke/tests/refused");
+/// Runs a model of `crates/kripke/tests/trace` through kripke's own front
+/// end.
+fn trace_model(name: &str, extra: &[&str]) -> Output {
+    let dir = repo().join("crates/kripke/tests/trace");
     let meta = tempfile::tempdir().unwrap();
-
-    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
         .arg("-config")
-        .arg(dir.join("Sorted.cfg"))
-        .arg(dir.join("Sorted.tla"))
+        .arg(dir.join(format!("{name}.cfg")))
+        .args(extra)
         .arg("-metadir")
         .arg(meta.path())
+        .arg(dir.join(format!("{name}.tla")))
         .env_remove("KRIPKE_TLC_JAR")
         .env_remove("KRIPKE_TLA_LIBRARY")
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn kripke____vector_clocks_causal_order____tlcs_order_at_each_fp() {
+    // TLC 2026.02.28 with CommunityModules' override (2026-11-27): the
+    // unrelated lines in the order of a Java HashMap of the nodes' names
+    // under each -fp's polynomial (at -fp 1 "3" and "4" share a bucket).
+    for (fp, want) in [
+        ("0", r#"<<"4", "2", "3", "0", "1">>"#),
+        ("1", r#"<<"2", "3", "4", "0", "1">>"#),
+        ("100", r#"<<"4", "0", "2", "1", "3">>"#),
+    ] {
+        let got = trace_model("Causal", &["-fp", fp]);
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(0), "{text}");
+        assert!(text.lines().any(|l| l == want), "-fp {fp}: {text}");
+    }
+}
+
+#[test]
+fn kripke____view_with_the_level____tells_a_repeated_state_apart() {
+    // TLC 2026.02.28: the view is the successor's, at its own level, and
+    // `TLCGet("level")'` is one more than the level.
+    let got = trace_model("Repeats", &[]);
 
     let text = stdout(&got);
-    assert_eq!(got.status.code(), Some(75), "{text}");
+    assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(
-        text.contains("Error: not supported: CausalOrder of module VectorClocks"),
+        text.contains("5 states generated, 4 distinct states found"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The depth of the complete state graph search is 4."),
         "{text}"
     );
 }

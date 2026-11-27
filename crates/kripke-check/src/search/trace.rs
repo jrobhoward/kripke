@@ -14,7 +14,26 @@ use super::*;
 
 /// The fingerprint of `state` under `VIEW`: of the value `view` gives it,
 /// under `SYMMETRY` of the state TLC takes for `state`'s images.
+///
+/// The view is evaluated at the state's own `level`, as TLC evaluates it on
+/// the state (a `VIEW` with `TLCGet("level")` tells a state from its
+/// repetition a step later); the level before is restored.
 pub(super) fn view_fingerprint<'v>(
+    model: &Model,
+    plan: &Plan<'_>,
+    view: &Expr,
+    state: &[Value<'v>],
+    level: u64,
+    arena: &'v Bump,
+) -> Result<Fingerprint, EvalError> {
+    let back = kripke_eval::level();
+    set_level(level);
+    let fp = view_value_fingerprint(model, plan, view, state, arena);
+    set_level(back);
+    fp
+}
+
+fn view_value_fingerprint<'v>(
     model: &Model,
     plan: &Plan<'_>,
     view: &Expr,
@@ -95,8 +114,9 @@ impl Search<'_, '_, '_> {
         if let Some(last) = then {
             let (label, printed) = output::captured(|| {
                 steps.last().and_then(|prev| {
-                    let want = self.fingerprint_of(last);
-                    self.successor(prev.state, |s| self.fingerprint_of(s) == want)
+                    let depth = steps.len() as u64 + 1;
+                    let want = self.fingerprint_of(last, depth);
+                    self.successor(prev.state, |s| self.fingerprint_of(s, depth) == want)
                         .map(|s| s.label)
                 })
             });
@@ -117,11 +137,11 @@ impl Search<'_, '_, '_> {
         steps
     }
 
-    /// A state's fingerprint, as the search took it.
-    pub(super) fn fingerprint_of(&self, s: &[Value<'_>]) -> Option<Fingerprint> {
+    /// A state's fingerprint at depth `level`, as the search took it.
+    pub(super) fn fingerprint_of(&self, s: &[Value<'_>], level: u64) -> Option<Fingerprint> {
         let scratch = Bump::new();
         match self.plan.view {
-            Some(view) => view_fingerprint(self.model, self.plan, view, s, &scratch).ok(),
+            Some(view) => view_fingerprint(self.model, self.plan, view, s, level, &scratch).ok(),
             None => self.plan.fingerprints.of(self.model, s, &scratch).ok(),
         }
     }
@@ -131,13 +151,7 @@ impl Search<'_, '_, '_> {
     /// rebuilds a trace; as far as they are found.
     pub(super) fn steps_of(&self, chain: &[Fingerprint]) -> Vec<Step> {
         let arena = Bump::new();
-        let fp_of = |s: &[Value<'_>]| {
-            let scratch = Bump::new();
-            match self.plan.view {
-                Some(view) => view_fingerprint(self.model, self.plan, view, s, &scratch).ok(),
-                None => self.plan.fingerprints.of(self.model, s, &scratch).ok(),
-            }
-        };
+        let fp_of = |s: &[Value<'_>], level: u64| self.fingerprint_of(s, level);
         let mut steps: Vec<Step> = Vec::new();
         for (i, target) in chain.iter().enumerate() {
             // The actions run again as in the search, at the depth of the
@@ -147,7 +161,7 @@ impl Search<'_, '_, '_> {
                 if i == 0 {
                     let mut hit = None;
                     let _ = self.model.init_states(&self.plan.init, &arena, &mut |s| {
-                        if hit.is_none() && fp_of(s) == Some(*target) {
+                        if hit.is_none() && fp_of(s, 1) == Some(*target) {
                             hit = Some(Step {
                                 label: "<Initial predicate>".to_owned(),
                                 state: self.model.keep(s),
@@ -159,9 +173,9 @@ impl Search<'_, '_, '_> {
                     });
                     hit
                 } else {
-                    steps
-                        .last()
-                        .and_then(|prev| self.successor(prev.state, |s| fp_of(s) == Some(*target)))
+                    steps.last().and_then(|prev| {
+                        self.successor(prev.state, |s| fp_of(s, i as u64 + 1) == Some(*target))
+                    })
                 }
             });
             match found {

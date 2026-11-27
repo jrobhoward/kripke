@@ -8,6 +8,14 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- VectorClocks' `CausalOrder`, refused until now: the log sorted as TLC's
+  Java override sorts it, the nodes visited in the order of a Java
+  `HashMap` of TLC's hash codes under the run's `-fp` (TLC's FP64
+  fingerprint of a string, integer or boolean; a `computeIfAbsent` map
+  puts a new key at the head of its bucket), so the order, and the states
+  a trace check generates, are TLC's at each `-fp`. tlaplus/Examples'
+  `EWD998ChanTrace` gives TLC's verdict and counts at `-fp` 0, 1, 7, 63
+  and 100 (11,154 to 11,202 states generated, 659 distinct, depth 655).
 - A filter over a set that cannot be listed (`{n \in Nat : n > x'}`) reading
   the state being built, inside a set of records or functions
   (`[a : {n \in Nat : n > x'}]`), tested as TLC tests it, where kripke tried
@@ -905,6 +913,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `TLCGet("level")` primed (`TLCGet("level")'`, or a definition of it
+  primed) is the successor's level, one more, as in TLC; it was the
+  level.
+- A `VIEW` is evaluated at the level of the state it is of, as TLC
+  evaluates it: a view with `TLCGet("level")` now tells a state from its
+  repetition a step later, as trace checks rely on, where kripke took the
+  successor's view at its parent's level and the repetition as seen.
 - The empty record, which TLC prints `[]`, is a value of its own, where
   kripke printed `<<>>`: Json's `{}` (`JsonDeserialize`,
   `ndJsonDeserialize`) and the actions of `TLCGet("stats")` after a

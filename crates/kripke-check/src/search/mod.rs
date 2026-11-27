@@ -475,7 +475,7 @@ impl Search<'_, '_, '_> {
         let mut recorded = None;
         let unseen = if in_model {
             let fp = match self.plan.view {
-                Some(view) => view_fingerprint(self.model, self.plan, view, state, arena)
+                Some(view) => view_fingerprint(self.model, self.plan, view, state, 1, arena)
                     .map_err(|e| Self::eval_error(e, None))?,
                 None => self
                     .plan
@@ -894,13 +894,16 @@ impl Search<'_, '_, '_> {
             .collect();
         let mut steps = self.steps_of(&chain);
         release(&mut steps);
+        let depth = steps.len() as u64 + 1;
         let end = match lasso.back {
             None => LassoEnd::Stuttering,
             Some(k) => {
                 let want = chain.get(k).copied();
                 let label = steps
                     .last()
-                    .and_then(|last| self.successor(last.state, |s| self.fingerprint_of(s) == want))
+                    .and_then(|last| {
+                        self.successor(last.state, |s| self.fingerprint_of(s, depth) == want)
+                    })
                     .map_or_else(|| "<?>".to_owned(), |s| s.label);
                 LassoEnd::Back { to: k + 1, label }
             }
@@ -934,6 +937,7 @@ pub fn check(
         deadlock: plan.check_deadlock,
         workers: options.workers.max(1) as u64,
         seed: options.simulate.as_ref().map_or(options.seed, |s| s.seed),
+        fp: options.fp_seed,
     });
     // TLC's order: its warnings, the liveness branches, the assumptions,
     // then the initial states.

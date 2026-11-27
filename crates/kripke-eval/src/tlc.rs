@@ -45,8 +45,8 @@ pub(crate) fn request_exit() {
     EXIT.with(|e| e.set(true));
 }
 
-/// `TLCGet("level")`.
-pub(crate) fn level() -> u64 {
+/// `TLCGet("level")`: the level this thread's evaluations read.
+pub fn level() -> u64 {
     LEVEL.with(Cell::get)
 }
 
@@ -85,6 +85,9 @@ pub struct Run {
     pub workers: u64,
     /// The seed (`-seed`), which `RandomElement` draws from too.
     pub seed: u64,
+    /// The fingerprint index (`-fp`): which of TLC's polynomials its hash
+    /// codes follow where a result depends on them (`CausalOrder`).
+    pub fp: u64,
 }
 
 static RUN: RwLock<Run> = RwLock::new(Run {
@@ -92,6 +95,7 @@ static RUN: RwLock<Run> = RwLock::new(Run {
     deadlock: true,
     workers: 1,
     seed: 0,
+    fp: 0,
 });
 
 /// Sets how the run checks, before it starts, and starts its clock.
@@ -113,6 +117,7 @@ pub(crate) fn run() -> Run {
             deadlock: true,
             workers: 1,
             seed: 0,
+            fp: 0,
         },
         |r| *r,
     )

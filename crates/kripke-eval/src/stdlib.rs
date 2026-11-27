@@ -61,6 +61,8 @@ pub(crate) enum StdOp {
     SimplePath(bool),
     /// CommunityModules' `UndirectedGraphs!ConnectedComponents(G)`.
     ConnectedComponents,
+    /// VectorClocks' `CausalOrder(log, clock, node, domain)`.
+    CausalOrder,
     /// A standard-module operator kripke does not evaluate (yet).
     Unsupported,
 }
@@ -342,6 +344,7 @@ pub(crate) fn apply<'v>(
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents
+        | StdOp::CausalOrder
         | StdOp::Unsupported => {
             return Err(StdError::NeedsEvaluator);
         }
