@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kripke_cfg::Config;
 use kripke_check::{
-    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, Simulate, Verdict, check,
-    checkpoint, report, table_bits,
+    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, QUEUE_MEM, Simulate,
+    Verdict, check, checkpoint, report, table_bits,
 };
 use kripke_eval::{EvalError, Model};
 use kripke_sany::Sany;
@@ -398,6 +398,9 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             physical_memory(),
             args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6),
         ),
+        queue_mem: args
+            .queuemem
+            .map_or(QUEUE_MEM, |mb| (mb as usize).saturating_mul(1 << 20)),
         goals: args.reach.clone(),
         simulate: simulate.clone(),
         seed: args.seed.map_or(0, |s| s as u64),

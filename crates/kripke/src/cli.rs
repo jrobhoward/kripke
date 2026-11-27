@@ -37,6 +37,8 @@ Options (TLC's spelling and meaning):
 
 Options of kripke's own:
   -result FILE        write the run's result as JSON to FILE
+  -queuemem MB        megabytes of a level's waiting states kept in memory
+                      before the rest go to -metadir (default: 1024)
   -reach P,~Q,...     reachability goals (not TLC's): state predicates the
                       specification defines, ~ negating one; each reported
                       with its shortest behavior or as not reached, the
@@ -100,6 +102,8 @@ pub struct CheckArgs {
     pub fp: Option<u32>,
     /// `-fpmem`, in millionths of physical memory.
     pub fpmem: Option<u32>,
+    /// `-queuemem`, in megabytes.
+    pub queuemem: Option<u32>,
     /// `-seed`.
     pub seed: Option<i64>,
     /// `-result`: where to write the JSON result.
@@ -139,6 +143,7 @@ struct Options {
     depth: Option<NonZeroU32>,
     fp: Option<u32>,
     fpmem: Option<u32>,
+    queuemem: Option<u32>,
     seed: Option<i64>,
     result: Option<PathBuf>,
     xml: Option<PathBuf>,
@@ -160,6 +165,7 @@ impl Default for Options {
             depth: None,
             fp: None,
             fpmem: None,
+            queuemem: None,
             seed: None,
             result: None,
             xml: None,
@@ -227,6 +233,7 @@ where
         depth: options.depth,
         fp: options.fp,
         fpmem: options.fpmem,
+        queuemem: options.queuemem,
         seed: options.seed,
         result: options.result,
         xml: options.xml,
@@ -278,6 +285,13 @@ fn apply(
         }
         "-fp" => options.fp = Some(number("-fp", &value(rest, "-fp")?, "a number, 0 or more")?),
         "-fpmem" => options.fpmem = Some(fraction("-fpmem", &value(rest, "-fpmem")?)?),
+        "-queuemem" => {
+            options.queuemem = Some(number(
+                "-queuemem",
+                &value(rest, "-queuemem")?,
+                "megabytes, 0 or more",
+            )?);
+        }
         "-seed" => {
             options.seed = Some(number("-seed", &value(rest, "-seed")?, "a 64-bit integer")?)
         }

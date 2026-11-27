@@ -239,6 +239,110 @@ fn check____log_on_disk_stopped_and_recovered____gives_the_uninterrupted_result(
 }
 
 #[test]
+fn check____queue_on_disk_stopped_and_recovered____gives_the_uninterrupted_result() {
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+
+        for k in 1..=4 {
+            // Every block of two states in the queue's files; a
+            // checkpoint after each batch, a stop after the k-th.
+            let (_tmp, dir) = dir();
+            let stop = Arc::new(AtomicBool::new(false));
+            let options = |recover: bool| Options {
+                check_deadlock: deadlock,
+                batch: 2,
+                queue_mem: 0,
+                checkpoint: Some(Checkpointing {
+                    every: if recover {
+                        Duration::MAX
+                    } else {
+                        Duration::ZERO
+                    },
+                    ..checkpointing(&dir, 7)
+                }),
+                recover,
+                stop: (!recover).then(|| stop.clone()),
+                fp_bits: FP_BITS,
+                ..Options::default()
+            };
+            let mut written = 0;
+            let first = check(&model, &config, &options(false), &mut |event| {
+                if event == Event::CheckpointWritten {
+                    written += 1;
+                    if written == k {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                }
+            })
+            .unwrap();
+            if first.verdict != Verdict::Stopped {
+                assert_eq!(summary(&model, &first), expected, "{spec}/{cfg}, no stop");
+                break;
+            }
+            // The queue's files went with the stopped run: the checkpoint
+            // holds their blocks.
+            assert!(
+                !files(&dir).iter().any(|f| f.starts_with("queue-")),
+                "{:?}",
+                files(&dir)
+            );
+
+            let got = check(&model, &config, &options(true), &mut |_| {}).unwrap();
+
+            assert_eq!(
+                summary(&model, &got),
+                expected,
+                "{spec}/{cfg}, stopped after {k}"
+            );
+        }
+    }
+}
+
+#[test]
+fn check____queue_on_disk_without_checkpoints____gives_the_in_memory_result() {
+    let mut spilled = 0;
+    for (spec, cfg, deadlock) in CONFIGS {
+        let (model, config) = model(spec, cfg);
+        let (_tmp, dir) = dir();
+        let plain = Options {
+            check_deadlock: deadlock,
+            ..Options::default()
+        };
+        let on_disk = Options {
+            metadir: Some(dir.clone()),
+            queue_mem: 0,
+            batch: 2,
+            ..plain.clone()
+        };
+
+        let expected = summary(
+            &model,
+            &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+        );
+        let outcome = check(&model, &config, &on_disk, &mut |_| {}).unwrap();
+        let got = summary(&model, &outcome);
+
+        assert_eq!(got, expected, "{spec}/{cfg}");
+        spilled += usize::from(outcome.spilled.queue_blocks > 0);
+        assert!(
+            !dir.exists() || files(&dir).is_empty(),
+            "{spec}/{cfg}: {:?}",
+            files(&dir)
+        );
+    }
+    // All but a model that ends at its initial states.
+    assert!(spilled >= 9, "{spilled} of {}", CONFIGS.len());
+}
+
+#[test]
 fn check____log_on_disk_without_checkpoints____gives_the_in_memory_result() {
     for (spec, cfg, deadlock) in CONFIGS {
         let (model, config) = model(spec, cfg);

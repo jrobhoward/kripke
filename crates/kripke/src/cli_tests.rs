@@ -40,6 +40,7 @@ fn parse____spec_alone____gives_tlc_defaults() {
             depth: None,
             fp: None,
             fpmem: None,
+            queuemem: None,
             seed: None,
             result: None,
             xml: None,
@@ -78,6 +79,21 @@ fn parse____fpmem____reads_a_share_in_millionths() {
     let got = check("-fpmem 0.4 Spec");
 
     assert_eq!(got.fpmem, Some(400_000));
+}
+
+#[test]
+fn parse____queuemem____reads_megabytes_and_refuses_what_is_not_a_number() {
+    let got = check("-queuemem 256 Spec");
+
+    assert_eq!(got.queuemem, Some(256));
+    assert_eq!(check("-queuemem 0 Spec").queuemem, Some(0));
+    assert!(matches!(
+        parse(args("-queuemem lots Spec")),
+        Err(CliError::InvalidValue {
+            option: "-queuemem",
+            ..
+        })
+    ));
 }
 
 #[test]

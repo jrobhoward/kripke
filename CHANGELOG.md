@@ -540,6 +540,20 @@ All notable changes are recorded here. The format follows
   made as the parts go, so its memory at the move is the larger of the two
   forms rather than their sum (BASELINE.md, "Fingerprint runs written
   faster").
+- The queue of states to expand goes to disk past a budget (ROADMAP K3b):
+  each level keeps `-queuemem` megabytes of its states in memory (1,024 by
+  default) and writes the rest, a block of a batch's states at a time, to
+  `queue-N.bin` in the run's directory, read back as their turn comes and
+  removed with the level; a block expanded is freed at once rather than at
+  its level's end. A checkpoint holds the blocks on disk too, and
+  `-recover` goes on from it. The 3 × 3 × 3 cube scrambled with seven turns
+  (96 million states on the queue) takes 8.4 GB where it took 23.7, in
+  84.8 s against 87.9 (BASELINE.md, "The queue on disk").
+- The queue's tables give a value's index without a lock, and the threads
+  no longer keep caches of the indices they have looked up: on a model
+  whose variables keep taking new values (the cube's faces, 10 million
+  values), each of 17 threads held every value it had met, most of that
+  run's memory.
 - An action applied to an argument that is not a constant (`\E s \in S :
   Step(s, x)`) is one action, as TLC takes it, named after its operator at
   the application's place (`<Step line 16, col 27 to line 16, col 36 of

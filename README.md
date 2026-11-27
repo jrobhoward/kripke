@@ -51,7 +51,7 @@ Three checkers for the same specifications. TLC is the reference implementation,
 | Standing | the reference | independent, tested against TLC 1.8.0 | independent, tested against TLC 2026.02.28 |
 | TLA+ covered | all that TLC defines | most; reals, `\AA` and `\EE` give TLC's errors | what the two test suites use; the rest refused by name |
 | Fingerprints | 64 bits | 64 bits | 128 bits in memory, 85 kept on disk at 2³⁰ table slots |
-| Past memory | queue, trace and fingerprints on disk | states kept in memory | fingerprints and trace log on disk; queue in memory, about 40 bytes a state |
+| Past memory | queue, trace and fingerprints on disk | states kept in memory | fingerprints, trace log and queue on disk; a queued state takes about 40 bytes |
 | Checkpoints | yes; the search pauses about a minute for each on a long run | no | yes; 0.17 s at 1.7 million states |
 | Several machines | yes | no | no |
 | Results after a violation at many workers | depend on timing | one worker's order | one worker's order |
@@ -84,7 +84,7 @@ flowchart LR
     subgraph level["one BFS level, in batches"]
         p1["phase 1, on every worker:<br/>successors, fingerprints,<br/>lookups in the seen set"] --> p2["phase 2, in order:<br/>new states kept in<br/>one worker's order"]
     end
-    p2 --> q["queue<br/>memory, ~40 B a state"]
+    p2 --> q["queue<br/>~40 B a state<br/>memory, then queue-N.bin"]
     p2 --> fp["seen fingerprints<br/>hash table, then sorted runs<br/>on disk with Bloom filters"]
     p2 --> tl["trace log<br/>memory, then log.bin"]
     q --> p1
@@ -285,6 +285,7 @@ kripke -reach Elected,~Quorum -config X.cfg X.tla
 - **`-simulate num=N`** runs N traces in all, rather than N on each worker as TLC does, so the counts and counterexample are the same at any worker count.
 - **`-reach P,~Q`** reports the shortest behavior to each of several state predicates in one search.
 - **`-fpmem F`** is the share of physical memory the set of seen states takes before it goes to `-metadir` (0.25 by default, as TLC's).
+- **`-queuemem MB`** is how many megabytes of waiting states a level keeps in memory before the rest go to `-metadir` (1,024 by default).
 
 ### Reading specifications
 

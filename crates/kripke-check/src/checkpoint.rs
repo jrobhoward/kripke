@@ -40,7 +40,7 @@ use crate::error::StoreError;
 use crate::fingerprint::Fingerprint;
 use crate::fpstore::sync_dir;
 use crate::liveness::{Graph, read_graph, write_graph};
-use crate::queue::{Block, Tables};
+use crate::queue::{Block, Frontier, Level, Tables};
 use crate::tracelog::{LOG, TraceLog};
 
 /// The version of the files' layout; a checkpoint of another is refused.
@@ -256,7 +256,7 @@ impl Writer {
         at: At,
         log: &mut TraceLog,
         tables: &Tables<'_>,
-        (rest, next): (&[Block], &[Block]),
+        (rest, next): ((&Frontier, usize), &Level),
         graph: Option<&Graph>,
     ) -> Result<(), StoreError> {
         let dir = self.cfg.dir.clone();
@@ -269,10 +269,12 @@ impl Writer {
         let sequence = self.sequence + 1;
         let states_name = format!("states-{sequence}.bin");
         let states_path = dir.join(&states_name);
-        let (rest_n, next_n) = (states(rest), states(next));
+        let (rest, from) = rest;
+        let (rest_n, next_n) = (rest.states_from(from) as u64, next.len() as u64);
         let tmp = dir.join(format!("{states_name}.tmp"));
-        let written = (|| -> io::Result<u128> {
-            let mut out = Hashed::create(&tmp)?;
+        let io = |e: io::Error| io_error(&states_path, &e);
+        let digest = {
+            let mut out = Hashed::create(&tmp).map_err(io)?;
             let body = out.buf();
             body.extend_from_slice(STATES_MAGIC);
             body.extend_from_slice(&FORMAT.to_le_bytes());
@@ -281,21 +283,25 @@ impl Writer {
                 snapshot::write_len(values.len(), out.buf());
                 for v in &values {
                     snapshot::write(v, out.buf());
-                    out.spill()?;
+                    out.spill().map_err(io)?;
                 }
             }
-            for blocks in [rest, next] {
-                snapshot::write_len(blocks.len(), out.buf());
-                for b in blocks {
-                    b.write(out.buf());
-                    out.spill()?;
-                }
-            }
-            let digest = out.finish()?;
-            fs::rename(&tmp, &states_path)?;
-            Ok(digest)
-        })();
-        let digest = written.map_err(|e| io_error(&states_path, &e))?;
+            // The rest of the level and the next so far, a block at a
+            // time: those in the queue's files are read back for it.
+            snapshot::write_len(rest.blocks().saturating_sub(from), out.buf());
+            rest.each_from(from, &mut |b| {
+                b.write(out.buf());
+                out.spill().map_err(io)
+            })?;
+            snapshot::write_len(next.blocks(), out.buf());
+            next.each(&mut |b| {
+                b.write(out.buf());
+                out.spill().map_err(io)
+            })?;
+            let digest = out.finish().map_err(io)?;
+            fs::rename(&tmp, &states_path).map_err(io)?;
+            digest
+        };
 
         // The behavior graph, with liveness properties.
         let graph_file = match graph {
@@ -607,9 +613,9 @@ pub(crate) fn remove_run_files(dir: &Path) {
     }
 }
 
-/// Whether `name` is one of the files a run writes for `-recover`:
-/// `log.bin`, `checkpoint.json`, `fp-N.bin` and `fp-N.idx`, `states-N.bin`
-/// and `graph-N.bin`.
+/// Whether `name` is one of the files a run writes for `-recover` or for
+/// itself: `log.bin`, `checkpoint.json`, `fp-N.bin` and `fp-N.idx`,
+/// `states-N.bin`, `graph-N.bin`, and the queue's `queue-N.bin`.
 fn is_run_file(name: &str) -> bool {
     let numbered = |prefix: &str, suffix: &str| {
         name.strip_prefix(prefix)
@@ -620,6 +626,7 @@ fn is_run_file(name: &str) -> bool {
         || name == MANIFEST
         || numbered("fp-", ".bin")
         || numbered("fp-", ".idx")
+        || numbered("queue-", ".bin")
         || numbered("states-", ".bin")
         || numbered("graph-", ".bin")
 }

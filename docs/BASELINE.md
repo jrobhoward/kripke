@@ -518,3 +518,17 @@ The same harness and machine as the section above, the machine otherwise idle bu
 | killed with SIGKILL at 250 s (four checkpoints written, four runs on disk, one of them merged), then `-recover` | the same counts and reached-set digest as the whole run | 461.0 s recovered | 1.54 GB |
 
 The recovery reopened the checkpoint's four runs, without rebuilding the set from the log, and the run's directory was empty at the end of both.
+
+### The queue on disk (K3b, 2026-11-27)
+
+The 16-core machine idle, 16 workers, peak memory from `/usr/bin/time`. The 3 × 3 × 3 cube of `examples/` scrambled with seven turns (`R U F' L D2 B R2`: 103,791,228 distinct states and 141,173,191 generated when its solution is found at depth 8, 95,948,272 on the queue) and `HanoiSeq` with 15 disks (14,337,985 distinct states), each through `kripke-puzzle`, the cube also as its model run directly:
+
+| Build | Cube, seven turns | `HanoiSeq`, 15 disks |
+| --- | --- | --- |
+| before (the merge of fingerprint runs): the queue in memory, a cache of indices a thread | 87.9 s, 23.7 GB | 43.9 s, 7.5 GB |
+| the caches bounded to 262,144 entries a thread, blocks past 1 GB of a level on disk | 102.9 s, 8.6 GB (102.5 s and 10.1 GB with the queue in memory) | 41.5 s, 7.0 GB |
+| and the tables' indices read without a lock, no caches | 84.8 s, 8.4 GB | 36.7 s, 7.1 GB (with a lock in shards, before the caches went) |
+
+- **Where the memory was** (the search's report with `KRIPKE_MEMORY_REPORT` set): the cube's six tables hold 10,009,302 values, each face about 1.67 million of the 6⁸ it can take, and every thread's cache came to hold most of them; 3,610 blocks of the queue (59 million states) went to disk. `HanoiSeq`'s one table holds every state (14,348,907 values), which the queue on disk does not change (ROADMAP D5).
+- **A kill and a recovery** of the cube's run with checkpoints every minute, killed at 70 s (a states file of 2.0 GB, 68 million states to expand): the same verdict, counts and solution as the whole run; 10.1 GB at the recovery's peak, which reads the states file whole.
+- **Results elsewhere:** `DrF_Vac_Leased` gives the same result in the same time as 7cf55c1 (3.44 s against 3.48 s on 16 workers, 42.1 s against 42.5 s on one); bulkhead's 60 quick configurations with `-queuemem 0 -fpmem 0.000002` (every block on disk, a fingerprint run every 6,144 states) give 7cf55c1's output byte for byte, timing lines apart.

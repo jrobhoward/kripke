@@ -26,7 +26,8 @@ use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::fpstore::FpStore;
 use crate::fpstore::{FPMEM, table_bits};
 use crate::liveness::{Graph, Liveness};
-use crate::queue::{Block, Level, Tables};
+use crate::queue::QUEUE_MEM;
+use crate::queue::{Block, Frontier, Level, OnDisk, Tables};
 use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
 mod expand;
@@ -87,6 +88,10 @@ pub struct Options {
     /// Trace log entries kept in memory before they are written to the
     /// run's directory ([`LOG_MEM`]).
     pub log_mem: usize,
+    /// Bytes of a level's waiting states kept in memory before its blocks
+    /// are written to the run's directory ([`QUEUE_MEM`]; `-queuemem`): the
+    /// level being expanded and the next being filled each keep that many.
+    pub queue_mem: usize,
     /// The set of seen states' table has 2^`fp_bits` slots of 8 bytes
     /// ([`table_bits`] of `-fpmem`); written to the run's directory as a
     /// sorted run when three quarters full.
@@ -116,6 +121,7 @@ impl Default for Options {
             stop: None,
             metadir: None,
             log_mem: LOG_MEM,
+            queue_mem: QUEUE_MEM,
             fp_bits: table_bits(0, FPMEM),
             goals: Vec::new(),
             simulate: None,
@@ -287,6 +293,9 @@ pub struct Spilled {
     pub log_entries: u64,
     /// Runs of the set of seen states (`fp-N.bin`).
     pub runs: usize,
+    /// Blocks of the queue written to its files (`queue-N.bin`) during the
+    /// search, which are removed as their levels are expanded.
+    pub queue_blocks: u64,
 }
 
 /// How a liveness counterexample's cycle closes.
@@ -390,6 +399,8 @@ struct Search<'m, 'a, 'h> {
     writer: Option<Writer>,
     /// Where each reachability goal was first reached, in TLC's order.
     goal_at: Vec<Option<Place>>,
+    /// The widest level so far: its states and its blocks' bytes.
+    widest: (usize, usize),
 }
 
 /// The empty set of seen states of a run with `options`, its runs in `dir`:
@@ -569,7 +580,7 @@ impl Search<'_, '_, '_> {
     fn run(
         &mut self,
         options: &Options,
-        recovered: Option<(u64, Vec<Block>)>,
+        recovered: Option<(u64, Frontier)>,
         events: &mut dyn FnMut(Event),
     ) -> Result<End, Stop> {
         let progress_every = options.progress_every;
@@ -587,13 +598,22 @@ impl Search<'_, '_, '_> {
 
         let mut last_report = Instant::now();
         loop {
-            let mut after: usize = frontier.iter().map(Block::len).sum();
+            let mut after: usize = frontier.states_from(0);
             // Phase 1 of the batch after the one being finished: run on
             // the workers while the main thread finishes this one in TLC's
             // order (ROADMAP K2c), until the level's last batch.
             let mut ahead: Option<Ahead> = None;
-            for b in 0..frontier.len() {
-                after -= frontier[b].len();
+            // A block an earlier error left out of memory is expanded as
+            // an empty one would be; the error stops the search first.
+            let none = Block::default();
+            for b in 0..frontier.blocks() {
+                after -= frontier.states(b);
+                // This block and the next, read back from the queue's
+                // file if they were written there (ROADMAP K3b).
+                frontier.load(b).map_err(Self::failed)?;
+                frontier.load(b + 1).map_err(Self::failed)?;
+                let (batch, following) =
+                    (frontier.block(b).unwrap_or(&none), frontier.block(b + 1));
                 let Self {
                     model,
                     plan,
@@ -612,7 +632,7 @@ impl Search<'_, '_, '_> {
                 let (seen, tables): (&FpStore, &Tables<'_>) = (seen, tables);
                 let this = match ahead.take() {
                     Some(done) => done,
-                    None => phase1(model, plan, pool, seen, tables, &frontier[b], level),
+                    None => phase1(model, plan, pool, seen, tables, batch, level),
                 };
                 let mut order = InOrder {
                     plan,
@@ -623,14 +643,14 @@ impl Search<'_, '_, '_> {
                     out,
                     goal_at,
                 };
-                let finished = match frontier.get(b + 1) {
+                let finished = match following {
                     Some(following) => pool.in_place_scope(|scope| {
                         scope.spawn(|_| {
                             ahead = Some(phase1(model, plan, pool, seen, tables, following, level));
                         });
-                        order.finish(&frontier[b], this, level, after, None)
+                        order.finish(batch, this, level, after, None)
                     }),
-                    None => order.finish(&frontier[b], this, level, after, Some(pool)),
+                    None => order.finish(batch, this, level, after, Some(pool)),
                 };
                 finished?;
                 self.between_batches()?;
@@ -658,7 +678,7 @@ impl Search<'_, '_, '_> {
                         .is_some_and(|s| s.load(Ordering::Relaxed))
                 };
                 let stopping = stop_asked();
-                let written = self.checkpoint_if_due(level, &frontier[b + 1..], stopping, events);
+                let written = self.checkpoint_if_due(level, (&frontier, b + 1), stopping, events);
                 if self.goals_done() {
                     self.out.left = (after + self.next.len()) as u64;
                     return Ok(End::GoalsReached);
@@ -668,11 +688,13 @@ impl Search<'_, '_, '_> {
                 // boundary without a checkpoint gets its own.
                 if stopping || stop_asked() {
                     if !written {
-                        self.checkpoint_if_due(level, &frontier[b + 1..], true, events);
+                        self.checkpoint_if_due(level, (&frontier, b + 1), true, events);
                     }
                     self.out.left = (after + self.next.len()) as u64;
                     return Ok(End::Stopped);
                 }
+                // Expanded: its rows are freed.
+                frontier.release(b);
             }
             events(Event::LevelDone(Progress {
                 level,
@@ -683,14 +705,53 @@ impl Search<'_, '_, '_> {
             if self.next.is_empty() {
                 return Ok(End::Finished);
             }
+            if self.next.len() > self.widest.0 {
+                self.widest = (self.next.len(), self.next.bytes());
+            }
             frontier = self.next.take();
             level += 1;
         }
     }
 
+    /// With `KRIPKE_MEMORY_REPORT` set: what the search held at its end,
+    /// as a note, for finding where a wide run's memory is (ROADMAP K3b).
+    fn memory_report(&self) {
+        if std::env::var_os("KRIPKE_MEMORY_REPORT").is_none() {
+            return;
+        }
+        let sizes = self.tables.sizes();
+        let total: usize = sizes.iter().sum();
+        let mut largest: Vec<(usize, &str)> = sizes
+            .iter()
+            .zip(self.model.variables())
+            .map(|(n, &v)| (*n, self.model.spec().decl(v).name.as_str()))
+            .collect();
+        largest.sort_unstable_by(|a, b| b.cmp(a));
+        let largest: Vec<String> = largest
+            .iter()
+            .take(8)
+            .map(|(n, name)| format!("{name} {n}"))
+            .collect();
+        kripke_eval::output::note(&format!(
+            "kripke: memory: {} distinct states; the queue's tables hold {total} values \
+             ({}); the widest level {} \
+             states in {} bytes of rows in memory; {} blocks of the queue written to disk; {} \
+             fingerprint runs on disk.",
+            self.out.distinct,
+            largest.join(", "),
+            self.widest.0,
+            self.widest.1,
+            self.next.written(),
+            self.seen.runs_len(),
+        ));
+    }
+
     /// The set of seen states at a batch boundary: moved into its table,
     /// or written as a run, on the workers' threads.
     fn between_batches(&mut self) -> Result<(), Stop> {
+        if let Some(e) = self.next.take_error() {
+            return Err(Self::failed(e));
+        }
         let (pool, seen) = (self.pool, &mut self.seen);
         pool.install(|| seen.between_batches())
             .map_err(Self::failed)
@@ -742,7 +803,7 @@ impl Search<'_, '_, '_> {
     fn checkpoint_if_due(
         &mut self,
         level: u64,
-        rest: &[Block],
+        rest: (&Frontier, usize),
         stopping: bool,
         events: &mut dyn FnMut(Event),
     ) -> bool {
@@ -767,7 +828,7 @@ impl Search<'_, '_, '_> {
             at,
             &mut self.log,
             &self.tables,
-            (rest, self.next.blocks()),
+            (rest, &self.next),
             self.plan.live.is_some().then_some(&self.graph),
         ) {
             Ok(()) => {
@@ -980,10 +1041,17 @@ pub fn check(
         log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len(), &herd),
         graph: plan.live.as_ref().map_or_else(Graph::default, Graph::new),
-        next: Level::new(options.batch),
+        next: Level::on_disk(
+            options.batch,
+            dir.clone().map(|dir| OnDisk {
+                dir,
+                budget: options.queue_mem,
+            }),
+        ),
         out: empty,
         writer: None,
         goal_at: vec![None; options.goals.len()],
+        widest: (0, 0),
     };
     let recovered = match (&options.checkpoint, options.recover) {
         (Some(cfg), true) => {
@@ -1030,7 +1098,7 @@ pub fn check(
                 Ok(h.first().copied().unwrap_or(0))
             };
             search.tables = Tables::from_snapshot(r.values, &herd, &hash)?;
-            search.next = Level::from_blocks(r.next, options.batch);
+            search.next.extend(&r.next);
             search.out.initial = r.initial;
             search.out.generated = r.generated;
             search.out.distinct = r.distinct;
@@ -1052,7 +1120,7 @@ pub fn check(
                 distinct: r.distinct,
                 left: (r.rest.iter().map(Block::len).sum::<usize>() + search.next.len()) as u64,
             });
-            Some((r.level, r.rest))
+            Some((r.level, Frontier::from_blocks(r.rest)))
         }
         (None, true) => {
             return Err(CheckError::Checkpoint(StoreError::Mismatch(
@@ -1128,9 +1196,11 @@ pub fn check(
     }
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());
+    search.memory_report();
     search.out.spilled = Spilled {
         log_entries: search.log.on_disk(),
         runs: search.seen.runs_len(),
+        queue_blocks: search.next.written(),
     };
     // The log and the runs closed before their files go, for Windows.
     let Search { out, log, seen, .. } = search;

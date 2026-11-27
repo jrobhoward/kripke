@@ -4,7 +4,8 @@
 
 use kripke_value::{Bump, Herd, Value, tlc_eq};
 
-use super::{BadRow, Block, Level, Tables};
+use super::{BadRow, Block, Level, OnDisk, Tables};
+use crate::error::StoreError;
 
 thread_local! {
     static ARENA: &'static Bump = Box::leak(Box::new(Bump::new()));
@@ -121,6 +122,56 @@ fn encode____from_many_threads____every_row_decodes_to_its_state() {
 }
 
 #[test]
+fn encode____thousands_of_values_from_many_threads____each_has_one_index() {
+    // One variable taking 5,000 values, each met by all 8 threads at
+    // about the same time: the indices' first array of 1,024 slots is
+    // outgrown three times while they are read.
+    let herd = Herd::new();
+    let tables = Tables::new(1, &herd);
+
+    let rows: Vec<Vec<Vec<u8>>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let tables = &tables;
+                s.spawn(move || {
+                    (0..5000)
+                        .map(|i| {
+                            let mut row = Vec::new();
+                            tables.encode(&state(&[i]), None, &[], &mut row);
+                            row
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+
+    assert_eq!(tables.sizes(), [5000]);
+    for thread in &rows {
+        assert_eq!(thread, &rows[0]);
+    }
+    for (i, row) in rows[0].iter().enumerate() {
+        let got = tables
+            .decode(row, &mut Vec::new(), &mut Vec::new(), arena())
+            .unwrap();
+        assert!(same_values(got, &state(&[i32::try_from(i).unwrap()])));
+    }
+}
+
+/// The level's blocks, as a checkpoint is given them.
+fn blocks_of(level: &Level) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    level
+        .each(&mut |b| {
+            blocks.push(b.clone());
+            Ok(())
+        })
+        .unwrap();
+    blocks
+}
+
+#[test]
 fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states() {
     let herd = Herd::new();
     let tables = Tables::new(2, &herd);
@@ -132,13 +183,13 @@ fn from_snapshot____tables_and_blocks_written_and_read____decode_the_same_states
         });
     }
     let mut bytes = Vec::new();
-    for b in level.blocks() {
+    for b in &blocks_of(&level) {
         b.write(&mut bytes);
     }
 
     let restored = Tables::from_snapshot(tables.snapshot(), &herd, &|_| Ok::<u128, ()>(0)).unwrap();
     let mut input = bytes.as_slice();
-    let blocks: Vec<Block> = (0..level.blocks().len())
+    let blocks: Vec<Block> = (0..level.blocks())
         .map(|_| Block::read(&mut input).unwrap())
         .collect();
 
@@ -179,9 +230,148 @@ fn level____more_states_than_a_block_holds____splits_into_blocks() {
 
     assert_eq!(level.len(), 5);
     assert_eq!(
-        level.blocks().iter().map(Block::len).collect::<Vec<_>>(),
+        blocks_of(&level).iter().map(Block::len).collect::<Vec<_>>(),
         [2, 2, 1]
     );
+}
+
+/// The rows and parents of `block`.
+fn rows(block: &Block) -> Vec<(u64, Vec<u8>)> {
+    (0..block.len())
+        .map(|i| (block.parent(i), block.row(i).to_vec()))
+        .collect()
+}
+
+/// The queue's files in `dir`.
+fn queue_files(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("queue-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn level____blocks_past_the_budget____go_to_its_file_and_come_back_as_pushed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    // Room for one block of three states (3 rows of 2 bytes, 12 bytes a
+    // state beside): the rest go to the file.
+    let disk = OnDisk {
+        dir: dir.clone(),
+        budget: 42,
+    };
+    let mut level = Level::on_disk(3, Some(disk));
+    let pushed: Vec<(u64, Vec<u8>)> = (0..11u8).map(|i| (u64::from(i), vec![i, i + 1])).collect();
+    for (parent, row) in &pushed {
+        level.push(*parent, row);
+    }
+    assert_eq!((level.len(), level.blocks(), level.written()), (11, 4, 2));
+    assert_eq!(queue_files(&dir), ["queue-0.bin"]);
+    // What a checkpoint writes of the level being filled.
+    let so_far: Vec<(u64, Vec<u8>)> = blocks_of(&level).iter().flat_map(rows).collect();
+    assert_eq!(so_far, pushed);
+
+    let mut frontier = level.take();
+
+    assert!(level.is_empty() && level.take_error().is_none());
+    assert_eq!((frontier.blocks(), frontier.states_from(0)), (4, 11));
+    assert_eq!(frontier.states_from(2), 5);
+    // The rest of the level from its second block, as a checkpoint
+    // writes it, before any block is read back.
+    let mut rest = Vec::new();
+    frontier
+        .each_from(1, &mut |b| {
+            rest.extend(rows(b));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rest, pushed[3..]);
+    let mut got = Vec::new();
+    for b in 0..frontier.blocks() {
+        assert_eq!(frontier.states(b), [3, 3, 3, 2][b]);
+        frontier.load(b).unwrap();
+        got.extend(rows(frontier.block(b).unwrap()));
+        frontier.release(b);
+        assert_eq!(frontier.block(b).unwrap().len(), 0);
+    }
+    assert_eq!(got, pushed);
+    // The file goes with the frontier; the next level's has the next
+    // number.
+    drop(frontier);
+    assert!(queue_files(&dir).is_empty());
+    for (parent, row) in &pushed {
+        level.push(*parent, row);
+    }
+    assert_eq!(queue_files(&dir), ["queue-1.bin"]);
+}
+
+#[test]
+fn level____a_file_of_an_earlier_run____is_removed_with_the_first_block_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("queue-7.bin"), b"left behind").unwrap();
+    std::fs::write(tmp.path().join("queue-notes.bin"), b"not the queue's").unwrap();
+    let disk = OnDisk {
+        dir: tmp.path().to_owned(),
+        budget: 0,
+    };
+    let mut level = Level::on_disk(1, Some(disk));
+
+    level.push(0, &[1]);
+
+    assert_eq!(queue_files(tmp.path()), ["queue-0.bin", "queue-notes.bin"]);
+}
+
+#[test]
+fn frontier____a_block_changed_on_disk____is_an_error_not_other_states() {
+    let tmp = tempfile::tempdir().unwrap();
+    let disk = OnDisk {
+        dir: tmp.path().to_owned(),
+        budget: 0,
+    };
+    let mut level = Level::on_disk(2, Some(disk));
+    for i in 0..4u8 {
+        level.push(u64::from(i), &[i]);
+    }
+    let mut frontier = level.take();
+    let path = tmp.path().join("queue-0.bin");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+
+    let (first, second) = (frontier.load(0), frontier.load(1));
+
+    assert!(first.is_ok());
+    assert!(
+        matches!(second, Err(StoreError::Damaged { .. })),
+        "{second:?}"
+    );
+}
+
+#[test]
+fn level____a_directory_that_cannot_be_made____keeps_the_blocks_and_reports_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    let disk = OnDisk {
+        dir: file.join("under-a-file"),
+        budget: 0,
+    };
+    let mut level = Level::on_disk(1, Some(disk));
+
+    level.push(0, &[1]);
+    level.push(1, &[2]);
+
+    assert!(level.take_error().is_some());
+    let frontier = level.take();
+    assert_eq!(frontier.block(0).map(Block::len), Some(1));
+    assert_eq!(frontier.block(1).map(Block::len), Some(1));
 }
 
 #[test]

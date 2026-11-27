@@ -26,6 +26,7 @@ pub use checkpoint::Checkpointing;
 pub use error::{CheckError, ConfigError, StoreError, SymmetryError, TemporalError, Unsupported};
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use fpstore::{FPMEM, table_bits};
+pub use queue::QUEUE_MEM;
 pub use search::{
     BATCH, ErrorIn, Event, LassoEnd, Options, Outcome, Progress, SimProgress, Simulate, Simulation,
     Spilled, Step, Verdict, check,
