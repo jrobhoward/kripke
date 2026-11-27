@@ -7,7 +7,9 @@ use std::path::Path;
 use kripke_eval::Model;
 use kripke_value::{Bump, Pairs, Symbol, Value, permute};
 
-use super::Fingerprinter;
+use std::sync::Mutex;
+
+use super::{Fingerprinter, IMAGE_SHARDS, Images};
 
 fn counter() -> Model {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
@@ -217,4 +219,60 @@ fn of_successor____symmetric_with_the_parents_images____equals_of() {
         assert_eq!(got, fp.of(&model, &state, &arena).unwrap());
         assert_eq!(hashes, fp.images(&model, &state, None, &arena).unwrap());
     }
+}
+
+#[test]
+fn images____a_value_met_again____has_the_hashes_first_made_for_it() {
+    let model = symmetric();
+    let arena = Bump::new();
+    let fp = Fingerprinter::new(0, all_perms(&model));
+    let states = [[0, 1, 2], [2, 2, 0], [1, 0, 0]].map(|v| [pc(&model, v, &arena)]);
+
+    // Each state's images from a fingerprinter that has kept nothing, then
+    // twice from one that keeps them, the second time from what it kept.
+    let fresh: Vec<Vec<u128>> = states
+        .iter()
+        .map(|s| {
+            Fingerprinter::new(0, all_perms(&model))
+                .images(&model, s, None, &arena)
+                .unwrap()
+        })
+        .collect();
+    let first: Vec<Vec<u128>> = states
+        .iter()
+        .map(|s| fp.images(&model, s, None, &arena).unwrap())
+        .collect();
+    let again: Vec<Vec<u128>> = states
+        .iter()
+        .map(|s| fp.images(&model, s, None, &arena).unwrap())
+        .collect();
+
+    assert_eq!(first, fresh);
+    assert_eq!(again, fresh);
+    assert_eq!(fresh[0].len(), all_perms(&model).len());
+}
+
+#[test]
+fn images____a_shard_of_the_cache_full____is_emptied_and_filled_again() {
+    // Room for two entries a shard; keys of one shard (the same top bits).
+    let kept = Images {
+        shards: (0..IMAGE_SHARDS).map(|_| Mutex::default()).collect(),
+        cap: 2,
+    };
+    let key = |i: u128| (5u128 << 122) | i;
+    let found = |k: u128| {
+        let mut got = Vec::new();
+        kept.get(k, |_, h| got.push(h)).then_some(got)
+    };
+
+    kept.put(key(1), Box::new([10, 11]));
+    kept.put(key(2), Box::new([20, 21]));
+    let before = (found(key(1)), found(key(2)), found(key(3)));
+    kept.put(key(3), Box::new([30, 31]));
+
+    assert_eq!(before, (Some(vec![10, 11]), Some(vec![20, 21]), None));
+    assert_eq!(
+        (found(key(1)), found(key(2)), found(key(3))),
+        (None, None, Some(vec![30, 31]))
+    );
 }

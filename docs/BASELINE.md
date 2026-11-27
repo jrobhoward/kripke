@@ -598,3 +598,15 @@ The 16-core machine idle, 12:46 to 12:57, `scripts/pgo.sh`'s builds of 8d45242 (
 | `DrF_Vac_Leased`, 16 workers, whole | 3.10 s, 362 MB | 3.15 s, 320 MB | |
 
 The counts are the same in each pair. `MCBoulanger` and `ElevatorSafetyMedium` were the two models of `examples` on which kripke was behind TLC at one worker; `DrF_Vac_Leased`, whose states are each generated 1.5 times and whose invariant is small, gains nothing from either change.
+
+### Images kept under symmetry (X2, 2026-11-27)
+
+The 16-core machine idle. tlaplus/Examples' MultiPaxos-SMR under its `SYMMETRY`, the ordinary release builds of 058270c and of the build that keeps a value's images' hashes by the value's hash:
+
+| Model | 058270c | Images kept | TLC |
+| --- | --- | --- | --- |
+| `MultiPaxos_MC_small`, one worker (343,796 distinct states) | 43.4 s, 156 MB | 24.5 s, 166 MB | |
+| `MultiPaxos_MC_small`, 16 workers | 2.97 s | 1.82 s | |
+| `MultiPaxos_MC`, 16 workers (37,078,209 distinct states, 101,413,181 generated) | 1,044 s on 2026-11-26, the profile-guided build of 8d45242 ("The idle-machine window"); not run again | 306.7 s, 4.4 GB | 456 s (2026-11-26) |
+
+The counts are the manifest's and the same in each pair. That morning's `perf` of `MultiPaxos_MC` (60 s at 16 workers, the build of 8d45242) had `encode` at 35% of the time, `permute` at 23%, `tlc_cmp` at 11%: the images of each successor's changed variables. The 306.7 s is also after the day's other changes (a new state's invariants checked once, constants evaluated once), whose share was not measured apart on this model. Checks: tlaplus/Examples against its manifests (8 workers, 30 s a model) 151 the same, 9 different, 23 not compared: as the build before but for `MCCheckpointCoordination`, under `SYMMETRY` too, which now ends within the 30 s; bulkhead's 60 quick configurations give 7cf55c1's output byte for byte.

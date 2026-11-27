@@ -549,6 +549,12 @@ All notable changes are recorded here. The format follows
   `-recover` goes on from it. The 3 × 3 × 3 cube scrambled with seven turns
   (96 million states on the queue) takes 8.4 GB where it took 23.7, in
   84.8 s against 87.9 (BASELINE.md, "The queue on disk").
+- Under `SYMMETRY`, the hashes of a value's images under the permutations
+  are kept by the value's own hash (256 MB of them at most): a successor's
+  changed variable was permuted and encoded once a permutation whether or
+  not its value had been met before. `MultiPaxos_MC` at 16 workers takes
+  306.7 s where it took 1,044 s (TLC 456 s; BASELINE.md, "Images kept
+  under symmetry").
 - Constant subexpressions are evaluated once, as TLC evaluates them: a set
   written out in an invariant or a guard (`pc[i] \in {"e2", "e3"}`), a set
   of functions (`[Procs -> Nat]`), a range or sum of constants, which were

@@ -18,6 +18,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use kripke_eval::Model;
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kripke_value::{Bump, Symbol, Value, ValueError, encode, permute, tlc_cmp};
 use xxhash_rust::xxh3::xxh3_128_with_seed;
@@ -34,6 +36,68 @@ pub struct Fingerprinter {
     perms: Vec<Vec<(Symbol, Value<'static>)>>,
     /// The model values some permutation renames.
     moved: Vec<Symbol>,
+    /// Values' images' hashes, kept ([`Images`]).
+    kept: Arc<Images>,
+}
+
+/// Under symmetry, the hashes of a value's images under each permutation,
+/// by the value's own hash: a successor's changed variable is permuted
+/// and encoded once a permutation to hash its images, and most such
+/// values have been met before, as another successor's or another
+/// state's (on `MultiPaxos_MC` that work was three quarters of a run). A
+/// cache: a shard that is full is emptied.
+#[derive(Debug)]
+struct Images {
+    shards: Vec<Mutex<ByHash>>,
+    /// Entries a shard holds at most.
+    cap: usize,
+}
+
+/// Each kept value's images' hashes, a permutation each, by its own hash.
+type ByHash = HashMap<u128, Box<[u128]>, Folded>;
+
+/// Shards of the images' cache.
+const IMAGE_SHARDS: usize = 64;
+/// Bytes the cache holds at most, about.
+const IMAGE_BYTES: usize = 256 << 20;
+
+impl Images {
+    fn new(perms: usize) -> Self {
+        // An entry: its key, its images' hashes, and the map's own.
+        let entry = 48 + 16 * perms;
+        Self {
+            shards: (0..IMAGE_SHARDS).map(|_| Mutex::default()).collect(),
+            cap: (IMAGE_BYTES / entry / IMAGE_SHARDS).max(1),
+        }
+    }
+
+    fn shard(&self, key: u128) -> MutexGuard<'_, ByHash> {
+        self.shards[(key >> 122) as usize % IMAGE_SHARDS]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The images' hashes kept for the value hashed `key`, each given to
+    /// `each` with its permutation's number; whether there were any.
+    fn get(&self, key: u128, mut each: impl FnMut(usize, u128)) -> bool {
+        match self.shard(key).get(&key) {
+            Some(images) => {
+                for (k, h) in images.iter().enumerate() {
+                    each(k, *h);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn put(&self, key: u128, images: Box<[u128]>) {
+        let mut shard = self.shard(key);
+        if shard.len() >= self.cap {
+            shard.clear();
+        }
+        shard.insert(key, images);
+    }
 }
 
 impl Fingerprinter {
@@ -48,7 +112,13 @@ impl Fingerprinter {
             .collect();
         moved.sort_unstable_by_key(|s| s.index());
         moved.dedup();
-        Self { seed, perms, moved }
+        let kept = Arc::new(Images::new(perms.len()));
+        Self {
+            seed,
+            perms,
+            moved,
+            kept,
+        }
     }
 
     /// Whether some permutation can change `value`: it holds a model value
@@ -218,9 +288,19 @@ impl Fingerprinter {
                     out[k * n + i] = h[k * n + i];
                 }
             } else if self.touched(v) {
-                for (k, perm) in self.perms.iter().enumerate() {
-                    let image = permute(v, perm, arena)?;
-                    out[k * n + i] = self.variable(model, &image, arena, &mut buf)?;
+                // Its images' hashes as kept, by its own hash, or made and
+                // kept.
+                let key = self.variable(model, v, arena, &mut buf)?;
+                if !self.kept.get(key, |k, h| out[k * n + i] = h) {
+                    let mut images = Vec::with_capacity(rows);
+                    for perm in &self.perms {
+                        let image = permute(v, perm, arena)?;
+                        images.push(self.variable(model, &image, arena, &mut buf)?);
+                    }
+                    for (k, h) in images.iter().enumerate() {
+                        out[k * n + i] = *h;
+                    }
+                    self.kept.put(key, images.into_boxed_slice());
                 }
             } else {
                 let h = self.variable(model, v, arena, &mut buf)?;
