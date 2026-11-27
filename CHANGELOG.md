@@ -523,6 +523,15 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An evaluation error exits with TLC's status for where it happened: 76
+  (TLC's `FAILURE_SAFETY_EVAL`) for an invariant past the initial states, a
+  false `Assert` in one too, and 255 for an action property (a false
+  `Assert` there keeps its 14), where kripke exited with 75; `exit_status`
+  in `kripke-check` takes the outcome. A temporal formula met where a value
+  is wanted (`[]`, `<>`, `~>`, `-+->`, `WF`, `SF`, `\EE`, `\AA` in a
+  constraint or an invariant) is TLC's error (`TLC encountered a temporal
+  formula ([]A) when evaluating a predicate or action.`), where kripke
+  refused it as unsupported.
 - Errors of TLC's own evaluator (a function applied outside its domain,
   `CHOOSE` with no element, an `IF` whose condition is no boolean, `CASE`
   with no true guard, `DOMAIN`, `EXCEPT` or application of a non-function, a

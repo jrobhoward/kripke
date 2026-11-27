@@ -11,9 +11,27 @@ use kripke_eval::{EvalError, JAVA_EXCEPTION, Model, partial_state};
 
 use crate::search::{ErrorIn, LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
-/// TLC's exit status for a verdict.
+/// TLC's exit status for a search's outcome: its verdict's, and for an
+/// evaluation error, where it happened.
 #[must_use]
-pub fn exit_status(verdict: &Verdict) -> u8 {
+pub fn exit_status(outcome: &Outcome) -> u8 {
+    match (&outcome.verdict, &outcome.error_in) {
+        // TLC's `FAILURE_SAFETY_EVAL` for an invariant that fails to
+        // evaluate past the initial states (a false `Assert` too), its
+        // `ERROR` for an action property, where a false `Assert` keeps its
+        // 14 (TLC 2026.02.28, probed).
+        (Verdict::Error(_), Some(ErrorIn::Invariant { initial: false, .. })) => 76,
+        (Verdict::Error(e), Some(ErrorIn::ActionProperty(_)))
+            if !matches!(e, EvalError::AssertFailed { .. }) =>
+        {
+            255
+        }
+        (verdict, _) => verdict_status(verdict),
+    }
+}
+
+/// TLC's exit status for a verdict wherever it happened.
+fn verdict_status(verdict: &Verdict) -> u8 {
     match verdict {
         Verdict::Pass | Verdict::GoalsReached => 0,
         Verdict::AssumptionFalse(_)

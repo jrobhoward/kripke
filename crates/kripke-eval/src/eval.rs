@@ -3016,6 +3016,34 @@ impl Model {
                     loc,
                 ));
             }
+            // A temporal formula where a value is wanted: TLC's error, with
+            // its name for the operator.
+            BuiltIn::Always
+            | BuiltIn::Eventually
+            | BuiltIn::LeadsTo
+            | BuiltIn::PlusArrow
+            | BuiltIn::WeakFair
+            | BuiltIn::StrongFair
+            | BuiltIn::TemporalExists
+            | BuiltIn::TemporalForall => {
+                let form = match b {
+                    BuiltIn::Always => "[]A",
+                    BuiltIn::Eventually => "<>A",
+                    BuiltIn::LeadsTo => "a ~> b",
+                    BuiltIn::PlusArrow => "a -+-> formula",
+                    BuiltIn::WeakFair => "WF",
+                    BuiltIn::StrongFair => "SF",
+                    BuiltIn::TemporalExists => "\\EE",
+                    _ => "\\AA",
+                };
+                return Err(EvalError::raised(
+                    format!(
+                        "TLC encountered a temporal formula ({form}) when evaluating a predicate or action."
+                    ),
+                    loc,
+                    Raised::EvaluatorAt,
+                ));
+            }
             other => {
                 return Err(EvalError::unsupported(
                     format!(

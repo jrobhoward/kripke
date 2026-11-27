@@ -1343,6 +1343,76 @@ fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_th
 }
 
 #[test]
+fn kripke____evaluation_errors____exit_with_tlcs_status_for_where_they_happen() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "---- MODULE X ----\nEXTENDS Naturals, Sequences, TLC\nVARIABLE x\nInit == x = 0\nNext == x < 2 /\\ x' = x + 1\n";
+    // Each: the module's rest, the configuration's check, TLC 2026.02.28's
+    // status, and a line it prints.
+    let cases = [
+        (
+            "Inv == x < 1 \\/ Head(<<>>) = 1\n",
+            "INVARIANT Inv",
+            76,
+            "Error: Evaluating invariant Inv failed.",
+        ),
+        (
+            "Inv == x < 1 \\/ Assert(FALSE, \"m\")\n",
+            "INVARIANT Inv",
+            76,
+            "Error: Evaluating invariant Inv failed.",
+        ),
+        (
+            "Inv == Head(<<>>) = 1\n",
+            "INVARIANT Inv",
+            75,
+            "Error: Attempted to apply Head to the empty sequence.",
+        ),
+        (
+            "Prop == [][x < 1 \\/ Head(<<>>) = 1]_x\n",
+            "PROPERTY Prop",
+            255,
+            "Error: Evaluating action property Prop failed.",
+        ),
+        (
+            "Prop == [][x < 1 \\/ Assert(FALSE, \"m\")]_x\n",
+            "PROPERTY Prop",
+            14,
+            "Error: Evaluating action property Prop failed.",
+        ),
+        (
+            "Con == x < 1 \\/ <>(x = 2)\n",
+            "CONSTRAINT Con",
+            75,
+            "\n: TLC encountered a temporal formula (<>A) when evaluating a predicate or action.\nline 6, col 17 to line 6, col 25 of module X\n",
+        ),
+    ];
+
+    for (body, check, status, want) in cases {
+        std::fs::write(dir.path().join("X.tla"), format!("{head}{body}====\n")).unwrap();
+        std::fs::write(
+            dir.path().join("X.cfg"),
+            format!("INIT Init\nNEXT Next\n{check}\nCHECK_DEADLOCK FALSE\n"),
+        )
+        .unwrap();
+        let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("X.cfg"))
+            .arg(dir.path().join("X.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap();
+
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(status), "{body}\n{text}");
+        assert!(text.contains(want), "{body}\n{text}");
+    }
+}
+
+#[test]
 fn kripke____semantic_errors____are_all_reported_as_sany_reports_them() {
     let dir = tempfile::tempdir().unwrap();
     let spec = dir.path().join("U.tla");

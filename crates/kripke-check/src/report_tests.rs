@@ -6,7 +6,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use jiff::tz::{Offset, TimeZone};
 
-use super::{elapsed, exit_status, grouped, initial_line, run_dir_name, timestamp, timestamp_in};
+use super::{
+    elapsed, grouped, initial_line, run_dir_name, timestamp, timestamp_in, verdict_status,
+};
 use crate::search::Verdict;
 
 #[test]
@@ -101,7 +103,7 @@ fn initial_line____duplicates____gives_both_counts_as_tlc() {
 }
 
 #[test]
-fn exit_status____verdicts____follow_tlc() {
+fn verdict_status____verdicts____follow_tlc() {
     let verdicts = [
         Verdict::Pass,
         Verdict::AssumptionFalse(String::new()),
@@ -110,7 +112,7 @@ fn exit_status____verdicts____follow_tlc() {
         Verdict::ActionPropertyViolated("P".to_owned()),
     ];
 
-    let got: Vec<u8> = verdicts.iter().map(exit_status).collect();
+    let got: Vec<u8> = verdicts.iter().map(verdict_status).collect();
 
     assert_eq!(got, [0, 10, 11, 12, 13]);
 }

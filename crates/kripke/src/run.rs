@@ -488,7 +488,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
                 lines.insert(1.min(lines.len()), hint.clone());
                 summary.insert(1.min(summary.len()), hint);
             }
-            let status = report::exit_status(&outcome.verdict);
+            let status = report::exit_status(&outcome);
             (lines, summary, status, Some(outcome))
         }
         Err(e) => {
