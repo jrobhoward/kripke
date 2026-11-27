@@ -1031,6 +1031,8 @@ pub fn check(
         .as_ref()
         .map(|c| c.dir.clone())
         .or_else(|| options.metadir.clone());
+    // Where the queue's blocks go past its budget.
+    let queue_disk = dir.clone().map(|dir| OnDisk::new(dir, options.queue_mem));
     // The queue's tables' values, for the whole search.
     let herd = Herd::new();
     let mut search = Search {
@@ -1041,13 +1043,7 @@ pub fn check(
         log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len(), &herd),
         graph: plan.live.as_ref().map_or_else(Graph::default, Graph::new),
-        next: Level::on_disk(
-            options.batch,
-            dir.clone().map(|dir| OnDisk {
-                dir,
-                budget: options.queue_mem,
-            }),
-        ),
+        next: Level::on_disk(options.batch, queue_disk.clone()),
         out: empty,
         writer: None,
         goal_at: vec![None; options.goals.len()],
@@ -1066,26 +1062,40 @@ pub fn check(
             let (seen, mut store_error, mut n) = (&mut search.seen, None, 0usize);
             let mut reached = 0u128;
             let mut read = 0u64;
-            let r = checkpoint::recover(model, cfg.clone(), options.log_mem, &herd, &mut |fp| {
-                reached = reached.wrapping_add(fp);
-                read += 1;
-                if read <= covered {
-                    return;
-                }
-                seen.insert(fp);
-                n += 1;
-                if n.is_multiple_of(options.batch.max(1))
-                    && store_error.is_none()
-                    && let Err(e) = pool.install(|| seen.between_batches())
-                {
-                    store_error = Some(e);
-                }
-            })
+            // The states to expand, a block at a time into the level being
+            // expanded and the next, which keep what fits in memory and
+            // write the rest to the queue's files again.
+            let mut rest = Level::on_disk(options.batch, queue_disk.clone());
+            let mut levels = [&mut rest, &mut search.next];
+            let r = checkpoint::recover(
+                model,
+                cfg.clone(),
+                options.log_mem,
+                &herd,
+                &mut |fp| {
+                    reached = reached.wrapping_add(fp);
+                    read += 1;
+                    if read <= covered {
+                        return;
+                    }
+                    seen.insert(fp);
+                    n += 1;
+                    if n.is_multiple_of(options.batch.max(1))
+                        && store_error.is_none()
+                        && let Err(e) = pool.install(|| seen.between_batches())
+                    {
+                        store_error = Some(e);
+                    }
+                },
+                &mut |next, block| levels[usize::from(next)].extend(std::slice::from_ref(&block)),
+            )
             .map_err(CheckError::Checkpoint)?;
             let last = || pool.install(|| search.seen.between_batches()).err();
-            if let Some(e) = store_error.or_else(last) {
+            let queued = |rest: &mut Level| rest.take_error();
+            if let Some(e) = store_error.or_else(last).or_else(|| queued(&mut rest)) {
                 return Err(CheckError::Checkpoint(e));
             }
+            let frontier = rest.take();
             search.log = r.log;
             let fingerprints = &plan.fingerprints;
             let hash = |v: &Value<'_>| -> Result<u128, CheckError> {
@@ -1098,7 +1108,6 @@ pub fn check(
                 Ok(h.first().copied().unwrap_or(0))
             };
             search.tables = Tables::from_snapshot(r.values, &herd, &hash)?;
-            search.next.extend(&r.next);
             search.out.initial = r.initial;
             search.out.generated = r.generated;
             search.out.distinct = r.distinct;
@@ -1118,9 +1127,9 @@ pub fn check(
             search.writer = Some(r.writer);
             events(Event::Recovered {
                 distinct: r.distinct,
-                left: (r.rest.iter().map(Block::len).sum::<usize>() + search.next.len()) as u64,
+                left: (frontier.states_from(0) + search.next.len()) as u64,
             });
-            Some((r.level, Frontier::from_blocks(r.rest)))
+            Some((r.level, frontier))
         }
         (None, true) => {
             return Err(CheckError::Checkpoint(StoreError::Mismatch(

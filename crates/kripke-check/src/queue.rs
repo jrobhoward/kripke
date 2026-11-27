@@ -29,7 +29,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use kripke_value::{Bump, Herd, Value, snapshot};
 use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
@@ -652,6 +652,20 @@ impl Drop for Spill {
 pub(crate) struct OnDisk {
     pub(crate) dir: PathBuf,
     pub(crate) budget: usize,
+    /// Files made so far by every level of the run, which numbers the
+    /// next.
+    pub(crate) files: Arc<AtomicU64>,
+}
+
+impl OnDisk {
+    /// Blocks past `budget` bytes of a level in `dir`.
+    pub(crate) fn new(dir: PathBuf, budget: usize) -> Self {
+        Self {
+            dir,
+            budget,
+            files: Arc::default(),
+        }
+    }
 }
 
 /// Removes the queue's files (`queue-N.bin`) an earlier run left in `dir`.
@@ -688,9 +702,7 @@ pub(crate) struct Level {
     held: usize,
     disk: Option<OnDisk>,
     spill: Option<Spill>,
-    /// Files made so far, which numbers the next.
-    files: u64,
-    /// Blocks written to them so far.
+    /// Blocks written to the level's files so far.
     written: u64,
     /// The first error of writing a block: the block stayed in memory,
     /// and the search stops at the batch's end ([`Level::take_error`]).
@@ -716,7 +728,6 @@ impl Level {
             held: 0,
             disk,
             spill: None,
-            files: 0,
             written: 0,
             error: None,
             buf: Vec::new(),
@@ -760,14 +771,12 @@ impl Level {
             && self.error.is_none()
         {
             if self.spill.is_none() {
-                if self.files == 0 {
+                let number = disk.files.fetch_add(1, Ordering::Relaxed);
+                if number == 0 {
                     remove_queue_files(&disk.dir);
                 }
-                match Spill::create(&disk.dir, self.files) {
-                    Ok(spill) => {
-                        self.spill = Some(spill);
-                        self.files += 1;
-                    }
+                match Spill::create(&disk.dir, number) {
+                    Ok(spill) => self.spill = Some(spill),
                     Err(e) => self.error = Some(e),
                 }
             }
@@ -876,14 +885,6 @@ pub(crate) struct Frontier {
 }
 
 impl Frontier {
-    /// A frontier of `blocks`, all in memory.
-    pub(crate) fn from_blocks(blocks: Vec<Block>) -> Self {
-        Self {
-            slots: blocks.into_iter().map(Slot::Memory).collect(),
-            spill: None,
-        }
-    }
-
     /// How many blocks it has.
     pub(crate) fn blocks(&self) -> usize {
         self.slots.len()

@@ -27,7 +27,7 @@
 //!   writing one leaves the one before.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -47,7 +47,7 @@ use crate::tracelog::{LOG, TraceLog};
 /// 2: the states file holds the queue's tables and rows (K3a). 3: a
 /// state's place in the log is 40 bits in the log and 64 in the states
 /// file, where both were 32 (K3d).
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 const MANIFEST: &str = "checkpoint.json";
 const STATES_MAGIC: &[u8; 8] = b"KRIPKEST";
 const GRAPH_MAGIC: &[u8; 8] = b"KRIPKELG";
@@ -80,10 +80,6 @@ pub(crate) struct Recovered<'h> {
     pub(crate) log: TraceLog,
     /// Each variable's values, as the queue's rows index them.
     pub(crate) values: Vec<Vec<Value<'h>>>,
-    /// The states of the level being expanded not yet expanded.
-    pub(crate) rest: Vec<Block>,
-    /// The next level's states found so far.
-    pub(crate) next: Vec<Block>,
     /// The behavior graph, when the checkpoint holds one.
     pub(crate) graph: Option<Graph>,
     pub(crate) writer: Writer,
@@ -150,7 +146,14 @@ pub(crate) struct Hashed {
     file: File,
     hasher: Xxh3Default,
     buf: Vec<u8>,
+    /// The frame being filled, of a file written in frames
+    /// ([`Hashed::frame`]).
+    frame: Vec<u8>,
 }
+
+/// Bytes of a frame of the states file, about: a frame ends after the
+/// item that passes them.
+const FRAME: usize = 1 << 20;
 
 impl Hashed {
     /// Creates (or truncates) the file at `path`.
@@ -159,7 +162,39 @@ impl Hashed {
             file: File::create(path)?,
             hasher: Xxh3Default::new(),
             buf: Vec::with_capacity(CHUNK),
+            frame: Vec::new(),
         })
+    }
+
+    /// Where the next item of a file written in frames goes: whole items
+    /// (a count, a value, a block of states) one after another, each frame
+    /// its length in 8 bytes and then its items, so that a reader holds a
+    /// frame at a time and never the file ([`Frames`]).
+    pub(crate) fn frame(&mut self) -> &mut Vec<u8> {
+        &mut self.frame
+    }
+
+    /// After an item: the frame written, once it is long enough.
+    ///
+    /// # Errors
+    ///
+    /// The system's.
+    pub(crate) fn item_done(&mut self) -> io::Result<()> {
+        if self.frame.len() >= FRAME {
+            self.end_frame()?;
+        }
+        Ok(())
+    }
+
+    fn end_frame(&mut self) -> io::Result<()> {
+        if self.frame.is_empty() {
+            return Ok(());
+        }
+        self.buf
+            .extend_from_slice(&(self.frame.len() as u64).to_le_bytes());
+        self.buf.extend_from_slice(&self.frame);
+        self.frame.clear();
+        self.spill()
     }
 
     /// Where the next bytes go.
@@ -189,6 +224,7 @@ impl Hashed {
     /// Writes the rest and the digest after it, and syncs the file: the
     /// digest.
     fn finish(mut self) -> io::Result<u128> {
+        self.end_frame()?;
         self.write_out()?;
         let digest = self.hasher.digest128();
         self.file.write_all(&digest.to_le_bytes())?;
@@ -279,24 +315,26 @@ impl Writer {
             body.extend_from_slice(STATES_MAGIC);
             body.extend_from_slice(&FORMAT.to_le_bytes());
             body.extend_from_slice(&(model.variables().len() as u64).to_le_bytes());
+            // In frames from here on, which a recovery reads one at a
+            // time.
             for values in tables.snapshot() {
-                snapshot::write_len(values.len(), out.buf());
+                snapshot::write_len(values.len(), out.frame());
                 for v in &values {
-                    snapshot::write(v, out.buf());
-                    out.spill().map_err(io)?;
+                    snapshot::write(v, out.frame());
+                    out.item_done().map_err(io)?;
                 }
             }
             // The rest of the level and the next so far, a block at a
             // time: those in the queue's files are read back for it.
-            snapshot::write_len(rest.blocks().saturating_sub(from), out.buf());
+            snapshot::write_len(rest.blocks().saturating_sub(from), out.frame());
             rest.each_from(from, &mut |b| {
-                b.write(out.buf());
-                out.spill().map_err(io)
+                b.write(out.frame());
+                out.item_done().map_err(io)
             })?;
-            snapshot::write_len(next.blocks(), out.buf());
+            snapshot::write_len(next.blocks(), out.frame());
             next.each(&mut |b| {
-                b.write(out.buf());
-                out.spill().map_err(io)
+                b.write(out.frame());
+                out.item_done().map_err(io)
             })?;
             let digest = out.finish().map_err(io)?;
             fs::rename(&tmp, &states_path).map_err(io)?;
@@ -405,13 +443,18 @@ pub fn exists(dir: &Path) -> bool {
 /// file whose digest does not match.
 /// The log's entries are read from `log.bin` as it stands, without
 /// holding them in memory: `each` is given each one's fingerprint, and the
-/// recovered log keeps `cap` entries in memory before writing them.
+/// recovered log keeps `cap` entries in memory before writing them. The
+/// states to expand are read a frame at a time, never the file whole:
+/// `block` is given each block, of the next level when its first argument
+/// says so and of the rest of the level being expanded otherwise, in
+/// order.
 pub(crate) fn recover<'h>(
     model: &Model,
     cfg: Checkpointing,
     cap: usize,
     herd: &'h Herd,
     each: &mut dyn FnMut(Fingerprint),
+    block: &mut dyn FnMut(bool, Block),
 ) -> Result<Recovered<'h>, StoreError> {
     let dir = cfg.dir.clone();
     let manifest_path = dir.join(MANIFEST);
@@ -468,17 +511,23 @@ pub(crate) fn recover<'h>(
         .map_err(|_| StoreError::damaged(&manifest_path, "a log digest that is not one"))?;
     let log = TraceLog::recover(&dir, m.log_entries, digest, cap, each)?;
 
-    // The tables and the states.
+    // The tables and the states: the file read through once for its
+    // digest, then again a frame at a time.
     let states_path = dir.join(&m.states);
-    let data = fs::read(&states_path).map_err(|e| io_error(&states_path, &e))?;
     let corrupt = |what: &str| StoreError::damaged(&states_path, what);
-    let (body, trailer) = data
-        .split_last_chunk::<16>()
+    let io = |e: io::Error| io_error(&states_path, &e);
+    let (digest, frames_len) = file_digest(&states_path)
+        .map_err(io)?
         .ok_or_else(|| corrupt("cut short"))?;
-    if xxh3_128(body) != u128::from_le_bytes(*trailer) || hex(xxh3_128(body)) != m.states_digest {
+    if digest.is_none_or(|d| hex(d) != m.states_digest) {
         return Err(corrupt("its digest does not match the checkpoint"));
     }
-    let mut input = body;
+    let mut reader = BufReader::with_capacity(CHUNK, File::open(&states_path).map_err(io)?);
+    let mut head = [0u8; 20];
+    reader
+        .read_exact(&mut head)
+        .map_err(|_| corrupt("cut short"))?;
+    let mut input = &head[..];
     let short = || corrupt("cut short");
     if take(&mut input, 8).ok_or_else(short)? != STATES_MAGIC {
         return Err(corrupt("not a kripke states file"));
@@ -490,34 +539,52 @@ pub(crate) fn recover<'h>(
     if variables != model.variables().len() as u64 {
         return Err(corrupt("its states have another number of variables"));
     }
+    let mut frames = Frames {
+        reader,
+        left: frames_len.saturating_sub(20),
+        frame: Vec::new(),
+        at: 0,
+    };
+    let bad = |e: FrameError| match e {
+        FrameError::Io(e) => io_error(&states_path, &e),
+        FrameError::Short => corrupt("cut short"),
+        FrameError::Item(what) => corrupt(&what),
+    };
     let member = herd.get();
     let mut values = Vec::new();
     for _ in 0..variables {
-        let n = snapshot::read_len(&mut input).map_err(|e| corrupt(&e.to_string()))?;
-        let mut table = Vec::with_capacity(n.min(input.len()));
+        let n = frames
+            .item(|input| snapshot::read_len(input).map_err(|e| e.to_string()))
+            .map_err(bad)?;
+        let mut table = Vec::with_capacity(n.min(1 << 20));
         for _ in 0..n {
             table.push(
-                snapshot::read(&mut input, model.symbols(), &member)
-                    .map_err(|e| corrupt(&e.to_string()))?,
+                frames
+                    .item(|input| {
+                        snapshot::read(input, model.symbols(), &member).map_err(|e| e.to_string())
+                    })
+                    .map_err(bad)?,
             );
         }
         values.push(table);
     }
-    let mut levels = Vec::new();
-    for _ in 0..2 {
-        let n = snapshot::read_len(&mut input).map_err(|e| corrupt(&e.to_string()))?;
-        let mut blocks = Vec::new();
+    let mut counts = [0u64; 2];
+    for (level, count) in counts.iter_mut().enumerate() {
+        let n = frames
+            .item(|input| snapshot::read_len(input).map_err(|e| e.to_string()))
+            .map_err(bad)?;
         for _ in 0..n {
-            blocks.push(Block::read(&mut input).ok_or_else(short)?);
+            let b = frames
+                .item(|input| Block::read(input).ok_or_else(|| "cut short".to_owned()))
+                .map_err(bad)?;
+            *count += b.len() as u64;
+            block(level == 1, b);
         }
-        levels.push(blocks);
     }
-    if !input.is_empty() {
+    if !frames.at_end().map_err(bad)? {
         return Err(corrupt("bytes after its states"));
     }
-    let next = levels.pop().unwrap_or_default();
-    let rest = levels.pop().unwrap_or_default();
-    if (states(&rest), states(&next)) != (m.rest, m.next) {
+    if (counts[0], counts[1]) != (m.rest, m.next) {
         return Err(corrupt("its counts do not match the checkpoint"));
     }
 
@@ -559,16 +626,102 @@ pub(crate) fn recover<'h>(
         outdegree: m.outdegree,
         log,
         values,
-        rest,
-        next,
         graph,
         writer,
     })
 }
 
-/// The states in `blocks`.
-fn states(blocks: &[Block]) -> u64 {
-    blocks.iter().map(|b| b.len() as u64).sum()
+/// The XXH3-128 of all of the file at `path` but its last 16 bytes, if
+/// those are that digest, and how many bytes it is of; `None` for a file
+/// shorter than a digest. Read through, not held.
+fn file_digest(path: &Path) -> io::Result<Option<(Option<u128>, u64)>> {
+    let mut file = File::open(path)?;
+    let Some(body) = file.metadata()?.len().checked_sub(16) else {
+        return Ok(None);
+    };
+    let mut hasher = Xxh3Default::new();
+    let mut buf = vec![0u8; CHUNK];
+    let mut left = body;
+    while left > 0 {
+        let n = usize::try_from(left).unwrap_or(CHUNK).min(CHUNK);
+        file.read_exact(&mut buf[..n])?;
+        hasher.update(&buf[..n]);
+        left -= n as u64;
+    }
+    let mut trailer = [0u8; 16];
+    file.read_exact(&mut trailer)?;
+    let digest = hasher.digest128();
+    Ok(Some((
+        (digest == u128::from_le_bytes(trailer)).then_some(digest),
+        body,
+    )))
+}
+
+/// Why an item of a file in frames could not be read.
+enum FrameError {
+    Io(io::Error),
+    /// The file ends before the item.
+    Short,
+    /// The item does not decode: why.
+    Item(String),
+}
+
+/// A file written in frames ([`Hashed::frame`]), read a frame at a time.
+struct Frames {
+    reader: BufReader<File>,
+    /// Bytes of frames still in the file.
+    left: u64,
+    frame: Vec<u8>,
+    /// How far into the frame the items read reach.
+    at: usize,
+}
+
+impl Frames {
+    /// Reads the next frame once the one held is used up; whether there
+    /// are items left.
+    fn fill(&mut self) -> Result<bool, FrameError> {
+        while self.at >= self.frame.len() {
+            if self.left == 0 {
+                return Ok(false);
+            }
+            let mut len = [0u8; 8];
+            self.reader.read_exact(&mut len).map_err(FrameError::Io)?;
+            let len = u64::from_le_bytes(len);
+            self.left = self.left.saturating_sub(8);
+            // A length the file does not have is a damaged frame, not
+            // memory to ask for.
+            if len > self.left {
+                return Err(FrameError::Short);
+            }
+            let n = usize::try_from(len).map_err(|_| FrameError::Short)?;
+            self.frame.resize(n, 0);
+            self.reader
+                .read_exact(&mut self.frame)
+                .map_err(FrameError::Io)?;
+            self.left -= len;
+            self.at = 0;
+        }
+        Ok(true)
+    }
+
+    /// The next item, which `read` takes off the front of the frame.
+    fn item<T>(
+        &mut self,
+        read: impl FnOnce(&mut &[u8]) -> Result<T, String>,
+    ) -> Result<T, FrameError> {
+        if !self.fill()? {
+            return Err(FrameError::Short);
+        }
+        let mut input = &self.frame[self.at..];
+        let item = read(&mut input).map_err(FrameError::Item)?;
+        self.at = self.frame.len() - input.len();
+        Ok(item)
+    }
+
+    /// Whether every item has been read.
+    fn at_end(&mut self) -> Result<bool, FrameError> {
+        Ok(!self.fill()?)
+    }
 }
 
 /// The first `n` bytes of `input`, taken off it.

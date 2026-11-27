@@ -532,3 +532,14 @@ The 16-core machine idle, 16 workers, peak memory from `/usr/bin/time`. The 3 ×
 - **Where the memory was** (the search's report with `KRIPKE_MEMORY_REPORT` set): the cube's six tables hold 10,009,302 values, each face about 1.67 million of the 6⁸ it can take, and every thread's cache came to hold most of them; 3,610 blocks of the queue (59 million states) went to disk. `HanoiSeq`'s one table holds every state (14,348,907 values), which the queue on disk does not change (ROADMAP D5).
 - **A kill and a recovery** of the cube's run with checkpoints every minute, killed at 70 s (a states file of 2.0 GB, 68 million states to expand): the same verdict, counts and solution as the whole run; 10.1 GB at the recovery's peak, which reads the states file whole.
 - **Results elsewhere:** `DrF_Vac_Leased` gives the same result in the same time as 7cf55c1 (3.44 s against 3.48 s on 16 workers, 42.1 s against 42.5 s on one); bulkhead's 60 quick configurations with `-queuemem 0 -fpmem 0.000002` (every block on disk, a fingerprint run every 6,144 states) give 7cf55c1's output byte for byte, timing lines apart.
+
+### The queue on disk, continued (K3b, 2026-11-27)
+
+The same machine, idle, 16 workers, the build of 0be1275 through `kripke-puzzle`: the 3 × 3 × 3 cube scrambled with eight turns (`R U F' L D2 B R2 D'`), which docs/tutorials/cube.md records as not tried, more than the machine's 62 GB.
+
+| Run | Result | Time | Peak memory |
+| --- | --- | --- | --- |
+| eight turns | solved in 8 turns (`D R2 B' D2 L' F U' R'`), 415,991,370 distinct states; level 8 complete at 100,803,036 states, the literature's count at seven turns | 344.9 s | 16.1 GB |
+
+- **On disk:** 20,457 blocks of the queue (335 million states); the set of seen states stayed in memory (its table of 2³⁰ slots from 268 million states).
+- **Recovery a frame at a time** (the build after, checkpoint format 4): the seven-turn run killed at 70 s (a states file of 1.9 GB, 65.5 million states to expand) and recovered peaks at 7.9 GB, where the recovery that read the file whole took 10.1 GB; the same verdict, counts and solution as the whole run (84.0 s, 8.5 GB).

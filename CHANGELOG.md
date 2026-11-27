@@ -549,6 +549,12 @@ All notable changes are recorded here. The format follows
   `-recover` goes on from it. The 3 × 3 × 3 cube scrambled with seven turns
   (96 million states on the queue) takes 8.4 GB where it took 23.7, in
   84.8 s against 87.9 (BASELINE.md, "The queue on disk").
+- `-recover` reads a checkpoint's states a piece at a time and puts those
+  past `-queuemem` back in the queue's files, where it read the states file
+  whole: recovering the cube's run at 65 million waiting states peaks at
+  7.9 GB where it took 10.1. The states file is in a new format
+  (checkpoint format 4): a checkpoint an earlier build wrote is refused,
+  saying so.
 - The queue's tables give a value's index without a lock, and the threads
   no longer keep caches of the indices they have looked up: on a model
   whose variables keep taking new values (the cube's faces, 10 million

@@ -13,7 +13,7 @@ use kripke_cfg::Config;
 use kripke_eval::Model;
 use xxhash_rust::xxh3::xxh3_128;
 
-use super::{CHUNK, Checkpointing, Hashed};
+use super::{CHUNK, Checkpointing, FRAME, FrameError, Frames, Hashed, file_digest};
 use crate::error::{CheckError, StoreError};
 use crate::search::{Event, Options, Outcome, Verdict, check};
 use crate::tracelog::LOG_MEM;
@@ -766,4 +766,88 @@ fn hashed____written_in_chunks____is_the_bytes_then_their_digest_as_one_buffer_g
     expected.extend_from_slice(&xxh3_128(&data).to_le_bytes());
     assert_eq!(digest, xxh3_128(&data));
     assert_eq!(fs::read(&path).unwrap(), expected);
+}
+
+/// The frames of the file at `path`, written by [`Hashed::frame`] with
+/// nothing before them.
+fn frames(path: &Path) -> Frames {
+    let (digest, len) = file_digest(path).unwrap().unwrap();
+    assert!(digest.is_some());
+    Frames {
+        reader: std::io::BufReader::new(fs::File::open(path).unwrap()),
+        left: len,
+        frame: Vec::new(),
+        at: 0,
+    }
+}
+
+/// An item of `n` bytes read back: its length in 4 bytes, then bytes of
+/// its number.
+fn item(input: &mut &[u8]) -> Result<Vec<u8>, String> {
+    let (len, rest) = input.split_first_chunk::<4>().ok_or("no length")?;
+    let (bytes, rest) = rest
+        .split_at_checked(u32::from_le_bytes(*len) as usize)
+        .ok_or("cut short")?;
+    *input = rest;
+    Ok(bytes.to_vec())
+}
+
+#[test]
+fn frames____items_of_many_frames____come_back_in_order_one_frame_held() {
+    let (_tmp, dir) = dir();
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("states-1.bin");
+    // 300 items of 20,000 bytes: about six megabytes, a frame every 53.
+    let items: Vec<Vec<u8>> = (0..300u32).map(|i| vec![(i % 251) as u8; 20_000]).collect();
+    let mut out = Hashed::create(&path).unwrap();
+    for it in &items {
+        out.frame()
+            .extend_from_slice(&u32::try_from(it.len()).unwrap().to_le_bytes());
+        out.frame().extend_from_slice(it);
+        out.item_done().unwrap();
+    }
+    out.finish().unwrap();
+
+    let mut frames = frames(&path);
+    let mut got = Vec::new();
+    let mut longest = 0;
+    while !frames.at_end().ok().unwrap() {
+        got.push(frames.item(item).ok().unwrap());
+        longest = longest.max(frames.frame.len());
+    }
+
+    assert_eq!(got, items);
+    assert!((FRAME..FRAME + 20_004).contains(&longest), "{longest}");
+    assert!(matches!(frames.item(item), Err(FrameError::Short)));
+}
+
+#[test]
+fn frames____a_length_the_file_does_not_have____is_cut_short_not_read() {
+    let (_tmp, dir) = dir();
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("states-1.bin");
+    let mut out = Hashed::create(&path).unwrap();
+    // A frame whose length says a gigabyte, then 8 bytes.
+    out.buf().extend_from_slice(&(1u64 << 30).to_le_bytes());
+    out.buf().extend_from_slice(&[7; 8]);
+    out.finish().unwrap();
+
+    let got = frames(&path).item(item);
+
+    assert!(matches!(got, Err(FrameError::Short)));
+}
+
+#[test]
+fn frames____an_item_that_does_not_decode____is_reported_with_its_reason() {
+    let (_tmp, dir) = dir();
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("states-1.bin");
+    let mut out = Hashed::create(&path).unwrap();
+    out.frame().extend_from_slice(&9u32.to_le_bytes());
+    out.frame().extend_from_slice(&[1, 2, 3]);
+    out.finish().unwrap();
+
+    let got = frames(&path).item(item);
+
+    assert!(matches!(got, Err(FrameError::Item(why)) if why == "cut short"));
 }

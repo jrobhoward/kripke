@@ -262,10 +262,7 @@ fn level____blocks_past_the_budget____go_to_its_file_and_come_back_as_pushed() {
     let dir = tmp.path().join("run");
     // Room for one block of three states (3 rows of 2 bytes, 12 bytes a
     // state beside): the rest go to the file.
-    let disk = OnDisk {
-        dir: dir.clone(),
-        budget: 42,
-    };
+    let disk = OnDisk::new(dir.clone(), 42);
     let mut level = Level::on_disk(3, Some(disk));
     let pushed: Vec<(u64, Vec<u8>)> = (0..11u8).map(|i| (u64::from(i), vec![i, i + 1])).collect();
     for (parent, row) in &pushed {
@@ -316,10 +313,7 @@ fn level____a_file_of_an_earlier_run____is_removed_with_the_first_block_written(
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("queue-7.bin"), b"left behind").unwrap();
     std::fs::write(tmp.path().join("queue-notes.bin"), b"not the queue's").unwrap();
-    let disk = OnDisk {
-        dir: tmp.path().to_owned(),
-        budget: 0,
-    };
+    let disk = OnDisk::new(tmp.path().to_owned(), 0);
     let mut level = Level::on_disk(1, Some(disk));
 
     level.push(0, &[1]);
@@ -330,10 +324,7 @@ fn level____a_file_of_an_earlier_run____is_removed_with_the_first_block_written(
 #[test]
 fn frontier____a_block_changed_on_disk____is_an_error_not_other_states() {
     let tmp = tempfile::tempdir().unwrap();
-    let disk = OnDisk {
-        dir: tmp.path().to_owned(),
-        budget: 0,
-    };
+    let disk = OnDisk::new(tmp.path().to_owned(), 0);
     let mut level = Level::on_disk(2, Some(disk));
     for i in 0..4u8 {
         level.push(u64::from(i), &[i]);
@@ -359,10 +350,7 @@ fn level____a_directory_that_cannot_be_made____keeps_the_blocks_and_reports_it()
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("a-file");
     std::fs::write(&file, b"").unwrap();
-    let disk = OnDisk {
-        dir: file.join("under-a-file"),
-        budget: 0,
-    };
+    let disk = OnDisk::new(file.join("under-a-file"), 0);
     let mut level = Level::on_disk(1, Some(disk));
 
     level.push(0, &[1]);
