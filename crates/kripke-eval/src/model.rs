@@ -54,6 +54,9 @@ pub struct Behavior<'a> {
     pub init: Vec<&'a Expr>,
     /// The next-state action, if the specification has one.
     pub next: Option<&'a Expr>,
+    /// The configuration's `NEXT` name, TLC's label of an action that is
+    /// the next-state action's body whole.
+    pub next_name: Option<String>,
     /// The `v` of `[][Next]_v`, when the specification gives it.
     pub vars: Option<&'a Expr>,
     /// `WF_v(A)`, `SF_v(A)` and `\A x \in S : WF...` conjuncts.
@@ -609,6 +612,7 @@ impl Model {
             let mut behavior = Behavior {
                 init: Vec::new(),
                 next: None,
+                next_name: None,
                 vars: None,
                 fairness: Vec::new(),
             };
@@ -619,6 +623,7 @@ impl Model {
             (Some(init), next) => Ok(Behavior {
                 init: vec![body(init)?],
                 next: next.as_ref().map(body).transpose()?,
+                next_name: next.as_ref().map(|n| n.text.clone()),
                 vars: None,
                 fairness: Vec::new(),
             }),
@@ -627,6 +632,7 @@ impl Model {
             (None, None) if self.variables.is_empty() => Ok(Behavior {
                 init: Vec::new(),
                 next: None,
+                next_name: None,
                 vars: None,
                 fairness: Vec::new(),
             }),

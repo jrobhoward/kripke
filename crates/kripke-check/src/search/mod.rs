@@ -41,7 +41,7 @@ use expand::{
 };
 use in_order::InOrder;
 use plan::{Plan, extended, goal_bits, plan};
-use trace::{show_alias, view_fingerprint};
+use trace::{release, show_alias, view_fingerprint};
 
 /// Each worker's stack.
 pub(crate) const WORKER_STACK: usize = 64 << 20;
@@ -185,6 +185,9 @@ pub struct Step {
     /// The state as the configuration's `ALIAS` shows it, `/\ f = v` a
     /// field, when there is one and it gives a record.
     pub alias: Option<String>,
+    /// What `Print` printed while the state was found again in the
+    /// trace's rebuild, which TLC prints before the state.
+    pub printed: Vec<String>,
 }
 
 /// What a run found.
@@ -204,6 +207,17 @@ pub struct Outcome {
     pub depth: u64,
     /// The counterexample, when the verdict has one.
     pub trace: Vec<Step>,
+    /// How many of the trace's states TLC rebuilds before it prints the
+    /// behavior's header (each state's `Print` output, [`Step::printed`],
+    /// before the header for these, before the state for the rest): all
+    /// but the last when the trace ends at a state, all but the last two
+    /// when it ends at a step.
+    pub trace_head: usize,
+    /// What `Print` printed in TLC's runs after the trace is printed: the
+    /// whole rebuild again after a violation, the last step's again after
+    /// an invariant's or a successor's error, the failing action's for a
+    /// successor not completely specified.
+    pub trace_after: Vec<String>,
     /// For a liveness violation, how the trace's cycle closes.
     pub lasso: Option<LassoEnd>,
     /// How long checking the liveness properties took, when they were
@@ -778,7 +792,8 @@ impl Search<'_, '_, '_> {
             .iter()
             .filter_map(|&p| self.log.get(p).map(|(fp, _)| fp))
             .collect();
-        let steps = self.steps_of(&chain);
+        let mut steps = self.steps_of(&chain);
+        release(&mut steps);
         let end = match lasso.back {
             None => LassoEnd::Stuttering,
             Some(k) => {
@@ -847,6 +862,8 @@ pub fn check(
         left: 0,
         depth: 0,
         trace: Vec::new(),
+        trace_head: 0,
+        trace_after: Vec::new(),
         lasso: None,
         liveness: None,
         collision: 0.0,
@@ -1029,14 +1046,17 @@ pub fn check(
                         .iter()
                         .filter_map(|&p| search.log.get(p).map(|(fp, _)| fp))
                         .collect();
-                    search.steps_of(&chain)
+                    let mut steps = search.steps_of(&chain);
+                    release(&mut steps);
+                    steps
                 }
                 _ => search.trace(stop.at, stop.then),
             };
             let mut verdict = stop.verdict;
-            search.label_unspecified(&mut verdict);
+            let unspecified = search.label_unspecified(&mut verdict);
             search.out.verdict = verdict;
             search.out.error_in = stop.error_in.map(|b| *b);
+            search.rebuild_order(stop.then.is_some(), unspecified);
         }
         Ok(End::Finished) => search.check_liveness(events),
         Ok(End::GoalsReached) => search.out.verdict = Verdict::GoalsReached,
@@ -1062,7 +1082,14 @@ pub fn check(
         .goals
         .iter()
         .zip(&search.goal_at)
-        .map(|((name, _, _), at)| (name.clone(), at.map(|p| search.trace(Some(p), None))))
+        .map(|((name, _, _), at)| {
+            let trace = at.map(|p| {
+                let mut steps = search.trace(Some(p), None);
+                release(&mut steps);
+                steps
+            });
+            (name.clone(), trace)
+        })
         .collect();
     if let Some(alias) = plan.alias {
         show_alias(model, alias, &mut search.out.trace);

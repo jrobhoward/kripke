@@ -89,6 +89,47 @@ fn kripke____action_argument_of_a_variable____is_evaluated_in_each_state() {
 }
 
 #[test]
+fn kripke____print_in_a_rebuilt_trace____is_printed_where_tlc_prints_it() {
+    let violated = kripke("Rebuild", "Rebuild", &[]);
+    let deadlock = kripke("Rebuild", "RebuildDeadlock", &[]);
+
+    // TLC 2026.02.28: the states found before the header print there,
+    // each later one before itself, then the whole rebuild again; two
+    // before the end for an invariant, one for a deadlock.
+    let state = |i: u32, x: u32| {
+        let label = if i == 1 {
+            "<Initial predicate>".to_owned()
+        } else {
+            "<Step line 11, col 9 to line 11, col 52 of module Rebuild>".to_owned()
+        };
+        format!("State {i}: {label}\nx = {x}\n\n")
+    };
+    let again =
+        "<<\"init\", 0>>\n<<\"step\", 0>>\n<<\"step\", 1>>\n<<\"step\", 2>>\n<<\"step\", 3>>\n";
+    let header = "Error: The behavior up to this point is:\n";
+    let want_violated = format!(
+        "Error: Invariant Inv is violated.\n<<\"init\", 0>>\n<<\"step\", 0>>\n<<\"step\", 1>>\n{header}{}{}{}<<\"step\", 2>>\n{}<<\"step\", 3>>\n{}{again}",
+        state(1, 0),
+        state(2, 1),
+        state(3, 2),
+        state(4, 3),
+        state(5, 4)
+    );
+    let want_deadlock = format!(
+        "Error: Deadlock reached.\n<<\"init\", 0>>\n<<\"step\", 0>>\n<<\"step\", 1>>\n<<\"step\", 2>>\n{header}{}{}{}{}<<\"step\", 3>>\n{}{again}",
+        state(1, 0),
+        state(2, 1),
+        state(3, 2),
+        state(4, 3),
+        state(5, 4)
+    );
+    let text = stdout(&violated);
+    assert!(text.contains(&want_violated), "{text}");
+    let text = stdout(&deadlock);
+    assert!(text.contains(&want_deadlock), "{text}");
+}
+
+#[test]
 fn kripke____assumptions_alone____are_checked_and_find_no_state() {
     let got = kripke("Assumptions", "Assumptions", &[]);
 

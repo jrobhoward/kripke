@@ -164,6 +164,12 @@ fn estimate_lines(collision: f64) -> Vec<String> {
 /// The counterexample, TLC's way: `State n: <label>` then the state.
 fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
     for (i, step) in outcome.trace.iter().enumerate() {
+        // The rebuild's output of a state found after the header, before
+        // the state, as TLC prints it; TLC finds the initial state again
+        // only before the header.
+        if i >= outcome.trace_head && i > 0 {
+            out.extend(step.printed.iter().cloned());
+        }
         out.push(format!("State {}: {}", i + 1, step.label));
         out.push(
             step.alias
@@ -227,9 +233,16 @@ pub fn result_lines(
             timestamp(at)
         )
     });
+    // The trace's rebuild prints its first states' output before the
+    // header, the others' before each state, then TLC's runs after it.
     let behavior = |out: &mut Vec<String>| {
+        let head = outcome.trace_head.min(outcome.trace.len());
+        for step in &outcome.trace[..head] {
+            out.extend(step.printed.iter().cloned());
+        }
         out.push("Error: The behavior up to this point is:".to_owned());
         trace_lines(model, outcome, out);
+        out.extend(outcome.trace_after.iter().cloned());
     };
     match &outcome.verdict {
         Verdict::Pass => {

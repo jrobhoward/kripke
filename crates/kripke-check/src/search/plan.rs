@@ -410,7 +410,7 @@ pub(super) fn plan<'a>(
         level_warnings,
         init: behavior.init,
         actions: match behavior.next {
-            Some(next) => model.split(next)?,
+            Some(next) => model.split(next, behavior.next_name.as_deref().unwrap_or("Next"))?,
             None => Vec::new(),
         },
         // TLC checks the properties' invariants after the configuration's.

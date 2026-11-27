@@ -834,6 +834,18 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `Print` output while a trace is rebuilt is printed where TLC prints it:
+  the output of the states TLC finds before the behavior's header there
+  (all but the last for a deadlock or an error in the next-state action, all
+  but the last two for an invariant or action property), each later state's
+  before the state, then what TLC's runs after the trace print (the whole
+  rebuild again after a violation, the last step's after an invariant's or a
+  constraint's error); kripke printed its rebuild's output once, before the
+  error. An initial state that violates an invariant no longer prints the
+  initial predicate's output twice.
+- An action that is the whole next-state action named by the
+  configuration's `NEXT` (`NEXT Step`) is labeled with that name in a trace,
+  as TLC labels it (`<Step line ...>`), where kripke labeled it `<Next ...>`.
 - The value in TLC's messages of a missing field, of a function applied
   outside its domain and of `EXCEPT` applied to a non-function is broken
   over lines when longer than one, as TLC prints it (`[ alpha |-> 1000000,`

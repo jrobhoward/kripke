@@ -268,6 +268,7 @@ pub(super) fn simulate(
                 label: label.clone(),
                 state: model.keep(s),
                 alias: None,
+                printed: Vec::new(),
             }];
             out.verdict = match v {
                 Ok(name) if plan.invariants.iter().any(|(n, _)| *n == name) => {
@@ -453,6 +454,7 @@ fn run_one(
                         .map_or_else(|| label.to_owned(), |act| act.trace_label()),
                     state: model.keep(s),
                     alias: None,
+                    printed: Vec::new(),
                 })
                 .collect();
             (verdict, steps)
@@ -605,6 +607,7 @@ fn run_one(
                         },
                         state: model.keep(states[i]),
                         alias: None,
+                        printed: Vec::new(),
                     })
                     .collect();
                 trace.lasso = Some(match lasso.back {

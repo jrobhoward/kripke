@@ -3,7 +3,7 @@
 //! actions again, as TLC rebuilds a trace, and shown through `VIEW` and
 //! `ALIAS`.
 
-use kripke_eval::{EvalError, Model, State, set_level};
+use kripke_eval::{EvalError, Model, State, output, set_level};
 use kripke_ir::Expr;
 use kripke_value::{Bump, Value};
 
@@ -67,6 +67,15 @@ pub(super) fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
     }
 }
 
+/// Prints the `Print` output kept in `steps` now, for a trace whose
+/// output is not printed in TLC's order.
+pub(super) fn release(steps: &mut [Step]) {
+    for step in steps {
+        output::print_all(&step.printed);
+        step.printed.clear();
+    }
+}
+
 impl Search<'_, '_, '_> {
     /// The states from an initial state to the recorded state `at`, then
     /// `then`, rebuilt by running the actions again and matching
@@ -84,24 +93,25 @@ impl Search<'_, '_, '_> {
         chain.reverse();
         let mut steps = self.steps_of(&chain);
         if let Some(last) = then {
-            let label = steps
-                .last()
-                .and_then(|prev| {
+            let (label, printed) = output::captured(|| {
+                steps.last().and_then(|prev| {
                     let want = self.fingerprint_of(last);
                     self.successor(prev.state, |s| self.fingerprint_of(s) == want)
                         .map(|s| s.label)
                 })
-                .unwrap_or_else(|| {
-                    if steps.is_empty() {
-                        "<Initial predicate>".to_owned()
-                    } else {
-                        "<?>".to_owned()
-                    }
-                });
+            });
+            let label = label.unwrap_or_else(|| {
+                if steps.is_empty() {
+                    "<Initial predicate>".to_owned()
+                } else {
+                    "<?>".to_owned()
+                }
+            });
             steps.push(Step {
                 label,
                 state: last,
                 alias: None,
+                printed,
             });
         }
         steps
@@ -133,27 +143,33 @@ impl Search<'_, '_, '_> {
             // The actions run again as in the search, at the depth of the
             // state they leave.
             set_level(i as u64);
-            let found = if i == 0 {
-                let mut hit = None;
-                let _ = self.model.init_states(&self.plan.init, &arena, &mut |s| {
-                    if hit.is_none() && fp_of(s) == Some(*target) {
-                        hit = Some(Step {
-                            label: "<Initial predicate>".to_owned(),
-                            state: self.model.keep(s),
-                            alias: None,
-                        });
-                    }
-                    Ok(())
-                });
-                hit
-            } else {
-                steps
-                    .last()
-                    .and_then(|prev| self.successor(prev.state, |s| fp_of(s) == Some(*target)))
-            };
+            let (found, printed) = output::captured(|| {
+                if i == 0 {
+                    let mut hit = None;
+                    let _ = self.model.init_states(&self.plan.init, &arena, &mut |s| {
+                        if hit.is_none() && fp_of(s) == Some(*target) {
+                            hit = Some(Step {
+                                label: "<Initial predicate>".to_owned(),
+                                state: self.model.keep(s),
+                                alias: None,
+                                printed: Vec::new(),
+                            });
+                        }
+                        Ok(())
+                    });
+                    hit
+                } else {
+                    steps
+                        .last()
+                        .and_then(|prev| self.successor(prev.state, |s| fp_of(s) == Some(*target)))
+                }
+            });
             match found {
-                Some(step) => steps.push(step),
-                None => return steps,
+                Some(step) => steps.push(Step { printed, ..step }),
+                None => {
+                    output::print_all(&printed);
+                    return steps;
+                }
             }
         }
         steps
@@ -162,24 +178,131 @@ impl Search<'_, '_, '_> {
     /// A successor not completely specified, as TLC reports it: with the
     /// label of the action that made it, the first in TLC's order that
     /// leaves a variable without a value from the trace's last state.
-    pub(super) fn label_unspecified(&self, verdict: &mut Verdict) {
+    /// What `Print` printed in finding it, which TLC prints before it.
+    pub(super) fn label_unspecified(&self, verdict: &mut Verdict) -> Vec<String> {
         let Verdict::Error(EvalError::NotSpecified {
             which: "Successor",
             action,
             ..
         }) = verdict
         else {
-            return;
+            return Vec::new();
         };
         let Some(from) = self.out.trace.last().map(|s| s.state) else {
-            return;
+            return Vec::new();
         };
         set_level(self.out.trace.len() as u64);
-        *action = self.plan.actions.iter().find_map(|a| {
-            let arena = Bump::new();
-            let made = self.model.action_states(a, from, &arena, &mut |_| Ok(()));
-            matches!(made, Err(EvalError::NotSpecified { .. })).then(|| a.trace_label())
+        let (found, printed) = output::captured(|| {
+            self.plan.actions.iter().find_map(|a| {
+                let arena = Bump::new();
+                let made = self.model.action_states(a, from, &arena, &mut |_| Ok(()));
+                matches!(made, Err(EvalError::NotSpecified { .. })).then(|| a.trace_label())
+            })
         });
+        *action = found;
+        printed
+    }
+
+    /// Where the rebuilt trace's `Print` output goes, as TLC prints it
+    /// ([`Outcome::trace_head`], [`Outcome::trace_after`]): `step` when
+    /// the trace ends at a step rather than a state, `unspecified` the
+    /// output of finding a successor not completely specified.
+    pub(super) fn rebuild_order(&mut self, step: bool, unspecified: Vec<String>) {
+        let trace = &self.out.trace;
+        let n = trace.len();
+        let all = || -> Vec<String> { trace.iter().flat_map(|s| s.printed.clone()).collect() };
+        let last = || trace.last().map(|s| s.printed.clone()).unwrap_or_default();
+        // A trace that ends at a step: a violation or error of an
+        // invariant or action property in a successor, or an error in a
+        // successor's constraint.
+        let step = step
+            || matches!(
+                (&self.out.verdict, &self.out.error_in),
+                (
+                    Verdict::InvariantViolated(_) | Verdict::ActionPropertyViolated(_),
+                    _
+                ) | (
+                    Verdict::Error(_),
+                    Some(ErrorIn::Invariant { initial: false, .. } | ErrorIn::ActionProperty(_))
+                )
+            );
+        let mut head = if step {
+            n.saturating_sub(2)
+        } else {
+            n.saturating_sub(1)
+        };
+        let after = match (&self.out.verdict, &self.out.error_in) {
+            // At an initial state TLC rebuilds nothing.
+            (Verdict::InvariantViolatedInitial(_) | Verdict::PropertyViolatedInitial(_), _)
+            | (
+                Verdict::Error(_),
+                Some(ErrorIn::Invariant { initial: true, .. } | ErrorIn::InitialConstraint),
+            ) => {
+                for s in &mut self.out.trace {
+                    s.printed.clear();
+                }
+                self.out.trace_head = 0;
+                self.out.trace_after = Vec::new();
+                return;
+            }
+            (
+                Verdict::InvariantViolated(_)
+                | Verdict::ActionPropertyViolated(_)
+                | Verdict::Deadlock,
+                _,
+            ) => all(),
+            (
+                Verdict::Error(EvalError::NotSpecified {
+                    which: "Successor", ..
+                }),
+                _,
+            ) => unspecified,
+            // An error in the next-state action: TLC runs the trace again,
+            // then the action that failed, for the error's positions.
+            (Verdict::Error(_), Some(ErrorIn::Next)) if !step => {
+                let mut again = all();
+                if let Some(from) = trace.last().map(|s| s.state) {
+                    again.extend(self.failing_again(from, n));
+                }
+                again
+            }
+            (
+                Verdict::Error(_),
+                Some(
+                    ErrorIn::Next
+                    | ErrorIn::Invariant { initial: false, .. }
+                    | ErrorIn::ActionProperty(_),
+                ),
+            ) => last(),
+            // Elsewhere TLC's order is not followed: the whole output
+            // now, before the report.
+            _ => {
+                head = 0;
+                release(&mut self.out.trace);
+                Vec::new()
+            }
+        };
+        self.out.trace_head = head;
+        self.out.trace_after = after;
+    }
+
+    /// What `Print` prints when the actions run again from `from`, the
+    /// trace's last state at depth `depth`, up to the first that fails.
+    fn failing_again(&self, from: State, depth: usize) -> Vec<String> {
+        set_level(depth as u64);
+        let ((), printed) = output::captured(|| {
+            for action in &self.plan.actions {
+                let arena = Bump::new();
+                if self
+                    .model
+                    .action_states(action, from, &arena, &mut |_| Ok(()))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        printed
     }
 
     /// The first successor of `from`, by action, that `matches`.
@@ -202,6 +325,7 @@ impl Search<'_, '_, '_> {
                     label: action.trace_label(),
                     state,
                     alias: None,
+                    printed: Vec::new(),
                 });
             }
         }

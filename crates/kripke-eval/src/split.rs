@@ -42,19 +42,20 @@ impl Action<'_> {
 }
 
 impl Model {
-    /// The actions of `next`, in TLC's order.
+    /// The actions of `next`, in TLC's order; `name` labels one that is
+    /// `next` whole (the configuration's `NEXT`, else `Next`).
     ///
     /// # Errors
     ///
     /// The errors of evaluating an argument for a label.
-    pub fn split<'a>(&'a self, next: &'a Expr) -> Result<Vec<Action<'a>>, EvalError> {
+    pub fn split<'a>(&'a self, next: &'a Expr, name: &str) -> Result<Vec<Action<'a>>, EvalError> {
         let mut out = Vec::new();
         let arena = Bump::new();
         let frames = Frames::new(&arena);
         self.split_into(
             next,
             Env::new(&frames, 0),
-            "Next".to_owned(),
+            name.to_owned(),
             next.loc.clone(),
             &mut out,
         )

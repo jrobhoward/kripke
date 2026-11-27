@@ -2,6 +2,7 @@
 //! during a search: stdout (stderr for a note), or a sink a caller sets,
 //! as the terminal view does so that nothing draws over it.
 
+use std::cell::RefCell;
 use std::sync::{Arc, RwLock};
 
 /// A line's destination; called from any worker.
@@ -16,15 +17,47 @@ pub fn set_sink(sink: Option<Sink>) {
     }
 }
 
+thread_local! {
+    /// The lines this thread's `Print` keeps instead of printing, while
+    /// [`captured`] runs.
+    static CAPTURE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f`, keeping the lines `Print` and `PrintT` give on this thread
+/// rather than printing them, so that a caller prints them where TLC
+/// does (a trace's rebuild prints each state's output before the state).
+pub fn captured<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
+    let outer = CAPTURE.with(|c| c.replace(Some(Vec::new())));
+    let result = f();
+    let lines = CAPTURE.with(|c| c.replace(outer)).unwrap_or_default();
+    (result, lines)
+}
+
 fn current() -> Option<Sink> {
     SINK.read().ok().and_then(|s| s.clone())
 }
 
 /// A line of `Print` or `PrintT`.
 pub fn print(line: &str) {
+    let kept = CAPTURE.with(|c| {
+        c.borrow_mut()
+            .as_mut()
+            .map(|lines| lines.push(line.to_owned()))
+            .is_some()
+    });
+    if kept {
+        return;
+    }
     match current() {
         Some(sink) => sink(line),
         None => println!("{line}"),
+    }
+}
+
+/// Lines of `Print` kept by [`captured`], printed now.
+pub fn print_all(lines: &[String]) {
+    for line in lines {
+        print(line);
     }
 }
 
