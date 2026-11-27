@@ -115,5 +115,4 @@ Puzzles as specifications: a search for a state is a model check whose counterex
 
 Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done").
 
-- **docs/tutorials/cube.md**, "takes the 3 × 3 × 3 as far as it goes": its table's memory (22.6 GB at seven turns) and its sentence that kripke keeps the queue in memory predate K3b (2026-11-27: 8.4 GB at seven turns, and eight turns solved in 345 s and 16.1 GB: BASELINE.md, "The queue on disk" and the section after it).
 - **docs/tutorials/hanoi.md**: `HanoiSeq`'s times and memory, and its section on why one variable took 25 GB at 16 disks, predate 2026-11-27, when a specification of one variable stopped keeping a table (16 disks: 83.8 s and 1.56 GB; BASELINE.md, "One variable").

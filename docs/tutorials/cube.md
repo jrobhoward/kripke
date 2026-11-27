@@ -167,7 +167,7 @@ target/release/kripke-puzzle cube --size 3 cube/puzzles/three.txt
 ```
 
 ```text
-Solved in 6 turns, the fewest (5478398 states, 8.09 s).
+Solved in 6 turns, the fewest (5478398 states, 9.44 s).
 
 B' D2 L' F U' R'
 ```
@@ -177,14 +177,14 @@ It works, and it shows what the 2 × 2 × 2 hides. The 3 × 3 × 3 cube has 43,2
 | Turns from solved | Positions at that distance | Scramble solved: states seen, time, peak memory |
 | --- | --- | --- |
 | 2 | 243 | 64, 0.02 s |
-| 4 | 43,239 | 38,744, 0.20 s, 0.4 GB |
-| 5 | 574,908 | 202,001, 1.3 s, 0.9 GB |
-| 6 | 7,618,438 | 5,478,398, 8.1 s, 4.5 GB |
-| 7 | 100,803,036 | 103,791,228, 89 s, 22.6 GB |
-| 8 | 1,332,343,288 | not tried: more than the machine's 62 GB |
+| 4 | 43,239 | 38,744, 0.25 s, 0.3 GB |
+| 5 | 574,908 | 202,001, 1.7 s, 0.7 GB |
+| 6 | 7,618,438 | 5,478,398, 9.4 s, 2.9 GB |
+| 7 | 100,803,036 | 103,791,228, 85 s, 8.7 GB |
+| 8 | 1,332,343,288 | 415,991,370, 345 s, 16.1 GB |
 | 20 (the farthest) | about 490 million | out of reach |
 
-The middle column is from the literature; the right one was measured as above, each scramble the one before with a turn added (`R U F' L D2 B R2` at seven). At seven turns the search held 96 million states on its queue when it stopped. Eight turns would be about thirteen times that, and kripke keeps the queue in memory (ROADMAP K3b puts it on disk); the set of seen states and the trace already go to disk, so with the queue there too the limit would be time: about twenty minutes at eight turns at this pace, some hours at nine, weeks at eleven.
+The middle column is from the literature; the right one was measured as above on 2026-11-27, each scramble the one before with a turn added (`R U F' L D2 B R2` at seven, `D'` after it at eight). At seven turns the search held 96 million states on its queue when it stopped, and at eight it had found all 100,803,036 positions seven turns away, the literature's count, before the solution turned up among those at eight. The queue does not have to fit in memory: past a gigabyte a level, kripke writes its waiting states to the run's directory and reads them back as their turn comes, as it does the set of seen states and the trace (at eight turns, 335 million of them went to disk). So the limit is time and disk: some hours at nine turns at this pace, weeks at eleven. Before the queue went to disk (2026-11-27), seven turns took 22.6 GB and eight did not fit in the machine's 62 GB.
 
 So a model checker solves a 3 × 3 × 3 cube only when it is nearly solved. A random cube is 17 or 18 turns away, and no machine holds the positions within nine. Programs that solve any cube in the fewest turns do not search this space breadth first; they use what is known about the cube (tables of how far each part of it is from solved) to search a narrow part of it. A model checker knows nothing of the kind, and that is its use: the same search, unchanged, checks a protocol nobody has tables for. The 2 × 2 × 2 cube is the size at which the general method is also a complete solver.
 
