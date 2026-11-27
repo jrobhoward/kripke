@@ -338,46 +338,9 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         ),
     });
 
-    let config = match kripke_cfg::read(&cfg) {
-        Ok(c) => c,
-        Err(e) => {
-            println!("Error: {e}");
-            return EXIT_CONFIG;
-        }
-    };
-    let exported = match &args.xml {
-        Some(xml) => std::fs::read_to_string(xml).map_err(|e| format!("{}: {e}", xml.display())),
-        // SANY only when asked: `KRIPKE_SANY_JAR` names the
-        // jar; `KRIPKE_TLC_JAR`, which the oracle and scripts read, is not
-        // asking.
-        None => match env::var_os("KRIPKE_SANY_JAR") {
-            Some(jar) => Sany {
-                java: env::var_os("KRIPKE_JAVA")
-                    .map_or_else(|| PathBuf::from("java"), PathBuf::from),
-                jar: PathBuf::from(jar),
-            }
-            .export(&spec, &library())
-            .map_err(|e| e.to_string()),
-            None => Ok(String::new()),
-        },
-    };
-    // Without SANY (no `-xml`, no `KRIPKE_SANY_JAR`), kripke's own front
-    // end; the inputs' digest is then of the modules' text.
-    let loaded = exported.and_then(|xml| {
-        if xml.is_empty() && args.xml.is_none() {
-            own_front_end(&spec)
-        } else {
-            kripke_sany::from_xml(&xml)
-                .map(|ir| (xml, ir))
-                .map_err(|e| e.to_string())
-        }
-    });
-    let (xml, ir) = match loaded {
+    let (config, xml, ir) = match load(args, &spec, &cfg) {
         Ok(loaded) => loaded,
-        Err(e) => {
-            println!("Error: {e}");
-            return EXIT_SPEC_PARSE;
-        }
+        Err(status) => return status,
     };
     let order = string_order(&spec, &config, &mut out);
     let dir = run_dir(args, &spec, &mut out);
@@ -483,29 +446,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     // To the search's end: the view's own latency is not the run's.
     let took = ended.saturating_duration_since(start);
 
-    let (lines, summary, status, outcome) = match searched {
-        Ok(outcome) => {
-            let mut lines = report::result_lines(&model, &outcome, took, SystemTime::now());
-            let mut summary = summary(&lines, &outcome.verdict, outcome.trace.len());
-            // A stopped run's checkpoint, written at the stop: how to go on.
-            if let Some(hint) = recover_hint(&outcome.verdict, recover_dir.as_deref()) {
-                lines.insert(1.min(lines.len()), hint.clone());
-                summary.insert(1.min(summary.len()), hint);
-            }
-            let status = report::exit_status(&outcome);
-            (lines, summary, status, Some(outcome))
-        }
-        Err(e) => {
-            let line = format!("Error: {e}");
-            let status = match e {
-                CheckError::Config(_) => EXIT_CONFIG,
-                CheckError::Eval(_) => EXIT_EVAL,
-                CheckError::NotStatePredicate { .. } => EXIT_SAFETY_EVAL,
-                _ => EXIT_SYSTEM,
-            };
-            (vec![line.clone()], vec![line], status, None)
-        }
-    };
+    let (lines, summary, status, outcome) = result(&model, searched, took, recover_dir.as_deref());
     let end = End {
         during: &during,
         lines: &lines,
@@ -533,6 +474,92 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         );
     }
     status
+}
+
+/// The configuration and the specification's semantic tree, with the text
+/// whose digest names the inputs (SANY's export, or the modules' text
+/// for kripke's own front end); TLC's exit status when either cannot be
+/// read, its error printed.
+fn load(
+    args: &CheckArgs,
+    spec: &Path,
+    cfg: &Path,
+) -> Result<(Config, String, kripke_ir::Spec), u8> {
+    let config = match kripke_cfg::read(cfg) {
+        Ok(c) => c,
+        Err(e) => {
+            println!("Error: {e}");
+            return Err(EXIT_CONFIG);
+        }
+    };
+    let exported = match &args.xml {
+        Some(xml) => std::fs::read_to_string(xml).map_err(|e| format!("{}: {e}", xml.display())),
+        // SANY only when asked: `KRIPKE_SANY_JAR` names the
+        // jar; `KRIPKE_TLC_JAR`, which the oracle and scripts read, is not
+        // asking.
+        None => match env::var_os("KRIPKE_SANY_JAR") {
+            Some(jar) => Sany {
+                java: env::var_os("KRIPKE_JAVA")
+                    .map_or_else(|| PathBuf::from("java"), PathBuf::from),
+                jar: PathBuf::from(jar),
+            }
+            .export(spec, &library())
+            .map_err(|e| e.to_string()),
+            None => Ok(String::new()),
+        },
+    };
+    // Without SANY (no `-xml`, no `KRIPKE_SANY_JAR`), kripke's own front
+    // end; the inputs' digest is then of the modules' text.
+    let loaded = exported.and_then(|xml| {
+        if xml.is_empty() && args.xml.is_none() {
+            own_front_end(spec)
+        } else {
+            kripke_sany::from_xml(&xml)
+                .map(|ir| (xml, ir))
+                .map_err(|e| e.to_string())
+        }
+    });
+    match loaded {
+        Ok((xml, ir)) => Ok((config, xml, ir)),
+        Err(e) => {
+            println!("Error: {e}");
+            Err(EXIT_SPEC_PARSE)
+        }
+    }
+}
+
+/// TLC's lines from the verdict to the end, the summary without the
+/// counterexample, the exit status, and the outcome when the search gave
+/// one.
+fn result(
+    model: &Model,
+    searched: Result<Outcome, CheckError>,
+    took: Duration,
+    recover_dir: Option<&Path>,
+) -> (Vec<String>, Vec<String>, u8, Option<Outcome>) {
+    match searched {
+        Ok(outcome) => {
+            let mut lines = report::result_lines(model, &outcome, took, SystemTime::now());
+            let mut summary = summary(&lines, &outcome.verdict, outcome.trace.len());
+            // A stopped run's checkpoint, written at the stop: how to go on.
+            if let Some(hint) = recover_hint(&outcome.verdict, recover_dir) {
+                lines.insert(1.min(lines.len()), hint.clone());
+                summary.insert(1.min(summary.len()), hint);
+            }
+            let status = report::exit_status(&outcome);
+            (lines, summary, status, Some(outcome))
+        }
+        Err(e) => {
+            let line = format!("Error: {e}");
+            let status = match e {
+                CheckError::Config(_) => EXIT_CONFIG,
+                CheckError::Eval(_) => EXIT_EVAL,
+                CheckError::NotStatePredicate { .. } => EXIT_SAFETY_EVAL,
+                _ => EXIT_SYSTEM,
+            };
+            (vec![line.clone()], vec![line], status, None)
+        }
+    }
 }
 
 /// What the end of a run prints.
