@@ -23,7 +23,7 @@ mod tableau;
 mod tracelog;
 
 pub use checkpoint::Checkpointing;
-pub use error::{CheckError, StoreError, SymmetryError, TemporalError};
+pub use error::{CheckError, ConfigError, StoreError, SymmetryError, TemporalError, Unsupported};
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use fpstore::{FPMEM, table_bits};
 pub use search::{

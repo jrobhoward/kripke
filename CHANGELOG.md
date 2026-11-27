@@ -523,6 +523,14 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `kripke-check`'s refusals are typed: `CheckError::Config` holds a
+  `ConfigError` (a name without a definition, a `SYMMETRY` set refused, a
+  `-reach` goal) and `CheckError::Unsupported` an `Unsupported` (a section,
+  no next-state action, a temporal property, `-reach` with `-recover` or
+  `-simulate`), each shown as its text was. Workers that cannot be started
+  and a simulation worker that panicked are errors of their own
+  (`cannot start N workers: ...`, `internal: a simulation worker panicked`),
+  no longer `not supported: ...`.
 - `TLCSet` of a negative register, which kripke accepted, or of a name other
   than `"exit"`, which it refused as unsupported, is TLC's error (`The first
   argument of TLCSet should be a nonnegative integer, but instead it is:`).

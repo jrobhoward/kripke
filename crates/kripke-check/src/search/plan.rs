@@ -10,7 +10,7 @@ use kripke_eval::{Action, EvalError, Live, Model, Pred};
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Symbol, Value, elements};
 
-use crate::error::{CheckError, SymmetryError};
+use crate::error::{CheckError, ConfigError, SymmetryError, Unsupported};
 use crate::fingerprint::Fingerprinter;
 use crate::liveness::Liveness;
 
@@ -200,10 +200,10 @@ pub(super) fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a 
         .def(&name.text)
         .map(|d| &model.spec().def(d).body)
         .ok_or_else(|| {
-            CheckError::Config(format!(
-                "line {}: no definition {}",
-                name.pos.line, name.text
-            ))
+            CheckError::Config(ConfigError::NoDefinition {
+                line: name.pos.line,
+                name: name.text.clone(),
+            })
         })
 }
 
@@ -218,17 +218,13 @@ pub(super) fn plan<'a>(
         (!config.possible.is_empty(), "_POSSIBLE"),
     ] {
         if present {
-            return Err(CheckError::Unsupported(format!(
-                "{what} in the configuration"
-            )));
+            return Err(Unsupported::Section(what).into());
         }
     }
     let behavior = model.behavior(config)?;
     // No initial predicate either: a model of assumptions alone.
     if behavior.next.is_none() && !behavior.init.is_empty() {
-        return Err(CheckError::Unsupported(
-            "a specification without a next-state action".to_owned(),
-        ));
+        return Err(Unsupported::NoNext.into());
     }
     let mut properties = Vec::new();
     let mut implied_inits = Vec::new();
@@ -277,8 +273,7 @@ pub(super) fn plan<'a>(
             .iter()
             .map(|f| model.temporal(f))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut live = Liveness::new(liveness, fairness)
-            .map_err(|e| CheckError::Unsupported(e.to_string()))?;
+        let mut live = Liveness::new(liveness, fairness).map_err(Unsupported::Temporal)?;
         if let Some(next) = behavior.next {
             live.mark_next(model, next);
         }
@@ -288,26 +283,25 @@ pub(super) fn plan<'a>(
     if let Some(name) = &config.symmetry {
         let arena = Bump::new();
         let set = model.constant(body(model, name)?, &arena)?;
-        let items = elements(&set, &arena)
-            .map_err(|e| CheckError::Config(format!("SYMMETRY {}: {e}", name.text)))?;
+        let refuse = |why| ConfigError::Symmetry {
+            name: name.text.clone(),
+            why,
+        };
+        let items = elements(&set, &arena).map_err(|e| refuse(SymmetryError::Elements(e)))?;
         for perm in items {
-            let pairs = perm.pairs().ok_or_else(|| {
-                CheckError::Config(format!("SYMMETRY {}: not a set of permutations", name.text))
-            })?;
+            let pairs = perm
+                .pairs()
+                .ok_or_else(|| refuse(SymmetryError::NotPermutations))?;
             let mut map = Vec::new();
             for (from, to) in pairs {
                 let Value::Model { name: symbol, .. } = from else {
-                    return Err(CheckError::Config(format!(
-                        "SYMMETRY {}: permutations must be of model values",
-                        name.text
-                    )));
+                    return Err(refuse(SymmetryError::NotModelValues).into());
                 };
                 map.push((symbol, model.keep_value(&to)));
             }
             perms.push(map);
         }
-        perms = subgroup(&perms)
-            .map_err(|e| CheckError::Config(format!("SYMMETRY {}: {e}", name.text)))?;
+        perms = subgroup(&perms).map_err(refuse)?;
     }
     Ok(Plan {
         init: behavior.init,
@@ -383,10 +377,10 @@ pub(super) fn goals<'a>(
     options: &Options,
 ) -> Result<Vec<(String, &'a Expr, bool)>, CheckError> {
     if options.goals.len() > 64 {
-        return Err(CheckError::Config("-reach: more than 64 goals".to_owned()));
+        return Err(ConfigError::TooManyGoals(64).into());
     }
     if !options.goals.is_empty() && options.recover {
-        return Err(CheckError::Unsupported("-reach with -recover".to_owned()));
+        return Err(Unsupported::ReachWith("recover").into());
     }
     options
         .goals
@@ -398,7 +392,7 @@ pub(super) fn goals<'a>(
             };
             let def = model
                 .def(name)
-                .ok_or_else(|| CheckError::Config(format!("-reach: no definition {name}")))?;
+                .ok_or_else(|| ConfigError::NoGoal(name.to_owned()))?;
             Ok((g.clone(), &model.spec().def(def).body, negated))
         })
         .collect()

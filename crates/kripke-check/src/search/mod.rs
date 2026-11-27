@@ -886,7 +886,10 @@ pub fn check(
         // Reserved, not used, until a worker needs it.
         .stack_size(WORKER_STACK)
         .build()
-        .map_err(|e| CheckError::Unsupported(format!("{} workers: {e}", options.workers)))?;
+        .map_err(|e| CheckError::Workers {
+            workers: options.workers,
+            why: e.to_string(),
+        })?;
     // The run's directory: the checkpoints', or `-metadir`'s.
     let dir = options
         .checkpoint

@@ -24,6 +24,7 @@ use super::{
     CheckError, Event, LassoEnd, Options, Outcome, Plan, Step, Verdict, eval_value_error,
     invariants, view_fingerprint,
 };
+use crate::error::Unsupported;
 use crate::fingerprint::Fingerprint;
 use crate::liveness::{Graph, Liveness};
 use crate::tracelog::Place;
@@ -221,7 +222,7 @@ pub(super) fn simulate(
     events: &mut dyn FnMut(Event),
 ) -> Result<Outcome, CheckError> {
     if !plan.goals.is_empty() {
-        return Err(CheckError::Unsupported("-reach with -simulate".to_owned()));
+        return Err(Unsupported::ReachWith("simulate").into());
     }
     let mut out = empty;
     let label = init_label(model, plan);
@@ -364,9 +365,9 @@ pub(super) fn simulate(
         }
     });
 
-    let c = counted.into_inner().map_err(|_| {
-        CheckError::Unsupported("internal: a simulation worker panicked".to_owned())
-    })?;
+    let c = counted
+        .into_inner()
+        .map_err(|_| CheckError::WorkerPanicked("simulation"))?;
     out.generated += c.checked;
     out.distinct = c.seen.len() as u64;
     out.simulation = Some(Simulation {

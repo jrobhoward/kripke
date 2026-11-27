@@ -6,10 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use kripke_eval::EvalError;
+use kripke_value::ValueError;
 use thiserror::Error;
 
 /// Why kripke does not check a temporal property: put into
-/// [`CheckError::Unsupported`] where the search is planned.
+/// [`Unsupported::Temporal`] where the search is planned.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum TemporalError {
@@ -33,14 +34,71 @@ pub enum TemporalError {
     },
 }
 
-/// Why a `SYMMETRY` set is refused: put into [`CheckError::Config`] with
-/// the set's name.
+/// Why a `SYMMETRY` set is refused: put into [`ConfigError::Symmetry`]
+/// with the set's name.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum SymmetryError {
     /// A permutation maps a model value to something else.
     #[error("permutations must be of model values")]
     NotModelValues,
+    /// An element of the set is not a function.
+    #[error("not a set of permutations")]
+    NotPermutations,
+    /// The set's elements cannot be listed.
+    #[error("{0}")]
+    Elements(ValueError),
+}
+
+/// A configuration that does not fit the specification or the options.
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
+pub enum ConfigError {
+    /// A name in the configuration with no definition in the specification.
+    #[error("line {line}: no definition {name}")]
+    NoDefinition {
+        /// The configuration's line.
+        line: u32,
+        /// The name.
+        name: String,
+    },
+    /// A `SYMMETRY` set refused.
+    #[error("SYMMETRY {name}: {why}")]
+    Symmetry {
+        /// The set's name in the configuration.
+        name: String,
+        /// Why it is refused.
+        why: SymmetryError,
+    },
+    /// More `-reach` goals than a state's bits.
+    #[error("-reach: more than {0} goals")]
+    TooManyGoals(usize),
+    /// A `-reach` goal with no definition.
+    #[error("-reach: no definition {0}")]
+    NoGoal(String),
+    /// The evaluator's own refusal of the configuration, in its words.
+    #[error("{0}")]
+    Model(String),
+}
+
+/// Something kripke does not check yet, or options it does not combine.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum Unsupported {
+    /// A configuration section kripke reads but does not act on
+    /// (`_PERIODIC`, `_RL_REWARD`, `_POSSIBLE`).
+    #[error("{0} in the configuration")]
+    Section(&'static str),
+    /// Initial states without a next-state action.
+    #[error("a specification without a next-state action")]
+    NoNext,
+    /// A temporal property kripke does not check.
+    #[error("{0}")]
+    Temporal(TemporalError),
+    /// `-reach` with an option it does not combine with (`recover`,
+    /// `simulate`).
+    #[error("-reach with -{0}")]
+    ReachWith(&'static str),
 }
 
 /// A model kripke cannot check as configured.
@@ -49,10 +107,21 @@ pub enum SymmetryError {
 pub enum CheckError {
     /// The configuration does not fit the specification.
     #[error("{0}")]
-    Config(String),
+    Config(ConfigError),
     /// Something kripke does not check yet.
     #[error("not supported: {0}")]
-    Unsupported(String),
+    Unsupported(Unsupported),
+    /// The workers' threads could not be started.
+    #[error("cannot start {workers} workers: {why}")]
+    Workers {
+        /// The workers asked for.
+        workers: usize,
+        /// The system's reason.
+        why: String,
+    },
+    /// A worker panicked, which is a bug in kripke.
+    #[error("internal: a {0} worker panicked")]
+    WorkerPanicked(&'static str),
     /// An error before the search started (binding constants, finding
     /// the next-state action, the symmetry set).
     #[error("{0}")]
@@ -62,10 +131,22 @@ pub enum CheckError {
     Checkpoint(StoreError),
 }
 
+impl From<ConfigError> for CheckError {
+    fn from(e: ConfigError) -> Self {
+        Self::Config(e)
+    }
+}
+
+impl From<Unsupported> for CheckError {
+    fn from(e: Unsupported) -> Self {
+        Self::Unsupported(e)
+    }
+}
+
 impl From<EvalError> for CheckError {
     fn from(e: EvalError) -> Self {
         match e {
-            EvalError::Config(m) => Self::Config(m),
+            EvalError::Config(m) => Self::Config(ConfigError::Model(m)),
             other => Self::Eval(other),
         }
     }

@@ -5,7 +5,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{CheckError, StoreError, SymmetryError, TemporalError};
+use super::{CheckError, ConfigError, StoreError, SymmetryError, TemporalError, Unsupported};
 
 #[test]
 fn display____each_kind____is_the_message_it_always_was() {
@@ -102,4 +102,78 @@ fn display____refusals_of_properties_and_symmetry____are_the_messages_they_alway
         assert_eq!(got, expected);
     }
     assert_eq!(symmetry, "permutations must be of model values");
+}
+
+#[test]
+fn display____typed_refusals____are_the_messages_they_were_as_text() {
+    let cases = [
+        (
+            CheckError::from(ConfigError::NoDefinition {
+                line: 3,
+                name: "Inv".to_owned(),
+            }),
+            "line 3: no definition Inv",
+        ),
+        (
+            ConfigError::Symmetry {
+                name: "Perms".to_owned(),
+                why: SymmetryError::NotPermutations,
+            }
+            .into(),
+            "SYMMETRY Perms: not a set of permutations",
+        ),
+        (
+            ConfigError::TooManyGoals(64).into(),
+            "-reach: more than 64 goals",
+        ),
+        (
+            ConfigError::NoGoal("Done".to_owned()).into(),
+            "-reach: no definition Done",
+        ),
+        (
+            Unsupported::Section("_PERIODIC").into(),
+            "not supported: _PERIODIC in the configuration",
+        ),
+        (
+            Unsupported::NoNext.into(),
+            "not supported: a specification without a next-state action",
+        ),
+        (
+            Unsupported::Temporal(TemporalError::TooManyCases(65_536)).into(),
+            "not supported: more than 65536 cases to check",
+        ),
+        (
+            Unsupported::ReachWith("simulate").into(),
+            "not supported: -reach with -simulate",
+        ),
+    ];
+
+    for (error, expected) in &cases {
+        assert_eq!(error.to_string(), *expected);
+    }
+}
+
+#[test]
+fn display____internal_failures____are_not_called_unsupported() {
+    let workers = CheckError::Workers {
+        workers: 4,
+        why: "no threads".to_owned(),
+    };
+    let panicked = CheckError::WorkerPanicked("simulation");
+
+    assert_eq!(workers.to_string(), "cannot start 4 workers: no threads");
+    assert_eq!(
+        panicked.to_string(),
+        "internal: a simulation worker panicked"
+    );
+}
+
+#[test]
+fn from_eval_error____a_configuration_error____stays_a_configuration_error() {
+    let error = CheckError::from(kripke_eval::EvalError::Config("no CONSTANT N".to_owned()));
+
+    assert_eq!(
+        error,
+        CheckError::Config(ConfigError::Model("no CONSTANT N".to_owned()))
+    );
 }
