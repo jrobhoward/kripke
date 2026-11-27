@@ -2,11 +2,15 @@
 //! successors, their fingerprints, invariants and constraints, and what
 //! stops the batch early (a deadlock, an evaluation error).
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use kripke_eval::{EvalError, Model, State, set_level, take_exit};
 use kripke_value::{Bump, Value};
 
 use crate::error::StoreError;
-use crate::fingerprint::Fingerprint;
+use crate::fingerprint::{Fingerprint, Folded};
 use crate::fpstore::{FpStore, Seen};
 use crate::liveness::Steps;
 use crate::queue::{Block, Tables};
@@ -90,6 +94,10 @@ pub(super) struct Succ {
     /// The reachability goals not yet reached that hold in it, a bit
     /// each, when it was not seen before the batch.
     pub(super) goals: u64,
+    /// Not seen before this batch, and another successor of the batch
+    /// with its fingerprint has its invariants and goals ([`Claims`]):
+    /// they were not evaluated of this one.
+    pub(super) elsewhere: bool,
 }
 
 /// What phase 1 seldom finds for a successor.
@@ -130,6 +138,89 @@ impl Succ {
     }
 }
 
+/// Which successor of a batch has each new state's invariants and goals.
+///
+/// Phase 1 cannot know which occurrence of a state is the first in TLC's
+/// order to be new, so it used to check the invariants of every successor
+/// not yet in the set of seen states: of each of a state's occurrences in
+/// the batch, where TLC checks a new state once (on `MCBoulanger`, whose
+/// states are each generated six times, invariants were three quarters of
+/// one worker's time). A worker now claims a successor's fingerprint here
+/// before checking it, and leaves it to the claimer when it is claimed
+/// already; phase 2 takes the result from the claimer for whichever
+/// occurrence is first in order, the invariants' value being the state's,
+/// whoever evaluates it. A fingerprint claimed in the batch before, whose
+/// phase 2 runs beside this one's phase 1, is in the set of seen states
+/// by this batch's phase 2 and needs no check at all.
+pub(super) struct Claims {
+    shards: Vec<Mutex<Claimed>>,
+}
+
+/// Each claimed fingerprint's claimer: its state's place in the batch and
+/// its own among that state's successors.
+type Claimed = HashMap<Fingerprint, (u32, u32), Folded>;
+
+/// Shards of a batch's claims.
+const CLAIM_SHARDS: usize = 64;
+
+impl Claims {
+    fn new() -> Self {
+        Self {
+            shards: (0..CLAIM_SHARDS).map(|_| Mutex::default()).collect(),
+        }
+    }
+
+    fn shard(&self, fp: Fingerprint) -> MutexGuard<'_, Claimed> {
+        self.shards[(fp >> 122) as usize % CLAIM_SHARDS]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Claims `fp` for the successor at `at` (its state's place in the
+    /// batch and its own among the successors): whether it was unclaimed.
+    fn claim(&self, fp: Fingerprint, at: (usize, usize)) -> bool {
+        let at = (
+            u32::try_from(at.0).unwrap_or(u32::MAX),
+            u32::try_from(at.1).unwrap_or(u32::MAX),
+        );
+        match self.shard(fp).entry(fp) {
+            Entry::Occupied(_) => false,
+            Entry::Vacant(v) => {
+                v.insert(at);
+                true
+            }
+        }
+    }
+
+    fn contains(&self, fp: Fingerprint) -> bool {
+        self.shard(fp).contains_key(&fp)
+    }
+
+    /// The successor that claimed `fp`.
+    pub(super) fn claimer(&self, fp: Fingerprint) -> Option<(usize, usize)> {
+        self.shard(fp)
+            .get(&fp)
+            .map(|&(i, j)| (i as usize, j as usize))
+    }
+}
+
+/// A batch's claims, with those of the batch before when its phase 2
+/// runs beside this one's phase 1.
+pub(super) struct Batch<'c> {
+    pub(super) own: &'c Claims,
+    pub(super) before: Option<&'c Claims>,
+}
+
+impl Batch<'_> {
+    /// Claims `fp` for the successor at `at`: whether its invariants are
+    /// this successor's to check. Not when the batch before claimed it:
+    /// that batch's phase 2 puts it in the set of seen states, or stops
+    /// the search, before this batch's phase 2 asks.
+    fn claim(&self, fp: Fingerprint, at: (usize, usize)) -> bool {
+        !self.before.is_some_and(|b| b.contains(fp)) && self.own.claim(fp, at)
+    }
+}
+
 /// Phase 1's result for one frontier state.
 pub(super) enum Expanded {
     /// Its successors, their rows for the queue end to end, and its steps
@@ -138,7 +229,7 @@ pub(super) enum Expanded {
     Failed(EvalError),
     /// Its steps in the behavior graph failed to evaluate: an error of
     /// the liveness check, which TLC reports apart.
-    LiveFailed(EvalError),
+    LiveFailed(EvalError, Vec<Succ>),
 }
 
 impl Expanded {
@@ -152,7 +243,11 @@ impl Expanded {
                     .and_then(|(start, end)| rows.get(start as usize..end as usize));
                 Some((s, row))
             }
-            Self::Failed(_) | Self::LiveFailed(_) => None,
+            // Its successors' invariants may be another state's
+            // successors' too ([`Claims`]): no row, the state stops the
+            // search.
+            Self::LiveFailed(_, succs) => Some((succs.get(j)?, None)),
+            Self::Failed(_) => None,
         }
     }
 }
@@ -167,6 +262,9 @@ pub(super) struct Kept {
     pub(super) unseen: bool,
     /// Its place in the trace log, when new and in the model.
     pub(super) recorded: Option<Place>,
+    /// The successor of the batch whose invariants and goals are its own:
+    /// itself, or the one that claimed its fingerprint ([`Claims`]).
+    pub(super) checked: (usize, usize),
 }
 
 /// What stops a batch before phase 4 looks at invariants.
@@ -265,16 +363,17 @@ pub(super) fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
 /// during phase 1, so a successor already in it is not new whatever the
 /// order: its state is dropped here, on the thread that made it, unless
 /// it violates a property (the counterexample ends in it). A successor
-/// not in it may still be a duplicate of an earlier one in the batch; its
-/// invariants then give the same result as that one's, which TLC's order
-/// checks first, so checking them here changes no result.
+/// not in it may still be a duplicate of another in the batch, or of one
+/// in the batch before: its invariants are then that one's, checked once
+/// ([`Claims`]), and phase 2 takes them for whichever is first in TLC's
+/// order.
 pub(super) fn expand<'a, 'h, 'v>(
     model: &'a Model,
     plan: &'a Plan<'a>,
     arena: &'v Bump,
-    seen: &FpStore,
+    (seen, claims): (&FpStore, &Batch<'_>),
     tables: &Tables<'h>,
-    row: &[u8],
+    (i, row): (usize, &[u8]),
     level: u64,
 ) -> Expanded
 where
@@ -318,7 +417,8 @@ where
     }
     let succs: Vec<Succ> = successors
         .iter()
-        .map(|&t| {
+        .enumerate()
+        .map(|(j, &t)| {
             let mut succ = Succ {
                 state: None,
                 fp: 0,
@@ -327,6 +427,7 @@ where
                 on_disk: false,
                 rare: None,
                 goals: 0,
+                elsewhere: false,
             };
             let mut hashes = Vec::new();
             // Past the constraints: an error is then the fingerprint's.
@@ -392,7 +493,10 @@ where
                         return succ;
                     }
                 };
-            if !known {
+            // Its invariants and goals, unless another successor of the
+            // batch with its fingerprint has them, or will.
+            succ.elsewhere = !known && succ.in_model && !claims.claim(succ.fp, (i, j));
+            if !known && !succ.elsewhere {
                 set_level(level + 1);
                 if let Some(found) = invariants(model, plan, arena, t) {
                     succ.rare().invariant = Some(found);
@@ -403,16 +507,16 @@ where
                         Err(e) => succ.rare().invariant = Some(Err((None, e))),
                     }
                 }
-                if succ.in_model {
-                    let start = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-                    if plan.view.is_none() && plan.fingerprints.symmetric() {
-                        tables.encode_with_images(t, Some(&ids), &hashes, &mut rows);
-                    } else {
-                        tables.encode(t, Some(&ids), &hashes, &mut rows);
-                    }
-                    let end = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-                    succ.row = Some((start, end));
+            }
+            if !known && succ.in_model {
+                let start = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+                if plan.view.is_none() && plan.fingerprints.symmetric() {
+                    tables.encode_with_images(t, Some(&ids), &hashes, &mut rows);
+                } else {
+                    tables.encode(t, Some(&ids), &hashes, &mut rows);
                 }
+                let end = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+                succ.row = Some((start, end));
             }
             // Kept, in the model's arena, only to be reported: the
             // worker's arena is reset when this state is done.
@@ -436,7 +540,7 @@ where
                 .collect();
             match live.steps(model, state, &to, Some(&successors), arena) {
                 Ok(steps) => Some(Box::new(steps)),
-                Err(e) => return Expanded::LiveFailed(e),
+                Err(e) => return Expanded::LiveFailed(e, succs),
             }
         }
     };
@@ -471,6 +575,9 @@ pub(super) struct Ahead {
     /// Each state whose expansion evaluated `TLCSet("exit", TRUE)`.
     pub(super) exits: Vec<bool>,
     pub(super) runs: usize,
+    /// Which successor has each new state's invariants and goals; read by
+    /// the next batch's phase 1 while this one's phase 2 runs.
+    pub(super) claims: Arc<Claims>,
 }
 
 /// Phase 1 of `batch`, on `pool`'s workers.
@@ -478,12 +585,17 @@ pub(super) fn phase1(
     model: &Model,
     plan: &Plan<'_>,
     pool: &rayon::ThreadPool,
-    seen: &FpStore,
+    (seen, before): (&FpStore, Option<&Claims>),
     tables: &Tables<'_>,
     batch: &Block,
     level: u64,
 ) -> Ahead {
     let runs = seen.runs_written();
+    let claims = Arc::new(Claims::new());
+    let claimed = Batch {
+        own: &claims,
+        before,
+    };
     let (expanded, exits) = pool.install(|| {
         (0..batch.len())
             .into_par_iter()
@@ -492,7 +604,15 @@ pub(super) fn phase1(
                 arena.reset();
                 // Cleared: an exit set before this state is not its own.
                 let _ = take_exit();
-                let ex = expand(model, plan, arena, seen, tables, batch.row(i), level);
+                let ex = expand(
+                    model,
+                    plan,
+                    arena,
+                    (seen, &claimed),
+                    tables,
+                    (i, batch.row(i)),
+                    level,
+                );
                 (ex, take_exit())
             })
             .unzip()
@@ -501,5 +621,10 @@ pub(super) fn phase1(
         expanded,
         exits,
         runs,
+        claims,
     }
 }
+
+#[cfg(test)]
+#[path = "expand_tests.rs"]
+mod expand_tests;

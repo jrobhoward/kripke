@@ -549,6 +549,13 @@ All notable changes are recorded here. The format follows
   `-recover` goes on from it. The 3 × 3 × 3 cube scrambled with seven turns
   (96 million states on the queue) takes 8.4 GB where it took 23.7, in
   84.8 s against 87.9 (BASELINE.md, "The queue on disk").
+- A new state's invariants are checked once, as TLC checks them, where
+  every occurrence of it among a batch's successors was checked: a worker
+  claims a successor's fingerprint before checking it, and the first
+  occurrence in TLC's order takes the claimer's result. On `MCBoulanger`,
+  whose states are each generated eight times, one worker generates 16.8
+  million states in two minutes where it generated 11.6 million
+  (BASELINE.md, "MCBoulanger, profiled").
 - A specification of one variable no longer keeps every state it finds:
   its waiting states hold the variable's value itself rather than an index
   into a table that held each state whole for the rest of the run.

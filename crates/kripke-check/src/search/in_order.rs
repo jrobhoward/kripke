@@ -4,11 +4,13 @@
 
 use kripke_eval::EvalError;
 
+use crate::fingerprint::Fingerprint;
 use crate::fpstore::FpStore;
 use crate::liveness::Graph;
 use crate::queue::{Block, Level};
 use crate::tracelog::{Place, TraceLog};
 
+use super::expand::Claims;
 use super::*;
 
 /// What phases 2 and 3 write, in TLC's order, beside the next batch's
@@ -24,14 +26,48 @@ pub(super) struct InOrder<'s, 'p> {
     pub(super) goal_at: &'s mut Vec<Option<Place>>,
 }
 
+/// A new state whose invariants no successor of its batch has: the batch
+/// before claimed it and did not put it in the set of seen states. Not
+/// expected; the search stops rather than go on with a state unchecked.
+fn unchecked() -> Stop {
+    Search::failed(StoreError::Mismatch(
+        "internal: a new state's invariants were left to a batch that did not find it".to_owned(),
+    ))
+}
+
+/// The successor of the batch whose invariants and goals are those of
+/// `s`, the successor at `at`: itself, or, for one new in TLC's order that
+/// left them to another of the batch, the one that claimed its
+/// fingerprint.
+fn checked_by(
+    claims: &Claims,
+    s: &Succ,
+    unseen: bool,
+    at: (usize, usize),
+) -> Result<(usize, usize), Stop> {
+    if unseen && s.elsewhere {
+        claims.claimer(s.fp).ok_or_else(unchecked)
+    } else {
+        Ok(at)
+    }
+}
+
+/// The reachability goals of the successor at `at`.
+fn goals_of(expanded: &[Expanded], at: (usize, usize)) -> u64 {
+    expanded
+        .get(at.0)
+        .and_then(|ex| ex.get(at.1))
+        .map_or(0, |(by, _)| by.goals)
+}
+
 impl InOrder<'_, '_> {
     /// A new state into the trace log, its digest and the goals it
     /// reaches: its place in the log.
-    fn record(&mut self, s: &Succ, parent: Place) -> Result<Place, Stop> {
-        self.out.reached = self.out.reached.wrapping_add(s.fp);
-        let place = self.log.push(s.fp, parent).map_err(Search::failed)?;
-        if s.goals != 0 {
-            reach(self.goal_at, self.plan, s.goals, place);
+    fn record(&mut self, fp: Fingerprint, goals: u64, parent: Place) -> Result<Place, Stop> {
+        self.out.reached = self.out.reached.wrapping_add(fp);
+        let place = self.log.push(fp, parent).map_err(Search::failed)?;
+        if goals != 0 {
+            reach(self.goal_at, self.plan, goals, place);
         }
         Ok(place)
     }
@@ -54,6 +90,7 @@ impl InOrder<'_, '_> {
             expanded,
             exits,
             runs,
+            claims,
         } = done;
 
         let mut kept: Vec<Kept> = Vec::new();
@@ -64,7 +101,7 @@ impl InOrder<'_, '_> {
                     early = Some(Early::Failed(i, e.clone()));
                     break;
                 }
-                Expanded::LiveFailed(e) => {
+                Expanded::LiveFailed(e, _) => {
                     early = Some(Early::Live(i, e.clone()));
                     break;
                 }
@@ -88,8 +125,10 @@ impl InOrder<'_, '_> {
                     && s.in_model
                     && seen.on_disk_since(s.fp, runs).map_err(Search::failed)?;
                 let unseen = !s.in_model || (!s.on_disk && !later_on_disk && seen.insert(s.fp));
+                let checked = checked_by(&claims, s, unseen, (i, j))?;
                 let recorded = if s.in_model && unseen {
-                    Some(self.record(s, batch.parent(i))?)
+                    let goals = goals_of(&expanded, checked);
+                    Some(self.record(s.fp, goals, batch.parent(i))?)
                 } else {
                     None
                 };
@@ -98,6 +137,7 @@ impl InOrder<'_, '_> {
                     j,
                     unseen,
                     recorded,
+                    checked,
                 });
                 if s.property().is_some() {
                     early = Some(Early::Property(kept.len() - 1));
@@ -124,8 +164,11 @@ impl InOrder<'_, '_> {
             let parent = batch.parent(item.i);
             let s = succ(item);
             let state = || s.and_then(|s| s.state);
+            let checked = expanded[item.checked.0]
+                .get(item.checked.1)
+                .map(|(by, _)| by);
             if item.unseen
-                && let Some(found) = s.and_then(Succ::invariant).cloned()
+                && let Some(found) = checked.and_then(Succ::invariant).cloned()
             {
                 stop = Some((
                     item.i,

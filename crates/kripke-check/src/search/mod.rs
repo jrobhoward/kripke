@@ -632,8 +632,11 @@ impl Search<'_, '_, '_> {
                 let (seen, tables): (&FpStore, &Tables<'_>) = (seen, tables);
                 let this = match ahead.take() {
                     Some(done) => done,
-                    None => phase1(model, plan, pool, seen, tables, batch, level),
+                    None => phase1(model, plan, pool, (seen, None), tables, batch, level),
                 };
+                // The next batch's phase 1 leaves to this one the states
+                // this one has claimed.
+                let before = this.claims.clone();
                 let mut order = InOrder {
                     plan,
                     seen,
@@ -646,7 +649,15 @@ impl Search<'_, '_, '_> {
                 let finished = match following {
                     Some(following) => pool.in_place_scope(|scope| {
                         scope.spawn(|_| {
-                            ahead = Some(phase1(model, plan, pool, seen, tables, following, level));
+                            ahead = Some(phase1(
+                                model,
+                                plan,
+                                pool,
+                                (seen, Some(&before)),
+                                tables,
+                                following,
+                                level,
+                            ));
                         });
                         order.finish(batch, this, level, after, None)
                     }),
