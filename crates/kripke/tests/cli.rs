@@ -1289,6 +1289,40 @@ fn kripke____function_over_nat_compared____is_an_error() {
 }
 
 #[test]
+fn kripke____quantifiers_and_filters_over_large_subsets____tlcs_results() {
+    let dir = repo().join("crates/kripke/tests/subsets");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Subsets.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("Subsets.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28's output (2026-11-27).
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    for line in [
+        r#"<<"exists", TRUE>>"#,
+        r#"<<"forall", TRUE>>"#,
+        r#"<<"none", FALSE>>"#,
+        r#"<<"filtered", TRUE>>"#,
+        r#"<<"filtered-all", TRUE>>"#,
+        r#"<<"first", {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}>>"#,
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}: {text}");
+    }
+    assert!(
+        text.contains("299 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____variable_read_before_it_has_a_value____is_reported_in_tlcs_words() {
     let dir = tempfile::tempdir().unwrap();
     let head = "---- MODULE E ----\nEXTENDS Naturals\nVARIABLES x, y\n";

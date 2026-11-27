@@ -26,7 +26,8 @@ use std::fmt;
 
 use kripke_value::{
     BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Symbol, Value,
-    ValueError, Values, cardinality, contains, elements, tlc_cmp, tlc_eq, try_sort,
+    ValueError, Values, cardinality, contains, elements, for_each_combination, tlc_cmp, tlc_eq,
+    try_sort,
 };
 
 use crate::error::{EvalError, Fail, Raised};
@@ -2627,14 +2628,179 @@ impl Model {
         ctx: Ctx<'_, 'v>,
         exists: bool,
     ) -> Result<bool, Fail> {
-        let found = self.for_each_binding(bounds, env, ctx, false, &mut |inner, _| {
+        let mut decide = |inner: Env<'_, 'a, 'v>, _: &[Value<'v>]| {
             Ok(if self.arg_bool(body, inner, ctx)? == exists {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
             })
-        })?;
+        };
+        // One variable: its set evaluated once, and gone through a subset at
+        // a time when it is a `SUBSET` (or a filter of one) too large to
+        // list cheaply.
+        let found = if let [b] = bounds
+            && !b.tuple
+            && let [p] = b.params.as_slice()
+            && let Some(domain) = &b.domain
+        {
+            let set = self.eval(domain, env, ctx)?;
+            if let Some(found) = self.quantifier_over_subsets(*p, &set, body, env, ctx, exists)? {
+                return Ok(found);
+            }
+            let loc = domain.loc.as_ref();
+            let items = elements(&set, env.arena()).map_err(|e| EvalError::value(&e, loc))?;
+            let mut walk = Walk {
+                keep: false,
+                values: Vec::new(),
+                f: &mut decide,
+            };
+            self.bind_bounds(bounds, &[items], env, &mut walk)?
+        } else {
+            self.for_each_binding(bounds, env, ctx, false, &mut decide)?
+        };
         Ok(if found.is_break() { exists } else { !exists })
+    }
+
+    /// `body` with `p` bound to the subset of `base` at indices `idx`, in
+    /// frames of `links` made in `scratch`; `None` when `test` (a set
+    /// filter's predicate) leaves the subset out.
+    #[allow(clippy::too_many_arguments)]
+    fn subset_holds<'a, 'v, 's>(
+        &'a self,
+        links: &[Link<'a, 'v>],
+        top: u32,
+        scratch: &'s Bump,
+        p: ParamId,
+        base: &[Value<'v>],
+        idx: &[usize],
+        test: Option<&(dyn FilterTest + 'v)>,
+        body: &'a Arg,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<bool>, Fail>
+    where
+        'v: 's,
+    {
+        let frames = Frames::new(scratch);
+        frames.restore(links);
+        let inner = Env::new(&frames, top);
+        let subset = Value::Set(scratch.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])));
+        if let Some(test) = test
+            && !test
+                .holds(&subset, scratch)
+                .map_err(|e| EvalError::value(&e, None))?
+        {
+            return Ok(None);
+        }
+        self.arg_bool(body, inner.bind(p, Binding::Value(subset)), ctx)
+            .map(Some)
+    }
+
+    /// `{p \in set : body}` when `set` is `SUBSET S` of more than
+    /// 2^`SUBSETS_LISTED` subsets: each subset made and tested in a scratch
+    /// arena emptied after it, in TLC's order, and only those that pass
+    /// made in the arena, so that what testing the others makes does not
+    /// stay. `None` for any other set or bound.
+    fn filter_subsets<'a, 'v>(
+        &'a self,
+        bound: &'a Bound,
+        set: &Value<'v>,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<Value<'v>>, Fail> {
+        let (Value::Lazy(LazySet::Subset(base)), false, [p]) =
+            (set, bound.tuple, bound.params.as_slice())
+        else {
+            return Ok(None);
+        };
+        let arena = env.arena();
+        let Ok(base) = elements(base, arena) else {
+            return Ok(None);
+        };
+        if base.len() <= SUBSETS_LISTED || base.len() >= 64 {
+            return Ok(None);
+        }
+        let links = env.frames.links(env.top);
+        let mut scratch = Bump::new();
+        let mut kept = Values::new_in(arena);
+        let mut failed = None;
+        let _ = for_each_combination(base.len(), &mut |idx| {
+            let held = self.subset_holds(&links, env.top, &scratch, *p, base, idx, None, body, ctx);
+            scratch.reset();
+            match held {
+                Ok(Some(true)) => {
+                    // Its elements are the base's, already in the arena.
+                    kept.push(Value::Set(
+                        arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])),
+                    ));
+                    ControlFlow::Continue(())
+                }
+                Ok(_) => ControlFlow::Continue(()),
+                Err(e) => {
+                    failed = Some(e);
+                    ControlFlow::Break(())
+                }
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        // Subsets in TLC's order of sets: a normalized set as they are.
+        Ok(Some(Value::Set(kept.into_bump_slice())))
+    }
+
+    /// `\E p \in set : body` (`\A` unless `exists`) when `set` is
+    /// `SUBSET S`, or a filter of one, of more than 2^`SUBSETS_LISTED`
+    /// subsets: each subset made, filtered and its body evaluated in a
+    /// scratch arena emptied after it, in TLC's order of the set, so that
+    /// nothing of a subset outlives it but the truth of the body. `None`
+    /// for any other set.
+    #[allow(clippy::too_many_arguments)]
+    fn quantifier_over_subsets<'a, 'v>(
+        &'a self,
+        p: ParamId,
+        set: &Value<'v>,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        exists: bool,
+    ) -> Result<Option<bool>, Fail> {
+        let (base, test) = match set {
+            Value::Lazy(LazySet::Subset(base)) => (*base, None),
+            Value::Lazy(LazySet::Filter {
+                domain: Value::Lazy(LazySet::Subset(base)),
+                test,
+            }) => (*base, Some(*test)),
+            _ => return Ok(None),
+        };
+        let Ok(base) = elements(&base, env.arena()) else {
+            return Ok(None);
+        };
+        if base.len() <= SUBSETS_LISTED || base.len() >= 64 {
+            return Ok(None);
+        }
+        let links = env.frames.links(env.top);
+        let mut scratch = Bump::new();
+        let mut failed = None;
+        let found = for_each_combination(base.len(), &mut |idx| {
+            let decided =
+                self.subset_holds(&links, env.top, &scratch, p, base, idx, test, body, ctx);
+            scratch.reset();
+            match decided {
+                // A subset the filter leaves out decides nothing.
+                Ok(None) => ControlFlow::Continue(()),
+                Ok(Some(b)) if b == exists => ControlFlow::Break(()),
+                Ok(Some(_)) => ControlFlow::Continue(()),
+                Err(e) => {
+                    failed = Some(e);
+                    ControlFlow::Break(())
+                }
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        Ok(Some(if found.is_break() { exists } else { !exists }))
     }
 
     fn set_of<'v>(&self, items: Values<'v>, loc: Option<&Loc>) -> Result<Value<'v>, Fail> {
@@ -3187,6 +3353,9 @@ impl Model {
                     let test = self.set_filter(bound, body, env, ctx);
                     return Ok(Value::lazy(LazySet::Filter { domain: set, test }, arena));
                 }
+                if let Some(kept) = self.filter_subsets(bound, &set, body, env, ctx)? {
+                    return Ok(kept);
+                }
                 // Each element whose binding satisfies the predicate: a
                 // tuple pattern's elements are the tuples bound.
                 let mut out = Values::new_in(arena);
@@ -3363,6 +3532,11 @@ impl Model {
         })
     }
 }
+
+/// A quantifier over a `SUBSET` of more elements than this goes through
+/// its subsets one at a time in a scratch arena
+/// ([`Model::quantifier_over_subsets`]); smaller ones are listed.
+const SUBSETS_LISTED: usize = 6;
 
 /// A set filter's predicate kept as a value's test ([`LazySet::Filter`]):
 /// the frames and states it was written in, copied into the arena it

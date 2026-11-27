@@ -540,6 +540,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A quantifier over `SUBSET S` or a filter of one, and a filter
+  `{T \in SUBSET S : P}`, of more than 64 subsets, go through the subsets one
+  at a time, each tested in a scratch arena emptied after it, where every
+  subset and all that testing it made stayed until the state was expanded:
+  tlaplus/Examples' `MCInnerSerial` at one worker in 62.5 MB where it took
+  6.77 GB (TLC 1.48 GB), the same counts.
 - The set of seen states writes a run to disk about seven times as fast
   (100 million keys in 3.3 s against 22.5 s; BASELINE.md, "Fingerprint runs
   written faster"): its Bloom filter keeps a key's bits in one cache line,

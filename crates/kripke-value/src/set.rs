@@ -5,6 +5,8 @@
 //! where the set's description allows it (`f \in [S -> T]` checks `f`'s
 //! domain and values; `x \in Nat` checks `x`).
 
+use std::ops::ControlFlow;
+
 use bumpalo::Bump;
 
 use crate::error::ValueError;
@@ -165,24 +167,13 @@ pub(crate) fn enumerate<'v>(
                     "SUBSET of a set of 64 elements or more",
                 ));
             }
-            for k in 0..=n {
-                let mut idx: Vec<usize> = (0..k).collect();
-                loop {
-                    let mut members = Values::with_capacity_in(k, arena);
-                    members.extend(idx.iter().map(|&i| base[i]));
-                    // Already in order and without duplicates.
-                    out.push(Value::Set(members.into_bump_slice()));
-                    // The next combination: the rightmost index that can
-                    // move, moved, and those after it just past it.
-                    let Some(i) = (0..k).rev().find(|&i| idx[i] < n - k + i) else {
-                        break;
-                    };
-                    idx[i] += 1;
-                    for j in i + 1..k {
-                        idx[j] = idx[j - 1] + 1;
-                    }
-                }
-            }
+            let _ = for_each_combination(n, &mut |idx| {
+                let mut members = Values::with_capacity_in(idx.len(), arena);
+                members.extend(idx.iter().map(|&i| base[i]));
+                // Already in order and without duplicates.
+                out.push(Value::Set(members.into_bump_slice()));
+                ControlFlow::<()>::Continue(())
+            });
             in_order = true;
         }
         LazySet::Functions { domain, range } => {
@@ -501,6 +492,32 @@ fn lazy_contains<'v>(
             Ok(true)
         }
     }
+}
+
+/// Each subset of `0..n` as its indices in increasing order, in TLC's
+/// order of `SUBSET` of a normalized set of `n` elements: by size, then the
+/// subsets of each size as combinations in lexicographic order. Stops when
+/// `f` breaks, with its value.
+pub fn for_each_combination<B>(
+    n: usize,
+    f: &mut dyn FnMut(&[usize]) -> ControlFlow<B>,
+) -> ControlFlow<B> {
+    for k in 0..=n {
+        let mut idx: Vec<usize> = (0..k).collect();
+        loop {
+            f(&idx)?;
+            // The next combination: the rightmost index that can move,
+            // moved, and those after it just past it.
+            let Some(i) = (0..k).rev().find(|&i| idx[i] < n - k + i) else {
+                break;
+            };
+            idx[i] += 1;
+            for j in i + 1..k {
+                idx[j] = idx[j - 1] + 1;
+            }
+        }
+    }
+    ControlFlow::Continue(())
 }
 
 #[cfg(test)]
