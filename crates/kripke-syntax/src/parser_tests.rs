@@ -167,6 +167,56 @@ fn parse____units____are_read_in_order() {
 }
 
 #[test]
+fn parse____operators_whose_ranges_overlap____are_refused_as_sany_refuses_them() {
+    // Each refused by SANY 2026.02.28 with `Precedence conflict between
+    // ops A in block ... and B.`
+    let cases = [
+        ("a = b = c", "=", "="),
+        ("a = b \\in c", "=", "\\in"),
+        ("a + b ++ c", "+", "++"),
+        ("a # b /= c", "/=", "/="),
+        ("a \\cdot b + c", "\\cdot", "+"),
+        ("a + b \\cdot c", "+", "\\cdot"),
+        ("a \\/ b /\\ c", "\\/", "/\\"),
+        ("a => b => c", "=>", "=>"),
+        ("a \\X b * c", "\\times", "*"),
+        ("a * b \\X c", "*", "\\times"),
+        ("a * -b", "*", "-."),
+        ("a ^ -b", "^", "-."),
+    ];
+
+    for (text, first, second) in cases {
+        let got = parse(&format!("---- MODULE M ----\nD == {text}\n====\n"));
+
+        let want = format!("Precedence conflict between ops {first} and {second}.");
+        assert!(
+            matches!(&got, Err(ParseError::Syntax { message, line: 2, .. }) if *message == want),
+            "{text}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn parse____associative_operators_and_apart_ranges____are_read_as_sany_reads_them() {
+    let cases = [
+        ("a + b + c", "(+ (+ a b) c)"),
+        ("a \\cup b \\union c", "(\\union (\\cup a b) c)"),
+        ("a /\\ b \\land c", "(\\land (/\\ a b) c)"),
+        ("a - b + c", "(+ (- a b) c)"),
+        ("a + -b", "(+ a (- b))"),
+        ("a - -b", "(- a (- b))"),
+        ("a ^ ~b", "(^ a (~ b))"),
+        ("SUBSET a \\cup b", "(\\cup (SUBSET a) b)"),
+        ("a = b /\\ c = d", "(/\\ (= a b) (= c d))"),
+        ("a < b + c * d ^ e", "(< a (+ b (* c (^ d e))))"),
+    ];
+
+    for (text, want) in cases {
+        assert_eq!(sx(&body_expr(text)), want, "{text}");
+    }
+}
+
+#[test]
 fn parse____a_missing_operand____is_refused_where_it_is() {
     let got = parse("---- MODULE M ----\nx == 1 +\n====\n");
 

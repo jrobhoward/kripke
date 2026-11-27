@@ -806,6 +806,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- kripke's own front end refuses what SANY refuses as a precedence
+  conflict, in SANY's words (`Precedence conflict between ops = and \in.`),
+  where it read `a = b \in c`, `a = b = c`, `a + b ++ c` or `a * -b` one way
+  of its own: two operators whose precedence ranges overlap at one level,
+  unless one associative operator repeats (`a + b + c`, `a \cup b \union
+  c`), and a prefix `-` in an operand that binds tighter than it. Checked
+  against SANY on 163 expressions; no model of either test suite is refused.
 - `-tui` once the search has ended: the header says how long the run
   took (`took 18s`) where it said `running`, and the levels table's last row
   is the levels since the last progress report up to the depth found

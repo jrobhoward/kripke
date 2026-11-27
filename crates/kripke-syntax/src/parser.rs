@@ -3,7 +3,9 @@
 //! Expressions are read by precedence. TLA+ gives each operator a range
 //! (`\cdot` is 5 to 14); the parser binds by its low end on the left and
 //! asks the right operand for more than its high end, which reads every
-//! expression SANY accepts, and some it refuses. A `/\` or `\/` that opens
+//! expression SANY accepts. Two operators at one level whose ranges
+//! overlap are SANY's precedence conflict, refused, unless one associative
+//! operator repeats (`a + b + c`). A `/\` or `\/` that opens
 //! an expression starts a list laid out by column: a token at or left of
 //! the bullet's column ends the item, as in SANY; inside brackets the
 //! column does not count. Proofs, and `USE` and `HIDE`, are skipped: a
@@ -72,8 +74,7 @@ pub fn canonical(name: &str) -> &str {
     }
 }
 
-/// An infix operator's precedence range, and whether it may repeat
-/// (`a + b + c`).
+/// An infix operator's precedence range.
 fn infix(op: &str) -> Option<(u8, u8)> {
     Some(match op {
         "=>" => (1, 1),
@@ -99,6 +100,80 @@ fn infix(op: &str) -> Option<(u8, u8)> {
         "^" | "^^" => (14, 14),
         _ => return None,
     })
+}
+
+/// Whether an infix operator may repeat without parentheses
+/// (`a + b + c`), as SANY allows (probed on SANY 2026.02.28).
+fn associative(op: &str) -> bool {
+    matches!(
+        op,
+        "/\\"
+            | "\\land"
+            | "\\/"
+            | "\\lor"
+            | "\\cdot"
+            | "@@"
+            | "\\cap"
+            | "\\intersect"
+            | "\\cup"
+            | "\\union"
+            | "##"
+            | "$"
+            | "$$"
+            | "??"
+            | "\\sqcap"
+            | "\\sqcup"
+            | "\\uplus"
+            | "(+)"
+            | "\\oplus"
+            | "+"
+            | "++"
+            | "%%"
+            | "|"
+            | "||"
+            | "(-)"
+            | "\\ominus"
+            | "-"
+            | "--"
+            | "&"
+            | "&&"
+            | "(.)"
+            | "\\odot"
+            | "(\\X)"
+            | "\\otimes"
+            | "*"
+            | "**"
+            | "\\bigcirc"
+            | "\\bullet"
+            | "\\o"
+            | "\\circ"
+            | "\\star"
+            | "\\X"
+            | "\\times"
+    )
+}
+
+/// An operator's name in SANY's messages: its synonyms as one.
+fn sany_name(op: &str) -> &str {
+    match op {
+        "\\land" => "/\\",
+        "\\lor" => "\\/",
+        "\\intersect" => "\\cap",
+        "\\union" => "\\cup",
+        "\\X" => "\\times",
+        "#" => "/=",
+        _ => canonical(op),
+    }
+}
+
+/// Whether `next` may follow `prev` at one level of an expression, `a prev
+/// b next c`, as SANY decides: their ranges apart (`prev` binds tighter,
+/// since a tighter `next` would be in `b`), or one associative operator.
+fn conflict(prev: (&str, u8, u8), next: (&str, u8, u8)) -> bool {
+    let (p, plo, phi) = prev;
+    let (n, nlo, nhi) = next;
+    let overlap = plo <= nhi && nlo <= phi;
+    overlap && !(sany_name(p) == sany_name(n) && associative(p))
 }
 
 /// A prefix operator's precedence: its operand binds tighter.
@@ -595,6 +670,9 @@ impl Parser {
         self.higher()?;
         let start = self.pos;
         let mut left = self.operand()?;
+        // The last infix operator at this level, with its range and
+        // place, for SANY's precedence conflicts.
+        let mut prev: Option<(&'static str, u8, u8, usize)> = None;
         while let Some(Tok::Op(op)) = self.tok(0).cloned() {
             self.higher()?;
             if is_postfix(op) {
@@ -619,8 +697,11 @@ impl Parser {
                 if min > 10 {
                     break;
                 }
+                self.precedence(prev, (op, 10, 13))?;
+                prev = Some((op, 10, 13, self.pos));
                 let mut sets = vec![left];
                 while self.eat_op("\\X") || self.eat_op("\\times") {
+                    self.prefix_minus(op, 13)?;
                     sets.push(self.expr_above(14)?);
                 }
                 left = self.wrap(start, ExprKind::Times(sets));
@@ -632,8 +713,11 @@ impl Parser {
             if lo < min {
                 break;
             }
+            self.precedence(prev, (op, lo, hi))?;
+            prev = Some((op, lo, hi, self.pos));
             let at = self.span_from(self.pos);
             self.pos += 1;
+            self.prefix_minus(op, hi)?;
             let right = self.expr_above(hi + 1)?;
             left = self.wrap(
                 start,
@@ -652,6 +736,44 @@ impl Parser {
             ));
         }
         Ok(())
+    }
+
+    /// SANY's precedence conflict between `prev`, the last infix operator
+    /// at this level (with its token's index), and `next`.
+    fn precedence(
+        &self,
+        prev: Option<(&'static str, u8, u8, usize)>,
+        next: (&str, u8, u8),
+    ) -> R<()> {
+        match prev {
+            Some((p, lo, hi, at)) if conflict((p, lo, hi), next) => {
+                self.conflict_at(at, p, sany_name(next.0))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// SANY's precedence conflict between infix `op`, binding up to `hi`,
+    /// and a prefix `-` opening its right operand (`a * -b`), whose 12 is
+    /// below what that operand needs; SANY names it `-.`.
+    fn prefix_minus(&self, op: &str, hi: u8) -> R<()> {
+        if hi >= 12 && matches!(self.tok(0), Some(Tok::Op("-"))) {
+            return self.conflict_at(self.pos - 1, op, "-.");
+        }
+        Ok(())
+    }
+
+    /// SANY's words for a precedence conflict, at operator `op`'s token.
+    fn conflict_at<T>(&self, at: usize, op: &str, next: &str) -> R<T> {
+        let (line, col) = self.tokens.get(at).map_or((0, 0), |t| (t.line, t.col));
+        Err(ParseError::Syntax {
+            message: format!(
+                "Precedence conflict between ops {} and {next}.",
+                sany_name(op)
+            ),
+            line,
+            col,
+        })
     }
 
     /// A prefix operator's application, a list of `/\` or `\/`, or a
