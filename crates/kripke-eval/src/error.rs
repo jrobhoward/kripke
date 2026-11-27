@@ -52,24 +52,55 @@ fn at(loc: &Option<Loc>) -> String {
     loc.as_ref().map_or_else(String::new, |l| format!(" ({l})"))
 }
 
-/// TLC's report of a variable read before it has a value.
-fn unassigned(variable: &str, primed: bool, loc: Option<&Loc>) -> String {
-    let mut out = String::new();
-    if primed {
-        out.push_str(
-            "TLC threw an unexpected exception.\n\
-             This was probably caused by an error in the spec or model.\n\
-             See the User Output or TLC Console for clues to what happened.\n\
-             The exception was a java.lang.RuntimeException\n: ",
-        );
+/// An evaluation error's message and place: on the next line where TLC's
+/// own message ends in it ([`Raised::EvaluatorAt`]), otherwise in
+/// parentheses, kripke's addition (TLC gives the place only in its nested
+/// positions).
+fn placed(message: &str, loc: &Option<Loc>, by: Raised) -> String {
+    match (by, loc) {
+        (Raised::EvaluatorAt, Some(l)) => format!("{message}\n{l}"),
+        _ => format!("{message}{}", at(loc)),
     }
-    out.push_str(&format!(
-        "In evaluation, the identifier {variable} is either undefined or not an operator."
-    ));
+}
+
+/// TLC's report of a variable read before it has a value.
+fn unassigned(variable: &str, loc: Option<&Loc>) -> String {
+    let mut out =
+        format!("In evaluation, the identifier {variable} is either undefined or not an operator.");
     if let Some(l) = loc {
         out.push_str(&format!("\n{l}"));
     }
     out
+}
+
+/// TLC's report of a Java exception, which is how it reports an error of
+/// its evaluator ([`Raised::Evaluator`]) in the next-state action or a
+/// successor's constraints, before the error's message.
+pub const JAVA_EXCEPTION: &str = "TLC threw an unexpected exception.\n\
+     This was probably caused by an error in the spec or model.\n\
+     See the User Output or TLC Console for clues to what happened.\n\
+     The exception was a java.lang.RuntimeException\n: ";
+
+/// Which part of TLC raises an evaluation error, which decides how TLC
+/// reports it (probed on TLC 2026.02.28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Raised {
+    /// A standard module's operator (`Head`, `\div`, `Len`, overflow,
+    /// `Assert`; TLC's `EvalException`), and kripke's own errors: reported
+    /// as they are wherever they happen.
+    Operator,
+    /// TLC's evaluator (its `Assert.fail`, a Java `RuntimeException`): a
+    /// function applied outside its domain, `EXCEPT` of a non-function. In
+    /// the next-state action and a successor's constraints TLC reports it
+    /// as a Java exception ([`JAVA_EXCEPTION`]); at an initial state's
+    /// invariant or constraint, followed by the state.
+    Evaluator,
+    /// As [`Raised::Evaluator`], with the place on the message's last line
+    /// in TLC's words: `CHOOSE` with no element, an `IF` whose condition
+    /// is no boolean, `CASE` with no true guard, `DOMAIN` or application
+    /// of a non-function, a missing field.
+    EvaluatorAt,
 }
 
 /// Why a standard module's operator fails on its arguments: reported as
@@ -188,18 +219,20 @@ pub enum EvalError {
     /// An evaluation error TLC reports: a value of the wrong kind, an
     /// argument outside a function's domain, `CHOOSE` with no element,
     /// overflow, a false `Assert`.
-    #[error("{message}{}", at(loc))]
+    #[error("{}", placed(message, loc, *by))]
     Eval {
         /// What went wrong.
         message: String,
         /// Where.
         loc: Option<Loc>,
+        /// Which part of TLC raises it.
+        by: Raised,
     },
     /// A variable read before it has a value: an unprimed one in the
     /// initial predicate, or a primed one in the next-state action. In
-    /// TLC's words, its place on the next line; in the next-state action
-    /// inside TLC's report of a Java exception, as TLC prints it.
-    #[error("{}", unassigned(variable, *primed, loc.as_ref()))]
+    /// TLC's words, its place on the next line; an error of TLC's
+    /// evaluator ([`Raised::EvaluatorAt`]).
+    #[error("{}", unassigned(variable, loc.as_ref()))]
     Unassigned {
         /// The variable.
         variable: String,
@@ -241,14 +274,37 @@ const FOUND: &str = "internal: ENABLED found a successor";
 pub(crate) type Fail = Box<EvalError>;
 
 impl EvalError {
-    /// An evaluation error at `loc`.
+    /// An evaluation error at `loc`, as a standard module's operator
+    /// raises it ([`Raised::Operator`]).
     #[cold]
     #[inline(never)]
     pub(crate) fn eval(message: impl fmt::Display, loc: Option<&Loc>) -> Fail {
+        Self::raised(message, loc, Raised::Operator)
+    }
+
+    /// An evaluation error at `loc`, raised as `by` says.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn raised(message: impl fmt::Display, loc: Option<&Loc>, by: Raised) -> Fail {
         Box::new(Self::Eval {
             message: message.to_string(),
             loc: loc.cloned(),
+            by,
         })
+    }
+
+    /// Whether TLC's evaluator raises it (a Java `RuntimeException` in
+    /// TLC), which TLC reports apart in the next-state action and at an
+    /// initial state.
+    #[must_use]
+    pub fn by_evaluator(&self) -> bool {
+        matches!(
+            self,
+            Self::Eval {
+                by: Raised::Evaluator | Raised::EvaluatorAt,
+                ..
+            } | Self::Unassigned { .. }
+        )
     }
 
     /// An unsupported construct at `loc`.
@@ -269,12 +325,13 @@ impl EvalError {
         Box::new(Self::Eval {
             message: FOUND.to_owned(),
             loc: None,
+            by: Raised::Operator,
         })
     }
 
     /// Whether `e` is [`EvalError::found`]'s.
     pub(crate) fn is_found(e: &Self) -> bool {
-        matches!(e, Self::Eval { message, loc: None } if message == FOUND)
+        matches!(e, Self::Eval { message, loc: None, .. } if message == FOUND)
     }
 
     /// A value error at `loc`.
@@ -284,3 +341,7 @@ impl EvalError {
         Self::eval(error, loc)
     }
 }
+
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod error_tests;

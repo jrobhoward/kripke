@@ -14,7 +14,7 @@ use bumpalo::collections::Vec as BumpVec;
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef};
 use kripke_value::{Bump, Value, elements, tlc_eq};
 
-use crate::error::{EvalError, Fail};
+use crate::error::{EvalError, Fail, Raised};
 use crate::eval::{Binding, Ctx, Env, Frames, Vars};
 use crate::model::Model;
 use crate::split::Action;
@@ -777,9 +777,10 @@ impl Model {
         }
         match other {
             Some(body) => self.action(body, env, mode, part, k),
-            None => Err(EvalError::eval(
+            None => Err(EvalError::raised(
                 "Attempted to evaluate a CASE with no conditions true.",
                 loc,
+                Raised::EvaluatorAt,
             )),
         }
     }

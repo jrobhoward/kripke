@@ -29,7 +29,7 @@ use kripke_value::{
     cardinality, contains, elements, tlc_cmp, tlc_eq, try_sort,
 };
 
-use crate::error::{EvalError, Fail};
+use crate::error::{EvalError, Fail, Raised};
 use crate::model::{ConstBinding, Model, Override, Point};
 use crate::stdlib::{self, StdOp};
 
@@ -506,12 +506,13 @@ impl Model {
     ) -> Result<bool, Fail> {
         match self.eval(e, env, ctx)? {
             Value::Bool(b) => Ok(b),
-            other => Err(EvalError::eval(
+            other => Err(EvalError::raised(
                 format!(
                     "A non-boolean expression ({}) was used as the condition of an IF.",
                     a_kind(&other)
                 ),
                 at,
+                Raised::EvaluatorAt,
             )),
         }
     }
@@ -1091,13 +1092,14 @@ impl Model {
             })
             .collect();
         let shown: Vec<String> = values.iter().map(|x| self.show_value(x)).collect();
-        Err(EvalError::eval(
+        Err(EvalError::raised(
             format!(
                 "Attempted to apply operator:\n{{ {}}}\nto arguments ({}), which is undefined.",
                 points.join(", "),
                 shown.join(", ")
             ),
             loc,
+            Raised::Evaluator,
         ))
     }
 
@@ -1912,20 +1914,27 @@ impl Model {
         arena: &'v Bump,
     ) -> Result<Value<'v>, Fail> {
         let missing = || {
-            let message = match (f, arg) {
-                // TLC's message for a record's missing field.
-                (Value::Record(_), Value::Str(field)) => format!(
-                    "Attempted to select nonexistent field \"{}\" from the record\n{}",
-                    self.symbols.text(*field),
-                    f.show(&self.symbols)
+            let (message, by) = match (f, arg) {
+                // TLC's message for a record's missing field, with its
+                // place.
+                (Value::Record(_), Value::Str(field)) => (
+                    format!(
+                        "Attempted to select nonexistent field \"{}\" from the record\n{}",
+                        self.symbols.text(*field),
+                        f.show(&self.symbols)
+                    ),
+                    Raised::EvaluatorAt,
                 ),
-                _ => format!(
-                    "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
-                    f.show(&self.symbols),
-                    arg.show(&self.symbols)
+                _ => (
+                    format!(
+                        "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
+                        f.show(&self.symbols),
+                        arg.show(&self.symbols)
+                    ),
+                    Raised::Evaluator,
                 ),
             };
-            EvalError::eval(message, loc)
+            EvalError::raised(message, loc, by)
         };
         match (*f, *arg) {
             (Value::Tuple(items), Value::Int(i)) => usize::try_from(i)
@@ -1981,9 +1990,10 @@ impl Model {
                 Err(missing())
             }
             _ if f.is_function() => Err(missing()),
-            _ => Err(EvalError::eval(
+            _ => Err(EvalError::raised(
                 format!("A non-function ({}) was applied as a function.", a_kind(f)),
                 loc,
+                Raised::EvaluatorAt,
             )),
         }
     }
@@ -2083,12 +2093,13 @@ impl Model {
                     values: replaced(arena, fcn.values, i, new),
                 })))
             }
-            _ => Err(EvalError::eval(
+            _ => Err(EvalError::raised(
                 format!(
                     "Attempted to apply EXCEPT construct to the value {}.",
                     f.show(&self.symbols)
                 ),
                 loc,
+                Raised::Evaluator,
             )),
         }
     }
@@ -2284,12 +2295,13 @@ impl Model {
             for (&(p, domain), &part) in vars.iter().zip(&parts) {
                 let set = self.eval(domain, inner, ctx)?;
                 if !contains(&set, &part, env.arena()).map_err(|e| EvalError::value(&e, loc))? {
-                    return Err(EvalError::eval(
+                    return Err(EvalError::raised(
                         format!(
                             "attempted to apply {label} to {}, which is not in its domain",
                             arg.show(&self.symbols)
                         ),
                         loc,
+                        Raised::Evaluator,
                     ));
                 }
                 inner = inner.bind(p, Binding::Value(part));
@@ -2731,12 +2743,13 @@ impl Model {
                     }
                     _ => {
                         let pairs = f.pairs().ok_or_else(|| {
-                            EvalError::eval(
+                            EvalError::raised(
                                 format!(
                                     "Attempted to apply the operator DOMAIN to a non-function\n({})",
                                     a_kind(&f)
                                 ),
                                 loc,
+                                Raised::EvaluatorAt,
                             )
                         })?;
                         self.set_of(Values::from_iter_in(pairs.map(|(k, _)| k), arena), loc)?
@@ -2824,9 +2837,10 @@ impl Model {
                 if let ControlFlow::Break(v) = chosen {
                     return Ok(v);
                 }
-                return Err(EvalError::eval(
+                return Err(EvalError::raised(
                     "Attempted to compute the value of an expression of form\nCHOOSE x \\in S: P, but no element of S satisfied P.",
                     loc,
+                    Raised::EvaluatorAt,
                 ));
             }
             BuiltIn::SetOfAll => {
@@ -2949,9 +2963,10 @@ impl Model {
                 match other {
                     Some(v) => self.arg_value(v, env, ctx)?,
                     None => {
-                        return Err(EvalError::eval(
+                        return Err(EvalError::raised(
                             "Attempted to evaluate a CASE with no conditions true.",
                             loc,
+                            Raised::EvaluatorAt,
                         ));
                     }
                 }

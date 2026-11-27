@@ -252,6 +252,13 @@ pub enum ErrorIn {
     /// Evaluating an action property: `Evaluating action property Name
     /// failed.`
     ActionProperty(String),
+    /// The next-state action, or a successor's constraints: TLC reports an
+    /// error of its evaluator ([`EvalError::by_evaluator`]) as a Java
+    /// exception, and the behavior up to the successor.
+    Next,
+    /// A constraint at an initial state: TLC follows an error of its
+    /// evaluator with the state.
+    InitialConstraint,
 }
 
 /// What a search wrote to its directory for `-recover`.
@@ -405,11 +412,17 @@ impl Search<'_, '_, '_> {
     fn admit_initial(&mut self, state: &[Value<'_>], arena: &Bump) -> Result<(), Stop> {
         let mut in_model = true;
         for c in &self.plan.constraints {
-            if !self
-                .model
-                .holds(c, state, arena)
-                .map_err(|e| Self::eval_error(e, None))?
-            {
+            let holds = self.model.holds(c, state, arena).map_err(|e| {
+                // TLC's depth after an initial state's constraint fails.
+                self.out.depth = 1;
+                Stop {
+                    error_in: Some(Box::new(ErrorIn::InitialConstraint)),
+                    verdict: Verdict::Error(e),
+                    at: None,
+                    then: Some(self.model.keep(state)),
+                }
+            })?;
+            if !holds {
                 in_model = false;
                 break;
             }

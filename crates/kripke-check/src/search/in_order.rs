@@ -72,7 +72,7 @@ impl InOrder<'_, '_> {
             }
             for (j, s) in succs.iter().enumerate() {
                 if let Some(e) = s.admit_error() {
-                    early = Some(Early::Admit(i, e.clone()));
+                    early = Some(Early::Admit(i, e.clone(), s.state));
                     break 'states;
                 }
                 if let Some(e) = s.store_error() {

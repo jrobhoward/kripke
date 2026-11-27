@@ -172,8 +172,9 @@ pub(super) enum Early {
     Failed(usize, EvalError),
     /// Frontier state `i` has no successors.
     Deadlock(usize),
-    /// Successor `j` of frontier state `i` could not be admitted.
-    Admit(usize, EvalError),
+    /// A successor of frontier state `i` could not be admitted: the
+    /// error, and the successor, the behavior's last state.
+    Admit(usize, EvalError, Option<State>),
     /// The kept successor at this place violates a property.
     Property(usize),
     /// Frontier state `i`'s expansion set `TLCSet("exit", TRUE)`.
@@ -186,7 +187,7 @@ pub(super) enum Early {
 pub(super) fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
     stop.into_iter()
         .chain(match early {
-            Some(Early::Failed(i, _) | Early::Deadlock(i) | Early::Admit(i, _)) => Some(*i),
+            Some(Early::Failed(i, _) | Early::Deadlock(i) | Early::Admit(i, ..)) => Some(*i),
             Some(Early::Exit(i)) => Some(i + 1),
             _ => None,
         })
@@ -199,7 +200,8 @@ pub(super) fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
 pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
     let at = |i: usize| Some(batch.parent(i));
     Some(match early {
-        Early::Failed(i, e) | Early::Admit(i, e) => (i, Search::eval_error(e, at(i))),
+        Early::Failed(i, e) => (i, next_error(e, at(i), None)),
+        Early::Admit(i, e, then) => (i, next_error(e, at(i), then)),
         Early::Deadlock(i) => (
             i,
             Stop {
@@ -222,10 +224,22 @@ pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
     })
 }
 
+/// A stop at an error in the next-state action or a successor's
+/// constraints, after `at`, and at the successor `then` if there is one.
+fn next_error(e: EvalError, at: Option<Place>, then: Option<State>) -> Stop {
+    Stop {
+        error_in: Some(Box::new(ErrorIn::Next)),
+        verdict: Verdict::Error(e),
+        at,
+        then,
+    }
+}
+
 pub(super) fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
     EvalError::Eval {
         message: e.to_string(),
         loc: None,
+        by: kripke_eval::Raised::Operator,
     }
 }
 
@@ -259,6 +273,7 @@ where
         return Expanded::Failed(EvalError::Eval {
             message: "internal: a queued state does not decode".to_owned(),
             loc: None,
+            by: kripke_eval::Raised::Operator,
         });
     };
     let mut rows = Vec::new();
@@ -298,6 +313,8 @@ where
                 goals: 0,
             };
             let mut hashes = Vec::new();
+            // Past the constraints: an error is then the fingerprint's.
+            let mut fingerprinting = false;
             let admitted = (|| -> Result<(), EvalError> {
                 set_level(level + 1);
                 for c in &plan.constraints {
@@ -313,6 +330,7 @@ where
                         return Ok(());
                     }
                 }
+                fingerprinting = true;
                 succ.fp = match plan.view {
                     Some(view) => view_fingerprint(model, plan, view, t, arena)?,
                     None => plan
@@ -324,6 +342,11 @@ where
             })();
             if let Err(e) = admitted {
                 succ.rare().admit_error = Some(e);
+                // A constraint's error ends the behavior at the successor,
+                // as TLC reports it; a fingerprint's at its parent.
+                if !fingerprinting {
+                    succ.state = Some(model.keep(t));
+                }
                 return succ;
             }
             set_level(level);

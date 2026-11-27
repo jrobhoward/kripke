@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use kripke_eval::{EvalError, Model, partial_state};
+use kripke_eval::{EvalError, JAVA_EXCEPTION, Model, partial_state};
 
 use crate::search::{ErrorIn, LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
@@ -306,7 +306,27 @@ pub fn result_lines(
         // TLC's frame by where: a header naming the invariant or action
         // property, and no behavior for an initial state's invariant.
         Verdict::Error(e) => match &outcome.error_in {
-            Some(ErrorIn::Invariant { initial: true, .. }) => out.push(format!("Error: {e}")),
+            // At an initial state: no behavior; an error of TLC's
+            // evaluator followed by the state.
+            Some(ErrorIn::Invariant { initial: true, .. } | ErrorIn::InitialConstraint) => {
+                out.push(format!("Error: {e}"));
+                if e.by_evaluator()
+                    && let Some(step) = outcome.trace.last()
+                {
+                    out.push("While working on the initial state:".to_owned());
+                    out.push(model.show_state(step.state));
+                    out.push(String::new());
+                }
+            }
+            // In the next-state action or a successor's constraints: an
+            // error of TLC's evaluator as TLC's report of a Java exception.
+            Some(ErrorIn::Next) => {
+                let java = if e.by_evaluator() { JAVA_EXCEPTION } else { "" };
+                out.push(format!("Error: {java}{e}"));
+                if !outcome.trace.is_empty() {
+                    behavior(&mut out);
+                }
+            }
             Some(ErrorIn::Invariant { name, .. }) => {
                 out.push(format!("Error: Evaluating invariant {name} failed."));
                 out.push(e.to_string());

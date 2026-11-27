@@ -523,6 +523,19 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Errors of TLC's own evaluator (a function applied outside its domain,
+  `CHOOSE` with no element, an `IF` whose condition is no boolean, `CASE`
+  with no true guard, `DOMAIN`, `EXCEPT` or application of a non-function, a
+  missing field, a point not given) are reported where they happen as TLC
+  reports them: in the next-state action and a successor's constraints as
+  TLC's report of a Java exception (`TLC threw an unexpected exception.`);
+  at an initial state's invariant or constraint followed by `While working
+  on the initial state:` and the state; with the place on the message's last
+  line where TLC's message ends in it, not in parentheses. A standard
+  module's errors (`Head`, `\div`, `Len`, overflow, `Assert`) stay as they
+  were, as in TLC. The behavior of an error in a constraint or action
+  constraint ends at the successor, as TLC's does, where it ended at its
+  parent; the depth after an initial state's constraint fails is TLC's 1.
 - `kripke-check`'s refusals are typed: `CheckError::Config` holds a
   `ConfigError` (a name without a definition, a `SYMMETRY` set refused, a
   `-reach` goal) and `CheckError::Unsupported` an `Unsupported` (a section,

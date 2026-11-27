@@ -1255,6 +1255,94 @@ fn kripke____evaluation_errors____are_framed_as_tlc_frames_them() {
 }
 
 #[test]
+fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "---- MODULE E ----\nEXTENDS Integers, Sequences, FiniteSets, TLC\nVARIABLES x, y\n";
+    let java = "Error: TLC threw an unexpected exception.\nThis was probably caused by an error in the spec or model.\nSee the User Output or TLC Console for clues to what happened.\nThe exception was a java.lang.RuntimeException\n: ";
+    let fcn = "Init == x = [i \\in {1, 2} |-> i] /\\ y = 0\n";
+    let one = "Init == x = 1 /\\ y = 0\n";
+    let up = "Next == x' = 2 /\\ y' = 0\n";
+    // Each: the module's rest, the configuration's checks, what TLC
+    // 2026.02.28 prints (its nested positions aside), what it does not.
+    let cases = [
+        // The next-state action: TLC's evaluator's error as a Java
+        // exception, a standard module's as it is.
+        (
+            format!("{fcn}Next == x' = x /\\ y' = x[3] + 1\n"),
+            "",
+            format!("{java}Attempted to apply function:\n<<1, 2>>\nto argument 3, which is not in the domain of the function. (line 5, col 24 to line 5, col 27 of module E)\nError: The behavior up to this point is:\n"),
+            "",
+        ),
+        (
+            format!("{fcn}Next == x' = x /\\ y' = CHOOSE n \\in {{}} : TRUE\n"),
+            "",
+            format!("{java}Attempted to compute the value of an expression of form\nCHOOSE x \\in S: P, but no element of S satisfied P.\nline 5, col 24 to line 5, col 45 of module E\n"),
+            "",
+        ),
+        (
+            format!("{fcn}Next == x' = x /\\ y' = Head(<<>>)\n"),
+            "",
+            "Error: Attempted to apply Head to the empty sequence.".to_owned(),
+            "unexpected exception",
+        ),
+        // A successor's constraint: as a Java exception, and the behavior
+        // up to the successor.
+        (
+            format!("{one}{up}Con == x = 1 \\/ (1 :> 2)[3] = 1\n"),
+            "CONSTRAINT Con",
+            format!("{java}Attempted to apply function:\n<<2>>\nto argument 3, which is not in the domain of the function. (line 6, col 17 to line 6, col 27 of module E)\nError: The behavior up to this point is:\nState 1: <Initial predicate>\n/\\ x = 1\n/\\ y = 0\n\nState 2: <Next line 5, col 9 to line 5, col 24 of module E>\n/\\ x = 2\n/\\ y = 0\n"),
+            "",
+        ),
+        (
+            "Init == x = 1 /\\ y = 0\nNext == x' = x + 1 /\\ y' = 0\nAC == x' < 3 \\/ DOMAIN 1 = {}\n".to_owned(),
+            "ACTION_CONSTRAINT AC",
+            format!("{java}Attempted to apply the operator DOMAIN to a non-function\n(an integer)\nline 6, col 17 to line 6, col 24 of module E\nError: The behavior up to this point is:\n"),
+            "",
+        ),
+        // An initial state's constraint or invariant: TLC's evaluator's
+        // error followed by the state, a standard module's not.
+        (
+            format!("{one}Next == UNCHANGED <<x, y>>\nCon == DOMAIN 1 = {{}}\n"),
+            "CONSTRAINT Con",
+            "Error: Attempted to apply the operator DOMAIN to a non-function\n(an integer)\nline 6, col 8 to line 6, col 15 of module E\nWhile working on the initial state:\n/\\ x = 1\n/\\ y = 0\n\n1 states generated, 0 distinct states found, 0 states left on queue.\nThe depth of the complete state graph search is 1.\n".to_owned(),
+            "",
+        ),
+        (
+            "Init == x \\in {1, 2} /\\ y = 0\nNext == UNCHANGED <<x, y>>\nInv == Head(<<>>) = 1\n"
+                .to_owned(),
+            "INVARIANT Inv",
+            "Error: Attempted to apply Head to the empty sequence.".to_owned(),
+            "While working",
+        ),
+    ];
+
+    for (body, checks, want, not) in cases {
+        std::fs::write(dir.path().join("E.tla"), format!("{head}{body}====\n")).unwrap();
+        std::fs::write(
+            dir.path().join("E.cfg"),
+            format!("INIT Init\nNEXT Next\n{checks}\n"),
+        )
+        .unwrap();
+        let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("E.cfg"))
+            .arg(dir.path().join("E.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap();
+
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(75), "{body}\n{text}");
+        assert!(text.contains(&want), "{body}\n{text}");
+        assert!(not.is_empty() || !text.contains(not), "{body}\n{text}");
+    }
+}
+
+#[test]
 fn kripke____semantic_errors____are_all_reported_as_sany_reports_them() {
     let dir = tempfile::tempdir().unwrap();
     let spec = dir.path().join("U.tla");
