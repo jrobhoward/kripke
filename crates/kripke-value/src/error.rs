@@ -49,6 +49,15 @@ pub enum ValueError {
     /// made it, which alone can test its predicate.
     #[error("a set filter over an infinite set, kept beyond the evaluation that made it")]
     Unkept,
+    /// `kSubset(k, S)` listed or counted with `k` outside `0..n`, `n`
+    /// the size of `S`, in the words of TLC's Java override.
+    #[error("k={k} and n={n}")]
+    KSubset {
+        /// The size asked for.
+        k: i32,
+        /// The size of the set.
+        n: u64,
+    },
     /// Bytes that are not a value written by [`crate::snapshot::write()`].
     #[error("not a value written by kripke: {0}")]
     Snapshot(&'static str),

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{cardinality, contains, elements};
+use super::{cardinality, contains, elements, elements_in_tlc_order};
 use crate::error::ValueError;
 use crate::order::tlc_eq;
 use crate::symbol::Symbols;
@@ -669,4 +669,100 @@ fn contains____empty_record_in_seq____is_true_as_in_tlc() {
     let got = contains(&seqs, &Value::EMPTY_RECORD, arena());
 
     assert_eq!(got, Ok(true));
+}
+
+fn ksubset(k: i32, n: i32) -> Value<'static> {
+    vlazy(LazySet::KSubset {
+        k,
+        base: Value::Interval(1, n),
+    })
+}
+
+fn sets(of: &[&[i32]]) -> Vec<Value<'static>> {
+    of.iter()
+        .map(|s| set(s.iter().map(|&n| int(n)).collect()))
+        .collect()
+}
+
+fn same(got: &[Value<'static>], want: &[Value<'static>]) -> bool {
+    got.len() == want.len()
+        && got
+            .iter()
+            .zip(want)
+            .all(|(a, b)| tlc_eq(a, b, arena()).unwrap())
+}
+
+#[test]
+fn elements_in_tlc_order____ksubset____lists_by_largest_element_first() {
+    let given = ksubset(2, 4);
+
+    let got = elements_in_tlc_order(&given, arena()).unwrap();
+
+    let want = sets(&[&[1, 2], &[1, 3], &[2, 3], &[1, 4], &[2, 4], &[3, 4]]);
+    assert!(same(got, &want));
+}
+
+#[test]
+fn elements____ksubset____lists_in_the_order_of_sets() {
+    let given = ksubset(3, 5);
+
+    let got = elements(&given, arena()).unwrap();
+
+    let want = sets(&[
+        &[1, 2, 3],
+        &[1, 2, 4],
+        &[1, 2, 5],
+        &[1, 3, 4],
+        &[1, 3, 5],
+        &[1, 4, 5],
+        &[2, 3, 4],
+        &[2, 3, 5],
+        &[2, 4, 5],
+        &[3, 4, 5],
+    ]);
+    assert!(same(got, &want));
+}
+
+#[test]
+fn elements_in_tlc_order____other_sets____are_normalized() {
+    let given = set(vec![int(3), int(1), int(2)]);
+
+    let got = elements_in_tlc_order(&given, arena()).unwrap();
+
+    assert!(same(got, &[int(1), int(2), int(3)]));
+}
+
+#[test]
+fn cardinality____ksubset____is_the_binomial_coefficient() {
+    let given = [ksubset(2, 4), ksubset(0, 3), ksubset(3, 3), ksubset(10, 20)];
+
+    let got: Vec<_> = given.iter().map(|s| cardinality(s).unwrap()).collect();
+
+    assert_eq!(got, [Some(6), Some(1), Some(1), Some(184_756)]);
+}
+
+#[test]
+fn cardinality____ksubset_past_its_set____is_refused_as_tlc_words_it() {
+    let given = [ksubset(4, 3), ksubset(-1, 3)];
+
+    let got: Vec<_> = given
+        .iter()
+        .map(|s| cardinality(s).unwrap_err().to_string())
+        .collect();
+
+    assert_eq!(got, ["k=4 and n=3", "k=-1 and n=3"]);
+}
+
+#[test]
+fn contains____ksubset____checks_size_and_members() {
+    let given = ksubset(2, 3);
+
+    let got = [
+        contains(&given, &set(vec![int(1), int(3)]), arena()).unwrap(),
+        contains(&given, &set(vec![int(1)]), arena()).unwrap(),
+        contains(&given, &set(vec![int(1), int(7)]), arena()).unwrap(),
+        contains(&ksubset(4, 3), &set(vec![int(1)]), arena()).unwrap(),
+    ];
+
+    assert_eq!(got, [true, false, false, false]);
 }

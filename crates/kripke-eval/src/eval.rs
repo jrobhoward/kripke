@@ -26,7 +26,7 @@ use std::fmt;
 
 use kripke_value::{
     BOOLEAN, Bump, Fields, FilterTest, LazySet, Pairs, Symbol, Value, ValueError, Values,
-    cardinality, contains, elements, tlc_cmp, tlc_eq, try_sort,
+    cardinality, contains, elements, elements_in_tlc_order, tlc_cmp, tlc_eq, try_sort,
 };
 
 use crate::error::{EvalError, Fail, Raised};
@@ -542,7 +542,7 @@ impl Model {
         self.eval_bool(arg_expr(arg)?, env, ctx)
     }
 
-    fn arg_value<'a, 'v>(
+    pub(crate) fn arg_value<'a, 'v>(
         &'a self,
         arg: &'a Arg,
         env: Env<'_, 'a, 'v>,
@@ -1031,7 +1031,7 @@ impl Model {
     }
 
     /// Applies an operator passed as an argument to values.
-    fn apply_op_values<'a, 'v>(
+    pub(crate) fn apply_op_values<'a, 'v>(
         &'a self,
         op: OpRef,
         values: &[Value<'v>],
@@ -1060,6 +1060,24 @@ impl Model {
             };
         };
         let def = self.spec.def(d);
+        if let Some(Override::Def(other)) = self.overrides[d.index()] {
+            return self.apply_op_values(OpRef::Def(other), values, env, ctx, loc);
+        }
+        // A standard module's operator passed by name (`FoldSet(+, 0, S)`):
+        // those that take their arguments' values.
+        if let (Some(op), None) = (self.std_ops[d.index()], &self.overrides[d.index()]) {
+            let print = &mut |vs: &[Value<'v>]| {
+                let shown: Vec<String> = vs.iter().map(|v| self.show_value(v)).collect();
+                crate::output::print(&shown.join("  "));
+            };
+            return match stdlib::apply(op, values, env.arena(), print, &|v| self.show_value(v)) {
+                Err(crate::error::StdError::NeedsEvaluator) => Err(EvalError::unsupported(
+                    format!("{} as an argument", def.name),
+                    loc,
+                )),
+                other => other.map_err(|e| EvalError::eval(e, loc)),
+            };
+        }
         if !self.plain_def(d) || def.params.len() != values.len() {
             return Err(EvalError::unsupported("this operator as an argument", loc));
         }
@@ -1252,6 +1270,7 @@ impl Model {
             StdOp::TlcGet | StdOp::TlcSet | StdOp::Assert => self.std_tlc(op, args, env, ctx, loc),
             StdOp::RandomElement | StdOp::RandomSubset => self.std_random(op, args, env, ctx, loc),
             StdOp::IoEnv | StdOp::JsonDeserialize(_) => self.std_io(op, args, env, ctx, loc),
+            StdOp::Community(op) => self.std_community(op, args, env, ctx, loc),
             _ => self.std_values(op, args, env, ctx, loc),
         }
     }
@@ -1719,7 +1738,9 @@ impl Model {
         let mut lists = Vec::with_capacity(bounds.len());
         for (b, set) in bounds.iter().zip(&domains) {
             let loc = b.domain.as_ref().and_then(|d| d.loc.as_ref());
-            lists.push(elements(set, env.arena()).map_err(|e| EvalError::value(&e, loc))?);
+            lists.push(
+                elements_in_tlc_order(set, env.arena()).map_err(|e| EvalError::value(&e, loc))?,
+            );
         }
         let mut walk = Walk {
             keep,
@@ -1839,7 +1860,7 @@ impl Model {
                 ));
             };
             let set = self.eval(domain, env, ctx)?;
-            let items = elements(&set, env.arena())
+            let items = elements_in_tlc_order(&set, env.arena())
                 .map_err(|e| EvalError::value(&e, domain.loc.as_ref()))?;
             if b.tuple {
                 dims.push((b, None, items));

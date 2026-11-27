@@ -8,6 +8,25 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- 39 more CommunityModules operators natively, as TLC's Java overrides
+  compute them (probed against TLC 2026.02.28 with CommunityModules'
+  jar): SequencesExt's `SetToSeq`, `SetToSeqs`, `AllSubSeqs`, the folds,
+  the selections, `Contains`, `IsPrefix`, `LongestCommonPrefix`,
+  `RemoveFirst`, `RemoveFirstMatch`, `Suffixes`; FiniteSetsExt's `FoldSet`,
+  `Quantify`, `kSubset`; Functions' `FoldFunction`, `FoldFunctionOnSet`,
+  `IsInjective`, `AntiFunction`; Bitwise's operators; Combinatorics'
+  `choose`; DyadicRationals' `Reduce`; Statistics' `ChiSquare`; IOUtils'
+  `atoi`; Json's `ToJson`, `ToJsonArray`, `ToJsonObject`, `JsonSerialize`
+  and `ndJsonSerialize`. Their definitions were slow (`SetToSeq(1..9)` ran
+  out of memory, `FoldSet` of 100,000 numbers took minutes), errors (`atoi`,
+  `Not(-1)`, `choose(30, 15)`), placeholders (`ChiSquare`), or gave other
+  values: the folds took a set's elements in the reverse of TLC's order,
+  `AllSubSeqs` gave subsequences reversed, `shiftR` of a negative number
+  kept its sign. CBOR's, GraphViz's and SVG's operators whose definitions
+  are placeholders are refused by name.
+- `kSubset(k, S)`'s subsets are enumerated by quantifiers, `CHOOSE`,
+  `x' \in S` and printing in the order of TLC's override (`{1, 2}, {1, 3},
+  {2, 3}, {1, 4}`), so the states found and the counterexample are TLC's.
 - A filter over a set that cannot be listed (`{n \in Nat : n > x'}`) reading
   the state being built, inside a set of records or functions
   (`[a : {n \in Nat : n > x'}]`), tested as TLC tests it, where kripke tried

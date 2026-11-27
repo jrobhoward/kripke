@@ -44,6 +44,7 @@ const DIFF: u8 = 20;
 const UNION: u8 = 21;
 const UNKEPT: u8 = 22;
 const TEXT: u8 = 23;
+const KSUBSET: u8 = 24;
 
 /// Appends `n` as LEB128.
 pub fn write_len(n: usize, out: &mut Vec<u8>) {
@@ -173,6 +174,11 @@ pub fn write(value: &Value<'_>, out: &mut Vec<u8>) {
                 out.push(UNION);
                 write(set, out);
             }
+            LazySet::KSubset { k, base } => {
+                out.push(KSUBSET);
+                write(&Value::Int(*k), out);
+                write(base, out);
+            }
             // Written as its elements, which is what it is kept as.
             LazySet::Filter { .. } => {
                 let scratch = bumpalo::Bump::new();
@@ -293,6 +299,15 @@ pub fn read<'t, A: Arena<'t>>(
         }
         PRODUCT => lazy(LazySet::Product(to.values(&items(input, symbols, to)?))),
         UNION => lazy(LazySet::Union(read(input, symbols, to)?)),
+        KSUBSET => {
+            let Value::Int(k) = read(input, symbols, to)? else {
+                return Err(ValueError::Snapshot("kSubset's size not an integer"));
+            };
+            lazy(LazySet::KSubset {
+                k,
+                base: read(input, symbols, to)?,
+            })
+        }
         UNKEPT => lazy(LazySet::Unkept),
         tag @ (CUP | CAP | DIFF) => {
             let a = read(input, symbols, to)?;

@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod action;
+mod community;
 mod error;
 mod eval;
 mod fold;

@@ -5,6 +5,7 @@
 
 use kripke_value::{Bump, LazySet, Pairs, Value, Values, cardinality, elements, tlc_eq};
 
+use crate::community::Cm;
 use crate::error::StdError;
 
 /// A standard-module operator kripke evaluates natively.
@@ -61,6 +62,8 @@ pub(crate) enum StdOp {
     SimplePath(bool),
     /// CommunityModules' `UndirectedGraphs!ConnectedComponents(G)`.
     ConnectedComponents,
+    /// A CommunityModules operator TLC overrides in Java.
+    Community(Cm),
     /// A standard-module operator kripke does not evaluate (yet).
     Unsupported,
 }
@@ -342,6 +345,7 @@ pub(crate) fn apply<'v>(
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents
+        | StdOp::Community(_)
         | StdOp::Unsupported => {
             return Err(StdError::NeedsEvaluator);
         }

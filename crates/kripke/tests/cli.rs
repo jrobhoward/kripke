@@ -719,6 +719,40 @@ fn kripke____community_graph_operators____are_native_as_in_tlc() {
 }
 
 #[test]
+fn kripke____community_overridden_operators____give_tlc_s_values() {
+    let got = kripke("Overrides", "Overrides", &[]);
+
+    // TLC 2026.02.28 with CommunityModules' Java overrides: every ASSUME
+    // holds, 43 generated, 7 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("43 states generated, 7 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____ksubset_in_an_action____is_walked_in_tlc_s_order() {
+    let got = kripke("Overrides", "OverridesPicked", &[]);
+
+    // TLC 2026.02.28 with CommunityModules: {2, 3} is found first, after 4
+    // states generated, 2 left on the queue.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains(
+            "State 2: <Next line 56, col 37 to line 56, col 42 of module Overrides>\nx = {2, 3}\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("4 states generated, 4 distinct states found, 2 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
