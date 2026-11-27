@@ -21,6 +21,19 @@ fn set(elements: Vec<Value<'static>>) -> Value<'static> {
 }
 
 #[test]
+fn tlc_eq____empty_record_and_empty_tuple____are_equal_as_in_tlc() {
+    let (record, tuple) = (Value::EMPTY_RECORD, vtuple(vec![]));
+
+    let got = (
+        tlc_eq(&record, &tuple, arena()),
+        tlc_eq(&tuple, &record, arena()),
+        tlc_cmp(&record, &tuple, arena()),
+    );
+
+    assert_eq!(got, (Ok(true), Ok(true), Ok(Ordering::Equal)));
+}
+
+#[test]
 fn tlc_cmp____strings____compare_by_intern_order_not_text() {
     let mut symbols = Symbols::new();
     let standby = Value::string(&mut symbols, "Standby");

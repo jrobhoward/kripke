@@ -118,10 +118,7 @@ fn int(v: &Value<'_>) -> Result<i32, StdError> {
 }
 
 fn seq<'v>(v: &Value<'v>) -> Result<&'v [Value<'v>], StdError> {
-    match *v {
-        Value::Tuple(items) => Ok(items),
-        other => Err(StdError::NotSequence(other.kind())),
-    }
+    v.as_seq().ok_or_else(|| StdError::NotSequence(v.kind()))
 }
 
 fn overflow<T>(r: Option<T>, what: &'static str) -> Result<T, StdError> {
@@ -157,16 +154,15 @@ pub(crate) fn apply<'v>(
 ) -> Result<Value<'v>, StdError> {
     let a = |i: usize| args.get(i).ok_or(StdError::MissingArgument);
     // The argument of `op` as a sequence, else TLC's error naming it.
-    let argument = |v: &Value<'v>, op: &'static str| match *v {
-        Value::Tuple(items) => Ok(items),
-        _ => Err(StdError::ArgumentNotSequence { op, shown: show(v) }),
+    let argument = |v: &Value<'v>, op: &'static str| {
+        v.as_seq()
+            .ok_or_else(|| StdError::ArgumentNotSequence { op, shown: show(v) })
     };
-    let form = |v: &Value<'v>, form: &'static str| match *v {
-        Value::Tuple(items) => Ok(items),
-        _ => Err(StdError::FormNotSequence {
+    let form = |v: &Value<'v>, form: &'static str| {
+        v.as_seq().ok_or_else(|| StdError::FormNotSequence {
             form,
             shown: show(v),
-        }),
+        })
     };
     // An operand of a comparison as an integer, else TLC's error naming it.
     let compared = |v: &Value<'v>, which: &'static str, op: &'static str| match *v {

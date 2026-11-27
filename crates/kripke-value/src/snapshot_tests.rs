@@ -152,6 +152,16 @@ fn read____lazy_sets____come_back_as_written() {
 }
 
 #[test]
+fn read____empty_record____comes_back_as_the_empty_record() {
+    let symbols = table();
+
+    let (got, left) = round_trip(&Value::EMPTY_RECORD, &symbols);
+
+    assert!(matches!(got, Value::Record([])), "{got:?}");
+    assert_eq!(left, 0);
+}
+
+#[test]
 fn read____symbol_past_the_table____is_refused() {
     let mut big = table();
     let far = big.intern("far");
@@ -208,13 +218,12 @@ fn read____values_not_in_their_normal_form____are_refused() {
     // `snapshot` fuzz target: a product of a set with repeats).
     let order = "a set or a domain not in TLC's order";
     let form = "a function in a tuple's or a record's form";
-    let cases: [(&[u8], &str); 7] = [
+    let cases: [(&[u8], &str); 6] = [
         (&[17, 1, 5, 5, 0, 0, 0, 0, 0], order),
         (&[5, 2, 2, 2, 0, 0, 0, 2, 1, 0, 0, 0], order),
         (&[9, 0], form),
         (&[9, 2, 2, 1, 0, 0, 0, 0, 2, 2, 0, 0, 0, 1], form),
         (&[9, 1, 3, 0, 0], form),
-        (&[8, 0], "an empty record (the empty tuple's form)"),
         (&[8, 2, 1, 0, 0, 0], "a record's fields out of order"),
     ];
 

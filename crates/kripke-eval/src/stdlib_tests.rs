@@ -156,3 +156,20 @@ fn apply____permutations____gives_every_bijection() {
 
     assert_eq!(kripke_value::cardinality(&got).unwrap(), Some(6));
 }
+
+#[test]
+fn apply____empty_record____is_the_empty_sequence_as_in_tlc() {
+    let empty = Value::EMPTY_RECORD;
+
+    let got = (
+        run(StdOp::Len, &[empty]).unwrap(),
+        run(StdOp::Append, &[empty, int(1)]).unwrap(),
+    );
+
+    assert!(tlc_eq(&got.0, &int(0), arena()).unwrap(), "{:?}", got.0);
+    assert!(
+        matches!(got.1, Value::Tuple([Value::Int(1)])),
+        "{:?}",
+        got.1
+    );
+}

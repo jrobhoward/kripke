@@ -35,6 +35,18 @@ fn encode____interval_and_enumerated_set____encode_alike() {
 }
 
 #[test]
+fn encode____empty_record_and_empty_tuple____encode_alike() {
+    let symbols = Symbols::new();
+
+    let got = (
+        bytes(&Value::EMPTY_RECORD, &symbols),
+        bytes(&vtuple(vec![]), &symbols),
+    );
+
+    assert_eq!(got.0, got.1);
+}
+
+#[test]
 fn encode____tuple_and_function_on_one_to_n____encode_alike() {
     let symbols = Symbols::new();
     let function = vfunction(vec![(int(1), int(7))]).unwrap();

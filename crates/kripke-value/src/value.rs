@@ -131,8 +131,8 @@ pub enum Value<'v> {
     /// A tuple or sequence: a function with domain `1..n`, or the empty
     /// function.
     Tuple(&'v [Value<'v>]),
-    /// A record: a function on a non-empty set of strings, fields in
-    /// symbol order.
+    /// A record: a function on a set of strings, fields in symbol order.
+    /// Empty only as TLC's Java operators make it ([`Value::EMPTY_RECORD`]).
     Record(&'v [(Symbol, Value<'v>)]),
     /// Any other function.
     Fcn(&'v Fcn<'v>),
@@ -152,6 +152,14 @@ impl<'v> Value<'v> {
     pub const EMPTY_SET: Self = Self::Set(&[]);
     /// The empty tuple.
     pub const EMPTY_TUPLE: Self = Self::Tuple(&[]);
+    /// The empty record, which TLC prints `[]`: what its Java operators give
+    /// for a record of no fields (Json's `{}`, the actions of
+    /// `TLCGet("stats")`), where every other way to the empty function gives
+    /// `<<>>`. It is the empty tuple in all but its printing: equal to it,
+    /// in the same place in TLC's order, with the same fingerprint (all
+    /// three treat functions alike, whatever their form), and a sequence to
+    /// the sequence operators ([`Value::as_seq`]).
+    pub const EMPTY_RECORD: Self = Self::Record(&[]);
 
     /// The string `text`, interned in `symbols`.
     pub fn string(symbols: &mut Symbols, text: &str) -> Self {
@@ -215,7 +223,7 @@ impl<'v> Value<'v> {
     /// [`ValueError::DuplicateField`] for a field given twice.
     pub fn record(mut fields: Fields<'v>) -> Result<Self, ValueError> {
         if fields.is_empty() {
-            return Ok(Self::EMPTY_TUPLE);
+            return Ok(Self::EMPTY_RECORD);
         }
         try_sort(&mut fields, |a, b| Ok::<_, ValueError>(a.0.cmp(&b.0)))?;
         if fields.windows(2).any(|w| w[0].0 == w[1].0) {
@@ -343,6 +351,17 @@ impl<'v> Value<'v> {
             (Value::Fcn(x), Value::Fcn(y)) => one(*x, *y),
             (Value::Lazy(x), Value::Lazy(y)) => one(*x, *y),
             _ => false,
+        }
+    }
+
+    /// A sequence's elements: a tuple's, or none for the empty record.
+    /// `None` for a value that is not a sequence in this form.
+    #[must_use]
+    pub fn as_seq(&self) -> Option<&'v [Value<'v>]> {
+        match *self {
+            Self::Tuple(items) => Some(items),
+            Self::Record([]) => Some(&[]),
+            _ => None,
         }
     }
 

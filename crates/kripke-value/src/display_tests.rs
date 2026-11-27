@@ -25,6 +25,8 @@ fn show____state_values____print_as_tlc_prints_them() {
         msg.show(&symbols).to_string(),
         q.show(&symbols).to_string(),
         vtuple(vec![]).show(&symbols).to_string(),
+        Value::EMPTY_RECORD.show(&symbols).to_string(),
+        Value::Interval(3, 1).show(&symbols).to_string(),
         vset(vec![b, a]).unwrap().show(&symbols).to_string(),
         Value::TRUE.show(&symbols).to_string(),
     ];
@@ -36,6 +38,8 @@ fn show____state_values____print_as_tlc_prints_them() {
             "[kind |-> \"sync\", e |-> 2]",
             "<<A, B>>",
             "<<>>",
+            "[]",
+            "{}",
             "{A, B}",
             "TRUE",
         ]

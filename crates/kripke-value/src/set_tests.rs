@@ -642,3 +642,31 @@ fn elements____infinite_descriptions____are_errors_not_lists() {
 
     assert!(got.iter().all(|e| *e), "{got:?}");
 }
+
+#[test]
+fn set____empty_record_and_empty_tuple____keeps_the_first_as_tlc() {
+    let symbols = Symbols::new();
+    let (record, tuple) = (Value::EMPTY_RECORD, vtuple(vec![]));
+
+    let got = [
+        vset(vec![record, tuple])
+            .unwrap()
+            .show(&symbols)
+            .to_string(),
+        vset(vec![tuple, record])
+            .unwrap()
+            .show(&symbols)
+            .to_string(),
+    ];
+
+    assert_eq!(got, ["{[]}", "{<<>>}"]);
+}
+
+#[test]
+fn contains____empty_record_in_seq____is_true_as_in_tlc() {
+    let seqs = vlazy(LazySet::Seq(set(vec![int(1)])));
+
+    let got = contains(&seqs, &Value::EMPTY_RECORD, arena());
+
+    assert_eq!(got, Ok(true));
+}

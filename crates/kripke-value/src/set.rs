@@ -418,7 +418,7 @@ fn lazy_contains<'v>(
             other => Err(not_member(other, "STRING")),
         },
         LazySet::Seq(s) => {
-            let Value::Tuple(items) = element else {
+            let Some(items) = element.as_seq() else {
                 return Err(not_member(element, "a set of sequences"));
             };
             for item in items.iter() {

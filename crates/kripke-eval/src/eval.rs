@@ -1373,7 +1373,7 @@ impl Model {
                 let [s, Arg::Op { op: test, .. }] = args else {
                     return Err(fail("expected a sequence and an operator".to_owned()));
                 };
-                let Value::Tuple(items) = self.arg_value(s, env, ctx)? else {
+                let Some(items) = self.arg_value(s, env, ctx)?.as_seq() else {
                     return Err(fail("expected a sequence".to_owned()));
                 };
                 let truth = |v: Value<'v>| -> Result<bool, Fail> {
@@ -2430,7 +2430,7 @@ impl Model {
             Value::record(fields).map_err(|e| EvalError::value(&e, loc))
         };
         let (no_actions, behavior) = if simulating {
-            let none = named(&[])?;
+            let none = Value::EMPTY_RECORD;
             let behavior = named(&[("id", int(st.traces)), ("actions", none)])?;
             (none, behavior)
         } else {

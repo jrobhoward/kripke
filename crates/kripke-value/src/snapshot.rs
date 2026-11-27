@@ -251,11 +251,6 @@ pub fn read<'t, A: Arena<'t>>(
         TUPLE => Value::Tuple(to.values(&items(input, symbols, to)?)),
         RECORD => {
             let fields = fields_in(input, symbols, to)?;
-            if fields.is_empty() {
-                return Err(ValueError::Snapshot(
-                    "an empty record (the empty tuple's form)",
-                ));
-            }
             fields_in_order(&fields)?;
             Value::Record(to.fields(&fields))
         }

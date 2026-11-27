@@ -834,6 +834,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The empty record, which TLC prints `[]`, is a value of its own, where
+  kripke printed `<<>>`: Json's `{}` (`JsonDeserialize`,
+  `ndJsonDeserialize`) and the actions of `TLCGet("stats")` after a
+  simulation. As in TLC it is equal to `<<>>`, has its fingerprint, is a
+  sequence to the sequence operators, and a set of both keeps the one
+  written first. An empty interval (`1..0`, `DOMAIN <<>>`) prints as TLC
+  prints it, `{}`.
 - kripke's own front end reports SANY's level error of an argument above
   what a definition's body allows its parameter (`F(x')` with `F(a) ==
   a'`, `Level error in applying operator F:`), the limit found through
@@ -841,9 +848,8 @@ All notable changes are recorded here. The format follows
   bound's set.
 - `TLCGet("stats")` after a simulation has TLC's `behavior` (`[id |-> N,
   actions |-> ...]`, `N` the traces made) and `actions` fields, in TLC's
-  order, so `TLCGet("stats").behavior.id` evaluates as in TLC; the actions,
-  which TLC gives as empty records (`[]`), print as `<<>>`, the value kripke
-  has for both.
+  order, so `TLCGet("stats").behavior.id` evaluates as in TLC; the actions
+  are TLC's empty records.
 - `Print` output while a trace is rebuilt is printed where TLC prints it:
   the output of the states TLC finds before the behavior's header there
   (all but the last for a deadlock or an error in the next-state action, all

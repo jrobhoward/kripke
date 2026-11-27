@@ -102,3 +102,12 @@ fn read____malformed____is_an_error() {
 
     assert!(got.unwrap_err().starts_with("Cannot parse JSON"));
 }
+
+#[test]
+fn read____empty_object____is_the_empty_record_as_in_tlc() {
+    let (s, arena) = (symbols(), Bump::new());
+
+    let got = read(r#"{"a": {}}"#, false, &s, &arena).unwrap();
+
+    assert_eq!(got.show(&s).to_string(), "[a |-> []]");
+}

@@ -1891,11 +1891,10 @@ fn kripke____postcondition_after_a_simulation____reads_its_stats_as_tlc() {
 
     let text = stdout(&holds);
     assert_eq!(holds.status.code(), Some(0), "{text}");
-    // TLC 2026.02.28 gives the actions as empty records, `[]`; kripke's
-    // values have no empty record apart from `<<>>`, equal to it.
+    // TLC 2026.02.28 gives the actions as empty records, `[]`.
     assert!(
         text.contains(
-            "[ traces |-> 3,\n  behavior |-> [id |-> 3, actions |-> <<>>],\n  worker |-> 0,\n  actions |-> <<>>,"
+            "[ traces |-> 3,\n  behavior |-> [id |-> 3, actions |-> []],\n  worker |-> 0,\n  actions |-> [],"
         ),
         "{text}"
     );

@@ -113,6 +113,8 @@ impl Display for Shown<'_> {
                 list(f, s, elements.iter(), ", ")?;
                 f.write_str("}")
             }
+            // Empty, the empty set, as TLC prints it.
+            Value::Interval(lo, hi) if hi < lo => f.write_str("{}"),
             Value::Interval(lo, hi) => write!(f, "{lo}..{hi}"),
             Value::Tuple(elements) => {
                 f.write_str("<<")?;

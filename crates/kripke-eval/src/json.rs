@@ -1,7 +1,7 @@
 //! The Json module's readers, as TLC's `tlc2.overrides.Json` gives them
 //! (probed against TLC 2026.02.28 with CommunityModules): an object is a
 //! record (a function of its keys where the specification never names
-//! one), an array a tuple, a string a string, `true` and `false`
+//! one; `{}` the empty record), an array a tuple, a string a string, `true` and `false`
 //! booleans, a number an integer, its fraction cut off and wrapped to 32
 //! bits as Java's `intValue` wraps it; `null` is refused.
 
@@ -68,6 +68,8 @@ fn value<'v>(
             }
             Value::Tuple(arena.alloc_slice_copy(&out))
         }
+        // `{}` is TLC's record of no fields, which it prints `[]`.
+        serde_json::Value::Object(fields) if fields.is_empty() => Value::EMPTY_RECORD,
         serde_json::Value::Object(fields) => {
             let mut pairs = Pairs::with_capacity_in(fields.len(), arena);
             for (k, v) in fields {
