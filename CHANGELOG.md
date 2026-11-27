@@ -523,6 +523,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An action applied to an argument that is not a constant (`\E s \in S :
+  Step(s, x)`) is one action, as TLC takes it, named after its operator at
+  the application's place (`<Step line 16, col 27 to line 16, col 36 of
+  module M>`), where kripke split its body into actions labeled with the
+  arguments (`<Step(1,x) line 13, ...>`).
 - The behavior graph of a run with liveness properties keeps each step in
   24 bytes rather than 48: on `EWD998`, 270 bytes a state found rather than
   576 (BASELINE.md, "The behavior graph's steps").

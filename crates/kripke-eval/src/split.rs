@@ -4,9 +4,11 @@
 //! expression that is none of these. Each action is named after the
 //! innermost definition it came from, with its arguments' values
 //! (`GoAloneUnanswered(A)`), and located at that definition's body; a
+//! definition applied to an argument that is not a constant is one action,
+//! named after it and located at the application, as TLC takes it. A
 //! trace labels each step with the action that took it.
 
-use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Loc, OpRef};
+use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level, Loc, OpRef};
 use kripke_value::Bump;
 
 use crate::error::{EvalError, Fail};
@@ -139,6 +141,22 @@ impl Model {
                 ..
             } if self.plain_def(*d) && !(args.is_empty() && self.precomputed[d.index()]) => {
                 let def = self.spec.def(*d);
+                // An argument that is not a constant (`Step(s, x)`): TLC
+                // takes the application whole, an action named after the
+                // operator at the application's place, rather than its body.
+                if args.iter().any(
+                    |a| matches!(a, Arg::Expr(x) if x.level.is_some_and(|l| l > Level::Constant)),
+                ) {
+                    let links = self.kept_links(env);
+                    out.push(Action {
+                        expr: e,
+                        links,
+                        top: env.top,
+                        label: def.name.clone(),
+                        loc: e.loc.clone(),
+                    });
+                    return Ok(());
+                }
                 let inner =
                     self.bind_args(&def.params, args, env, Ctx::CONSTANT, e.loc.as_ref())?;
                 let mut name = def.name.clone();

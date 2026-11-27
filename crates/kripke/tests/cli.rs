@@ -81,6 +81,11 @@ fn kripke____action_argument_of_a_variable____is_evaluated_in_each_state() {
     assert_eq!(got.status.code(), Some(11), "{text}");
     assert!(text.contains("Error: Deadlock reached."));
     assert!(text.contains("7 states generated, 4 distinct states found"));
+    // TLC takes the application whole: named after the operator, at the
+    // application's place, not split into `Step(1,x)` at its body.
+    assert!(
+        text.contains("State 2: <Step line 16, col 27 to line 16, col 36 of module ActionArgs>")
+    );
 }
 
 #[test]
