@@ -298,7 +298,8 @@ fn max_levels(b: BuiltIn) -> Option<&'static [Level]> {
 /// an argument above what its built-in operator allows (`x''`, `(x' = x) =
 /// []P`), and a `/\`, `\/`, `=>` or `<=>`, or a conjunction or disjunction
 /// list, with both a temporal formula and an action among its arguments
-/// (`x' = x /\ []P`). SANY's limits on a defined operator's arguments,
+/// (`x' = x /\ []P`), and an action under `[]` or `<>` not written as
+/// `[A]_v` or `<<A>>_v`. SANY's limits on a defined operator's arguments,
 /// which it derives from the operator's body, are not checked.
 pub(crate) fn errors(spec: &Spec) -> Vec<crate::error::SemanticError> {
     let mut found = Vec::new();
@@ -327,54 +328,8 @@ fn mixed_in(e: &Expr, found: &mut Vec<crate::error::SemanticError>) {
     match &e.kind {
         ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => {}
         ExprKind::Apply { op, args, bounds } => {
-            if let OpRef::BuiltIn(b) = op
-                && let Some(max) = max_levels(*b)
-            {
-                for (i, a) in args.iter().enumerate() {
-                    let limit = if max.len() == 1 {
-                        max.first()
-                    } else {
-                        max.get(i)
-                    };
-                    if let (Arg::Expr(x), Some(&limit)) = (a, limit)
-                        && x.level.is_some_and(|l| l > limit)
-                    {
-                        found.push(crate::error::SemanticError {
-                            at: e.loc.clone(),
-                            message: format!(
-                                "Level error in applying operator {}:\nThe level of argument {} exceeds the maximum level allowed by the operator.",
-                                b.sany_name(),
-                                i + 1
-                            ),
-                        });
-                    }
-                }
-            }
             if let OpRef::BuiltIn(b) = op {
-                let name = match b {
-                    BuiltIn::And => Some("\\land"),
-                    BuiltIn::Or => Some("\\lor"),
-                    BuiltIn::Implies => Some("=>"),
-                    BuiltIn::Equiv => Some("\\equiv"),
-                    BuiltIn::ConjList => Some("Conjunction list"),
-                    BuiltIn::DisjList => Some("Disjunction list"),
-                    _ => None,
-                };
-                let has = |level: Level| {
-                    args.iter()
-                        .any(|a| matches!(a, Arg::Expr(x) if x.level == Some(level)))
-                };
-                if let Some(name) = name
-                    && has(Level::Temporal)
-                    && has(Level::Action)
-                {
-                    found.push(crate::error::SemanticError {
-                        at: e.loc.clone(),
-                        message: format!(
-                            "{name} has both temporal formula and action as arguments."
-                        ),
-                    });
-                }
+                builtin_levels(e, *b, args, found);
             }
             for a in args {
                 if let Arg::Expr(x) = a {
@@ -400,5 +355,104 @@ fn mixed_in(e: &Expr, found: &mut Vec<crate::error::SemanticError>) {
             }
             mixed_in(body, found);
         }
+    }
+}
+
+/// SANY's level checks of one application of a built-in operator `b`.
+fn builtin_levels(
+    e: &Expr,
+    b: BuiltIn,
+    args: &[Arg],
+    found: &mut Vec<crate::error::SemanticError>,
+) {
+    above_max(e, b, args, found);
+    action_form(e, b, args, found);
+    mixed_connective(e, b, args, found);
+}
+
+/// An argument above the level its operator allows (`x''`).
+fn above_max(e: &Expr, b: BuiltIn, args: &[Arg], found: &mut Vec<crate::error::SemanticError>) {
+    if let Some(max) = max_levels(b) {
+        for (i, a) in args.iter().enumerate() {
+            let limit = if max.len() == 1 {
+                max.first()
+            } else {
+                max.get(i)
+            };
+            if let (Arg::Expr(x), Some(&limit)) = (a, limit)
+                && x.level.is_some_and(|l| l > limit)
+            {
+                found.push(crate::error::SemanticError {
+                    at: e.loc.clone(),
+                    message: format!(
+                        "Level error in applying operator {}:\nThe level of argument {} exceeds the maximum level allowed by the operator.",
+                        b.sany_name(),
+                        i + 1
+                    ),
+                });
+            }
+        }
+    }
+}
+
+/// An action under `[]` or `<>` only as `[A]_v` or `<<A>>_v`, as written
+/// (through a `LET`, not a definition's name).
+fn action_form(e: &Expr, b: BuiltIn, args: &[Arg], found: &mut Vec<crate::error::SemanticError>) {
+    if matches!(b, BuiltIn::Always | BuiltIn::Eventually)
+        && let [Arg::Expr(x)] = args
+        && x.level == Some(Level::Action)
+    {
+        let (form, message) = if b == BuiltIn::Always {
+            (
+                BuiltIn::SquareAct,
+                "[] followed by action not of form [A]_v.",
+            )
+        } else {
+            (
+                BuiltIn::AngleAct,
+                "<> followed by action not of form <<A>>_v.",
+            )
+        };
+        let mut inner = x;
+        while let ExprKind::Let { body, .. } | ExprKind::Label { body, .. } = &inner.kind {
+            inner = body;
+        }
+        if !matches!(inner.kind, ExprKind::Apply { op: OpRef::BuiltIn(f), .. } if f == form) {
+            found.push(crate::error::SemanticError {
+                at: e.loc.clone(),
+                message: message.to_owned(),
+            });
+        }
+    }
+}
+
+/// A temporal formula and an action under one connective (`x' = x /\ []P`).
+fn mixed_connective(
+    e: &Expr,
+    b: BuiltIn,
+    args: &[Arg],
+    found: &mut Vec<crate::error::SemanticError>,
+) {
+    let name = match b {
+        BuiltIn::And => Some("\\land"),
+        BuiltIn::Or => Some("\\lor"),
+        BuiltIn::Implies => Some("=>"),
+        BuiltIn::Equiv => Some("\\equiv"),
+        BuiltIn::ConjList => Some("Conjunction list"),
+        BuiltIn::DisjList => Some("Disjunction list"),
+        _ => None,
+    };
+    let has = |level: Level| {
+        args.iter()
+            .any(|a| matches!(a, Arg::Expr(x) if x.level == Some(level)))
+    };
+    if let Some(name) = name
+        && has(Level::Temporal)
+        && has(Level::Action)
+    {
+        found.push(crate::error::SemanticError {
+            at: e.loc.clone(),
+            message: format!("{name} has both temporal formula and action as arguments."),
+        });
     }
 }

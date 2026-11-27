@@ -452,7 +452,8 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     });
     let (searched, during, ended) = match (&mut view, &mut log) {
         (Some(v), Some(log)) => {
-            let mut transcript = Transcript::new(run_dir, TLC_PROGRESS_EVERY, Instant::now());
+            let mut transcript = Transcript::new(run_dir, TLC_PROGRESS_EVERY, Instant::now())
+                .warnings_off(args.no_warning);
             v.search(&model, &config, options, &mut transcript, &mut |line| {
                 log.write(line);
             })
@@ -473,7 +474,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
                 ..options.clone()
             };
             (
-                search(&model, &config, &options, run_dir),
+                search(&model, &config, &options, run_dir, args.no_warning),
                 Vec::new(),
                 Instant::now(),
             )
@@ -613,8 +614,10 @@ fn search(
     config: &Config,
     options: &Options,
     run_dir: String,
+    no_warning: bool,
 ) -> Result<Outcome, CheckError> {
-    let mut transcript = Transcript::new(run_dir, Duration::ZERO, Instant::now());
+    let mut transcript =
+        Transcript::new(run_dir, Duration::ZERO, Instant::now()).warnings_off(no_warning);
     let mut events = |event: Event| {
         if let Some(line) = transcript.line(&event, Instant::now(), SystemTime::now()) {
             println!("{line}");

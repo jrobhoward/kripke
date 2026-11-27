@@ -10,7 +10,7 @@ use kripke_eval::{Action, EvalError, Live, Model, Pred};
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level as ExprLevel, OpRef};
 use kripke_value::{Bump, Symbol, Value, elements};
 
-use crate::error::{CheckError, ConfigError, SymmetryError, Unsupported};
+use crate::error::{CheckError, ConfigError, SymmetryError, TemporalError, Unsupported};
 use crate::fingerprint::Fingerprinter;
 use crate::liveness::Liveness;
 
@@ -180,7 +180,7 @@ pub(super) struct Plan<'a> {
     pub(super) live: Option<Liveness<'a>>,
     /// TLC's warnings of constant-level invariants that hold, before
     /// anything else it prints.
-    pub(super) constant_invariants: Vec<String>,
+    pub(super) level_warnings: Vec<String>,
     /// TLC's warning of liveness properties under a specification
     /// without fairness, naming it, or without a specification.
     pub(super) unfair: Option<String>,
@@ -210,8 +210,10 @@ pub(super) fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a 
         })
 }
 
-/// TLC's checks of the configuration's invariants and constraints before
-/// the search: an invariant with primes or temporal operators refused, and
+/// TLC's checks of the configuration's invariants, properties and
+/// constraints before the search, and its warnings, in its order: an
+/// invariant with primes or temporal operators refused, a property of
+/// action level refused and one of state level warned of, and
 /// of a constant one that kripke keeps ([`Model::kept_constant`]), as TLC
 /// evaluates such definitions first: false refused, true warned of when an
 /// invariant; one that fails to evaluate is left to the search, as TLC
@@ -255,6 +257,35 @@ fn levels(model: &Model, config: &Config) -> Result<Vec<String>, CheckError> {
             None => {}
         }
     }
+    // A property of state level is checked at the initial states only, as
+    // TLC warns; one of action level TLC refuses.
+    for name in &config.properties {
+        let e = body(model, name)?;
+        match e.level {
+            Some(ExprLevel::Action) => {
+                return Err(ConfigError::ActionProperty {
+                    name: name.text.clone(),
+                    at: e
+                        .loc
+                        .as_ref()
+                        .map_or_else(|| "?".to_owned(), ToString::to_string),
+                }
+                .into());
+            }
+            Some(ExprLevel::State) => warnings.push(format!(
+                "The formula {n} is a state-level formula, but it was used as a PROPERTY (or \
+                 PROPERTIES), where a temporal formula is typically expected. State-level \
+                 formulas used as PROPERTY or PROPERTIES are only checked in the initial state. \
+                 To verify that the formula {n} holds in all states of every behavior, use \
+                 INVARIANT {n} instead. Alternatively, applying the \"always\" temporal operator \
+                 ([]) to the state-level formula {n} changes it into a temporal formula, \
+                 asserting that {n} holds in all states of every behavior. See \
+                 https://explain.tlapl.us/invariants-and-properties for additional details.",
+                n = name.text
+            )),
+            _ => {}
+        }
+    }
     for (what, names) in [
         ("constraint", &config.constraints),
         ("action constraint", &config.action_constraints),
@@ -286,6 +317,8 @@ pub(super) fn plan<'a>(
             return Err(Unsupported::Section(what).into());
         }
     }
+    // TLC's checks of the configuration's formulas come first.
+    let level_warnings = levels(model, config)?;
     let behavior = model.behavior(config)?;
     // No initial predicate either: a model of assumptions alone.
     if behavior.next.is_none() && !behavior.init.is_empty() {
@@ -338,7 +371,12 @@ pub(super) fn plan<'a>(
             .iter()
             .map(|f| model.temporal(f))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut live = Liveness::new(liveness, fairness).map_err(Unsupported::Temporal)?;
+        let mut live = Liveness::new(liveness, fairness).map_err(|e| match e {
+            TemporalError::Property { why, .. } if *why == TemporalError::ActionForm => {
+                CheckError::ActionForm
+            }
+            other => Unsupported::Temporal(other).into(),
+        })?;
         if let Some(next) = behavior.next {
             live.mark_next(model, next);
         }
@@ -368,9 +406,8 @@ pub(super) fn plan<'a>(
         }
         perms = subgroup(&perms).map_err(refuse)?;
     }
-    let constant_invariants = levels(model, config)?;
     Ok(Plan {
-        constant_invariants,
+        level_warnings,
         init: behavior.init,
         actions: match behavior.next {
             Some(next) => model.split(next)?,

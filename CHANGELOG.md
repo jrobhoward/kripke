@@ -824,6 +824,18 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A `PROPERTY` of action level (`P == x' = x`) is refused before the search
+  in TLC's words (`The formula P at ... is an action-level formula`, status
+  151), and one of state level is warned of (`... is only checked in the
+  initial state`), as TLC does; a property with an action other than as
+  `<>[]A` or `[]<>A` is refused in TLC's words alone (`Temporal formulas
+  containing actions must be of forms <>[]A or []<>A.`), where kripke said
+  `not supported: PROPERTY P: ...`. TLC's `-nowarning` is accepted, and its
+  hint (`(Use the -nowarning option to disable this warning.)`) follows the
+  first warning, as TLC prints it.
+- kripke's own front end reports SANY's error of an action under `[]` or
+  `<>` not written as `[A]_v` or `<<A>>_v` (`[] followed by action not of
+  form [A]_v.`), as written, so `[]B` with `B == [A]_v` too, as in SANY.
 - kripke's own front end reports SANY's level errors among its semantic
   errors, in SANY's words and places: an argument above what its built-in
   operator allows (`x''`, `(x' = x) = []P`, `[A]_(x')`: `Level error in

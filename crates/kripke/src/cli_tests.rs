@@ -44,6 +44,7 @@ fn parse____spec_alone____gives_tlc_defaults() {
             result: None,
             xml: None,
             tui: false,
+            no_warning: false,
             reach: Vec::new(),
         }
     );

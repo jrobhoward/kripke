@@ -91,7 +91,7 @@ fn line____recovered____counts_and_restarts_the_rate() {
 }
 
 #[test]
-fn line____warning____prints_it_as_a_warning() {
+fn line____warnings____are_printed_as_tlc_prints_them() {
     let mut t = Transcript::new(String::new(), Duration::ZERO, Instant::now());
 
     let got = t.line(
@@ -100,7 +100,26 @@ fn line____warning____prints_it_as_a_warning() {
         SystemTime::now(),
     );
 
-    assert_eq!(got.as_deref(), Some("Warning: fairness ignored"));
+    let second = t.line(
+        &Event::Warning("again".to_owned()),
+        Instant::now(),
+        SystemTime::now(),
+    );
+    let mut off = Transcript::new(String::new(), Duration::ZERO, Instant::now()).warnings_off(true);
+    let none = off.line(
+        &Event::Warning("fairness ignored".to_owned()),
+        Instant::now(),
+        SystemTime::now(),
+    );
+
+    // TLC's hint after its first warning only, and none at all with
+    // -nowarning.
+    assert_eq!(
+        got.as_deref(),
+        Some("Warning: fairness ignored\n(Use the -nowarning option to disable this warning.)")
+    );
+    assert_eq!(second.as_deref(), Some("Warning: again"));
+    assert_eq!(none, None);
 }
 
 #[test]

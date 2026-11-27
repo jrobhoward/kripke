@@ -1468,6 +1468,18 @@ fn kripke____invariants_and_constraints____are_checked_before_the_search_as_tlc_
             0,
             "Warning: Temporal properties (PROPERTY or PROPERTIES) are being verified without a behavior specification (SPECIFICATION). Only INIT and NEXT have been provided.".to_owned(),
         ),
+        (
+            "F == x = 0",
+            "PROPERTY F",
+            0,
+            "Warning: The formula F is a state-level formula, but it was used as a PROPERTY (or PROPERTIES), where a temporal formula is typically expected. State-level formulas used as PROPERTY or PROPERTIES are only checked in the initial state.".to_owned(),
+        ),
+        (
+            "F == x' = x",
+            "PROPERTY F",
+            151,
+            "Error: The formula F at line 7, col 6 to line 7, col 11 of module C is an action-level formula (i.e., it contains no temporal operators).".to_owned(),
+        ),
     ];
 
     for (def, check, status, want) in cases {
@@ -1493,6 +1505,47 @@ fn kripke____invariants_and_constraints____are_checked_before_the_search_as_tlc_
         assert_eq!(got.status.code(), Some(status), "{def}\n{text}");
         assert!(text.contains(&want), "{def}\n{text}");
     }
+}
+
+#[test]
+fn kripke____warnings____have_tlcs_hint_after_the_first_and_none_with_nowarning() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("W.tla"),
+        "---- MODULE W ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = x\nI == TRUE\nP == x = 0\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("W.cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT I\nPROPERTY P\n",
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("W.cfg"))
+            .arg(dir.path().join("W.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .args(extra)
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap()
+    };
+
+    let warned = stdout(&run(&[]));
+    let quiet = stdout(&run(&["-nowarning"]));
+
+    // TLC 2026.02.28's order, its hint once, after the first.
+    let hint = "(Use the -nowarning option to disable this warning.)";
+    let first = warned.find("Warning: The invariant I").unwrap();
+    let second = warned.find("Warning: The formula P").unwrap();
+    assert!(first < warned.find(hint).unwrap(), "{warned}");
+    assert!(warned.find(hint).unwrap() < second, "{warned}");
+    assert_eq!(warned.matches(hint).count(), 1, "{warned}");
+    assert!(!quiet.contains("Warning"), "{quiet}");
 }
 
 #[test]

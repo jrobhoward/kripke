@@ -79,6 +79,17 @@ pub enum ConfigError {
     /// The evaluator's own refusal of the configuration, in its words.
     #[error("{0}")]
     Model(String),
+    /// A `PROPERTY` of action level (primes, no temporal operator), in
+    /// TLC's words, with the place of its formula.
+    #[error(
+        "The formula {name} at {at} is an action-level formula (i.e., it contains no temporal operators). Only temporal-level (or state-level) formulas are allowed under PROPERTY or PROPERTIES. To check that action {name} holds in *every* step of the behavior, define a temporal property: Let A be the formula at {at}; rewrite A as [][A]_v, where v is a state function (typically the tuple of variables) (compare page 90 of Specifying Systems at https://lamport.azurewebsites.net/tla/book.html)."
+    )]
+    ActionProperty {
+        /// Its name in the configuration.
+        name: String,
+        /// Its formula's place.
+        at: String,
+    },
     /// A constant-level invariant or constraint that is false, in TLC's
     /// words.
     #[error("The {what} of {name} is equal to FALSE")]
@@ -128,6 +139,10 @@ pub enum CheckError {
         /// The system's reason.
         why: String,
     },
+    /// A temporal property with an action other than as `<>[]A` or
+    /// `[]<>A`, which TLC refuses in these words (its status 255).
+    #[error("{}", TemporalError::ActionForm)]
+    ActionForm,
     /// A worker panicked, which is a bug in kripke.
     #[error("internal: a {0} worker panicked")]
     WorkerPanicked(&'static str),

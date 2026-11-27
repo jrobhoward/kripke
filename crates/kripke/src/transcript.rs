@@ -14,6 +14,15 @@ pub(crate) struct Transcript {
     every: Duration,
     previous: Progress,
     last: Instant,
+    warnings: Warnings,
+}
+
+/// TLC's warnings so far: its hint to turn them off follows the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Warnings {
+    None,
+    Some,
+    Off,
 }
 
 impl Transcript {
@@ -31,7 +40,16 @@ impl Transcript {
                 left: 0,
             },
             last: now,
+            warnings: Warnings::None,
         }
+    }
+
+    /// The same, printing no warnings (`-nowarning`) when `off`.
+    pub(crate) fn warnings_off(mut self, off: bool) -> Self {
+        if off {
+            self.warnings = Warnings::Off;
+        }
+        self
     }
 
     /// The line `event` prints when it happens at `now`, wall-clock time
@@ -69,7 +87,17 @@ impl Transcript {
                     "Recovery completed. {distinct} states examined. {left} states on queue."
                 ))
             }
-            Event::Warning(w) => Some(format!("Warning: {w}")),
+            // TLC's hint follows its first warning.
+            Event::Warning(w) => match self.warnings {
+                Warnings::Off => None,
+                Warnings::Some => Some(format!("Warning: {w}")),
+                Warnings::None => {
+                    self.warnings = Warnings::Some;
+                    Some(format!(
+                        "Warning: {w}\n(Use the -nowarning option to disable this warning.)"
+                    ))
+                }
+            },
             Event::LivenessBranches(n) => Some(format!(
                 "Implied-temporal checking--satisfiability problem has {n} branches."
             )),

@@ -31,6 +31,7 @@ Options (TLC's spelling and meaning):
                       seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
+  -nowarning          print no warnings
   -help               this text
   -version            the version
 
@@ -108,6 +109,8 @@ pub struct CheckArgs {
     pub xml: Option<PathBuf>,
     /// `-tui`: show the search in the terminal view.
     pub tui: bool,
+    /// `-nowarning`: print none of TLC's warnings.
+    pub no_warning: bool,
     /// `-reach P,~Q`: reachability goals (not TLC's).
     pub reach: Vec<String>,
 }
@@ -140,6 +143,7 @@ struct Options {
     result: Option<PathBuf>,
     xml: Option<PathBuf>,
     tui: bool,
+    no_warning: bool,
     reach: Vec<String>,
 }
 
@@ -160,6 +164,7 @@ impl Default for Options {
             result: None,
             xml: None,
             tui: false,
+            no_warning: false,
             reach: Vec::new(),
         }
     }
@@ -226,6 +231,7 @@ where
         result: options.result,
         xml: options.xml,
         tui: options.tui,
+        no_warning: options.no_warning,
         reach: options.reach,
     })))
 }
@@ -240,6 +246,7 @@ fn apply(
     match option {
         "-deadlock" => options.check_deadlock = false,
         "-noGenerateSpecTE" => {}
+        "-nowarning" => options.no_warning = true,
         "-tui" if cfg!(feature = "tui") => options.tui = true,
         "-tui" => return Err(CliError::NotBuilt("-tui", "tui")),
         "-config" => options.config = Some(PathBuf::from(value(rest, "-config")?)),

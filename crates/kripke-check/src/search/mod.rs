@@ -822,7 +822,7 @@ pub fn check(
     });
     // TLC's order: its warnings, the liveness branches, the assumptions,
     // then the initial states.
-    for warning in &plan.constant_invariants {
+    for warning in &plan.level_warnings {
         events(Event::Warning(warning.clone()));
     }
     if let Some(warning) = &plan.unfair {

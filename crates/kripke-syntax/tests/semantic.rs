@@ -240,3 +240,30 @@ D == UNCHANGED x'
         want.map(|(l, b, e, m)| (l, b, e, m.to_owned())).to_vec()
     );
 }
+
+#[test]
+fn lower____an_action_under_always_or_eventually____only_as_sany_allows_it() {
+    let got = errors(
+        "---- MODULE N ----
+EXTENDS Naturals
+VARIABLE x
+B == [x' = x]_x
+P == [](x' = x)
+Q == <>([x' = x]_x)
+R == []B
+S == [][x' = x]_x /\\ <><<x' = x>>_x
+T == [](LET C == x' = x IN [C]_x)
+====
+",
+    );
+
+    let want = [
+        (5, 6, 15, "[] followed by action not of form [A]_v."),
+        (6, 6, 19, "<> followed by action not of form <<A>>_v."),
+        (7, 6, 8, "[] followed by action not of form [A]_v."),
+    ];
+    assert_eq!(
+        got,
+        want.map(|(l, b, e, m)| (l, b, e, m.to_owned())).to_vec()
+    );
+}
