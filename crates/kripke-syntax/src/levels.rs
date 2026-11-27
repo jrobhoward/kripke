@@ -11,10 +11,16 @@
 //! `SubstIn` raises its body's level to that of each substitute whose
 //! target the body depends on.
 //!
-//! [`errors`] then gives SANY's level errors of built-in operators, which
-//! the lowering reports with its other semantic errors.
+//! A definition's parameter may be no higher than every argument it is
+//! part of allows (SANY's level constraints): an argument of a built-in
+//! with a maximum level, or of a definition whose own parameter is
+//! limited, when the argument's level depends on the parameter. A `LET`
+//! definition's limits on the parameters around it hold for those.
+//!
+//! [`errors`] then gives SANY's level errors of built-in operators and of
+//! definitions, which the lowering reports with its other semantic errors.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kripke_ir::{Arg, BuiltIn, DeclKind, DefId, Expr, ExprKind, Level, OpRef, Spec};
 
@@ -53,21 +59,33 @@ struct Info {
     level: Level,
     params: Params,
     weights: Vec<bool>,
+    /// The most each parameter may be.
+    max: Vec<Level>,
+    /// Limits on parameters around it, for a `LET` definition.
+    outer: BTreeMap<Key, Level>,
 }
+
+/// The most each definition's parameters may be, by [`DefId`].
+pub(crate) type Maxima = Vec<Vec<Level>>;
 
 struct Levels {
     infos: Vec<Option<Info>>,
     busy: Vec<bool>,
+    /// The limits found so far on parameters, in the definition being
+    /// read.
+    limits: BTreeMap<Key, Level>,
     /// For each `EXCEPT` change being read, innermost last, the level of
     /// the changes before it, which its `@` stands for too.
     at: Vec<Level>,
 }
 
-/// Sets the level of every expression and definition of `spec`.
-pub(crate) fn assign(spec: &mut Spec) {
+/// Sets the level of every expression and definition of `spec`, and gives
+/// the most each definition's parameters may be.
+pub(crate) fn assign(spec: &mut Spec) -> Maxima {
     let mut l = Levels {
         infos: vec![None; spec.defs.len()],
         busy: vec![false; spec.defs.len()],
+        limits: BTreeMap::new(),
         at: Vec::new(),
     };
     for i in 0..spec.defs.len() {
@@ -83,6 +101,10 @@ pub(crate) fn assign(spec: &mut Spec) {
             spec.modules[m].assumes[a].body = body;
         }
     }
+    l.infos
+        .into_iter()
+        .map(|info| info.map(|i| i.max).unwrap_or_default())
+        .collect()
 }
 
 impl Levels {
@@ -101,18 +123,26 @@ impl Levels {
                 level: Level::Constant,
                 params: Params::new(),
                 weights: vec![true; arity],
+                max: vec![Level::Temporal; arity],
+                outer: BTreeMap::new(),
             };
         }
         self.busy[i] = true;
+        let around = std::mem::take(&mut self.limits);
         let mut body = std::mem::replace(&mut spec.defs[i].body, Expr::bare(ExprKind::Num(0)));
         let (level, mut params) = self.expr(spec, &mut body);
         spec.defs[i].body = body;
+        let mut outer = std::mem::replace(&mut self.limits, around);
         let own: Vec<Key> = spec.defs[i]
             .params
             .iter()
             .map(|p| Key::Param(p.index()))
             .collect();
         let weights = own.iter().map(|k| params.contains(k)).collect();
+        let max = own
+            .iter()
+            .map(|k| outer.remove(k).unwrap_or(Level::Temporal))
+            .collect();
         for k in &own {
             params.remove(k);
         }
@@ -121,10 +151,20 @@ impl Levels {
             level,
             params,
             weights,
+            max,
+            outer,
         };
         self.busy[i] = false;
         self.infos[i] = Some(info.clone());
         info
+    }
+
+    /// Limits `key`, a parameter, to `level`.
+    fn limit(&mut self, key: Key, level: Level) {
+        if let Key::Param(_) = key {
+            let at = self.limits.entry(key).or_insert(Level::Temporal);
+            *at = (*at).min(level);
+        }
     }
 
     /// An operator's level, level parameters, and whether it weighs
@@ -134,6 +174,9 @@ impl Levels {
             OpRef::BuiltIn(_) => (Level::Constant, Params::new(), None),
             OpRef::Def(id) => {
                 let info = self.def(spec, id);
+                for (&k, &l) in &info.outer {
+                    self.limit(k, l);
+                }
                 (info.level, info.params, Some(info.weights))
             }
             OpRef::Decl(d) => {
@@ -172,6 +215,11 @@ impl Levels {
             ExprKind::Apply { op, args, bounds } => {
                 let op = *op;
                 let (mut level, mut params, weights) = self.operator(spec, op);
+                let maxima = match op {
+                    OpRef::BuiltIn(b) => max_levels(b).map(<[Level]>::to_vec),
+                    OpRef::Def(id) => self.infos[id.index()].as_ref().map(|i| i.max.clone()),
+                    _ => None,
+                };
                 // `[f EXCEPT ![1] = a, ![2] = @]`: the second `@` is of
                 // `f` after the first change.
                 let except = op == OpRef::BuiltIn(BuiltIn::Except);
@@ -184,6 +232,11 @@ impl Levels {
                     if except && i > 0 {
                         self.at.pop();
                         before = before.max(l);
+                    }
+                    if let Some(limit) = maxima.as_deref().and_then(|m| limit_of(m, i)) {
+                        for &k in &p {
+                            self.limit(k, limit);
+                        }
                     }
                     let weighs = match (op, &weights) {
                         (OpRef::BuiltIn(b), _) => {
@@ -218,7 +271,10 @@ impl Levels {
             }
             ExprKind::Let { defs, body } => {
                 for &d in defs.iter() {
-                    self.def(spec, d);
+                    let info = self.def(spec, d);
+                    for (&k, &l) in &info.outer {
+                        self.limit(k, l);
+                    }
                 }
                 self.expr(spec, body)
             }
@@ -247,6 +303,16 @@ impl Levels {
         };
         e.level = Some(level);
         (level, params)
+    }
+}
+
+/// The most `max`, a built-in's or a definition's limits, allows argument
+/// `i`: one limit for every argument, or one each.
+fn limit_of(max: &[Level], i: usize) -> Option<Level> {
+    if max.len() == 1 {
+        max.first().copied()
+    } else {
+        max.get(i).copied()
     }
 }
 
@@ -299,16 +365,22 @@ fn max_levels(b: BuiltIn) -> Option<&'static [Level]> {
 /// []P`), and a `/\`, `\/`, `=>` or `<=>`, or a conjunction or disjunction
 /// list, with both a temporal formula and an action among its arguments
 /// (`x' = x /\ []P`), and an action under `[]` or `<>` not written as
-/// `[A]_v` or `<<A>>_v`. SANY's limits on a defined operator's arguments,
-/// which it derives from the operator's body, are not checked.
-pub(crate) fn errors(spec: &Spec) -> Vec<crate::error::SemanticError> {
+/// `[A]_v` or `<<A>>_v`; and an argument above what a definition's body
+/// allows its parameter (`F(x')` with `F(a) == a'`), by `maxima`
+/// ([`assign`]'s).
+pub(crate) fn errors(spec: &Spec, maxima: &Maxima) -> Vec<crate::error::SemanticError> {
     let mut found = Vec::new();
+    let mut walk = Walk {
+        spec,
+        maxima,
+        found: &mut found,
+    };
     for def in &spec.defs {
-        mixed_in(&def.body, &mut found);
+        walk.mixed_in(&def.body);
     }
     for module in &spec.modules {
         for assume in &module.assumes {
-            mixed_in(&assume.body, &mut found);
+            walk.mixed_in(&assume.body);
         }
     }
     let module = |e: &crate::error::SemanticError| {
@@ -324,36 +396,69 @@ pub(crate) fn errors(spec: &Spec) -> Vec<crate::error::SemanticError> {
     found
 }
 
-fn mixed_in(e: &Expr, found: &mut Vec<crate::error::SemanticError>) {
-    match &e.kind {
-        ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => {}
-        ExprKind::Apply { op, args, bounds } => {
-            if let OpRef::BuiltIn(b) = op {
-                builtin_levels(e, *b, args, found);
-            }
-            for a in args {
-                if let Arg::Expr(x) = a {
-                    mixed_in(x, found);
+/// The walk of [`errors`].
+struct Walk<'a> {
+    spec: &'a Spec,
+    maxima: &'a Maxima,
+    found: &'a mut Vec<crate::error::SemanticError>,
+}
+
+impl Walk<'_> {
+    fn mixed_in(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => {}
+            ExprKind::Apply { op, args, bounds } => {
+                match op {
+                    OpRef::BuiltIn(b) => builtin_levels(e, *b, args, self.found),
+                    OpRef::Def(id) => self.def_levels(e, *id, args),
+                    _ => {}
+                }
+                for a in args {
+                    if let Arg::Expr(x) = a {
+                        self.mixed_in(x);
+                    }
+                }
+                for b in bounds {
+                    if let Some(domain) = &b.domain {
+                        self.mixed_in(domain);
+                    }
                 }
             }
-            for b in bounds {
-                if let Some(domain) = &b.domain {
-                    mixed_in(domain, found);
+            ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => self.mixed_in(body),
+            ExprKind::At { base, path } => {
+                self.mixed_in(base);
+                self.mixed_in(path);
+            }
+            ExprKind::SubstIn { substs, body } => {
+                for s in substs {
+                    if let Arg::Expr(x) = &s.with {
+                        self.mixed_in(x);
+                    }
                 }
+                self.mixed_in(body);
             }
         }
-        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => mixed_in(body, found),
-        ExprKind::At { base, path } => {
-            mixed_in(base, found);
-            mixed_in(path, found);
-        }
-        ExprKind::SubstIn { substs, body } => {
-            for s in substs {
-                if let Arg::Expr(x) = &s.with {
-                    mixed_in(x, found);
-                }
+    }
+
+    /// An argument of definition `id` above what its body allows the
+    /// parameter, in SANY's words.
+    fn def_levels(&mut self, e: &Expr, id: DefId, args: &[Arg]) {
+        let Some(max) = self.maxima.get(id.index()) else {
+            return;
+        };
+        for (i, a) in args.iter().enumerate() {
+            if let (Arg::Expr(x), Some(&limit)) = (a, max.get(i))
+                && x.level.is_some_and(|l| l > limit)
+            {
+                self.found.push(crate::error::SemanticError {
+                    at: e.loc.clone(),
+                    message: format!(
+                        "Level error in applying operator {}:\nThe level of argument {} exceeds the maximum level allowed by the operator.",
+                        self.spec.def(id).name,
+                        i + 1
+                    ),
+                });
             }
-            mixed_in(body, found);
         }
     }
 }

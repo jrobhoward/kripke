@@ -834,6 +834,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- kripke's own front end reports SANY's level error of an argument above
+  what a definition's body allows its parameter (`F(x')` with `F(a) ==
+  a'`, `Level error in applying operator F:`), the limit found through
+  `LET` and other definitions as SANY finds it, not through `ENABLED` or a
+  bound's set.
 - `TLCGet("stats")` after a simulation has TLC's `behavior` (`[id |-> N,
   actions |-> ...]`, `N` the traces made) and `actions` fields, in TLC's
   order, so `TLCGet("stats").behavior.id` evaluates as in TLC; the actions,

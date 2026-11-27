@@ -242,6 +242,68 @@ D == UNCHANGED x'
 }
 
 #[test]
+fn lower____an_argument_above_what_a_definition_allows____is_reported_as_sany_does() {
+    let got = errors(
+        "---- MODULE M ----
+EXTENDS Naturals
+VARIABLE x
+F(a) == (a + 1)'
+G(a, b) == a' /\\ [x' = 1]_b
+H(a) == LET y == a' IN y
+K(a) == F(a)
+E(a) == (ENABLED a)'
+Q(a) == \\E y \\in a : y' = 1
+T1 == F(x')
+T2 == G(x, x) /\\ G(x', x) /\\ G(x, x')
+T3 == H(x')
+T4 == K(x')
+T5 == E(x' = x) /\\ Q({x'})
+====
+",
+    );
+
+    // SANY 2026.02.28: a parameter limited by where its body puts it,
+    // through a `LET` and another definition, not through `ENABLED` or a
+    // bound's set.
+    let want = [
+        (
+            10,
+            7,
+            11,
+            "Level error in applying operator F:\nThe level of argument 1 exceeds the maximum level allowed by the operator.",
+        ),
+        (
+            11,
+            18,
+            25,
+            "Level error in applying operator G:\nThe level of argument 1 exceeds the maximum level allowed by the operator.",
+        ),
+        (
+            11,
+            30,
+            37,
+            "Level error in applying operator G:\nThe level of argument 2 exceeds the maximum level allowed by the operator.",
+        ),
+        (
+            12,
+            7,
+            11,
+            "Level error in applying operator H:\nThe level of argument 1 exceeds the maximum level allowed by the operator.",
+        ),
+        (
+            13,
+            7,
+            11,
+            "Level error in applying operator K:\nThe level of argument 1 exceeds the maximum level allowed by the operator.",
+        ),
+    ];
+    assert_eq!(
+        got,
+        want.map(|(l, b, e, m)| (l, b, e, m.to_owned())).to_vec()
+    );
+}
+
+#[test]
 fn lower____an_action_under_always_or_eventually____only_as_sany_allows_it() {
     let got = errors(
         "---- MODULE N ----
