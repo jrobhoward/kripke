@@ -31,6 +31,27 @@ fn explore____counter____gives_tlc_counts() {
 }
 
 #[test]
+fn explore____constant_subexpressions_kept____gives_tlc_counts() {
+    let (model, config) = fixture("Folded");
+
+    let got = explore(&model, &config, true).unwrap();
+
+    // TLC: 5 states generated, 4 distinct states found, depth 4, no error:
+    // the sets kept are the ones evaluated, and what is of `x` or of a
+    // bound variable is evaluated in each state.
+    assert_eq!(
+        got,
+        Explored {
+            initial: 1,
+            distinct: 4,
+            generated: 5,
+            depth: 4,
+            violation: None
+        }
+    );
+}
+
+#[test]
 fn explore____shapes_without_deadlock____gives_tlc_counts() {
     let (model, config) = fixture("Shapes");
 

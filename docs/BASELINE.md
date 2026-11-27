@@ -566,3 +566,22 @@ As "Fingerprint store" above (16 workers, `-checkpoint 0`, a table of 2³⁰ slo
 | ffcbc32 | 9 min 25 s | 9.9 GB | the same, and the reached-set digest of the run with a table of 2²² slots |
 
 The peak is no longer the move: the shards of whole fingerprints before it (268 million at about 34 bytes) and the table after it (8 GB) are never held together. The time is also that of everything since 2026-11-23 (values in arenas, phases 2 and 3 beside the next batch), not of the store alone.
+
+### MCBoulanger, profiled (E3b, 2026-11-27)
+
+The 16-core machine idle, `MCBoulanger` (tlaplus/Examples; 63,482,135 states generated, 7,866,982 distinct, depth 84, no error), one worker pinned to a core, kripke's ordinary release builds (not profile-guided: the profile-guided build of 8d45242 took 540.5 s on 2026-11-27, "MCBoulanger at one worker").
+
+**Counters** (`perf stat`, 60 s each from the start): kripke 448 billion instructions in 222 billion cycles (2.02 a cycle, 1.45% of branches missed), TLC 428 billion in 221 billion (1.93, 0.86%). The two run their instructions equally fast; kripke, at 7.0 million states generated a minute against TLC's 12.4 million, ran nearly twice as many a state.
+
+**Where the time was** (`perf` with call graphs for kripke, Java Flight Recorder's execution samples for TLC): kripke spent 74% of its time under the invariants' check, TLC about 50% (`Worker.doNextCheckInvariants`; most of its samples' stacks are cut at 64 frames, so at least that). TLC checks a state's invariants when it is new; kripke checked them for every successor not yet in the set of seen states, so for each occurrence of a new state among a batch's successors, and each state here is generated eight times. In what was left, sorting sets and comparing values were 14%: `TypeOK`'s and `IInv`'s sets (`{"ncs", "e1", "exit"}`, `[Procs -> Nat]`, `Nat \cup {-1}`) were built again at each evaluation, where TLC evaluates a constant expression once.
+
+| Build | Whole run, one worker | Peak memory |
+| --- | --- | --- |
+| be06844 (before) | 615.7 s | 0.46 GB |
+| 3d72047: a new state's invariants checked once a batch | 440.4 s | 0.48 GB |
+| and constant subexpressions evaluated once | 365.8 s | 0.49 GB |
+| TLC 2026.02.28 (2026-11-27, "MCBoulanger at one worker") | 320.5 s | 9.11 GB |
+
+The counts are the same in every row. After both, `perf` puts 71% of kripke's time under predicates (invariants 35%, the rest the state constraint, evaluated for each successor), with `Model::builtin` 18% and `Model::place` 13% by themselves.
+
+Checks: bulkhead's 60 quick configurations give 7cf55c1's output byte for byte after each of the two (16 workers; one worker too for the first). tlaplus/Examples against its manifests (8 workers, 30 s a model) with both: 150 the same, 9 different, 24 not compared, as on 2026-11-26 but for `MCKVSSafetySmall`, which now ends within the 30 s.

@@ -549,6 +549,16 @@ All notable changes are recorded here. The format follows
   `-recover` goes on from it. The 3 × 3 × 3 cube scrambled with seven turns
   (96 million states on the queue) takes 8.4 GB where it took 23.7, in
   84.8 s against 87.9 (BASELINE.md, "The queue on disk").
+- Constant subexpressions are evaluated once, as TLC evaluates them: a set
+  written out in an invariant or a guard (`pc[i] \in {"e2", "e3"}`), a set
+  of functions (`[Procs -> Nat]`), a range or sum of constants, which were
+  built, and a set sorted, at every evaluation. Kept are expressions of
+  literals, declared constants, constant definitions and the operators of
+  values, naming no variable and no bound variable but their own; not what
+  prints or reads the run's state, nor a function written over its domain.
+  With the invariants checked once, `MCBoulanger` at one worker takes
+  365.8 s where it took 615.7 s (TLC 320.5 s; BASELINE.md, "MCBoulanger,
+  profiled").
 - A new state's invariants are checked once, as TLC checks them, where
   every occurrence of it among a batch's successors was checked: a worker
   claims a successor's fingerprint before checking it, and the first

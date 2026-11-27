@@ -472,7 +472,23 @@ impl Model {
                 env.end(mark);
                 value
             }
-            ExprKind::Apply { op, args, bounds } => self.apply(*op, args, bounds, e, env, ctx),
+            ExprKind::Apply { op, args, bounds } => {
+                // A constant subexpression evaluated once, as TLC's are.
+                if e.level == Some(Level::Constant)
+                    && !(args.is_empty() && bounds.is_empty())
+                    && let Some(slot) = self.folded.slot(e)
+                {
+                    if let Some(v) = slot.get() {
+                        return Ok(*v);
+                    }
+                    let v = self.apply(*op, args, bounds, e, env, ctx)?;
+                    if !v.holds_filter() {
+                        let _ = slot.set(self.keep_value(&v));
+                    }
+                    return Ok(v);
+                }
+                self.apply(*op, args, bounds, e, env, ctx)
+            }
         }
     }
 

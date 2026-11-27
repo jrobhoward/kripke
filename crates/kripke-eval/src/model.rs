@@ -8,6 +8,7 @@ use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, ModuleId, Op
 use kripke_value::{Bump, Herd, Symbol, Symbols, Value, Values, pprint};
 
 use crate::error::{BindError, EvalError};
+use crate::fold::Folded;
 use crate::stdlib::StdOp;
 
 /// A state kept past the evaluation that made it, in the model's arena
@@ -77,6 +78,8 @@ pub struct Model {
     pub(crate) variables: Vec<DeclId>,
     pub(crate) slots: Vec<Option<usize>>,
     pub(crate) cache: Vec<OnceLock<Value<'static>>>,
+    /// The constant subexpressions evaluated once ([`crate::fold`]).
+    pub(crate) folded: Folded,
     /// The definitions TLC computes once, as constants: those of a
     /// module (not of a `LET`, whose body may use the parameters around
     /// it), with no parameters, at constant level.
@@ -254,6 +257,7 @@ impl Model {
             variables,
             slots,
             cache,
+            folded: Folded::none(),
             precomputed,
             ghosts: {
                 let mut next = root.variables.len();
@@ -275,6 +279,39 @@ impl Model {
             spec,
         };
         model.bind(config)?;
+        // Once the configuration is bound and the specification's tree no
+        // longer changes: its expressions are found by address.
+        let impure = impure_defs(&model.spec);
+        let instantiated = |d: DefId| {
+            instantiated
+                .get(model.spec.def(d).module.index())
+                .copied()
+                .unwrap_or(false)
+        };
+        let constant = |d: DefId| {
+            !impure[d.index()]
+                && !model.let_defs[d.index()]
+                && !instantiated(d)
+                && model.spec.def(d).level == Some(Level::Constant)
+        };
+        // A definition or a constant the configuration replaces by a
+        // definition is that definition, which must be usable too.
+        let usable = |d: DefId| {
+            constant(d)
+                && match model.overrides[d.index()] {
+                    Some(Override::Def(other)) => constant(other),
+                    _ => true,
+                }
+        };
+        let named = |d: DeclId| {
+            model.spec.decl(d).kind == kripke_ir::DeclKind::Constant
+                && !model.substituted[d.index()]
+                && match model.constants[d.index()] {
+                    Some(ConstBinding::Def(other)) => usable(other),
+                    _ => true,
+                }
+        };
+        model.folded = Folded::of(&model.spec, &instantiated, &usable, &named);
         Ok(model)
     }
 
@@ -886,6 +923,52 @@ fn volatile_defs(spec: &Spec) -> Vec<bool> {
         }
     }
     volatile
+}
+
+/// The definitions a constant subexpression that is evaluated once may
+/// not use: those of the standard modules that print, read the run's
+/// state, draw at random or read files (every one but `Naturals`,
+/// `Integers`, `Reals`, `Sequences`, `FiniteSets` and `Bags`), and those
+/// reaching one.
+fn impure_defs(spec: &Spec) -> Vec<bool> {
+    const PURE: [&str; 6] = [
+        "Naturals",
+        "Integers",
+        "Reals",
+        "Sequences",
+        "FiniteSets",
+        "Bags",
+    ];
+    let mut impure: Vec<bool> = (0..spec.defs.len())
+        .map(|i| {
+            spec.standard_module(DefId::new(i))
+                .is_some_and(|m| !PURE.contains(&m))
+        })
+        .collect();
+    let uses: Vec<Vec<DefId>> = spec
+        .defs
+        .iter()
+        .map(|def| {
+            let mut out = Vec::new();
+            defs_used(&def.body, &mut out);
+            out
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, used) in uses.iter().enumerate() {
+            if !impure[i]
+                && used
+                    .iter()
+                    .any(|u| impure.get(u.index()).copied().unwrap_or(false))
+            {
+                impure[i] = true;
+                changed = true;
+            }
+        }
+    }
+    impure
 }
 
 /// The definitions `e` applies or passes, into `out`.
