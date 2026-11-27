@@ -746,13 +746,15 @@ impl Search<'_, '_, '_> {
         kripke_eval::output::note(&format!(
             "kripke: memory: {} distinct states; the queue's tables hold {total} values \
              ({}); the widest level {} \
-             states in {} bytes of rows in memory; {} blocks of the queue written to disk; {} \
-             fingerprint runs on disk.",
+             states in {} bytes of rows in memory; {} blocks of the queue written to disk, {} \
+             bytes as {}; {} fingerprint runs on disk.",
             self.out.distinct,
             largest.join(", "),
             self.widest.0,
             self.widest.1,
             self.next.written(),
+            self.next.packed().0,
+            self.next.packed().1,
             self.seen.runs_len(),
         ));
     }

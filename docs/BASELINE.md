@@ -612,3 +612,14 @@ The 16-core machine idle. tlaplus/Examples' MultiPaxos-SMR under its `SYMMETRY`,
 With `scripts/pgo.sh`'s build of 7c7d3fd (13:40, the machine idle), the build like the one of 2026-11-26's 1,044 s: `MultiPaxos_MC` at 16 workers in 265.8 s and 4.4 GB, 0.58 of TLC's 456 s.
 
 The counts are the manifest's and the same in each pair. That morning's `perf` of `MultiPaxos_MC` (60 s at 16 workers, the build of 8d45242) had `encode` at 35% of the time, `permute` at 23%, `tlc_cmp` at 11%: the images of each successor's changed variables. The 306.7 s is also after the day's other changes (a new state's invariants checked once, constants evaluated once), whose share was not measured apart on this model. Checks: tlaplus/Examples against its manifests (8 workers, 30 s a model) 151 the same, 9 different, 23 not compared: as the build before but for `MCCheckpointCoordination`, under `SYMMETRY` too, which now ends within the 30 s; bulkhead's 60 quick configurations give 7cf55c1's output byte for byte.
+
+### The queue's blocks compressed (K3b, 2026-11-27)
+
+The 16-core machine with a browser in use beside the runs (load 5 to 16), 16 workers, `-checkpoint 0`, the ordinary release builds of 058270c and of the build that compresses the queue's blocks with zstd at level 1; the bytes are the search's own count (`KRIPKE_MEMORY_REPORT`), of blocks as a checkpoint writes them (each state's parent's place, 8 bytes, its row's length and its row) and as written to `queue-N.bin`.
+
+| Run | Blocks on disk | As rows and parents | As written | Time without, with |
+| --- | --- | --- | --- | --- |
+| `DrF_Vac_Leased`, `-queuemem 0` (every block; 1,849,568 states) | all | 90.2 MB, 48.8 bytes a state | 11.0 MB, 5.9 bytes a state | 3.73 s, 3.84 s |
+| the 3 × 3 × 3 cube at seven turns, the default `-queuemem` (59 million states on disk) | 3,610 | 1,568 MB, 26.6 bytes a state | 1,110 MB, 18.8 bytes a state | 96.5 s, 99.5 s |
+
+The cube's rows are six indices into tables of 1.68 million values each, about 21 bits of each index its own: little for zstd to find. Bulkhead's 60 quick configurations with `-queuemem 0 -fpmem 0.000002` give 7cf55c1's output byte for byte.

@@ -592,11 +592,13 @@ pub const QUEUE_MEM: usize = 1 << 30;
 #[derive(Debug)]
 enum Slot {
     Memory(Block),
-    /// Written by [`Block::write`] at `at`, `len` bytes whose XXH3-64 is
-    /// `digest`, of `states` states.
+    /// In the level's file at `at`: `len` bytes whose XXH3-64 is `digest`,
+    /// zstd's of the `raw` bytes [`Block::write`] gave, of `states`
+    /// states.
     Disk {
         at: u64,
         len: usize,
+        raw: usize,
         digest: u64,
         states: usize,
     },
@@ -611,8 +613,13 @@ impl Slot {
     }
 }
 
+/// zstd's level for the queue's blocks: its fastest of the usual ones,
+/// which spike S2 measured at a tenth of a row's bytes.
+const ZSTD_LEVEL: i32 = 1;
+
 /// A level's file in the run's directory, `queue-N.bin`: the blocks that
-/// did not fit in memory, one after another, removed with the level.
+/// did not fit in memory, each compressed with zstd, one after another,
+/// removed with the level.
 #[derive(Debug)]
 struct Spill {
     file: Option<File>,
@@ -638,34 +645,42 @@ impl Spill {
         })
     }
 
-    /// Appends `block`; where it is.
+    /// Appends `block`, compressed; where it is.
     fn write(&mut self, block: &Block, buf: &mut Vec<u8>) -> Result<Slot, StoreError> {
         buf.clear();
         block.write(buf);
+        let packed =
+            zstd::bulk::compress(buf, ZSTD_LEVEL).map_err(|e| StoreError::io(&self.path, &e))?;
         let Some(file) = self.file.as_mut() else {
             return Err(StoreError::damaged(&self.path, "closed".to_owned()));
         };
-        file.write_all(buf)
+        file.write_all(&packed)
             .map_err(|e| StoreError::io(&self.path, &e))?;
         let slot = Slot::Disk {
             at: self.end,
-            len: buf.len(),
-            digest: xxh3_64(buf),
+            len: packed.len(),
+            raw: buf.len(),
+            digest: xxh3_64(&packed),
             states: block.len(),
         };
-        self.end += buf.len() as u64;
+        self.end += packed.len() as u64;
         Ok(slot)
     }
 
-    /// The block written at `at`, checked against its digest.
-    fn read(&self, at: u64, len: usize, digest: u64) -> Result<Block, StoreError> {
+    /// The block written at `at`, `len` bytes that unpack to `raw`,
+    /// checked against its digest.
+    fn read(&self, at: u64, (len, raw): (usize, usize), digest: u64) -> Result<Block, StoreError> {
         let damaged = |what: &str| StoreError::damaged(&self.path, what.to_owned());
         let file = self.file.as_ref().ok_or_else(|| damaged("closed"))?;
-        let mut bytes = vec![0u8; len];
-        read_at(file, &mut bytes, at).map_err(|e| StoreError::io(&self.path, &e))?;
-        if xxh3_64(&bytes) != digest {
+        let mut packed = vec![0u8; len];
+        read_at(file, &mut packed, at).map_err(|e| StoreError::io(&self.path, &e))?;
+        if xxh3_64(&packed) != digest {
             return Err(damaged("a block of the queue is not as it was written"));
         }
+        let bytes = zstd::bulk::decompress(&packed, raw)
+            .ok()
+            .filter(|bytes| bytes.len() == raw)
+            .ok_or_else(|| damaged("a block of the queue does not unpack"))?;
         let mut input = bytes.as_slice();
         Block::read(&mut input)
             .filter(|_| input.is_empty())
@@ -746,6 +761,8 @@ pub(crate) struct Level {
     spill: Option<Spill>,
     /// Blocks written to the level's files so far.
     written: u64,
+    /// Their bytes as rows, and as written.
+    packed: (u64, u64),
     /// The first error of writing a block: the block stayed in memory,
     /// and the search stops at the batch's end ([`Level::take_error`]).
     error: Option<StoreError>,
@@ -771,6 +788,7 @@ impl Level {
             disk,
             spill: None,
             written: 0,
+            packed: (0, 0),
             error: None,
             buf: Vec::new(),
         }
@@ -793,6 +811,11 @@ impl Level {
     /// Blocks written to the queue's files so far, of every level.
     pub(crate) fn written(&self) -> u64 {
         self.written
+    }
+
+    /// Their bytes before zstd, and as written.
+    pub(crate) fn packed(&self) -> (u64, u64) {
+        self.packed
     }
 
     /// The error of writing a block to the level's file, if one failed.
@@ -825,6 +848,10 @@ impl Level {
             if let Some(spill) = &mut self.spill {
                 match spill.write(&block, &mut self.buf) {
                     Ok(slot) => {
+                        if let Slot::Disk { len, raw, .. } = &slot {
+                            self.packed.0 += *raw as u64;
+                            self.packed.1 += *len as u64;
+                        }
                         self.slots.push(slot);
                         self.written += 1;
                         return;
@@ -902,7 +929,11 @@ fn each_slot(
         match slot {
             Slot::Memory(block) => each(block)?,
             Slot::Disk {
-                at, len, digest, ..
+                at,
+                len,
+                raw,
+                digest,
+                ..
             } => {
                 let Some(spill) = spill else {
                     return Err(StoreError::damaged(
@@ -910,7 +941,7 @@ fn each_slot(
                         "a block on disk without its file".to_owned(),
                     ));
                 };
-                each(&spill.read(*at, *len, *digest)?)?;
+                each(&spill.read(*at, (*len, *raw), *digest)?)?;
             }
         }
     }
@@ -949,7 +980,11 @@ impl Frontier {
     /// The system's, or a block that is not as it was written.
     pub(crate) fn load(&mut self, b: usize) -> Result<(), StoreError> {
         if let Some(Slot::Disk {
-            at, len, digest, ..
+            at,
+            len,
+            raw,
+            digest,
+            ..
         }) = self.slots.get(b)
         {
             let Some(spill) = &self.spill else {
@@ -958,7 +993,7 @@ impl Frontier {
                     "a block on disk without its file".to_owned(),
                 ));
             };
-            self.slots[b] = Slot::Memory(spill.read(*at, *len, *digest)?);
+            self.slots[b] = Slot::Memory(spill.read(*at, (*len, *raw), *digest)?);
         }
         Ok(())
     }

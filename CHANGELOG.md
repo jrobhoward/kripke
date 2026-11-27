@@ -549,6 +549,11 @@ All notable changes are recorded here. The format follows
   `-recover` goes on from it. The 3 × 3 × 3 cube scrambled with seven turns
   (96 million states on the queue) takes 8.4 GB where it took 23.7, in
   84.8 s against 87.9 (BASELINE.md, "The queue on disk").
+- The queue's blocks on disk are compressed with zstd (level 1): 5.9 bytes
+  a waiting state where they took 48.8 on `DrF_Vac_Leased`; the cube's rows,
+  six indices into tables of 1.7 million values, shrink by a quarter
+  (BASELINE.md, "The queue's blocks compressed"). The `zstd` crate, which
+  builds libzstd, is a new dependency.
 - Under `SYMMETRY`, the hashes of a value's images under the permutations
   are kept by the value's own hash (256 MB of them at most): a successor's
   changed variable was permuted and encoded once a permutation whether or

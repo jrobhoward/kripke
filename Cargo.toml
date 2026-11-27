@@ -43,6 +43,10 @@ rayon = "1"
 # MIT. The kripke binary's allocator: the search frees states on other
 # threads than allocated them, which glibc's malloc does slowly (BASELINE.md).
 mimalloc = { version = "0.1", default-features = false }
+# MIT (the bindings; libzstd, which the build compiles, is BSD-3-Clause, its
+# GPL-2.0 alternative not taken). The queue's blocks on disk (K3b), level 1:
+# spike S2 measured about 4 bytes a state where a row takes 40.
+zstd = { version = "0.13", default-features = false }
 # BSL-1.0. Fingerprints: XXH3's 128-bit hash of a state's encoding (K1).
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # MIT OR Apache-2.0. Values in arenas (E5; DESIGN.md, "Values in arenas"):

@@ -355,6 +355,38 @@ fn level____blocks_past_the_budget____go_to_its_file_and_come_back_as_pushed() {
 }
 
 #[test]
+fn level____blocks_on_disk____are_compressed_and_come_back_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut level = Level::on_disk(1000, Some(OnDisk::new(tmp.path().to_owned(), 0)));
+    // Rows as a search's are: a few variables, most the same from one
+    // state to the next.
+    let pushed: Vec<(u64, Vec<u8>)> = (0..5000u64)
+        .map(|i| (i / 3, vec![7, 7, (i % 5) as u8, 1, (i % 2) as u8, 9, 9, 9]))
+        .collect();
+
+    for (parent, row) in &pushed {
+        level.push(*parent, row);
+    }
+
+    let (raw, written) = level.packed();
+    assert_eq!(level.written(), 5);
+    assert_eq!(
+        std::fs::metadata(tmp.path().join("queue-0.bin"))
+            .unwrap()
+            .len(),
+        written
+    );
+    assert!(written * 4 < raw, "{raw} bytes written as {written}");
+    let mut frontier = level.take();
+    let mut got = Vec::new();
+    for b in 0..frontier.blocks() {
+        frontier.load(b).unwrap();
+        got.extend(rows(frontier.block(b).unwrap()));
+    }
+    assert_eq!(got, pushed);
+}
+
+#[test]
 fn level____a_file_of_an_earlier_run____is_removed_with_the_first_block_written() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("queue-7.bin"), b"left behind").unwrap();
