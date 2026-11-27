@@ -527,10 +527,12 @@ impl Model {
         part: &mut Partial<'v>,
         k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
-        // TLC's `getInitStates`: once the initial predicate has given every
-        // variable its value, what is left is evaluated, not walked, so a
-        // `\/` or `\E` there gives the state once.
-        if matches!(mode, Mode::Init) && !part.is_empty() && part.iter().all(Option::is_some) {
+        // TLC's `getInitStates` and `getNextStatesAllAssigned`: once the
+        // initial predicate or the action has given every variable its
+        // value, what is left is evaluated, not walked, so a `\/` or `\E`
+        // there gives the state once (`\A m \in S : P \/ Q` after the
+        // assignments, once, not once for each true disjunct of each `m`).
+        if !part.is_empty() && part.iter().all(Option::is_some) {
             return if self.eval_bool(e, env, Self::ctx(mode, part))? {
                 k(part)
             } else {

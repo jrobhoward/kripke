@@ -1323,6 +1323,30 @@ fn kripke____quantifiers_and_filters_over_large_subsets____tlcs_results() {
 }
 
 #[test]
+fn kripke____action_after_every_variable_has_its_value____evaluated_not_walked() {
+    let dir = repo().join("crates/kripke/tests/assigned");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Assigned.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("Assigned.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (2026-11-27): 10 generated, where walking gave 19.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("10 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____variable_read_before_it_has_a_value____is_reported_in_tlcs_words() {
     let dir = tempfile::tempdir().unwrap();
     let head = "---- MODULE E ----\nEXTENDS Naturals\nVARIABLES x, y\n";

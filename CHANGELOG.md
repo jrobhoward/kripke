@@ -931,6 +931,15 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- What is left of the next-state action once every primed variable has its
+  value is evaluated, not walked, as TLC's `getNextStatesAllAssigned`
+  evaluates it, as the initial predicate already was: a `\/` there (or in
+  `\A m \in S : P \/ Q`) gives the successor once, not once for each true
+  disjunct. The states generated were more than TLC's where such a
+  conjunct follows the assignments, the distinct states the same:
+  tlaplus/Examples' `EnvironmentController` to depth 24 generates TLC's
+  48,604 states where it generated 420,160, in 27.6 s where it took 34.8
+  (TLC 29.2 s).
 - `TLCGet("level")` primed (`TLCGet("level")'`, or a definition of it
   primed) is the successor's level, one more, as in TLC; it was the
   level.
