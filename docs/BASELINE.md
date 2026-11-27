@@ -471,3 +471,15 @@ The 16-core machine shared with one TLC run at one worker and a build (load 9 to
 
 - **Where it went:** the behavior graph took about 490 of the 576 bytes a state (EWD998 makes about 6.6 successors a state, each step kept); it now takes about 190.
 - **EWD998 whole:** at 47 million distinct states, where the 32 GB limit stopped it (ROADMAP X2), that is about 13 GB rather than 27.
+
+### MCBoulanger at one worker (E3b, 2026-11-27)
+
+The 16-core machine idle, 04:54 to 05:03. `MCBoulanger` (tlaplus/Examples, Bakery-Boulangerie, its configuration as given), one worker each, run side by side, each pinned to a core of its own (`taskset`; TLC's JVM threads on its one core), peak memory from `/usr/bin/time`: kripke's profile-guided build of 8d45242 and TLC 2026.02.28 (`-XX:+UseParallelGC -Xmx24g`, SANY's library path given). Both pass with 63,482,135 states generated, 7,866,982 distinct, depth 84.
+
+| Checker | Time | Peak memory | States generated a minute (steady) |
+| --- | --- | --- | --- |
+| kripke | 540.5 s | 0.47 GB | about 7.0 million |
+| TLC | 320.5 s | 9.11 GB | about 12.4 million |
+
+- **The gap:** kripke takes 1.69 times TLC's time at one worker. TLC's 539.3 s of 2026-11-26 was on the shared machine, which made the two look level.
+- **Where kripke's time goes** (`perf`, 60 s, the same build and core): the evaluator, `Model::builtin` 18.5%, `Model::place` 14.6%, `builtin_rest` 13.5%, `Model::eval` 12.3%, `apply_def` 3.1%; set membership 6.8%; sorting to normal form 4.6%; TLC's value comparison and equality 8.1%. As on `ElevatorSafetyMedium`, spread over the interpreter's dispatch with no one place to fix (ROADMAP E3b).
