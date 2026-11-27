@@ -428,3 +428,34 @@ The 16-core machine, 16:25 to 16:47, nothing else running but the runs below, on
 
 - **Pace:** kripke takes about 0.72 of TLC's time at 4 and at 16 workers, in about a twelfth of its memory.
 - **The same work:** both check about 61 million states for the 100,000 traces (0.3% apart). Each trace of kripke's runs to 400 steps; TLC reports a mean length of 361 at 4 workers and 314 at 16 for the same number of states checked, so its length statistic is not the mean of the traces' lengths, and the two are not compared.
+
+### The idle-machine window (X2a, E3b; 2026-11-26)
+
+The 16-core machine, 17:38 to 19:29, nothing else running but the runs below, one after another (load 1.2 at the start; the load column of each row is the one-minute average left by the run before). Kripke's profile-guided builds of a47b8e9 (before) and of 8d45242 (after, with the day's symmetric fingerprints), alternating where a group has several runs; TLC 2026.02.28 with `-XX:+UseParallelGC -Xmx24g`. Whole runs through kripke's own front end, time and peak memory from `/usr/bin/time`, each under a 40 GB limit. Every pair gives the same verdict and counts.
+
+Models with `SYMMETRY`, 16 workers:
+
+| Model | Distinct states | Before | After | TLC |
+| --- | --- | --- | --- | --- |
+| `MultiPaxos_MC` (12 permutations) | 37,078,209, depth 37 | 1,670.0 s, 4.63 GB | 1,044.3 s, 4.99 GB | 455.8 s, 10.87 GB |
+| `MCCheckpointCoordination` (3 runs each) | 901,692, depth 29 | 71.5 to 72.1 s, 0.34 GB | 36.4 to 36.6 s, 0.33 GB | |
+| `MCKVSSafetyMedium` | 17,220,672, depth 22 | 206.9 s, 0.96 GB | 168.8 s, 0.97 GB | |
+
+No `SYMMETRY`: bulkhead's `DrF_Vac_Leased` (`-deadlock`, its violation at 1,849,568 distinct states), 5 runs each, alternating:
+
+| Workers | Before | After |
+| --- | --- | --- |
+| 1 | 37.12 to 37.35 s, mean 37.23 s, 0.21 GB | 37.01 to 37.47 s, mean 37.19 s, 0.22 GB |
+| 16 | 3.01 to 3.18 s, mean 3.12 s, 0.36 GB | 3.02 to 3.14 s, mean 3.09 s, 0.36 GB |
+
+`ElevatorSafetyMedium` (MultiCarElevator), the model where one-minute runs had found kripke at about 0.8 of TLC's pace: whole runs, both passing with 17,997,111 distinct states, 120,792,180 generated, depth 54.
+
+| Workers | kripke (after) | TLC |
+| --- | --- | --- |
+| 1 | 966.9 s, 0.90 GB | 977.1 s, 4.85 GB |
+| 8 | 138.2 s, 0.97 GB | 134.8 s, 9.87 GB |
+| 16 | 75.2 s, 1.02 GB | 87.8 s, 10.20 GB |
+
+- **Symmetry:** the day's fingerprints take `MultiPaxos_MC` from 1,670 s to 1,044 s (0.63), `MCCheckpointCoordination` to 0.51 of its time and `MCKVSSafetyMedium` to 0.82, in the same memory. `MultiPaxos_MC` is still 2.3 times TLC's time (3.7 times before).
+- **No symmetry:** `DrF_Vac_Leased` within its run-to-run spread at 1 and 16 workers.
+- **ElevatorSafetyMedium:** level with TLC over whole runs at 1 and 8 workers and faster at 16, in a tenth of its memory at 8 and 16; the one-minute figures, on a shared machine, do not hold over a whole run.
