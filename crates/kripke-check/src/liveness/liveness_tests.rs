@@ -31,3 +31,18 @@ fn tarjan____long_chain____does_not_recurse() {
     assert!(got.iter().all(Option::is_some));
     assert_ne!(got[0], got[n - 1]);
 }
+
+#[test]
+fn recorded____a_step____takes_24_bytes_and_keeps_its_target_and_conditions() {
+    let fp: crate::fingerprint::Fingerprint = (7 << 64) | 9;
+
+    let step = super::Recorded::new(Some(fp), 3, super::NONE);
+    let stutter = super::Recorded::new(None, 5, 2);
+
+    assert_eq!(std::mem::size_of::<super::Recorded>(), 24);
+    assert_eq!(
+        (step.to(), step.bits(), step.target),
+        (Some(fp), 3, super::NONE)
+    );
+    assert_eq!((stutter.to(), stutter.bits(), stutter.target), (None, 5, 2));
+}

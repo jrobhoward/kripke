@@ -163,16 +163,49 @@ pub(crate) struct Steps {
 /// and the target's own state conditions when they are kept.
 type Step = (Option<Fingerprint>, Box<[u64]>, Option<Box<[u64]>>);
 
-/// A step as the graph keeps it: its conditions and its target's own by
-/// index in [`Graph::table`], `NONE` for none.
+/// A step as the graph keeps it: its target's fingerprint, and its
+/// conditions and its target's own by index in [`Graph::table`], `NONE`
+/// for none. The fingerprint is kept as two words, so that a step takes 24
+/// bytes, where an `Option<u128>` and its alignment made it 48 (on
+/// `EWD998`, about 6.9 steps a state, most of the behavior graph); a
+/// stuttering step has [`STUTTER`] set in its conditions' index.
 #[derive(Debug, Clone, Copy)]
 struct Recorded {
-    to: Option<Fingerprint>,
+    to: [u64; 2],
     bits: u32,
     target: u32,
 }
 
 const NONE: u32 = u32::MAX;
+
+/// The bit of [`Recorded::bits`] that marks a stuttering step: the
+/// conditions' table holds the distinct values the steps have, a few, far
+/// from 2^31.
+const STUTTER: u32 = 1 << 31;
+
+impl Recorded {
+    fn new(to: Option<Fingerprint>, bits: u32, target: u32) -> Self {
+        let fp = to.unwrap_or(0);
+        Self {
+            to: [
+                u64::try_from(fp & u128::from(u64::MAX)).unwrap_or(0),
+                u64::try_from(fp >> 64).unwrap_or(0),
+            ],
+            bits: if to.is_none() { bits | STUTTER } else { bits },
+            target,
+        }
+    }
+
+    /// Its target's fingerprint; `None` for a stuttering step.
+    fn to(&self) -> Option<Fingerprint> {
+        (self.bits & STUTTER == 0).then(|| u128::from(self.to[0]) | (u128::from(self.to[1]) << 64))
+    }
+
+    /// Its conditions' index in [`Graph::table`].
+    fn bits(&self) -> u32 {
+        self.bits & !STUTTER
+    }
+}
 
 /// The liveness properties of a run, their predicates and conditions.
 #[derive(Debug)]

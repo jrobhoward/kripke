@@ -165,10 +165,10 @@ impl Graph {
         let recorded: Box<[Recorded]> = steps
             .steps
             .into_iter()
-            .map(|(to, bits, target)| Recorded {
-                to,
-                bits: self.intern(bits),
-                target: target.map_or(NONE, |t| self.intern(t)),
+            .map(|(to, bits, target)| {
+                let bits = self.intern(bits);
+                let target = target.map_or(NONE, |t| self.intern(t));
+                Recorded::new(to, bits, target)
             })
             .collect();
         self.steps[at] = Some(recorded);
@@ -219,7 +219,7 @@ impl Graph {
                 .get(w)
                 .and_then(Option::as_ref)
                 .and_then(|s| s.first())
-                .map_or(&[], |r| row(r.bits))
+                .map_or(&[], |r| row(r.bits()))
         };
         let edges: Vec<Vec<Edge<'_>>> = (0..places)
             .map(|v| {
@@ -229,7 +229,7 @@ impl Graph {
                     .map(|s| {
                         s.iter()
                             .filter_map(|r| {
-                                let w = match r.to {
+                                let w = match r.to() {
                                     None => v,
                                     Some(fp) => usize::try_from(*place_of.get(&fp)?).ok()?,
                                 };
@@ -238,7 +238,7 @@ impl Graph {
                                 } else {
                                     row(r.target)
                                 };
-                                Some((w, row(r.bits), target))
+                                Some((w, row(r.bits()), target))
                             })
                             .collect()
                     })
@@ -534,7 +534,7 @@ impl Early {
                 .get(v)
                 .and_then(Option::as_ref)
                 .and_then(|st| st.first())
-                .and_then(|r| row(r.bits))
+                .and_then(|r| row(r.bits()))
         };
         let holds =
             |bits: &[u64], t: usize| tableau.nodes.get(t).is_some_and(|n| bit(bits, n.init_cond));
@@ -577,7 +577,7 @@ impl Early {
                 .take(1)
                 .chain(out.iter().rev().skip(1).rev());
             for r in order {
-                let (to, bits) = (&r.to, row(r.bits).unwrap_or_default());
+                let (to, bits) = (r.to(), row(r.bits()).unwrap_or_default());
                 let target = if r.target == NONE {
                     None
                 } else {
@@ -588,7 +588,7 @@ impl Early {
                 }
                 let w = match to {
                     None => v,
-                    Some(fp) => match place_of.get(fp).and_then(|p| usize::try_from(*p).ok()) {
+                    Some(fp) => match place_of.get(&fp).and_then(|p| usize::try_from(*p).ok()) {
                         Some(w) => w,
                         None => continue,
                     },

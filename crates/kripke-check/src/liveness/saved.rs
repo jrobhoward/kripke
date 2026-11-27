@@ -43,14 +43,14 @@ pub(crate) fn write(g: &Graph, file: &mut Hashed) -> io::Result<()> {
             Some(steps) => {
                 put(out, steps.len() as u64);
                 for r in steps.iter() {
-                    match r.to {
+                    match r.to() {
                         None => out.push(0),
                         Some(fp) => {
                             out.push(1);
                             put_fp(out, fp);
                         }
                     }
-                    put(out, u64::from(r.bits));
+                    put(out, u64::from(r.bits()));
                     put(out, u64::from(r.target));
                 }
             }
@@ -175,7 +175,7 @@ fn read_steps(input: &mut Input<'_>) -> Option<Option<Box<[Recorded]>>> {
         };
         let bits = u32::try_from(input.u64()?).ok()?;
         let target = u32::try_from(input.u64()?).ok()?;
-        steps.push(Recorded { to, bits, target });
+        steps.push(Recorded::new(to, bits, target));
     }
     Some(Some(steps.into_boxed_slice()))
 }

@@ -523,6 +523,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The behavior graph of a run with liveness properties keeps each step in
+  24 bytes rather than 48: on `EWD998`, 270 bytes a state found rather than
+  576 (BASELINE.md, "The behavior graph's steps").
 - An evaluation error of the liveness check is reported as TLC reports it:
   a standard module's error (`Head`, `\div`) as TLC's report of its Java
   exception (`The exception was a tlc2.tool.EvalException`) with no behavior

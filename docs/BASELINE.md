@@ -459,3 +459,15 @@ No `SYMMETRY`: bulkhead's `DrF_Vac_Leased` (`-deadlock`, its violation at 1,849,
 - **Symmetry:** the day's fingerprints take `MultiPaxos_MC` from 1,670 s to 1,044 s (0.63), `MCCheckpointCoordination` to 0.51 of its time and `MCKVSSafetyMedium` to 0.82, in the same memory. `MultiPaxos_MC` is still 2.3 times TLC's time (3.7 times before).
 - **No symmetry:** `DrF_Vac_Leased` within its run-to-run spread at 1 and 16 workers.
 - **ElevatorSafetyMedium:** level with TLC over whole runs at 1 and 8 workers and faster at 16, in a tenth of its memory at 8 and 16; the one-minute figures, on a shared machine, do not hold over a whole run.
+
+### The behavior graph's steps (2026-11-27)
+
+The 16-core machine shared with one TLC run at one worker and a build (load 9 to 10), 00:46 to 00:50. `EWD998` (tlaplus/Examples, `N = 4`, its `Liveness` and `TDSpec` properties), 8 workers, two minutes each under a 20 GB limit, peak memory from `/usr/bin/time`; release builds of 6e33129 and of the same with a step of the behavior graph in 24 bytes rather than 48 (its target's fingerprint as two words rather than an `Option<u128>`, whose alignment doubled it). The same configuration without its two properties, the profile-guided build of 8d45242 (00:36): 9,107,514 distinct states in 0.75 GB, about 82 bytes a state.
+
+| Build | Distinct states at two minutes | Peak memory | Bytes a state |
+| --- | --- | --- | --- |
+| 6e33129 | 5,133,140 | 2.96 GB | 576 |
+| steps in 24 bytes | 5,189,436 | 1.40 GB | 270 |
+
+- **Where it went:** the behavior graph took about 490 of the 576 bytes a state (EWD998 makes about 6.6 successors a state, each step kept); it now takes about 190.
+- **EWD998 whole:** at 47 million distinct states, where the 32 GB limit stopped it (ROADMAP X2), that is about 13 GB rather than 27.
