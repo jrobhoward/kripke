@@ -806,6 +806,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A set kept as a description is printed as TLC prints it, in traces,
+  `Print`, `ToString` and messages: by its elements, for a `SUBSET`, a set of
+  functions, records or tuples of fewer than 2000 elements (TLC's
+  `enumBound`) and any union, intersection, difference, `UNION` or filter
+  that can be listed, where kripke printed it as written (`x = SUBSET {1,
+  2}` where TLC prints `x = {{}, {1}, {2}, {1, 2}}`); larger and infinite
+  sets as written, as TLC.
 - kripke's own front end refuses what SANY refuses as a precedence
   conflict, in SANY's words (`Precedence conflict between ops = and \in.`),
   where it read `a = b \in c`, `a = b = c`, `a + b ++ c` or `a * -b` one way

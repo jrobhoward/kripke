@@ -114,32 +114,29 @@ fn permute____sets_kept_as_descriptions____rename_what_they_are_built_from() {
     let (only_a, a_and_c) = (vset(vec![a]).unwrap(), vset(vec![a, c]).unwrap());
     let nat = vlazy(LazySet::Nat);
     let cases = [
-        (vlazy(LazySet::Subset(only_a)), "SUBSET {B}"),
+        (vlazy(LazySet::Subset(only_a)), "{{}, {B}}"),
         (vlazy(LazySet::Seq(only_a)), "Seq({B})"),
         (
             vlazy(LazySet::Functions {
                 domain: only_a,
                 range: a_and_c,
             }),
-            "[{B} -> {B, C}]",
+            "{(B :> B), (B :> C)}",
         ),
         (
             vlazy(LazySet::Records(arena().alloc_slice_copy(&[(f, only_a)]))),
-            "[f : {B}]",
+            "{[f |-> B]}",
         ),
         (
             vlazy(LazySet::Product(
                 arena().alloc_slice_copy(&[only_a, a_and_c]),
             )),
-            "{B} \\X {B, C}",
+            "{<<B, B>>, <<B, C>>}",
         ),
         (vlazy(LazySet::Cup(nat, only_a)), "(Nat \\cup {B})"),
-        (vlazy(LazySet::Cap(nat, only_a)), "(Nat \\cap {B})"),
+        (vlazy(LazySet::Cap(nat, only_a)), "{}"),
         (vlazy(LazySet::Diff(nat, only_a)), "(Nat \\ {B})"),
-        (
-            vlazy(LazySet::Union(vset(vec![only_a]).unwrap())),
-            "UNION {{B}}",
-        ),
+        (vlazy(LazySet::Union(vset(vec![only_a]).unwrap())), "{B}"),
         // Nothing to rename.
         (nat, "Nat"),
         (vlazy(LazySet::Strings), "STRING"),

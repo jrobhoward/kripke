@@ -43,7 +43,7 @@ fn show____state_values____print_as_tlc_prints_them() {
 }
 
 #[test]
-fn show____lazy_sets____print_their_description() {
+fn show____lazy_sets____are_listed_as_tlc_lists_them_or_written() {
     let symbols = Symbols::new();
     let functions = vlazy(LazySet::Functions {
         domain: Value::Interval(1, 2),
@@ -55,7 +55,13 @@ fn show____lazy_sets____print_their_description() {
         vlazy(LazySet::Nat).show(&symbols).to_string(),
     ];
 
-    assert_eq!(got, ["[1..2 -> {FALSE, TRUE}]", "Nat"]);
+    assert_eq!(
+        got,
+        [
+            "{<<FALSE, FALSE>>, <<FALSE, TRUE>>, <<TRUE, FALSE>>, <<TRUE, TRUE>>}",
+            "Nat"
+        ]
+    );
 }
 
 #[test]
@@ -97,7 +103,7 @@ fn show____string_with_escapes____prints_them_escaped_as_tlc() {
 }
 
 #[test]
-fn show____every_set_kept_as_a_description____prints_as_it_is_written() {
+fn show____every_set_kept_as_a_description____prints_as_tlc_prints_it() {
     let mut symbols = Symbols::new();
     let f = symbols.intern("f");
     let one = vset(vec![Value::Int(1)]).unwrap();
@@ -105,27 +111,35 @@ fn show____every_set_kept_as_a_description____prints_as_it_is_written() {
     let nat = vlazy(LazySet::Nat);
     let fields: &'static [_] = Box::leak(Box::new([(f, one)]));
     let sets: &'static [_] = Box::leak(Box::new([one, two]));
+    // Listed where TLC lists it (a set of subsets, functions, records or
+    // tuples below 2000 elements, any other set that can be listed),
+    // written where it is infinite or at the bound (`SUBSET 1..11` has
+    // 2048 elements).
     let cases = [
         (nat, "Nat"),
         (vlazy(LazySet::Int), "Int"),
         (vlazy(LazySet::Strings), "STRING"),
         (vlazy(LazySet::Seq(one)), "Seq({1})"),
-        (vlazy(LazySet::Subset(two)), "SUBSET {1, 2}"),
+        (vlazy(LazySet::Subset(two)), "{{}, {1}, {2}, {1, 2}}"),
+        (
+            vlazy(LazySet::Subset(Value::Interval(1, 11))),
+            "SUBSET 1..11",
+        ),
         (
             vlazy(LazySet::Functions {
                 domain: one,
                 range: two,
             }),
-            "[{1} -> {1, 2}]",
+            "{<<1>>, <<2>>}",
         ),
-        (vlazy(LazySet::Records(fields)), "[f : {1}]"),
-        (vlazy(LazySet::Product(sets)), "{1} \\X {1, 2}"),
+        (vlazy(LazySet::Records(fields)), "{[f |-> 1]}"),
+        (vlazy(LazySet::Product(sets)), "{<<1, 1>>, <<1, 2>>}"),
         (vlazy(LazySet::Cup(nat, one)), "(Nat \\cup {1})"),
-        (vlazy(LazySet::Cap(nat, one)), "(Nat \\cap {1})"),
+        (vlazy(LazySet::Cap(nat, one)), "{1}"),
         (vlazy(LazySet::Diff(nat, one)), "(Nat \\ {1})"),
         (
             vlazy(LazySet::Union(vset(vec![one, two]).unwrap())),
-            "UNION {{1}, {1, 2}}",
+            "{1, 2}",
         ),
         (vlazy(LazySet::Unkept), "{x \\in ... : ...}"),
     ];

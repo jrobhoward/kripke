@@ -5,6 +5,9 @@
 
 use std::fmt::{self, Display, Formatter};
 
+use bumpalo::Bump;
+
+use crate::set::{cardinality, elements, enumerate};
 use crate::symbol::Symbols;
 use crate::value::{LazySet, Value};
 
@@ -59,6 +62,33 @@ fn string(f: &mut Formatter<'_>, text: &str) -> fmt::Result {
         }
     }
     f.write_str("\"")
+}
+
+/// TLC's `enumBound`: a set of subsets, functions, records or tuples is
+/// printed by its elements only below this many.
+const ENUM_BOUND: u64 = 2000;
+
+/// A lazy set's elements, as TLC prints the set (its `expand`, the
+/// default, read from TLC's `toString` of each kind): a union,
+/// intersection, difference, `UNION` or filter whenever they can be
+/// listed; a `SUBSET`, set of functions, records or tuples when it has
+/// fewer than [`ENUM_BOUND`] elements; `None` to print it as written.
+fn listed<'v>(set: &Value<'v>, lazy: &LazySet<'v>, arena: &'v Bump) -> Option<&'v [Value<'v>]> {
+    match lazy {
+        LazySet::Subset(_)
+        | LazySet::Functions { .. }
+        | LazySet::Records(_)
+        | LazySet::Product(_) => match cardinality(set) {
+            Ok(Some(n)) if n < ENUM_BOUND => elements(set, arena).ok(),
+            _ => None,
+        },
+        LazySet::Cup(..)
+        | LazySet::Cap(..)
+        | LazySet::Diff(..)
+        | LazySet::Union(_)
+        | LazySet::Filter { .. } => enumerate(lazy, arena).ok(),
+        _ => None,
+    }
 }
 
 /// Whether `text` is a TLA+ name, which TLC prints a record field as:
@@ -139,41 +169,49 @@ impl Display for Shown<'_> {
                 }
                 f.write_str(")")
             }
-            Value::Lazy(lazy) => match lazy {
-                LazySet::Nat => f.write_str("Nat"),
-                LazySet::Int => f.write_str("Int"),
-                LazySet::Strings => f.write_str("STRING"),
-                LazySet::Seq(set) => write!(f, "Seq({})", set.show(s)),
-                LazySet::Subset(set) => write!(f, "SUBSET {}", set.show(s)),
-                LazySet::Functions { domain, range } => {
-                    write!(f, "[{} -> {}]", domain.show(s), range.show(s))
+            Value::Lazy(lazy) => {
+                let scratch = Bump::new();
+                match listed(&self.value, lazy, &scratch) {
+                    Some(items) => Value::Set(items).show(s).fmt(f),
+                    None => self.written(f, lazy),
                 }
-                LazySet::Records(fields) => {
-                    f.write_str("[")?;
-                    for (i, (name, set)) in fields.iter().enumerate() {
-                        if i > 0 {
-                            f.write_str(", ")?;
-                        }
-                        write!(f, "{} : {}", s.text(*name), set.show(s))?;
+            }
+        }
+    }
+}
+
+impl Shown<'_> {
+    /// A lazy set as written, when TLC does not list it.
+    fn written(&self, f: &mut Formatter<'_>, lazy: &LazySet<'_>) -> fmt::Result {
+        let s = self.symbols;
+        match lazy {
+            LazySet::Nat => f.write_str("Nat"),
+            LazySet::Int => f.write_str("Int"),
+            LazySet::Strings => f.write_str("STRING"),
+            LazySet::Seq(set) => write!(f, "Seq({})", set.show(s)),
+            LazySet::Subset(set) => write!(f, "SUBSET {}", set.show(s)),
+            LazySet::Functions { domain, range } => {
+                write!(f, "[{} -> {}]", domain.show(s), range.show(s))
+            }
+            LazySet::Records(fields) => {
+                f.write_str("[")?;
+                for (i, (name, set)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
                     }
-                    f.write_str("]")
+                    write!(f, "{} : {}", s.text(*name), set.show(s))?;
                 }
-                LazySet::Product(sets) => list(f, s, sets.iter(), " \\X "),
-                LazySet::Cup(a, b) => write!(f, "({} \\cup {})", a.show(s), b.show(s)),
-                LazySet::Cap(a, b) => write!(f, "({} \\cap {})", a.show(s), b.show(s)),
-                LazySet::Diff(a, b) => write!(f, "({} \\ {})", a.show(s), b.show(s)),
-                LazySet::Union(set) => write!(f, "UNION {}", set.show(s)),
-                // As TLC prints a `SetPredValue`: its elements, when they
-                // can be listed.
-                LazySet::Filter { domain, .. } => {
-                    let scratch = bumpalo::Bump::new();
-                    match crate::set::enumerate(lazy, &scratch) {
-                        Ok(items) => Value::Set(items).show(s).fmt(f),
-                        Err(_) => write!(f, "{{x \\in {} : ...}}", domain.show(s)),
-                    }
-                }
-                LazySet::Unkept => f.write_str("{x \\in ... : ...}"),
-            },
+                f.write_str("]")
+            }
+            LazySet::Product(sets) => list(f, s, sets.iter(), " \\X "),
+            LazySet::Cup(a, b) => write!(f, "({} \\cup {})", a.show(s), b.show(s)),
+            LazySet::Cap(a, b) => write!(f, "({} \\cap {})", a.show(s), b.show(s)),
+            LazySet::Diff(a, b) => write!(f, "({} \\ {})", a.show(s), b.show(s)),
+            LazySet::Union(set) => write!(f, "UNION {}", set.show(s)),
+            LazySet::Filter { domain, .. } => {
+                write!(f, "{{x \\in {} : ...}}", domain.show(s))
+            }
+            LazySet::Unkept => f.write_str("{x \\in ... : ...}"),
         }
     }
 }
