@@ -567,6 +567,11 @@ All notable changes are recorded here. The format follows
   and a simulation worker that panicked are errors of their own
   (`cannot start N workers: ...`, `internal: a simulation worker panicked`),
   no longer `not supported: ...`.
+- The evaluator's refusals of the configuration are typed too:
+  `EvalError::Config` holds a `BindError` (no such module, a replacement
+  naming no definition, a name not in the specification, a constant given no
+  value, a value that is no value, no `INIT`), which `ConfigError::Model`
+  carries, each shown as its text was.
 - `TLCSet` of a negative register, which kripke accepted, or of a name other
   than `"exit"`, which it refused as unsupported, is TLC's error (`The first
   argument of TLCSet should be a nonnegative integer, but instead it is:`).

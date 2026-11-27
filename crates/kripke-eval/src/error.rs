@@ -200,6 +200,75 @@ pub(crate) enum StdError {
     Value(#[from] ValueError),
 }
 
+/// A configuration that does not fit the specification, found while
+/// binding it.
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
+pub enum BindError {
+    /// A constant entry's module (`[M]`) that the specification does not
+    /// have.
+    #[error("line {line}: [{module}]: no module {module}")]
+    NoModule {
+        /// The configuration's line.
+        line: u32,
+        /// The module's name.
+        module: String,
+    },
+    /// A replacement (`c <- d`) naming no definition.
+    #[error("line {line}: {name} <- {with}: no definition {with}")]
+    NoReplacement {
+        /// The configuration's line.
+        line: u32,
+        /// The name replaced.
+        name: String,
+        /// The name it is replaced with.
+        with: String,
+    },
+    /// A name the specification has neither as a constant nor as a
+    /// definition, in TLC's words.
+    #[error(
+        "line {line}: In the configuration file, the identifier {name} does not appear in the specification."
+    )]
+    NotInSpecification {
+        /// The configuration's line.
+        line: u32,
+        /// The name.
+        name: String,
+    },
+    /// A replacement by a constant that is given no value.
+    #[error("line {line}: the constant {name} is not assigned a value by the configuration")]
+    ReplacedByUnassigned {
+        /// The configuration's line.
+        line: u32,
+        /// The constant.
+        name: String,
+    },
+    /// A constant of the specification given no value.
+    #[error("the constant parameter {0} is not assigned a value by the configuration")]
+    Unassigned(String),
+    /// A value written in the configuration that is no value (`{1, "a"}`).
+    #[error("line {line}: {name}: {why}")]
+    Value {
+        /// The configuration's line.
+        line: u32,
+        /// The name it is given to.
+        name: String,
+        /// Why it is no value.
+        why: ValueError,
+    },
+    /// A name in the configuration's behavior with no definition.
+    #[error("line {line}: no definition {name}")]
+    NoDefinition {
+        /// The configuration's line.
+        line: u32,
+        /// The name.
+        name: String,
+    },
+    /// Neither a `SPECIFICATION` nor an `INIT`, in TLC's words.
+    #[error("The configuration file did not specify the initial state predicate.")]
+    NoInit,
+}
+
 /// An error TLC would report while binding the configuration or
 /// evaluating the specification. It is a result, never a panic.
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -207,7 +276,7 @@ pub(crate) enum StdError {
 pub enum EvalError {
     /// The configuration does not fit the specification.
     #[error("configuration: {0}")]
-    Config(String),
+    Config(BindError),
     /// A construct or operator kripke does not evaluate yet.
     #[error("not supported: {what}{}", at(loc))]
     Unsupported {

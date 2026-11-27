@@ -170,10 +170,14 @@ fn display____internal_failures____are_not_called_unsupported() {
 
 #[test]
 fn from_eval_error____a_configuration_error____stays_a_configuration_error() {
-    let error = CheckError::from(kripke_eval::EvalError::Config("no CONSTANT N".to_owned()));
+    let error = CheckError::from(kripke_eval::EvalError::Config(
+        kripke_eval::BindError::Unassigned("N".to_owned()),
+    ));
 
     assert_eq!(
         error,
-        CheckError::Config(ConfigError::Model("no CONSTANT N".to_owned()))
+        CheckError::Config(ConfigError::Model(kripke_eval::BindError::Unassigned(
+            "N".to_owned()
+        )))
     );
 }

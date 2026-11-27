@@ -7,7 +7,7 @@ use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
 use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, ModuleId, OpRef, Spec};
 use kripke_value::{Bump, Herd, Symbol, Symbols, Value, Values, pprint};
 
-use crate::error::EvalError;
+use crate::error::{BindError, EvalError};
 use crate::stdlib::StdOp;
 
 /// A state kept past the evaluation that made it, in the model's arena
@@ -306,10 +306,10 @@ impl Model {
                     .map(ModuleId::new)
                     .find(|&id| self.spec.module(id).name == m.text)
                     .ok_or_else(|| {
-                        EvalError::Config(format!(
-                            "line {}: [{}]: no module {}",
-                            m.pos.line, m.text, m.text
-                        ))
+                        EvalError::Config(BindError::NoModule {
+                            line: m.pos.line,
+                            module: m.text.clone(),
+                        })
                     })?,
             };
             let constant = self
@@ -375,10 +375,11 @@ impl Model {
                                 .find(|&c| self.spec.decl(c).name == with.text)
                         });
                         let Some(source) = source else {
-                            return Err(EvalError::Config(format!(
-                                "line {}: {} <- {}: no definition {}",
-                                with.pos.line, name.text, with.text, with.text
-                            )));
+                            return Err(EvalError::Config(BindError::NoReplacement {
+                                line: with.pos.line,
+                                name: name.text.clone(),
+                                with: with.text.clone(),
+                            }));
                         };
                         by_constant.push((constant, definition, source, name, with));
                         continue;
@@ -411,20 +412,20 @@ impl Model {
                 // replacement of one is an error.
                 (None, None) => {
                     if let ConstantEntry::Replace { .. } = entry {
-                        return Err(EvalError::Config(format!(
-                            "line {}: In the configuration file, the identifier {} does not appear in the specification.",
-                            name.pos.line, name.text
-                        )));
+                        return Err(EvalError::Config(BindError::NotInSpecification {
+                            line: name.pos.line,
+                            name: name.text.clone(),
+                        }));
                     }
                 }
             }
         }
         for (constant, definition, source, name, with) in by_constant {
             let Some(binding) = self.constants[source.index()] else {
-                return Err(EvalError::Config(format!(
-                    "line {}: the constant {} is not assigned a value by the configuration",
-                    with.pos.line, with.text
-                )));
+                return Err(EvalError::Config(BindError::ReplacedByUnassigned {
+                    line: with.pos.line,
+                    name: with.text.clone(),
+                }));
             };
             match (constant, definition) {
                 (Some(c), _) => self.constants[c.index()] = Some(binding),
@@ -436,18 +437,17 @@ impl Model {
                     });
                 }
                 (None, None) => {
-                    return Err(EvalError::Config(format!(
-                        "line {}: In the configuration file, the identifier {} does not appear in the specification.",
-                        name.pos.line, name.text
-                    )));
+                    return Err(EvalError::Config(BindError::NotInSpecification {
+                        line: name.pos.line,
+                        name: name.text.clone(),
+                    }));
                 }
             }
         }
         for &c in &self.spec.root_module().constants {
             if self.constants[c.index()].is_none() {
-                return Err(EvalError::Config(format!(
-                    "the constant parameter {} is not assigned a value by the configuration",
-                    self.spec.decl(c).name
+                return Err(EvalError::Config(BindError::Unassigned(
+                    self.spec.decl(c).name.to_string(),
                 )));
             }
         }
@@ -495,7 +495,11 @@ impl Model {
                     values.push(self.cfg_value_in(v, at, arena)?);
                 }
                 Value::set(values).map_err(|e| {
-                    EvalError::Config(format!("line {}: {}: {e}", at.pos.line, at.text))
+                    EvalError::Config(BindError::Value {
+                        line: at.pos.line,
+                        name: at.text.clone(),
+                        why: e,
+                    })
                 })?
             }
         })
@@ -595,10 +599,10 @@ impl Model {
             self.def(&name.text)
                 .map(|d| &self.spec.def(d).body)
                 .ok_or_else(|| {
-                    EvalError::Config(format!(
-                        "line {}: no definition {}",
-                        name.pos.line, name.text
-                    ))
+                    EvalError::Config(BindError::NoDefinition {
+                        line: name.pos.line,
+                        name: name.text.clone(),
+                    })
                 })
         };
         if let Some(spec) = &config.specification {
@@ -626,9 +630,7 @@ impl Model {
                 vars: None,
                 fairness: Vec::new(),
             }),
-            (None, _) => Err(EvalError::Config(
-                "The configuration file did not specify the initial state predicate.".to_owned(),
-            )),
+            (None, _) => Err(EvalError::Config(BindError::NoInit)),
         }
     }
 

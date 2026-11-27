@@ -8,7 +8,7 @@
 mod common;
 
 use common::{Explored, explore, fixture};
-use kripke_eval::EvalError;
+use kripke_eval::{BindError, EvalError};
 use kripke_value::{Bump, Value};
 
 #[test]
@@ -115,7 +115,7 @@ fn new____constant_without_value____is_refused() {
 
     let got = kripke_eval::Model::new(spec, &config);
 
-    assert!(matches!(got, Err(EvalError::Config(m)) if m.contains("constant parameter N")));
+    assert!(matches!(got, Err(EvalError::Config(BindError::Unassigned(n))) if n == "N"));
 }
 
 fn counter_with(config: &str) -> Result<kripke_eval::Model, EvalError> {
@@ -139,7 +139,7 @@ fn new____unknown_name_replaced____is_refused_as_in_tlc() {
     let got = counter_with("SPECIFICATION Spec\nCONSTANT N = 3 M <- Spec\n");
 
     assert!(
-        matches!(got, Err(EvalError::Config(m)) if m.contains("the identifier M does not appear"))
+        matches!(got, Err(EvalError::Config(BindError::NotInSpecification { name, .. })) if name == "M")
     );
 }
 

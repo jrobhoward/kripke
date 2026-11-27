@@ -78,7 +78,7 @@ pub enum ConfigError {
     NoGoal(String),
     /// The evaluator's own refusal of the configuration, in its words.
     #[error("{0}")]
-    Model(String),
+    Model(kripke_eval::BindError),
     /// A `PROPERTY` of action level (primes, no temporal operator), in
     /// TLC's words, with the place of its formula.
     #[error(
