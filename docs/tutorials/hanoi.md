@@ -101,37 +101,35 @@ target/release/kripke-puzzle hanoi --count 10
 ```
 
 ```text
-59,049 states (3 pegs to the power of 10 disks: 59,049); the farthest from the start needs 1,023 moves (0.33 s).
+59,049 states (3 pegs to the power of 10 disks: 59,049); the farthest from the start needs 1,023 moves (0.25 s).
 ```
 
 Both numbers are checked at every size below. A solving run stops when it reaches the solved state, the last one a breadth-first search finds, so it sees a little less than 3ⁿ.
 
 ## A deep, narrow state space
 
-| Disks | States, 3ⁿ | Moves, 2ⁿ − 1 | `HanoiSeq`: time, peak memory | `HanoiDisks`: time, peak memory |
-| --- | --- | --- | --- | --- |
-| 10 | 59,049 | 1,023 | 0.30 s, 0.25 GB | 0.30 s, 0.08 GB |
-| 12 | 531,441 | 4,095 | 1.9 s, 0.53 GB | 2.3 s, 0.12 GB |
-| 14 | 4,782,969 | 16,383 | 15 s, 3.1 GB | 19 s, 0.45 GB |
-| 15 | 14,348,907 | 32,767 | 41 s, 7.7 GB | 57 s, 0.62 GB |
-| 16 | 43,046,721 | 65,535 | 123 s, 25 GB | 167 s, 1.6 GB |
-| 17 | 129,140,163 | 131,071 | not tried: about 75 GB | killed and recovered (below): 200 s and 447 s, 5.3 GB |
+| Disks | States, 3ⁿ | Moves, 2ⁿ − 1 | Time, peak memory |
+| --- | --- | --- | --- |
+| 10 | 59,049 | 1,023 | 0.27 s, 0.08 GB |
+| 12 | 531,441 | 4,095 | 1.6 s, 0.15 GB |
+| 14 | 4,782,969 | 16,383 | 12 s, 0.44 GB |
+| 15 | 14,348,907 | 32,767 | 33 s, 0.59 GB |
+| 16 | 43,046,721 | 65,535 | 92 s, 1.6 GB |
+| 17 | 129,140,163 | 131,071 | 259 s, 5.2 GB |
 
-Measured 2026-11-25 on the 16-core machine of [BASELINE.md](../BASELINE.md), 16 workers, the plain release build, load 5 to 15 from other work. Every run found 2ⁿ − 1 moves.
+Measured 2026-11-27 on the 16-core machine of [BASELINE.md](../BASELINE.md), 16 workers, the plain release build, load 3 to 10 from other work. Every run found 2ⁿ − 1 moves.
 
-The pace is about 350,000 states a second, where the cube's search made over a million. The shape of the state space is why. The cube's is shallow and wide: eleven levels, the widest with nearly two million positions. The towers' is deep and narrow: 16 disks are 65,536 levels of at most a few thousand states each. Kripke searches a level at a time, its workers sharing each level's states, and a level of a few hundred states gives sixteen workers little to share: 13 disks took 18 s on one worker and 5 s on sixteen.
+The pace is about 500,000 states a second, where the cube's search made over a million. The shape of the state space is why. The cube's is shallow and wide: eleven levels, the widest with nearly two million positions. The towers' is deep and narrow: 16 disks are 65,536 levels of at most a few thousand states each. Kripke searches a level at a time, its workers sharing each level's states, and a level of a few hundred states gives sixteen workers little to share: 13 disks took 19 s on one worker and 4 s on sixteen.
 
 ## What the level-by-level search buys
 
-TLC's workers do not wait for one another at the end of a level, and on this state space that makes it quick: 14 disks in 11 s on 16 workers, against kripke's 15. It also changes the answer. For 12 disks, three runs of TLC 2026.02.28 on 16 workers gave solutions of 4,210, 4,155 and 4,174 moves, and reported depths of 4,235, 4,210 and 4,226; on one worker it gave the 4,095 moves that are the fewest, in 6 s. A worker that runs ahead finds the solved state by a longer way before the others have found the shortest.
+TLC's workers do not wait for one another at the end of a level, which suits this state space: 14 disks in 11 s on 16 workers (2026-11-25), about kripke's 12. It also changes the answer. For 12 disks, three runs of TLC 2026.02.28 on 16 workers gave solutions of 4,210, 4,155 and 4,174 moves, and reported depths of 4,235, 4,210 and 4,226; on one worker it gave the 4,095 moves that are the fewest, in 6 s. A worker that runs ahead finds the solved state by a longer way before the others have found the shortest.
 
-Kripke gives 4,095 moves on any number of workers (1.9 s on 16), the same counts and the same counterexample each time, because it decides which states are new in one worker's order whatever the number of workers (DESIGN.md, "Breadth first, level by level"). For a puzzle the difference is a longer solution. For a protocol it is whether the counterexample in hand is the short one, and whether two runs can be compared at all.
+Kripke gives 4,095 moves on any number of workers (1.6 s on 16), the same counts and the same counterexample each time, because it decides which states are new in one worker's order whatever the number of workers (DESIGN.md, "Breadth first, level by level"). For a puzzle the difference is a longer solution. For a protocol it is whether the counterexample in hand is the short one, and whether two runs can be compared at all.
 
-## The same puzzle with the state turned round
+## Any number of pegs
 
-`HanoiSeq` on 16 disks took 25 GB. The towers are one variable, a tuple of three sequences, and kripke keeps a waiting state as one index for each variable into a table of that variable's distinct values. With one variable, the table holds every state whole.
-
-`HanoiDisks.tla` records the same thing the other way round: not what each peg holds, but which peg each disk is on. And it cuts the disks into two variables, the smaller half and the larger:
+`HanoiSeq`'s pegs are its three constants, each a sequence of disks. `HanoiDisks.tla` records the puzzle the other way round: not what each peg holds, but which peg each disk is on, so that the number of pegs is a constant as the number of disks is. It keeps the disks in two variables, the smaller half and the larger, each of which takes few values (3⁸ with 16 disks on three pegs), so a waiting state is two small numbers:
 
 ```tla
 CONSTANTS N, P
@@ -156,7 +154,7 @@ Move(d, q) ==
 Next == \E d \in Disks : Top(d) /\ \E q \in Pegs : Move(d, q)
 ```
 
-With 16 disks each half takes at most 3⁸ = 6,561 values, and a waiting state is two small numbers. The states and the moves are the same; the memory is 1.6 GB instead of 25. It is somewhat slower, since each step asks about every disk rather than three pegs. The cube tutorial made the same cut for the same reason (six faces rather than one cube); here both versions are in the table.
+The states and the moves for three pegs are `HanoiSeq`'s. A disk may move when no smaller disk is on its peg (`Top`), to a peg no smaller disk is on (`Free`): the rules, said of disks rather than of pegs.
 
 Its constants are numbers, so a `.cfg` file is the whole model, and the number of pegs is one of them:
 
@@ -173,7 +171,7 @@ With four pegs there is no simple formula. The Frame-Stewart numbers (move the k
 
 ## A run that is killed and goes on
 
-At 17 disks the search is long enough to checkpoint. The front end does not pass kripke's options for that; a kept model is checked directly:
+At 17 disks the search is long enough to checkpoint. The front end does not pass kripke's options for that; a kept model (here `HanoiDisks`, `--spec disks --keep DIR`) is checked directly:
 
 ```bash
 kripke -workers 16 -checkpoint 2 -metadir run -config HanoiDisks.cfg HanoiDisks.tla

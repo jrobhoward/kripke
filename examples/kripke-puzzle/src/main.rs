@@ -58,7 +58,7 @@ is a shortest sequence of turns.
   --print-spec N  print the specification of a cube of size N and stop
 
 hanoi: the Towers of Hanoi with DISKS disks, solved in the fewest moves.
-  --spec SPEC     the specification (the tutorial compares them):
+  --spec SPEC     the specification:
                   seq    tlaplus/Examples' HanoiSeq: three pegs, each a
                          sequence of disks (the default)
                   disks  HanoiDisks: the peg of each disk, any number of pegs

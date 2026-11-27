@@ -113,6 +113,5 @@ Puzzles as specifications: a search for a state is a model check whose counterex
 
 ## Doc debt
 
-Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done").
+Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done"). None open (2026-11-27).
 
-- **docs/tutorials/hanoi.md**: `HanoiSeq`'s times and memory, and its section on why one variable took 25 GB at 16 disks, predate 2026-11-27, when a specification of one variable stopped keeping a table (16 disks: 83.8 s and 1.56 GB; BASELINE.md, "One variable").
