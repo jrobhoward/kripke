@@ -585,3 +585,16 @@ The 16-core machine idle, `MCBoulanger` (tlaplus/Examples; 63,482,135 states gen
 The counts are the same in every row. After both, `perf` puts 71% of kripke's time under predicates (invariants 35%, the rest the state constraint, evaluated for each successor), with `Model::builtin` 18% and `Model::place` 13% by themselves.
 
 Checks: bulkhead's 60 quick configurations give 7cf55c1's output byte for byte after each of the two (16 workers; one worker too for the first). tlaplus/Examples against its manifests (8 workers, 30 s a model) with both: 150 the same, 9 different, 24 not compared, as on 2026-11-26 but for `MCKVSSafetySmall`, which now ends within the 30 s.
+
+### Profile-guided builds, 2026-11-26 against 2026-11-27 (E3b)
+
+The 16-core machine idle, 12:46 to 12:57, `scripts/pgo.sh`'s builds of 8d45242 (2026-11-26) and of 058270c (the day's head: a new state's invariants checked once a batch, constant subexpressions evaluated once, and the day's disk tier), `-checkpoint 0`:
+
+| Model | 8d45242 | 058270c | TLC |
+| --- | --- | --- | --- |
+| `MCBoulanger`, one worker pinned to a core, whole | 540.5 s, 0.47 GB ("MCBoulanger at one worker") | 310.8 s, 0.50 GB | 320.5 s, 9.11 GB |
+| `ElevatorSafetyMedium`, one worker pinned, states generated in 125 s (and in its second minute) | 13.72 million (6.66 million) | 17.37 million (8.55 million) | 6.25 million a minute on 2026-11-26, the machine shared |
+| `DrF_Vac_Leased`, one worker, whole | 37.27 s, 223 MB | 37.29 s, 209 MB | |
+| `DrF_Vac_Leased`, 16 workers, whole | 3.10 s, 362 MB | 3.15 s, 320 MB | |
+
+The counts are the same in each pair. `MCBoulanger` and `ElevatorSafetyMedium` were the two models of `examples` on which kripke was behind TLC at one worker; `DrF_Vac_Leased`, whose states are each generated 1.5 times and whose invariant is small, gains nothing from either change.
