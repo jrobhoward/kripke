@@ -531,6 +531,15 @@ All notable changes are recorded here. The format follows
   table is in use (20 million lookups of new states on 16 threads in 0.5 s
   against 3.0 s). A checkpoint whose runs an earlier build wrote rebuilds
   the set from the log on `-recover`, saying so.
+- The set of seen states merges its runs on disk as they add up: four of
+  one size become one, so a lookup asks few Bloom filters however many
+  times the table was written (two or three runs a size, where there was
+  one a write). A run merged away that the last checkpoint names stays
+  until the next checkpoint, so `-recover` from either reopens its runs.
+- The set of seen states moves into its table a part at a time, the table
+  made as the parts go, so its memory at the move is the larger of the two
+  forms rather than their sum (BASELINE.md, "Fingerprint runs written
+  faster").
 - An action applied to an argument that is not a constant (`\E s \in S :
   Step(s, x)`) is one action, as TLC takes it, named after its operator at
   the application's place (`<Step line 16, col 27 to line 16, col 36 of

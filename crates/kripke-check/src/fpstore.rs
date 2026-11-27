@@ -23,6 +23,13 @@
 //! left the right length with blocks missing is then not reopened, and
 //! the set is rebuilt from the trace log.
 //!
+//! Runs are merged as they add up, so that a lookup asks few filters:
+//! [`FANOUT`] runs of one level become one of the next, written as a run
+//! is, its keys read from the runs a range at a time on rayon's threads. A
+//! run merged away is removed once a checkpoint names the run that holds
+//! its keys, or at once without checkpoints: the checkpoint before still
+//! names it, and a recovery from that one reopens it.
+//!
 //! Phase 1 of a batch asks [`FpStore::seen`] on the workers, in memory
 //! and on disk; phase 2 inserts, in TLC's order, the successors phase 1
 //! did not find. Runs are written only between batches, so phase 1's
@@ -34,7 +41,9 @@
 //! only fills an empty slot, by compare and swap, so a reader finds a
 //! slot empty or whole. A lookup racing an insert of the same fingerprint
 //! may miss it, which callers allow for. Moving into the table and
-//! writing runs take `&mut self`.
+//! writing runs take `&mut self`. The move is a shard at a time into a
+//! table made a segment at a time, so its peak is the larger of the two
+//! and not their sum.
 
 // A cast that could lose bits says why it does not.
 #![warn(clippy::cast_possible_truncation)]
@@ -47,7 +56,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{PoisonError, RwLock};
 
 use rayon::prelude::*;
-use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
+use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 
 use crate::error::StoreError;
 use crate::fingerprint::{Fingerprint, Folded};
@@ -67,6 +76,12 @@ const BLOOM_BITS: usize = 10;
 const BLOOM_PROBES: u32 = 7;
 /// Words of 64 bits in a block of a Bloom filter: 512 bits, a cache line.
 const BLOOM_WORDS: usize = 8;
+/// Runs of one level merged into one of the next once there are this
+/// many: a run's keys are written again once a level, and a set of n runs'
+/// worth of keys is in at most 3 runs a level, of log4(n) levels.
+const FANOUT: usize = 4;
+/// Keys of a part of a merge, about: sorted on one thread.
+const MERGE_PART: usize = 1 << 16;
 /// Chunks of the table sorted at a time, on as many threads, while a run
 /// is written: about 50 MB of keys at 2^16 slots a chunk.
 const WINDOW: usize = 64;
@@ -107,20 +122,53 @@ pub(crate) enum Seen {
 /// Shards of the whole fingerprints, by their top bits.
 const SHARDS: usize = 64;
 
+/// Bits of a slot's place that name its segment, at most: as many as
+/// name a whole fingerprint's shard.
+const SEGMENT_BITS: u32 = SHARDS.ilog2();
+
 /// Open addressing with linear probing on 2^`bits` slots, read and
-/// written by any thread.
+/// written by any thread. The slots are in segments by their top bits, as
+/// the whole fingerprints' shards are by theirs, so that the shards move
+/// in one at a time, each into a segment made for it: the table is never
+/// whole in memory beside the shards ([`FpStore::between_batches`]).
 struct Table {
-    slots: Vec<AtomicU64>,
+    segments: Vec<Box<[AtomicU64]>>,
+    /// Bits of a slot's place within its segment.
+    within: u32,
     bits: u32,
     len: AtomicUsize,
 }
 
 impl Table {
+    /// A table with every segment made.
+    #[cfg(test)]
     fn new(bits: u32) -> Self {
+        let mut table = Self::unmade(bits);
+        for segment in 0..table.segments.len() {
+            table.make(segment);
+        }
+        table
+    }
+
+    /// A table whose segments are yet to be made: a slot is read or
+    /// written only once its segment is.
+    fn unmade(bits: u32) -> Self {
+        let segments = bits.min(SEGMENT_BITS);
         Self {
-            slots: (0..1usize << bits).map(|_| AtomicU64::new(0)).collect(),
+            segments: (0..1usize << segments).map(|_| Box::default()).collect(),
+            within: bits - segments,
             bits,
             len: AtomicUsize::new(0),
+        }
+    }
+
+    /// Makes `segment`, its slots empty, unless it is made.
+    fn make(&mut self, segment: usize) {
+        let within = self.within;
+        if let Some(slots) = self.segments.get_mut(segment)
+            && slots.is_empty()
+        {
+            *slots = (0..1usize << within).map(|_| AtomicU64::new(0)).collect();
         }
     }
 
@@ -128,8 +176,16 @@ impl Table {
         self.len.load(Ordering::Relaxed)
     }
 
+    fn slots(&self) -> usize {
+        1 << self.bits
+    }
+
     fn mask(&self) -> usize {
-        self.slots.len() - 1
+        self.slots() - 1
+    }
+
+    fn slot(&self, i: usize) -> &AtomicU64 {
+        &self.segments[i >> self.within][i & ((1 << self.within) - 1)]
     }
 
     fn home(&self, fp: Fingerprint) -> usize {
@@ -152,7 +208,7 @@ impl Table {
     fn contains(&self, fp: Fingerprint) -> bool {
         let (mut i, want) = (self.home(fp), self.rem(fp) | TAKEN);
         for d in 0..=DISP_MAX {
-            let slot = self.slots[i].load(Ordering::Acquire);
+            let slot = self.slot(i).load(Ordering::Acquire);
             if slot == 0 {
                 return false;
             }
@@ -170,10 +226,10 @@ impl Table {
         let (mut i, want) = (self.home(fp), self.rem(fp) | TAKEN);
         for d in 0..=DISP_MAX {
             let entry = want | (d << DISP_SHIFT);
-            let mut slot = self.slots[i].load(Ordering::Acquire);
+            let at = self.slot(i);
+            let mut slot = at.load(Ordering::Acquire);
             if slot == 0 {
-                match self.slots[i].compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire)
-                {
+                match at.compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire) {
                     Ok(_) => {
                         self.len.fetch_add(1, Ordering::Relaxed);
                         return Some(true);
@@ -198,7 +254,7 @@ impl Table {
     /// slot, or wrapped past the table's end to before it; slots past the
     /// end are read again as the first ones, for the wrapped entries alone.
     fn chunk_keys(&self, start: usize, end: usize, extra: &[u128]) -> Vec<u128> {
-        let slots = self.slots.len();
+        let slots = self.slots();
         #[expect(clippy::cast_possible_truncation, reason = "DISP_MAX is 255")]
         let reach = (end + DISP_MAX as usize).min(slots + (DISP_MAX as usize).min(slots));
         let mut keys = Vec::new();
@@ -221,7 +277,7 @@ impl Table {
     /// The key of the entry in slot `i`, if any: its home slot's bits and
     /// the bits kept.
     fn key_at(&self, i: usize) -> Option<u128> {
-        let slot = self.slots[i].load(Ordering::Relaxed);
+        let slot = self.slot(i).load(Ordering::Relaxed);
         if slot == 0 {
             return None;
         }
@@ -243,6 +299,11 @@ struct Run {
     /// Where each block starts in the file, and where the last ends.
     offsets: Vec<u64>,
     bloom: Bloom,
+    /// How many merges deep: 0 as the table wrote it.
+    level: u32,
+    /// The last of the table's writes whose keys the run holds, counted
+    /// from 0; 0 for a run reopened ([`FpStore::on_disk_since`]).
+    through: usize,
 }
 
 fn mix(mut x: u64) -> u64 {
@@ -362,13 +423,37 @@ impl Run {
     #[cfg(test)]
     fn keys(&self) -> Result<Vec<u128>, StoreError> {
         let mut out = Vec::with_capacity(self.len);
-        for (b, &first) in self.index.iter().enumerate() {
+        self.keys_in(0, None, &mut out)?;
+        Ok(out)
+    }
+
+    /// The run's keys from `lo` to before `hi` (to the last without one),
+    /// in order, added to `out`: the blocks that may hold them are read
+    /// and decoded whole.
+    fn keys_in(&self, lo: u128, hi: Option<u128>, out: &mut Vec<u128>) -> Result<(), StoreError> {
+        let from = self
+            .index
+            .partition_point(|&first| first <= lo)
+            .saturating_sub(1);
+        for (b, &first) in self.index.iter().enumerate().skip(from) {
+            if hi.is_some_and(|hi| first >= hi) {
+                break;
+            }
             let (bytes, n) = self.block(b)?;
             let keys = crate::eliasfano::keys(&bytes, first, n)
                 .ok_or_else(|| StoreError::damaged(&self.path, format!("block {b} damaged")))?;
-            out.extend(keys);
+            out.extend(
+                keys.into_iter()
+                    .filter(|&k| k >= lo && hi.is_none_or(|hi| k < hi)),
+            );
         }
-        Ok(out)
+        Ok(())
+    }
+
+    /// Removes the run's file and its sidecar.
+    fn remove(path: &Path) {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(sidecar_path(path));
     }
 
     fn contains(&self, key: u128) -> Result<bool, StoreError> {
@@ -471,7 +556,9 @@ impl RunWriter {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Run, StoreError> {
+    /// The run, on disk: of `level`, holding the table's writes `through`
+    /// that one.
+    fn finish(mut self, level: u32, through: usize) -> Result<Run, StoreError> {
         self.write_whole_blocks()?;
         if let Some(last) = Self::code(&self.bloom, &self.pending) {
             self.write_block(&last)?;
@@ -489,8 +576,7 @@ impl RunWriter {
         drop(file);
         write_sidecar(
             &self.path,
-            self.bits,
-            self.len,
+            (self.bits, level, self.len),
             (&self.index, &self.offsets, &self.digests),
             &bloom.words,
         )?;
@@ -505,6 +591,8 @@ impl RunWriter {
             index: self.index,
             offsets: self.offsets,
             bloom,
+            level,
+            through,
         })
     }
 }
@@ -530,7 +618,22 @@ pub(crate) struct FpStore {
     /// How many: none nearly always, which a lookup learns without the
     /// lock, one every thread would share.
     overflowed: AtomicUsize,
+    /// The runs on disk, oldest first, levels never rising.
     runs: Vec<Run>,
+    /// How many times the table was written as a run.
+    written: usize,
+    /// The number of the next run's file, `fp-N.bin`: never used twice in
+    /// a run's directory, so a checkpoint's names stay those of its runs.
+    next_file: usize,
+    /// The runs the last checkpoint names, when checkpoints are written
+    /// ([`FpStore::keep_for_checkpoints`]): one of them merged away is kept
+    /// until the next checkpoint.
+    named: Vec<PathBuf>,
+    /// Runs merged away that the last checkpoint names, removed when the
+    /// next is written.
+    retired: Vec<PathBuf>,
+    /// Whether checkpoints are written.
+    checkpoints: bool,
     /// The table's bits.
     bits: u32,
     /// The run's directory; `None` keeps every fingerprint in memory.
@@ -562,6 +665,11 @@ impl FpStore {
             overflow: RwLock::default(),
             overflowed: AtomicUsize::new(0),
             runs: Vec::new(),
+            written: 0,
+            next_file: 0,
+            named: Vec::new(),
+            retired: Vec::new(),
+            checkpoints: false,
             bits: bits.clamp(MIN_BITS, 40),
             dir,
             len: AtomicU64::new(0),
@@ -654,29 +762,57 @@ impl FpStore {
         Ok(Seen::No)
     }
 
-    /// Runs on disk, for [`FpStore::on_disk_since`].
+    /// Runs on disk.
     pub(crate) fn runs_len(&self) -> usize {
         self.runs.len()
     }
 
-    /// Whether `fp` is in a run written since there were `runs`: one a
-    /// lookup made before then did not read.
+    /// How many times the table was written as a run, for
+    /// [`FpStore::on_disk_since`].
+    pub(crate) fn runs_written(&self) -> usize {
+        self.written
+    }
+
+    /// Whether `fp` is in a run that holds keys written since the table
+    /// had been written `written` times: keys a lookup made then did not
+    /// find on disk. A run merged since holds earlier keys too, which that
+    /// lookup did read, so asking it again finds nothing more of them.
     ///
     /// # Errors
     ///
     /// A message naming a run that could not be read.
-    pub(crate) fn on_disk_since(&self, fp: Fingerprint, runs: usize) -> Result<bool, StoreError> {
-        let later = self.runs.get(runs..).unwrap_or(&[]);
-        if later.is_empty() {
+    pub(crate) fn on_disk_since(
+        &self,
+        fp: Fingerprint,
+        written: usize,
+    ) -> Result<bool, StoreError> {
+        if written >= self.written {
             return Ok(false);
         }
         let key = self.key(fp);
-        for run in later {
+        for run in self.runs.iter().filter(|r| r.through >= written) {
             if run.contains(key)? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Says that checkpoints are written: a run the last checkpoint names
+    /// then stays, when merged away, until
+    /// [`FpStore::checkpoint_written`], so that a recovery from that
+    /// checkpoint reopens it.
+    pub(crate) fn keep_for_checkpoints(&mut self) {
+        self.checkpoints = true;
+    }
+
+    /// A checkpoint naming the runs as they are now is on disk: the runs
+    /// merged away that the one before named are removed.
+    pub(crate) fn checkpoint_written(&mut self) {
+        for path in self.retired.drain(..) {
+            Run::remove(&path);
+        }
+        self.named = self.runs.iter().map(|r| r.path.clone()).collect();
     }
 
     /// Adds `fp`, which is not on disk; whether it was new.
@@ -710,25 +846,39 @@ impl FpStore {
         let slots = 1usize << self.bits;
         let small: usize = self.small.iter_mut().map(|s| write(s).len()).sum();
         if self.table.is_none() && small >= slots / 4 {
-            // The shards emptied one at a time into a vector, 16 bytes a
-            // fingerprint where a shard takes about 34, before the table is
-            // made: the table (8 bytes a slot, written whole when made) is
-            // never held beside the shards, which take as much again.
-            let mut all: Vec<Fingerprint> = Vec::with_capacity(small);
-            for shard in &mut self.small {
-                all.extend(std::mem::take(
-                    shard.get_mut().unwrap_or_else(PoisonError::into_inner),
-                ));
+            // A shard at a time, each into the segment of its fingerprints'
+            // home slots, made just before, and the one after, which
+            // entries pushed past their segment's end reach: the table grows
+            // as the shards go, about 34 bytes a fingerprint freed for 32 a
+            // fingerprint made, and the two are never whole together. A
+            // shard's fingerprints are placed on rayon's threads.
+            let mut table = Table::unmade(self.bits);
+            let segments = table.segments.len();
+            if 1u64 << table.within <= DISP_MAX {
+                // Segments shorter than an entry's reach: all are needed.
+                for segment in 0..segments {
+                    table.make(segment);
+                }
             }
-            let table = Table::new(self.bits);
             let overflow = self
                 .overflow
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner);
-            for fp in all {
-                if table.insert(fp).is_none() {
-                    overflow.insert(fp);
-                }
+            for (i, shard) in self.small.iter_mut().enumerate() {
+                let fps: Vec<Fingerprint> =
+                    std::mem::take(shard.get_mut().unwrap_or_else(PoisonError::into_inner))
+                        .into_iter()
+                        .collect();
+                let segment = i * segments / SHARDS;
+                table.make(segment);
+                table.make((segment + 1) % segments);
+                let placed = &table;
+                let unplaced: Vec<Fingerprint> = fps
+                    .par_iter()
+                    .copied()
+                    .filter(|&fp| placed.insert(fp).is_none())
+                    .collect();
+                overflow.extend(unplaced);
             }
             *self.overflowed.get_mut() = overflow.len();
             self.table = Some(table);
@@ -740,7 +890,80 @@ impl FpStore {
             .is_some_and(|t| t.len() >= slots / 4 * 3 || overflowed);
         if full && self.dir.is_some() {
             self.spill()?;
+            self.merge_levels()?;
         }
+        Ok(())
+    }
+
+    /// Merges the last [`FANOUT`] runs while they are of one level.
+    fn merge_levels(&mut self) -> Result<(), StoreError> {
+        while let Some(from) = self.runs.len().checked_sub(FANOUT) {
+            let level = self.runs[from].level;
+            if self.runs[from..].iter().any(|r| r.level != level) {
+                break;
+            }
+            self.merge(from)?;
+        }
+        Ok(())
+    }
+
+    /// Merges the runs from `from` on into one, of the level after the
+    /// first's: the keys' range in parts of about [`MERGE_PART`] keys by
+    /// their top bits (a fingerprint's bits are as good as random), each
+    /// part read from every run and sorted on one thread, a window of
+    /// parts at a time, written as a run is.
+    fn merge(&mut self, from: usize) -> Result<(), StoreError> {
+        let (Some(dir), Some(inputs)) = (self.dir.clone(), self.runs.get(from..)) else {
+            return Ok(());
+        };
+        let Some(first) = inputs.first() else {
+            return Ok(());
+        };
+        let total: usize = inputs.iter().map(|r| r.len).sum();
+        let level = first.level + 1;
+        let through = inputs.iter().map(|r| r.through).max().unwrap_or(0);
+        let path = dir.join(format!("fp-{}.bin", self.next_file));
+        self.next_file += 1;
+        let mut writer = RunWriter::create(path, self.bits, total)?;
+        let key_bits = self.key_bits();
+        let part_bits = (total / MERGE_PART)
+            .max(1)
+            .next_power_of_two()
+            .ilog2()
+            .min(key_bits);
+        let parts = 1usize << part_bits;
+        let bound = |i: usize| (i as u128) << (key_bits - part_bits);
+        for start in (0..parts).step_by(WINDOW) {
+            let sorted: Vec<Result<Vec<u128>, StoreError>> = (start..(start + WINDOW).min(parts))
+                .into_par_iter()
+                .map(|i| {
+                    let (lo, hi) = (bound(i), (i + 1 < parts).then(|| bound(i + 1)));
+                    let mut keys = Vec::new();
+                    for run in inputs {
+                        run.keys_in(lo, hi, &mut keys)?;
+                    }
+                    // A key is in one run only, but for a pair of
+                    // fingerprints told apart before the table was made
+                    // and rebuilt from the log into two runs.
+                    keys.sort_unstable();
+                    keys.dedup();
+                    Ok(keys)
+                })
+                .collect();
+            for keys in sorted {
+                writer.pending().extend(keys?);
+            }
+            writer.write_whole_blocks()?;
+        }
+        let merged = writer.finish(level, through)?;
+        for run in self.runs.drain(from..) {
+            if self.checkpoints && self.named.contains(&run.path) {
+                self.retired.push(run.path);
+            } else {
+                Run::remove(&run.path);
+            }
+        }
+        self.runs.push(merged);
         Ok(())
     }
 
@@ -789,7 +1012,16 @@ impl FpStore {
             runs.push(run);
         }
         let held: u64 = record.iter().map(|(_, n)| n).sum();
-        remove_runs_from(&dir, runs.len());
+        let names: Vec<&str> = record.iter().map(|(name, _)| name.as_str()).collect();
+        remove_runs_but(&dir, &names);
+        self.next_file = names
+            .iter()
+            .filter_map(|name| run_number(name))
+            .max()
+            .map_or(0, |n| n + 1);
+        // Written before any lookup of this run: none asks about them.
+        self.written = 1;
+        self.named = runs.iter().map(|r| r.path.clone()).collect();
         self.runs = runs;
         self.len.store(held, Ordering::Relaxed);
         Some(held)
@@ -809,10 +1041,11 @@ impl FpStore {
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
         fs::create_dir_all(&dir).map_err(|e| io_error(&dir, &e))?;
-        if self.runs.is_empty() {
-            remove_runs(&dir);
+        if self.next_file == 0 {
+            remove_runs_but(&dir, &[]);
         }
-        let path = dir.join(format!("fp-{}.bin", self.runs.len()));
+        let path = dir.join(format!("fp-{}.bin", self.next_file));
+        self.next_file += 1;
         let mut writer = RunWriter::create(path, self.bits, table.len() + overflow.len())?;
         let shift = 128 - (self.bits + REM_BITS);
         let mut extra: Vec<u128> = overflow.iter().map(|fp| fp >> shift).collect();
@@ -821,7 +1054,7 @@ impl FpStore {
         // DISP_MAX past its home (wrapping past the end): keys are sorted
         // a chunk of homes at a time, a window of chunks on as many
         // threads.
-        let slots = table.slots.len();
+        let slots = table.slots();
         let chunk = (1usize << 16).min(slots);
         let starts: Vec<usize> = (0..slots).step_by(chunk).collect();
         let (table, extra): (&Table, &[u128]) = (table, &extra);
@@ -835,10 +1068,11 @@ impl FpStore {
             }
             writer.write_whole_blocks()?;
         }
-        self.runs.push(writer.finish()?);
+        self.runs.push(writer.finish(0, self.written)?);
+        self.written += 1;
         if let Some(table) = self.table.as_mut() {
-            table.slots.par_chunks_mut(1 << 16).for_each(|slots| {
-                for slot in slots {
+            table.segments.par_iter_mut().for_each(|slots| {
+                for slot in slots.iter_mut() {
                     *slot.get_mut() = 0;
                 }
             });
@@ -853,29 +1087,32 @@ impl FpStore {
     }
 }
 
-/// Removes the run files `fp-N.bin` and their sidecars `fp-N.idx` an
-/// earlier run left in `dir`, those numbered `from` or more.
-fn remove_runs_from(dir: &Path, from: usize) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if let Some(n) = name
-            .strip_prefix("fp-")
-            .and_then(|r| r.strip_suffix(".bin").or_else(|| r.strip_suffix(".idx")))
-            && n.chars().all(|c| c.is_ascii_digit())
-            && n.parse::<usize>().is_ok_and(|n| n >= from)
-        {
-            let _ = fs::remove_file(entry.path());
-        }
+/// The number of a run's file or sidecar, `fp-N.bin` or `fp-N.idx`.
+fn run_number(name: &str) -> Option<usize> {
+    let n = name
+        .strip_prefix("fp-")
+        .and_then(|r| r.strip_suffix(".bin").or_else(|| r.strip_suffix(".idx")))?;
+    if n.chars().all(|c| c.is_ascii_digit()) {
+        n.parse().ok()
+    } else {
+        None
     }
 }
 
-/// Removes every run file an earlier run left in `dir`.
-fn remove_runs(dir: &Path) {
-    remove_runs_from(dir, 0);
+/// Removes the run files `fp-N.bin` and their sidecars `fp-N.idx` in
+/// `dir`, an earlier run's or those written after a checkpoint, but the
+/// runs `keep` names (`fp-N.bin`).
+fn remove_runs_but(dir: &Path, keep: &[&str]) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let kept: Vec<usize> = keep.iter().filter_map(|name| run_number(name)).collect();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if run_number(&name.to_string_lossy()).is_some_and(|n| !kept.contains(&n)) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The sidecar's first bytes, its format's: a sidecar of another
@@ -908,44 +1145,51 @@ fn sidecar_path(path: &Path) -> PathBuf {
 
 /// Writes a run's block index, its blocks' offsets and digests and its
 /// Bloom filter beside it, synced, so that a recovery reopens the run
-/// without decoding it: the magic, the table's bits, the keys' count, the
+/// without decoding it: the magic, the table's bits, the run's level, the keys' count, the
 /// index, the offsets, each block's XXH3-64, the filter, and the XXH3-128
 /// of all that.
 fn write_sidecar(
     path: &Path,
-    bits: u32,
-    len: usize,
+    (bits, level, len): (u32, u32, usize),
     (index, offsets, digests): (&[u128], &[u64], &[u64]),
     bloom: &[u64],
 ) -> Result<(), StoreError> {
     let side = sidecar_path(path);
-    let mut body = Vec::with_capacity(
-        48 + index.len() * 16 + (offsets.len() + digests.len() + bloom.len()) * 8,
-    );
-    body.extend_from_slice(SIDECAR_MAGIC);
-    body.extend_from_slice(&bits.to_le_bytes());
-    body.extend_from_slice(&(len as u64).to_le_bytes());
-    body.extend_from_slice(&(index.len() as u64).to_le_bytes());
+    let mut head = Vec::with_capacity(56 + index.len() * 16 + (offsets.len() + digests.len()) * 8);
+    head.extend_from_slice(SIDECAR_MAGIC);
+    head.extend_from_slice(&bits.to_le_bytes());
+    head.extend_from_slice(&level.to_le_bytes());
+    head.extend_from_slice(&(len as u64).to_le_bytes());
+    head.extend_from_slice(&(index.len() as u64).to_le_bytes());
     for k in index {
-        body.extend_from_slice(&k.to_le_bytes());
+        head.extend_from_slice(&k.to_le_bytes());
     }
-    body.extend_from_slice(&(offsets.len() as u64).to_le_bytes());
+    head.extend_from_slice(&(offsets.len() as u64).to_le_bytes());
     for o in offsets {
-        body.extend_from_slice(&o.to_le_bytes());
+        head.extend_from_slice(&o.to_le_bytes());
     }
-    body.extend_from_slice(&(digests.len() as u64).to_le_bytes());
+    head.extend_from_slice(&(digests.len() as u64).to_le_bytes());
     for d in digests {
-        body.extend_from_slice(&d.to_le_bytes());
+        head.extend_from_slice(&d.to_le_bytes());
     }
-    body.extend_from_slice(&(bloom.len() as u64).to_le_bytes());
-    for w in bloom {
-        body.extend_from_slice(&w.to_le_bytes());
-    }
-    let digest = xxh3_128(&body);
-    body.extend_from_slice(&digest.to_le_bytes());
+    head.extend_from_slice(&(bloom.len() as u64).to_le_bytes());
+    // The filter, a gigabyte for a run of 800 million keys, goes out a
+    // piece at a time, hashed as it goes, not copied whole first.
     let written = (|| -> io::Result<()> {
         let mut file = File::create(&side)?;
-        file.write_all(&body)?;
+        let mut hasher = Xxh3Default::new();
+        hasher.update(&head);
+        file.write_all(&head)?;
+        let mut piece = Vec::with_capacity(1 << 16);
+        for words in bloom.chunks(1 << 13) {
+            piece.clear();
+            for w in words {
+                piece.extend_from_slice(&w.to_le_bytes());
+            }
+            hasher.update(&piece);
+            file.write_all(&piece)?;
+        }
+        file.write_all(&hasher.digest128().to_le_bytes())?;
         file.sync_all()
     })();
     written.map_err(|e| io_error(&side, &e))
@@ -1019,7 +1263,11 @@ fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
         return None;
     }
     let mut fields = Fields(body.strip_prefix(SIDECAR_MAGIC.as_slice())?);
-    if fields.u32()? != bits || fields.u64()? != len as u64 {
+    if fields.u32()? != bits {
+        return None;
+    }
+    let level = fields.u32()?;
+    if fields.u64()? != len as u64 {
         return None;
     }
     let index = fields.list(1 << 24, Fields::u128)?;
@@ -1048,6 +1296,8 @@ fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
         index,
         offsets,
         bloom: Bloom { words: bloom },
+        level,
+        through: 0,
     })
 }
 

@@ -74,7 +74,8 @@ fn between_batches____full_with_a_directory____writes_runs_and_finds_them() {
 
     fill(&mut store, &fps, 37);
 
-    assert!(store.runs() >= 5, "{} runs", store.runs());
+    assert!(store.runs_written() >= 5, "{} runs", store.runs_written());
+    assert!(store.runs() < store.runs_written(), "{} runs", store.runs());
     assert_eq!(store.len(), 5000);
     assert_all_seen(&store, &fps);
     let on_disk = fps
@@ -132,7 +133,7 @@ fn spill____table_smaller_than_reach____writes_each_key_once() {
 
     fill(&mut store, &fps, 3);
 
-    assert!(store.runs() >= 10);
+    assert!(store.runs_written() >= 10);
     assert_all_seen(&store, &fps);
     let written: usize = store.runs.iter().map(|r| r.len).sum();
     assert_eq!(written + store.in_memory_len(), fps.len());
@@ -194,7 +195,8 @@ fn spilled(dir: &std::path::Path) -> (Vec<u128>, Vec<(String, u64)>) {
     let fps: Vec<u128> = (0..5000).map(fp).collect();
     fill(&mut store, &fps, 37);
     let record = store.runs_record();
-    assert!(record.len() >= 5, "{} runs", record.len());
+    // Six written, the first four merged into one.
+    assert_eq!(record.len(), 3, "{record:?}");
     (fps, record)
 }
 
@@ -234,16 +236,17 @@ fn restore_runs____a_block_of_other_bytes_in_a_run_of_the_right_length____is_ref
     // What a power loss leaves of a run that was not synced: its length,
     // and zeros or stale bytes where blocks should be. Each case damages
     // one run of several, the others whole.
-    let cases: [(&str, usize, usize, u8); 4] = [
-        ("fp-0.bin", 0, 64, 0),
-        ("fp-1.bin", 40, 1, 0xff),
-        ("fp-2.bin", 100, 300, 0),
-        ("fp-3.bin", 7, 2, 0x55),
+    let cases: [(usize, usize, usize, u8); 4] = [
+        (0, 0, 64, 0),
+        (1, 40, 1, 0xff),
+        (2, 100, 300, 0),
+        (0, 7, 2, 0x55),
     ];
-    for (name, at, len, byte) in cases {
+    for (run, at, len, byte) in cases {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("run");
         let (_, record) = spilled(&dir);
+        let name = &record[run].0;
         overwrite(&dir.join(name), at, len, byte);
         let mut store = FpStore::new(MIN_BITS, Some(dir));
 
@@ -262,7 +265,7 @@ fn restore_runs____a_run_cut_short_or_missing____is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("run");
         let (_, record) = spilled(&dir);
-        let run = dir.join("fp-1.bin");
+        let run = dir.join(&record[1].0);
         if missing {
             std::fs::remove_file(&run).unwrap();
         } else {
@@ -281,7 +284,7 @@ fn restore_runs____a_sidecar_damaged_missing_or_of_an_older_format____is_refused
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("run");
         let (_, record) = spilled(&dir);
-        let side = dir.join("fp-0.idx");
+        let side = dir.join(&record[0].0).with_extension("idx");
         match case {
             "damaged" => overwrite(&side, 30, 1, 0xff),
             "missing" => std::fs::remove_file(&side).unwrap(),
@@ -324,9 +327,15 @@ fn spill____a_run____has_a_sidecar_and_no_other_files() {
         .collect();
     names.sort();
 
-    let mut expected: Vec<String> = (0..record.len())
+    // The four runs merged into `fp-4` are gone: no checkpoint names them.
+    let mut expected: Vec<String> = [4, 5, 6]
+        .iter()
         .flat_map(|n| [format!("fp-{n}.bin"), format!("fp-{n}.idx")])
         .collect();
+    assert_eq!(
+        record.iter().map(|r| &r.0).collect::<Vec<_>>(),
+        ["fp-4.bin", "fp-5.bin", "fp-6.bin"]
+    );
     expected.sort();
     assert_eq!(names, expected);
 }
@@ -478,6 +487,158 @@ fn insert____many_threads_racing_on_crowded_homes____each_new_once_and_all_found
 }
 
 #[test]
+fn between_batches____the_move____is_a_shard_at_a_time_into_segments_made_as_it_goes() {
+    // 2^14 slots: 64 segments of 256, longer than an entry's reach, so
+    // each is made when its shard moves in.
+    let mut store = FpStore::new(14, None);
+    let fps: Vec<u128> = (0..(1u64 << 14) / 4).map(fp).collect();
+    for &f in &fps {
+        assert!(store.insert(f));
+    }
+
+    store.between_batches().unwrap();
+
+    let table = store.table.as_ref().unwrap();
+    assert!(table.segments.iter().all(|s| s.len() == 256));
+    assert_eq!(table.len() + store.overflow_len(), fps.len());
+    assert!(store.small.iter().all(|s| s.read().unwrap().is_empty()));
+    for &f in &fps {
+        assert_eq!(store.seen(f).unwrap(), Seen::Memory);
+        assert!(!store.insert(f));
+    }
+    assert_eq!(store.seen(fp(u64::MAX)).unwrap(), Seen::No);
+}
+
+/// The run files' numbers in `dir`, in order.
+fn run_files(dir: &std::path::Path) -> Vec<usize> {
+    let mut numbers: Vec<usize> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| {
+            let name = e.unwrap().file_name().to_string_lossy().into_owned();
+            name.strip_prefix("fp-")?.strip_suffix(".bin")?.parse().ok()
+        })
+        .collect();
+    numbers.sort_unstable();
+    numbers
+}
+
+#[test]
+fn merge____four_runs_of_a_level____become_one_with_every_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let mut store = FpStore::new(MIN_BITS, Some(dir.clone()));
+    let fps: Vec<u128> = (0..40_000).map(fp).collect();
+
+    fill(&mut store, &fps, 64);
+
+    // 52 writes of 768 keys: three runs of level 2 (16 writes each), one
+    // of level 1; the levels never rise.
+    assert_eq!(store.runs_written(), 52);
+    let levels: Vec<u32> = store.runs.iter().map(|r| r.level).collect();
+    assert_eq!(levels, [2, 2, 2, 1]);
+    let mut on_disk = 0;
+    for run in &store.runs {
+        let keys = run.keys().unwrap();
+        assert!(keys.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(keys.len(), run.len);
+        on_disk += keys.len();
+    }
+    assert_eq!(on_disk + store.in_memory_len(), fps.len());
+    assert_all_seen(&store, &fps);
+    assert_eq!(run_files(&dir).len(), 4);
+    for i in 40_000..60_000 {
+        assert_eq!(store.seen(fp(i)).unwrap(), Seen::No, "{i}");
+    }
+}
+
+#[test]
+fn on_disk_since____runs_merged_since____are_asked_about_later_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut store = FpStore::new(MIN_BITS, Some(tmp.path().join("run")));
+    let fps: Vec<u128> = (0..6000).map(fp).collect();
+    fill(&mut store, &fps[..2000], 64);
+    // What phase 1 of a batch remembers, and a fingerprint it did not
+    // find, written and merged before its phase 2.
+    let written = store.runs_written();
+    assert_eq!((written, store.runs()), (2, 2));
+
+    fill(&mut store, &fps[2000..], 64);
+
+    assert_eq!((store.runs_written(), store.runs()), (7, 4));
+    let later = fps[2000..]
+        .iter()
+        .filter(|&&f| store.on_disk_since(f, written).unwrap())
+        .count();
+    let on_disk = fps[2000..]
+        .iter()
+        .filter(|&&f| store.seen(f).unwrap() == Seen::Disk)
+        .count();
+    assert_eq!(later, on_disk);
+    assert!(later > 3000, "{later}");
+    assert!(!store.on_disk_since(fp(9999), written).unwrap());
+    // Nothing written since: nothing asked.
+    assert!(!store.on_disk_since(fps[0], store.runs_written()).unwrap());
+}
+
+#[test]
+fn merge____runs_a_checkpoint_names____are_kept_until_the_next_checkpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let mut store = FpStore::new(MIN_BITS, Some(dir.clone()));
+    store.keep_for_checkpoints();
+    let fps: Vec<u128> = (0..3100).map(fp).collect();
+    fill(&mut store, &fps[..2400], 64);
+    // A checkpoint names three runs; the fourth write merges them away.
+    let record = store.runs_record();
+    store.checkpoint_written();
+    assert_eq!(run_files(&dir), [0, 1, 2]);
+
+    fill(&mut store, &fps[2400..], 64);
+
+    // The fourth, which no checkpoint named, is gone; the three stay.
+    assert_eq!(store.runs(), 1);
+    assert_eq!(run_files(&dir), [0, 1, 2, 4]);
+    // A recovery from that checkpoint reopens its runs, removes the
+    // rest, and numbers its own after them.
+    let mut recovered = FpStore::new(MIN_BITS, Some(dir.clone()));
+    let held: u64 = record.iter().map(|(_, n)| n).sum();
+    assert_eq!(recovered.restore_runs(&record), Some(held));
+    assert_eq!(run_files(&dir), [0, 1, 2]);
+    assert_eq!(recovered.next_file, 3);
+}
+
+#[test]
+fn checkpoint_written____runs_merged_away____are_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let mut store = FpStore::new(MIN_BITS, Some(dir.clone()));
+    store.keep_for_checkpoints();
+    let fps: Vec<u128> = (0..3100).map(fp).collect();
+    fill(&mut store, &fps[..2400], 64);
+    store.checkpoint_written();
+    fill(&mut store, &fps[2400..], 64);
+    assert_eq!(run_files(&dir), [0, 1, 2, 4]);
+
+    store.checkpoint_written();
+
+    assert_eq!(run_files(&dir), [4]);
+    assert_all_seen(&store, &fps);
+}
+
+#[test]
+fn merge____runs_no_checkpoint_names____are_removed_at_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let mut store = FpStore::new(MIN_BITS, Some(dir.clone()));
+    store.keep_for_checkpoints();
+    let fps: Vec<u128> = (0..3100).map(fp).collect();
+
+    fill(&mut store, &fps, 64);
+
+    assert_eq!(run_files(&dir), [4]);
+}
+
+#[test]
 fn bloom____keys_entered____are_found_and_few_others_are() {
     let n = 200_000u64;
     let writer = BloomWriter::new(usize::try_from(n).unwrap());
@@ -522,6 +683,20 @@ fn spill____more_keys_than_a_window_of_chunks____are_written_in_order_and_found(
     assert_eq!(store.seen(fp(u64::MAX)).unwrap(), Seen::No);
 }
 
+/// The process's resident memory and its peak, as `/proc` gives them
+/// (Linux; empty elsewhere).
+fn resident() -> String {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .map(|v| v.trim().trim_start_matches(':').trim().to_owned())
+            .unwrap_or_default()
+    };
+    format!("{} (peak {})", field("VmRSS"), field("VmHWM"))
+}
+
 /// Not a test of results: times a run's writing and lookups in it, for
 /// BASELINE.md (`cargo test --release -p kripke-check -- --ignored
 /// timing --nocapture`). `KRIPKE_FPSTORE_BITS` is the table's bits (27:
@@ -546,20 +721,24 @@ fn spill____timing____is_printed() {
     let mut next = 0u64;
 
     for run in 0..runs {
-        // A quarter first, so that the table is made, then the rest.
-        for part in [per_run / 4, per_run - per_run / 4] {
+        // A quarter of the slots first, so that the table is made, then
+        // the rest.
+        for part in [per_run / 3, per_run - per_run / 3] {
             let started = Instant::now();
             (next..next + part).into_par_iter().for_each(|i| {
                 store.insert(fp(i));
             });
             next += part;
             let filled = started.elapsed();
+            let before = resident();
             let started = Instant::now();
             store.between_batches().unwrap();
             println!(
-                "run {run}: {part} inserted in {filled:.2?}, between_batches {:.2?}, runs {}",
+                "run {run}: {part} inserted in {filled:.2?}, between_batches {:.2?}, runs {}; \
+                 resident before {before}, after {}",
                 started.elapsed(),
-                store.runs()
+                store.runs(),
+                resident()
             );
         }
     }

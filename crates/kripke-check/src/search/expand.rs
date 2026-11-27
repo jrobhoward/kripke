@@ -483,7 +483,7 @@ pub(super) fn phase1(
     batch: &Block,
     level: u64,
 ) -> Ahead {
-    let runs = seen.runs_len();
+    let runs = seen.runs_written();
     let (expanded, exits) = pool.install(|| {
         (0..batch.len())
             .into_par_iter()

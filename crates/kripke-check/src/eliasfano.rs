@@ -124,7 +124,6 @@ fn split(body: &[u8], m: usize, low: u32) -> Option<(Vec<u16>, &[u8], &[u8])> {
 
 /// Every key of the block coded in `bytes`, its first key `first` among
 /// them; `None` when `bytes` is not such a block.
-#[cfg(test)]
 pub(crate) fn keys(bytes: &[u8], first: u128, n: usize) -> Option<Vec<u128>> {
     let mut out = vec![first];
     decode(bytes, n, |v| {
@@ -145,7 +144,6 @@ fn low_bits(largest: u128, m: u128) -> u32 {
 
 /// Calls `each` with the block's distances in order until it returns
 /// `true`; `None` when `bytes` ends early or is not a block of `n` keys.
-#[cfg(test)]
 fn decode(bytes: &[u8], n: usize, mut each: impl FnMut(u128) -> bool) -> Option<()> {
     let m = n.checked_sub(1)?;
     if m == 0 {

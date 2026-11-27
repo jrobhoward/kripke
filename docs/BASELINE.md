@@ -496,3 +496,25 @@ The 16-core machine idle. The store alone (`cargo test --release -p kripke-check
 
 - **The pause** of phase 2's exit run, about 3 minutes a run of 800 million keys, was the filter's seven probes a key over a gigabyte, on one thread; not measured again at that size.
 - **Results:** bulkhead's 60 quick configurations at 16 workers with `-fpmem 0.000002` (a table of 2¹³ slots, a run every 6,144 states) give the output of 7cf55c1 byte for byte, timing lines apart.
+
+### Fingerprint runs merged, the table made as the shards move (K3c, 2026-11-27)
+
+The same harness and machine as the section above, the machine otherwise idle but for a model run at low priority.
+
+| What | Before | Now |
+| --- | --- | --- |
+| The fourth write of a run of 100.7 million keys, which merges four into one of 403 million | 3.1 s, 4 runs to ask | 16.2 to 16.5 s, 1 run |
+| 20 million lookups of new fingerprints, 16 threads, after four writes | 3.0 s in 4 runs (0.5 s in 2 without the lock) | 0.34 s in 1 run |
+| The move into a table of 2²⁸ slots (67.1 million fingerprints): resident before, peak during, after | 2.24 GB, about 3.1 GB (the table and a vector of the fingerprints, by their sizes; not measured), 2.14 GB | 2.24 GB, 2.25 GB, 2.14 GB; 6.6 s |
+
+- **A merge** reads and writes about 30 million keys a second on 16 threads, as a write of the table does.
+- **Writing a run** held a second copy of its Bloom filter while its sidecar was written (a peak 0.7 GB over the table's 2 GB for a run of 201 million keys); the sidecar is now written a piece at a time.
+
+`L2_Crashes_Fixed1` on 16 workers, the build of the merge (before the move by shards), `-fpmem 0.0005` (a table of 2²² slots, written about 90 times, merged over three levels), `-checkpoint 1`; builds and short runs beside it, so the times are upper bounds:
+
+| Run | Result | Time | Peak memory |
+| --- | --- | --- | --- |
+| whole | 288,754,513 distinct, 445,710,149 generated, depth 340, no error: BASELINE's ("Fingerprint store") | 616.9 s | 1.58 GB |
+| killed with SIGKILL at 250 s (four checkpoints written, four runs on disk, one of them merged), then `-recover` | the same counts and reached-set digest as the whole run | 461.0 s recovered | 1.54 GB |
+
+The recovery reopened the checkpoint's four runs, without rebuilding the set from the log, and the run's directory was empty at the end of both.

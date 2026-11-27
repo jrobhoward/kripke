@@ -392,6 +392,21 @@ struct Search<'m, 'a, 'h> {
     goal_at: Vec<Option<Place>>,
 }
 
+/// The empty set of seen states of a run with `options`, its runs in `dir`:
+/// with checkpoints written, runs merged away stay until the next names
+/// the merged one.
+fn seen_store(options: &Options, dir: Option<PathBuf>) -> FpStore {
+    let mut seen = FpStore::new(options.fp_bits, dir);
+    if options
+        .checkpoint
+        .as_ref()
+        .is_some_and(|c| c.every != Duration::MAX)
+    {
+        seen.keep_for_checkpoints();
+    }
+    seen
+}
+
 /// Notes the goals in `bits` not reached before as reached at `at`.
 fn reach(goal_at: &mut [Option<Place>], plan: &Plan<'_>, bits: u64, at: Place) {
     for (i, slot) in goal_at.iter_mut().enumerate() {
@@ -755,7 +770,10 @@ impl Search<'_, '_, '_> {
             (rest, self.next.blocks()),
             self.plan.live.is_some().then_some(&self.graph),
         ) {
-            Ok(()) => events(Event::CheckpointWritten),
+            Ok(()) => {
+                self.seen.checkpoint_written();
+                events(Event::CheckpointWritten);
+            }
             Err(e) => events(Event::CheckpointFailed(e)),
         }
         // Tried, written or not: a failure is not tried again at once.
@@ -958,7 +976,7 @@ pub fn check(
         model,
         plan: &plan,
         pool: &pool,
-        seen: FpStore::new(options.fp_bits, dir.clone()),
+        seen: seen_store(options, dir.clone()),
         log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len(), &herd),
         graph: plan.live.as_ref().map_or_else(Graph::default, Graph::new),
