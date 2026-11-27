@@ -136,6 +136,9 @@ pub(super) enum Expanded {
     /// in the behavior graph when there are liveness properties.
     Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>),
     Failed(EvalError),
+    /// Its steps in the behavior graph failed to evaluate: an error of
+    /// the liveness check, which TLC reports apart.
+    LiveFailed(EvalError),
 }
 
 impl Expanded {
@@ -149,7 +152,7 @@ impl Expanded {
                     .and_then(|(start, end)| rows.get(start as usize..end as usize));
                 Some((s, row))
             }
-            Self::Failed(_) => None,
+            Self::Failed(_) | Self::LiveFailed(_) => None,
         }
     }
 }
@@ -170,6 +173,8 @@ pub(super) struct Kept {
 pub(super) enum Early {
     /// Successor generation failed for frontier state `i`.
     Failed(usize, EvalError),
+    /// Frontier state `i`'s steps in the behavior graph failed.
+    Live(usize, EvalError),
     /// Frontier state `i` has no successors.
     Deadlock(usize),
     /// A successor of frontier state `i` could not be admitted: the
@@ -187,7 +192,9 @@ pub(super) enum Early {
 pub(super) fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
     stop.into_iter()
         .chain(match early {
-            Some(Early::Failed(i, _) | Early::Deadlock(i) | Early::Admit(i, ..)) => Some(*i),
+            Some(
+                Early::Failed(i, _) | Early::Live(i, _) | Early::Deadlock(i) | Early::Admit(i, ..),
+            ) => Some(*i),
             Some(Early::Exit(i)) => Some(i + 1),
             _ => None,
         })
@@ -201,6 +208,15 @@ pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
     let at = |i: usize| Some(batch.parent(i));
     Some(match early {
         Early::Failed(i, e) => (i, next_error(e, at(i), None)),
+        Early::Live(i, e) => (
+            i,
+            Stop {
+                error_in: Some(Box::new(ErrorIn::Liveness)),
+                verdict: Verdict::Error(e),
+                at: at(i),
+                then: None,
+            },
+        ),
         Early::Admit(i, e, then) => (i, next_error(e, at(i), then)),
         Early::Deadlock(i) => (
             i,
@@ -420,7 +436,7 @@ where
                 .collect();
             match live.steps(model, state, &to, Some(&successors), arena) {
                 Ok(steps) => Some(Box::new(steps)),
-                Err(e) => return Expanded::Failed(e),
+                Err(e) => return Expanded::LiveFailed(e),
             }
         }
     };

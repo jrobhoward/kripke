@@ -79,6 +79,15 @@ pub enum ConfigError {
     /// The evaluator's own refusal of the configuration, in its words.
     #[error("{0}")]
     Model(String),
+    /// A constant-level invariant or constraint that is false, in TLC's
+    /// words.
+    #[error("The {what} of {name} is equal to FALSE")]
+    ConstantFalse {
+        /// "invariant", "constraint" or "action constraint".
+        what: &'static str,
+        /// Its name in the configuration.
+        name: String,
+    },
 }
 
 /// Something kripke does not check yet, or options it does not combine.
@@ -122,6 +131,16 @@ pub enum CheckError {
     /// A worker panicked, which is a bug in kripke.
     #[error("internal: a {0} worker panicked")]
     WorkerPanicked(&'static str),
+    /// An invariant with primes or temporal operators, which TLC refuses
+    /// before the search (its status 76), in its words: for primes, with
+    /// its note on a bug of its level checking.
+    #[error("{}", not_state_predicate(name, *primed))]
+    NotStatePredicate {
+        /// The invariant's name.
+        name: String,
+        /// Whether of action level (primes) rather than temporal.
+        primed: bool,
+    },
     /// An error before the search started (binding constants, finding
     /// the next-state action, the symmetry set).
     #[error("{0}")]
@@ -129,6 +148,21 @@ pub enum CheckError {
     /// A checkpoint that cannot be recovered.
     #[error("cannot recover the checkpoint: {0}")]
     Checkpoint(StoreError),
+}
+
+/// TLC's refusal of an invariant that is not a state predicate.
+fn not_state_predicate(name: &str, primed: bool) -> String {
+    let mut out = format!(
+        "The invariant {name} is not a state predicate (one with no primes or temporal operators)."
+    );
+    if primed {
+        out.push_str(
+            "\nNote that a bug can cause TLC to incorrectly report this error.\n\
+             If you believe your TLA+ or PlusCal specification to be correct,\n\
+             please check if this bug described in LevelNode.java starting at line 590ff affects you.",
+        );
+    }
+    out
 }
 
 impl From<ConfigError> for CheckError {

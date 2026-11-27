@@ -178,8 +178,11 @@ pub(super) struct Plan<'a> {
     pub(super) view: Option<&'a Expr>,
     /// The liveness properties, if any.
     pub(super) live: Option<Liveness<'a>>,
+    /// TLC's warnings of constant-level invariants that hold, before
+    /// anything else it prints.
+    pub(super) constant_invariants: Vec<String>,
     /// TLC's warning of liveness properties under a specification
-    /// without fairness, naming it.
+    /// without fairness, naming it, or without a specification.
     pub(super) unfair: Option<String>,
     pub(super) fingerprints: Fingerprinter,
     pub(super) check_deadlock: bool,
@@ -205,6 +208,68 @@ pub(super) fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a 
                 name: name.text.clone(),
             })
         })
+}
+
+/// TLC's checks of the configuration's invariants and constraints before
+/// the search: an invariant with primes or temporal operators refused, and
+/// of a constant one that kripke keeps ([`Model::kept_constant`]), as TLC
+/// evaluates such definitions first: false refused, true warned of when an
+/// invariant; one that fails to evaluate is left to the search, as TLC
+/// leaves it. Expressions whose level is not known (SANY's export) are
+/// left to the search too.
+fn levels(model: &Model, config: &Config) -> Result<Vec<String>, CheckError> {
+    let mut warnings = Vec::new();
+    let value = |name: &kripke_cfg::Name, e: &Expr| -> Option<bool> {
+        if e.level != Some(ExprLevel::Constant) || !model.kept_constant(&name.text) {
+            return None;
+        }
+        match model.constant(e, &Bump::new()) {
+            Ok(Value::Bool(b)) => Some(b),
+            _ => None,
+        }
+    };
+    for name in &config.invariants {
+        let e = body(model, name)?;
+        if let Some(level @ (ExprLevel::Action | ExprLevel::Temporal)) = e.level {
+            return Err(CheckError::NotStatePredicate {
+                name: name.text.clone(),
+                primed: level == ExprLevel::Action,
+            });
+        }
+        match value(name, e) {
+            Some(false) => {
+                return Err(ConfigError::ConstantFalse {
+                    what: "invariant",
+                    name: name.text.clone(),
+                }
+                .into());
+            }
+            Some(true) => warnings.push(format!(
+                "The invariant {} is a constant-level formula (i.e., it contains no variables, \
+                 primes, or temporal operators) and evaluates to TRUE. To assert constant-level \
+                 formulas in your spec, use ASSUME ConstInv. If you optionally want to give the \
+                 assumption a name, write ASSUME YourAssumption == ConstInv instead. See \
+                 https://explain.tlapl.us/assumptions-and-invariants for additional details.",
+                name.text
+            )),
+            None => {}
+        }
+    }
+    for (what, names) in [
+        ("constraint", &config.constraints),
+        ("action constraint", &config.action_constraints),
+    ] {
+        for name in names {
+            if value(name, body(model, name)?) == Some(false) {
+                return Err(ConfigError::ConstantFalse {
+                    what,
+                    name: name.text.clone(),
+                }
+                .into());
+            }
+        }
+    }
+    Ok(warnings)
 }
 
 pub(super) fn plan<'a>(
@@ -303,7 +368,9 @@ pub(super) fn plan<'a>(
         }
         perms = subgroup(&perms).map_err(refuse)?;
     }
+    let constant_invariants = levels(model, config)?;
     Ok(Plan {
+        constant_invariants,
         init: behavior.init,
         actions: match behavior.next {
             Some(next) => model.split(next)?,
@@ -331,6 +398,16 @@ pub(super) fn plan<'a>(
         alias: config.alias.as_ref().map(|n| body(model, n)).transpose()?,
         view: config.view.as_ref().map(|n| body(model, n)).transpose()?,
         unfair: match (&live, &config.specification) {
+            (Some(_), None) => Some(
+                "Temporal properties (PROPERTY or PROPERTIES) are being verified without a \
+                 behavior specification (SPECIFICATION). Only INIT and NEXT have been provided. \
+                 This is likely to result in (trivial) counterexamples showing infinite \
+                 stuttering following the initial state. It is recommended to use SPECIFICATION \
+                 Spec, with Spec asserting a suitable fairness constraint (compare Chapter 8, \
+                 page 87ff of Specifying Systems at \
+                 https://lamport.azurewebsites.net/tla/book.html)."
+                    .to_owned(),
+            ),
             (Some(_), Some(name)) if behavior.fairness.is_empty() => {
                 let at = model
                     .def(&name.text)

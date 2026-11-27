@@ -541,6 +541,16 @@ impl Model {
         self.spec.find_def(self.spec.root, name)
     }
 
+    /// Whether the root module's definition `name` is a constant kripke
+    /// evaluates once and keeps: of constant level, without parameters,
+    /// and using none of `TLCGet`, `TLCSet`, `RandomElement` and
+    /// `JavaTime`. TLC evaluates such definitions before the search.
+    #[must_use]
+    pub fn kept_constant(&self, name: &str) -> bool {
+        self.def(name)
+            .is_some_and(|d| self.precomputed.get(d.index()).copied().unwrap_or(false))
+    }
+
     /// A value as TLC prints it in a state or by `Print`: broken over
     /// lines when longer than one ([`kripke_value::pprint`]).
     #[must_use]

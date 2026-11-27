@@ -64,6 +64,10 @@ impl InOrder<'_, '_> {
                     early = Some(Early::Failed(i, e.clone()));
                     break;
                 }
+                Expanded::LiveFailed(e) => {
+                    early = Some(Early::Live(i, e.clone()));
+                    break;
+                }
                 Expanded::Successors(succs, ..) => succs,
             };
             if succs.is_empty() && plan.check_deadlock {

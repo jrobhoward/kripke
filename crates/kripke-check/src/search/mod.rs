@@ -259,6 +259,11 @@ pub enum ErrorIn {
     /// A constraint at an initial state: TLC follows an error of its
     /// evaluator with the state.
     InitialConstraint,
+    /// The liveness check's evaluation of a state or step past the initial
+    /// states: TLC reports a standard module's error as a Java exception
+    /// (`tlc2.tool.EvalException`) with no behavior and no counts, and
+    /// exits with 255.
+    Liveness,
 }
 
 /// What a search wrote to its directory for `-recover`.
@@ -457,9 +462,19 @@ impl Search<'_, '_, '_> {
             if let Some(live) = &self.plan.live
                 && new
             {
-                let bits = live
-                    .initial(self.model, state, arena)
-                    .map_err(|e| Self::eval_error(e, recorded))?;
+                // TLC reports its evaluator's error here as at an initial
+                // state's constraint (and exits with 0, which kripke does
+                // not copy), a standard module's as the liveness check's.
+                let bits = live.initial(self.model, state, arena).map_err(|e| Stop {
+                    error_in: Some(Box::new(if e.by_evaluator() {
+                        ErrorIn::InitialConstraint
+                    } else {
+                        ErrorIn::Liveness
+                    })),
+                    verdict: Verdict::Error(e),
+                    at: recorded,
+                    then: None,
+                })?;
                 let log = &self.log;
                 self.graph
                     .add_initial(fp, bits, live, log.len(), &|p| log.get(p).map(|(fp, _)| fp));
@@ -807,6 +822,9 @@ pub fn check(
     });
     // TLC's order: its warnings, the liveness branches, the assumptions,
     // then the initial states.
+    for warning in &plan.constant_invariants {
+        events(Event::Warning(warning.clone()));
+    }
     if let Some(warning) = &plan.unfair {
         events(Event::Warning(warning.clone()));
     }

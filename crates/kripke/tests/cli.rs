@@ -1380,6 +1380,12 @@ fn kripke____evaluation_errors____exit_with_tlcs_status_for_where_they_happen() 
             "Error: Evaluating action property Prop failed.",
         ),
         (
+            "Live == <>(x = 5 \\/ (x = 0 \\/ Head(<<>>) = 1))\n",
+            "PROPERTY Live",
+            255,
+            "The exception was a tlc2.tool.EvalException\n: Attempted to apply Head to the empty sequence. (line 6, col 31 to line 6, col 40 of module X)\nFinished in",
+        ),
+        (
             "Con == x < 1 \\/ <>(x = 2)\n",
             "CONSTRAINT Con",
             75,
@@ -1409,6 +1415,83 @@ fn kripke____evaluation_errors____exit_with_tlcs_status_for_where_they_happen() 
         let text = stdout(&got);
         assert_eq!(got.status.code(), Some(status), "{body}\n{text}");
         assert!(text.contains(want), "{body}\n{text}");
+    }
+}
+
+#[test]
+fn kripke____invariants_and_constraints____are_checked_before_the_search_as_tlc_checks_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "---- MODULE C ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE x\nInit == x = 0\nNext == x' = x\n";
+    let note = "\nNote that a bug can cause TLC to incorrectly report this error.\nIf you believe your TLA+ or PlusCal specification to be correct,\nplease check if this bug described in LevelNode.java starting at line 590ff affects you.\n";
+    // Each: the definition checked, the configuration's line, TLC
+    // 2026.02.28's status and a text it prints.
+    let cases = [
+        (
+            "F == x' = x",
+            "INVARIANT F",
+            76,
+            format!("Error: The invariant F is not a state predicate (one with no primes or temporal operators).{note}"),
+        ),
+        (
+            "F == [](x = 0)",
+            "INVARIANT F",
+            76,
+            "Error: The invariant F is not a state predicate (one with no primes or temporal operators).\n".to_owned(),
+        ),
+        (
+            "F == N < 0",
+            "INVARIANT F",
+            151,
+            "Error: The invariant of F is equal to FALSE\n".to_owned(),
+        ),
+        (
+            "F == N < 0",
+            "CONSTRAINT F",
+            151,
+            "Error: The constraint of F is equal to FALSE\n".to_owned(),
+        ),
+        (
+            "F == N < 0",
+            "ACTION_CONSTRAINT F",
+            151,
+            "Error: The action constraint of F is equal to FALSE\n".to_owned(),
+        ),
+        (
+            "F == N > 0",
+            "INVARIANT F",
+            0,
+            "Warning: The invariant F is a constant-level formula (i.e., it contains no variables, primes, or temporal operators) and evaluates to TRUE.".to_owned(),
+        ),
+        (
+            "F == <>(x = 0)",
+            "PROPERTY F",
+            0,
+            "Warning: Temporal properties (PROPERTY or PROPERTIES) are being verified without a behavior specification (SPECIFICATION). Only INIT and NEXT have been provided.".to_owned(),
+        ),
+    ];
+
+    for (def, check, status, want) in cases {
+        std::fs::write(dir.path().join("C.tla"), format!("{head}{def}\n====\n")).unwrap();
+        std::fs::write(
+            dir.path().join("C.cfg"),
+            format!("CONSTANT N = 3\nINIT Init\nNEXT Next\n{check}\n"),
+        )
+        .unwrap();
+        let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("C.cfg"))
+            .arg(dir.path().join("C.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap();
+
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(status), "{def}\n{text}");
+        assert!(text.contains(&want), "{def}\n{text}");
     }
 }
 

@@ -32,6 +32,9 @@ const EXIT_SPEC_PARSE: u8 = 150;
 const EXIT_CONFIG: u8 = 151;
 /// TLC's exit status for an evaluation error.
 const EXIT_EVAL: u8 = 75;
+/// TLC's exit status for an invariant it cannot check
+/// (`FAILURE_SAFETY_EVAL`).
+const EXIT_SAFETY_EVAL: u8 = 76;
 /// TLC's exit status for anything else.
 const EXIT_SYSTEM: u8 = 255;
 /// TLC's default time between checkpoints, in minutes.
@@ -496,6 +499,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             let status = match e {
                 CheckError::Config(_) => EXIT_CONFIG,
                 CheckError::Eval(_) => EXIT_EVAL,
+                CheckError::NotStatePredicate { .. } => EXIT_SAFETY_EVAL,
                 _ => EXIT_SYSTEM,
             };
             (vec![line.clone()], vec![line], status, None)

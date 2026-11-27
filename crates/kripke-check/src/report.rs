@@ -26,6 +26,7 @@ pub fn exit_status(outcome: &Outcome) -> u8 {
         {
             255
         }
+        (Verdict::Error(_), Some(ErrorIn::Liveness)) => 255,
         (verdict, _) => verdict_status(verdict),
     }
 }
@@ -336,9 +337,17 @@ pub fn result_lines(
                     out.push(String::new());
                 }
             }
-            // In the next-state action or a successor's constraints: an
-            // error of TLC's evaluator as TLC's report of a Java exception.
-            Some(ErrorIn::Next) => {
+            // In the liveness check: a standard module's error as TLC's
+            // report of its Java exception, with nothing after it.
+            Some(ErrorIn::Liveness) if !e.by_evaluator() => {
+                let java =
+                    JAVA_EXCEPTION.replace("java.lang.RuntimeException", "tlc2.tool.EvalException");
+                out.push(format!("Error: {java}{e}"));
+            }
+            // In the next-state action or a successor's constraints, or the
+            // liveness check: an error of TLC's evaluator as TLC's report of
+            // a Java exception.
+            Some(ErrorIn::Next | ErrorIn::Liveness) => {
                 let java = if e.by_evaluator() { JAVA_EXCEPTION } else { "" };
                 out.push(format!("Error: {java}{e}"));
                 if !outcome.trace.is_empty() {
@@ -380,17 +389,23 @@ pub fn result_lines(
     // TLC prints no counts after a failed assumption, an initial state
     // that violates an invariant or property, or an initial predicate
     // that does not give every variable a value.
-    if !matches!(
-        outcome.verdict,
-        Verdict::AssumptionFalse(_)
-            | Verdict::AssumptionFailed(..)
-            | Verdict::InvariantViolatedInitial(_)
-            | Verdict::PropertyViolatedInitial(_)
-            | Verdict::Error(EvalError::NotSpecified {
-                which: "Initial",
-                ..
-            })
-    ) {
+    let java_only = matches!(
+        (&outcome.verdict, &outcome.error_in),
+        (Verdict::Error(e), Some(ErrorIn::Liveness)) if !e.by_evaluator()
+    );
+    if !java_only
+        && !matches!(
+            outcome.verdict,
+            Verdict::AssumptionFalse(_)
+                | Verdict::AssumptionFailed(..)
+                | Verdict::InvariantViolatedInitial(_)
+                | Verdict::PropertyViolatedInitial(_)
+                | Verdict::Error(EvalError::NotSpecified {
+                    which: "Initial",
+                    ..
+                })
+        )
+    {
         out.push(format!(
             "{} states generated, {} distinct states found, {} states left on queue.",
             outcome.generated, outcome.distinct, outcome.left

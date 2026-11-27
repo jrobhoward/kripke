@@ -523,6 +523,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An evaluation error of the liveness check is reported as TLC reports it:
+  a standard module's error (`Head`, `\div`) as TLC's report of its Java
+  exception (`The exception was a tlc2.tool.EvalException`) with no behavior
+  and no counts, an error of TLC's evaluator past the initial states as its
+  report of a Java exception with the behavior, both with TLC's status 255,
+  where kripke printed the message and the behavior and exited with 75.
 - An evaluation error exits with TLC's status for where it happened: 76
   (TLC's `FAILURE_SAFETY_EVAL`) for an invariant past the initial states, a
   false `Assert` in one too, and 255 for an action property (a false
@@ -815,6 +821,16 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The configuration's invariants and constraints are checked before the
+  search as TLC checks them: an invariant with primes or temporal operators
+  is refused in TLC's words (`The invariant Inv is not a state predicate`)
+  with its status 76, where kripke failed on the first state; a constant
+  invariant, constraint or action constraint that is false is refused (`The
+  invariant of Inv is equal to FALSE`, status 151), where kripke reported
+  the invariant violated by the initial state and passed the constraint;
+  one that holds is warned of (an invariant), as is a liveness property
+  checked with `INIT` and `NEXT` rather than a `SPECIFICATION`. A constant
+  that fails to evaluate there is left to the search, as TLC leaves it.
 - A set kept as a description is printed as TLC prints it, in traces,
   `Print`, `ToString` and messages: by its elements, for a `SUBSET`, a set of
   functions, records or tuples of fewer than 2000 elements (TLC's
