@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{FpStore, Seen, Table};
+use super::{BloomWriter, FpStore, Seen, Table};
 
 /// A table of 1,024 slots.
 const MIN_BITS: u32 = 10;
@@ -474,5 +474,106 @@ fn insert____many_threads_racing_on_crowded_homes____each_new_once_and_all_found
         assert_eq!(len, expected);
         assert!(found, "an inserted fingerprint not found");
         assert!(none_absent, "a fingerprint never inserted found");
+    }
+}
+
+#[test]
+fn bloom____keys_entered____are_found_and_few_others_are() {
+    let n = 200_000u64;
+    let writer = BloomWriter::new(usize::try_from(n).unwrap());
+    for i in 0..n {
+        writer.insert(fp(i));
+    }
+
+    let bloom = writer.finish();
+
+    assert!((0..n).all(|i| bloom.contains(fp(i))));
+    let wrongly = (n..2 * n).filter(|&i| bloom.contains(fp(i))).count();
+    // About 1.3% at 10 bits a key in blocks of 512; 0.8% unblocked.
+    assert!(wrongly < 4_000, "{wrongly} of {n} keys not entered found");
+}
+
+#[test]
+fn spill____more_keys_than_a_window_of_chunks____are_written_in_order_and_found() {
+    // 2^23 slots: 128 chunks of 2^16 slots, two windows, written on
+    // several threads; blocks cross chunks and windows.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut store = FpStore::new(23, Some(tmp.path().to_owned()));
+    let fps: Vec<u128> = (0..(1u64 << 23) / 4 * 3).map(fp).collect();
+    for &f in &fps[..1 << 21] {
+        store.insert(f);
+    }
+    store.between_batches().unwrap();
+    for &f in &fps[1 << 21..] {
+        store.insert(f);
+    }
+
+    store.between_batches().unwrap();
+
+    assert_eq!((store.runs(), store.in_memory_len()), (1, 0));
+    let keys = store.runs[0].keys().unwrap();
+    assert_eq!(keys.len(), fps.len());
+    assert!(keys.windows(2).all(|w| w[0] < w[1]));
+    assert!(
+        fps.iter()
+            .step_by(97)
+            .all(|&f| store.seen(f).unwrap() == Seen::Disk)
+    );
+    assert_eq!(store.seen(fp(u64::MAX)).unwrap(), Seen::No);
+}
+
+/// Not a test of results: times a run's writing and lookups in it, for
+/// BASELINE.md (`cargo test --release -p kripke-check -- --ignored
+/// timing --nocapture`). `KRIPKE_FPSTORE_BITS` is the table's bits (27:
+/// a run of 100 million keys), `KRIPKE_FPSTORE_RUNS` how many runs.
+#[test]
+#[ignore = "a measurement, minutes long"]
+fn spill____timing____is_printed() {
+    use rayon::prelude::*;
+    use std::time::Instant;
+    let var = |name: &str, default: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    let bits = u32::try_from(var("KRIPKE_FPSTORE_BITS", 27)).unwrap();
+    let runs = var("KRIPKE_FPSTORE_RUNS", 4);
+    let dir =
+        tempfile::tempdir_in(std::env::var("KRIPKE_FPSTORE_DIR").unwrap_or(".".into())).unwrap();
+    let mut store = FpStore::new(bits, Some(dir.path().to_owned()));
+    let per_run = (1u64 << bits) / 4 * 3;
+    let mut next = 0u64;
+
+    for run in 0..runs {
+        // A quarter first, so that the table is made, then the rest.
+        for part in [per_run / 4, per_run - per_run / 4] {
+            let started = Instant::now();
+            (next..next + part).into_par_iter().for_each(|i| {
+                store.insert(fp(i));
+            });
+            next += part;
+            let filled = started.elapsed();
+            let started = Instant::now();
+            store.between_batches().unwrap();
+            println!(
+                "run {run}: {part} inserted in {filled:.2?}, between_batches {:.2?}, runs {}",
+                started.elapsed(),
+                store.runs()
+            );
+        }
+    }
+    let n = 20_000_000u64;
+    for (what, from) in [("on disk", 0), ("new", next)] {
+        let started = Instant::now();
+        let found = (from..from + n)
+            .into_par_iter()
+            .filter(|&i| store.seen(fp(i)).unwrap() != Seen::No)
+            .count();
+        println!(
+            "{n} lookups of {what} fingerprints: {:.2?}, {found} found, {} runs",
+            started.elapsed(),
+            store.runs()
+        );
     }
 }

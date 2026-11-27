@@ -11,7 +11,10 @@
 //! of keys, a fingerprint's top b + 55 bits, and emptied. A run keeps the
 //! first key of each block of 1,024 and a Bloom filter in memory, so a
 //! lookup of a new fingerprint seldom reads the disk, and of one on disk
-//! reads one block.
+//! reads one block. The filter is in blocks of 512 bits, a key's bits all
+//! in one ([`Bloom`]): a lookup touches one cache line a run. A run is
+//! written on the caller's rayon threads: the table's chunks sorted, the
+//! blocks coded and the filter filled in parallel, the file in order.
 //!
 //! A run is written to last: a checkpoint names the runs and a recovery
 //! reopens them, so each run and its sidecar are synced, and their
@@ -43,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{PoisonError, RwLock};
 
+use rayon::prelude::*;
 use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
 use crate::error::StoreError;
@@ -60,7 +64,12 @@ const TAKEN: u64 = 1 << 63;
 const BLOCK: usize = 1024;
 /// Bits a key of a run's Bloom filter, and probes.
 const BLOOM_BITS: usize = 10;
-const BLOOM_PROBES: u64 = 7;
+const BLOOM_PROBES: u32 = 7;
+/// Words of 64 bits in a block of a Bloom filter: 512 bits, a cache line.
+const BLOOM_WORDS: usize = 8;
+/// Chunks of the table sorted at a time, on as many threads, while a run
+/// is written: about 50 MB of keys at 2^16 slots a chunk.
+const WINDOW: usize = 64;
 
 /// The fewest bits a table has, so that keys keep 59 or more; a table
 /// that small serves tests.
@@ -184,6 +193,31 @@ impl Table {
         None
     }
 
+    /// The keys whose home slots are in `start..end`, in order, with those
+    /// of `extra` (sorted) whose home is: an entry lies at or past its home
+    /// slot, or wrapped past the table's end to before it; slots past the
+    /// end are read again as the first ones, for the wrapped entries alone.
+    fn chunk_keys(&self, start: usize, end: usize, extra: &[u128]) -> Vec<u128> {
+        let slots = self.slots.len();
+        #[expect(clippy::cast_possible_truncation, reason = "DISP_MAX is 255")]
+        let reach = (end + DISP_MAX as usize).min(slots + (DISP_MAX as usize).min(slots));
+        let mut keys = Vec::new();
+        for j in start..reach {
+            let i = j % slots;
+            if let Some(key) = self.key_at(i) {
+                let home = (key >> REM_BITS) as usize;
+                if (start..end).contains(&home) && (home <= i) == (j < slots) {
+                    keys.push(key);
+                }
+            }
+        }
+        let from = extra.partition_point(|&k| k < (start as u128) << REM_BITS);
+        let to = extra.partition_point(|&k| k < (end as u128) << REM_BITS);
+        keys.extend_from_slice(&extra[from..to]);
+        keys.sort_unstable();
+        keys
+    }
+
     /// The key of the entry in slot `i`, if any: its home slot's bits and
     /// the bits kept.
     fn key_at(&self, i: usize) -> Option<u128> {
@@ -208,7 +242,7 @@ struct Run {
     index: Vec<u128>,
     /// Where each block starts in the file, and where the last ends.
     offsets: Vec<u64>,
-    bloom: Vec<u64>,
+    bloom: Bloom,
 }
 
 fn mix(mut x: u64) -> u64 {
@@ -217,15 +251,79 @@ fn mix(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// The Bloom filter's bit positions of `key`, in a filter of `bits` bits.
-fn probes(key: u128, bits: u64) -> impl Iterator<Item = u64> {
+/// Where `key`'s bits are in a Bloom filter of `blocks` blocks: its
+/// block's first word, and each probe's word in the block and bit in the
+/// word (9 bits a probe, of one hash).
+fn bloom_bits(key: u128, blocks: usize) -> (usize, impl Iterator<Item = (usize, u64)>) {
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "the key's two 64-bit halves"
+        reason = "the key's two 64-bit halves; a product's high half, under `blocks`"
     )]
-    let h1 = mix(key as u64 ^ mix((key >> 64) as u64));
-    let h2 = mix(h1) | 1;
-    (0..BLOOM_PROBES).map(move |i| h1.wrapping_add(i.wrapping_mul(h2)) % bits)
+    let (h, block) = {
+        let h = mix(key as u64 ^ mix((key >> 64) as u64));
+        (h, ((u128::from(h) * blocks as u128) >> 64) as usize)
+    };
+    let bits = mix(h ^ 0x9e37_79b9_7f4a_7c15);
+    let probes = (0..BLOOM_PROBES).map(move |i| {
+        let p = (bits >> (9 * i)) & 511;
+        ((p >> 6) as usize, 1u64 << (p & 63))
+    });
+    (block * BLOOM_WORDS, probes)
+}
+
+/// How many blocks a filter for `keys` keys has.
+fn bloom_blocks(keys: usize) -> usize {
+    (keys * BLOOM_BITS).div_ceil(64 * BLOOM_WORDS).max(1)
+}
+
+/// A run's Bloom filter, in blocks of [`BLOOM_WORDS`] words: a key's bits
+/// are all in the block its hash names, so a lookup, or an insert, reads
+/// one cache line where a filter over the whole array reads one a probe
+/// (seven a key written, two on average for a key not there). It lets
+/// through a few more keys that are not in the run for the same bits:
+/// about 1.3% at 10 bits a key against 0.8%, each one block read.
+struct Bloom {
+    words: Vec<u64>,
+}
+
+impl Bloom {
+    fn contains(&self, key: u128) -> bool {
+        let (at, mut probes) = bloom_bits(key, self.words.len() / BLOOM_WORDS);
+        let Some(block) = self.words.get(at..at + BLOOM_WORDS) else {
+            return true;
+        };
+        probes.all(|(word, bit)| block[word] & bit != 0)
+    }
+}
+
+/// A Bloom filter being filled, by any thread.
+struct BloomWriter {
+    words: Vec<AtomicU64>,
+}
+
+impl BloomWriter {
+    fn new(keys: usize) -> Self {
+        Self {
+            words: (0..bloom_blocks(keys) * BLOOM_WORDS)
+                .map(|_| AtomicU64::new(0))
+                .collect(),
+        }
+    }
+
+    fn insert(&self, key: u128) {
+        let (at, probes) = bloom_bits(key, self.words.len() / BLOOM_WORDS);
+        if let Some(block) = self.words.get(at..at + BLOOM_WORDS) {
+            for (word, bit) in probes {
+                block[word].fetch_or(bit, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn finish(self) -> Bloom {
+        Bloom {
+            words: self.words.into_iter().map(AtomicU64::into_inner).collect(),
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -274,11 +372,8 @@ impl Run {
     }
 
     fn contains(&self, key: u128) -> Result<bool, StoreError> {
-        let bits = self.bloom.len() as u64 * 64;
-        for p in probes(key, bits) {
-            if self.bloom[(p / 64) as usize] & (1 << (p % 64)) == 0 {
-                return Ok(false);
-            }
+        if !self.bloom.contains(key) {
+            return Ok(false);
         }
         let block = self.index.partition_point(|&first| first <= key);
         let Some(block) = block.checked_sub(1) else {
@@ -290,22 +385,28 @@ impl Run {
     }
 }
 
-/// Writes a run from keys given in increasing order.
+/// A block of a run, coded: its first key, its bytes' XXH3-64 and its
+/// bytes.
+type Coded = (u128, u64, Vec<u8>);
+
+/// Writes a run from keys given in increasing order, a slice at a time:
+/// whole blocks are coded and the Bloom filter filled on rayon's threads,
+/// and written in order.
 struct RunWriter {
     out: BufWriter<File>,
     path: PathBuf,
     /// The table's bits, which the keys' width follows.
     bits: u32,
     len: usize,
-    /// The keys of the block being filled.
-    block: Vec<u128>,
+    /// Keys given and not yet written: less than a block between calls.
+    pending: Vec<u128>,
     /// The bytes written so far.
     written: u64,
     index: Vec<u128>,
     offsets: Vec<u64>,
     /// The XXH3-64 of each block's bytes, for the sidecar.
     digests: Vec<u64>,
-    bloom: Vec<u64>,
+    bloom: BloomWriter,
 }
 
 impl RunWriter {
@@ -318,49 +419,66 @@ impl RunWriter {
             path,
             bits,
             len: 0,
-            block: Vec::with_capacity(BLOCK),
+            pending: Vec::new(),
             written: 0,
             index: Vec::new(),
             offsets: Vec::new(),
             digests: Vec::new(),
-            bloom: vec![0u64; (expected * BLOOM_BITS).div_ceil(64).max(1)],
+            bloom: BloomWriter::new(expected),
         })
     }
 
-    /// Codes and writes the block being filled.
-    fn flush_block(&mut self) -> Result<(), StoreError> {
-        let Some(&first) = self.block.first() else {
-            return Ok(());
-        };
+    /// Codes `keys`, a block's, and enters them in the filter.
+    fn code(bloom: &BloomWriter, keys: &[u128]) -> Option<Coded> {
+        let first = *keys.first()?;
+        for &key in keys {
+            bloom.insert(key);
+        }
         let mut bytes = Vec::new();
-        crate::eliasfano::encode(&self.block, &mut bytes);
+        crate::eliasfano::encode(keys, &mut bytes);
+        Some((first, xxh3_64(&bytes), bytes))
+    }
+
+    fn write_block(&mut self, (first, digest, bytes): &Coded) -> Result<(), StoreError> {
         self.out
-            .write_all(&bytes)
+            .write_all(bytes)
             .map_err(|e| io_error(&self.path, &e))?;
-        self.index.push(first);
-        self.digests.push(xxh3_64(&bytes));
+        self.index.push(*first);
+        self.digests.push(*digest);
         self.offsets.push(self.written);
         self.written += bytes.len() as u64;
-        self.block.clear();
         Ok(())
     }
 
-    fn push(&mut self, key: u128) -> Result<(), StoreError> {
-        self.block.push(key);
-        if self.block.len() == BLOCK {
-            self.flush_block()?;
+    /// The keys to write next, after those given so far and in order.
+    fn pending(&mut self) -> &mut Vec<u128> {
+        &mut self.pending
+    }
+
+    /// Writes the whole blocks among the keys given, and keeps the rest.
+    fn write_whole_blocks(&mut self) -> Result<(), StoreError> {
+        let whole = self.pending.len() / BLOCK * BLOCK;
+        let bloom = &self.bloom;
+        let coded: Vec<Coded> = self.pending[..whole]
+            .par_chunks(BLOCK)
+            .filter_map(|keys| Self::code(bloom, keys))
+            .collect();
+        for block in &coded {
+            self.write_block(block)?;
         }
-        let bits = self.bloom.len() as u64 * 64;
-        for p in probes(key, bits) {
-            self.bloom[(p / 64) as usize] |= 1 << (p % 64);
-        }
-        self.len += 1;
+        self.len += whole;
+        self.pending.drain(..whole);
         Ok(())
     }
 
     fn finish(mut self) -> Result<Run, StoreError> {
-        self.flush_block()?;
+        self.write_whole_blocks()?;
+        if let Some(last) = Self::code(&self.bloom, &self.pending) {
+            self.write_block(&last)?;
+            self.len += self.pending.len();
+        }
         self.offsets.push(self.written);
+        let bloom = self.bloom.finish();
         // On disk before a checkpoint can name it: the run, its sidecar,
         // and their names in the directory.
         let file = self
@@ -374,7 +492,7 @@ impl RunWriter {
             self.bits,
             self.len,
             (&self.index, &self.offsets, &self.digests),
-            &self.bloom,
+            &bloom.words,
         )?;
         if let Some(dir) = self.path.parent() {
             sync_dir(dir).map_err(|e| io_error(dir, &e))?;
@@ -386,7 +504,7 @@ impl RunWriter {
             len: self.len,
             index: self.index,
             offsets: self.offsets,
-            bloom: self.bloom,
+            bloom,
         })
     }
 }
@@ -409,6 +527,9 @@ pub(crate) struct FpStore {
     table: Option<Table>,
     /// Fingerprints the table could not place.
     overflow: Shard,
+    /// How many: none nearly always, which a lookup learns without the
+    /// lock, one every thread would share.
+    overflowed: AtomicUsize,
     runs: Vec<Run>,
     /// The table's bits.
     bits: u32,
@@ -439,6 +560,7 @@ impl FpStore {
             small: (0..SHARDS).map(|_| RwLock::default()).collect(),
             table: None,
             overflow: RwLock::default(),
+            overflowed: AtomicUsize::new(0),
             runs: Vec::new(),
             bits: bits.clamp(MIN_BITS, 40),
             dir,
@@ -506,7 +628,11 @@ impl FpStore {
     fn in_memory(&self, fp: Fingerprint) -> bool {
         match &self.table {
             None => read(self.shard(fp)).contains(&fp),
-            Some(t) => t.contains(fp) || read(&self.overflow).contains(&fp),
+            Some(t) => {
+                t.contains(fp)
+                    || (self.overflowed.load(Ordering::Acquire) != 0
+                        && read(&self.overflow).contains(&fp))
+            }
         }
     }
 
@@ -559,7 +685,12 @@ impl FpStore {
             None => write(self.shard(fp)).insert(fp),
             Some(t) => match t.insert(fp) {
                 Some(new) => new,
-                None => write(&self.overflow).insert(fp),
+                None => {
+                    let mut overflow = write(&self.overflow);
+                    let new = overflow.insert(fp);
+                    self.overflowed.store(overflow.len(), Ordering::Release);
+                    new
+                }
             },
         };
         if new {
@@ -599,9 +730,10 @@ impl FpStore {
                     overflow.insert(fp);
                 }
             }
+            *self.overflowed.get_mut() = overflow.len();
             self.table = Some(table);
         }
-        let overflowed = !read(&self.overflow).is_empty();
+        let overflowed = *self.overflowed.get_mut() != 0;
         let full = self
             .table
             .as_ref()
@@ -687,44 +819,36 @@ impl FpStore {
         extra.sort_unstable();
         // Slots in order give keys in order of home slot, each at most
         // DISP_MAX past its home (wrapping past the end): keys are sorted
-        // a chunk of homes at a time.
+        // a chunk of homes at a time, a window of chunks on as many
+        // threads.
         let slots = table.slots.len();
         let chunk = (1usize << 16).min(slots);
-        let mut buf: Vec<u128> = Vec::new();
-        let mut extra_at = 0;
-        for start in (0..slots).step_by(chunk) {
-            let end = start + chunk;
-            buf.clear();
-            // An entry lies at or past its home slot, or wrapped past the
-            // end to before it; slots past the end are read again as the
-            // first ones, for the wrapped entries alone.
-            #[expect(clippy::cast_possible_truncation, reason = "DISP_MAX is 255")]
-            let reach = (end + DISP_MAX as usize).min(slots + (DISP_MAX as usize).min(slots));
-            for j in start..reach {
-                let i = j % slots;
-                if let Some(key) = table.key_at(i) {
-                    let home = (key >> REM_BITS) as usize;
-                    if (start..end).contains(&home) && (home <= i) == (j < slots) {
-                        buf.push(key);
-                    }
-                }
+        let starts: Vec<usize> = (0..slots).step_by(chunk).collect();
+        let (table, extra): (&Table, &[u128]) = (table, &extra);
+        for window in starts.chunks(WINDOW) {
+            let sorted: Vec<Vec<u128>> = window
+                .par_iter()
+                .map(|&start| table.chunk_keys(start, start + chunk, extra))
+                .collect();
+            for keys in sorted {
+                writer.pending().extend(keys);
             }
-            let last = (end as u128) << REM_BITS;
-            while extra_at < extra.len() && extra[extra_at] < last {
-                buf.push(extra[extra_at]);
-                extra_at += 1;
-            }
-            buf.sort_unstable();
-            for &key in &buf {
-                writer.push(key)?;
-            }
+            writer.write_whole_blocks()?;
         }
         self.runs.push(writer.finish()?);
-        for slot in &mut table.slots {
-            *slot.get_mut() = 0;
+        if let Some(table) = self.table.as_mut() {
+            table.slots.par_chunks_mut(1 << 16).for_each(|slots| {
+                for slot in slots {
+                    *slot.get_mut() = 0;
+                }
+            });
+            *table.len.get_mut() = 0;
         }
-        *table.len.get_mut() = 0;
-        overflow.clear();
+        self.overflow
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        *self.overflowed.get_mut() = 0;
         Ok(())
     }
 }
@@ -756,8 +880,9 @@ fn remove_runs(dir: &Path) {
 
 /// The sidecar's first bytes, its format's: a sidecar of another
 /// (`KRIPKEFI`, runs of fixed-width keys; `KRIPKEF2`, without the blocks'
-/// digests) is not reopened, and the set is rebuilt from the log.
-const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEF3";
+/// digests; `KRIPKEF3`, a Bloom filter not in blocks) is not reopened, and
+/// the set is rebuilt from the log.
+const SIDECAR_MAGIC: &[u8; 8] = b"KRIPKEF4";
 
 /// Makes the names in `dir` durable: a file synced, or renamed, in a
 /// directory that is not may be gone, or under its old name, after a power
@@ -902,6 +1027,8 @@ fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
     let digests = fields.list(1 << 24, Fields::u64)?;
     let bloom = fields.list(1 << 28, Fields::u64)?;
     if offsets.len() != index.len() + 1
+        || bloom.is_empty()
+        || bloom.len() % BLOOM_WORDS != 0
         || index.len() != len.div_ceil(BLOCK)
         || digests.len() != index.len()
         || offsets.first() != Some(&0)
@@ -920,7 +1047,7 @@ fn read_sidecar(path: &Path, bits: u32, len: usize) -> Option<Run> {
         len,
         index,
         offsets,
-        bloom,
+        bloom: Bloom { words: bloom },
     })
 }
 

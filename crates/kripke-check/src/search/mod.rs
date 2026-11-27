@@ -618,7 +618,7 @@ impl Search<'_, '_, '_> {
                     None => order.finish(&frontier[b], this, level, after, Some(pool)),
                 };
                 finished?;
-                self.seen.between_batches().map_err(Self::failed)?;
+                self.between_batches()?;
                 set_stats(Stats {
                     initial: self.out.initial,
                     generated: self.out.generated,
@@ -673,6 +673,14 @@ impl Search<'_, '_, '_> {
         }
     }
 
+    /// The set of seen states at a batch boundary: moved into its table,
+    /// or written as a run, on the workers' threads.
+    fn between_batches(&mut self) -> Result<(), Stop> {
+        let (pool, seen) = (self.pool, &mut self.seen);
+        pool.install(|| seen.between_batches())
+            .map_err(Self::failed)
+    }
+
     /// The initial states, in TLC's order.
     fn initial(&mut self, events: &mut dyn FnMut(Event)) -> Result<(), Stop> {
         let arena = Bump::new();
@@ -702,7 +710,7 @@ impl Search<'_, '_, '_> {
             }
         }
         self.out.initial = self.out.distinct;
-        self.seen.between_batches().map_err(Self::failed)?;
+        self.between_batches()?;
         events(Event::InitialStates {
             generated: self.out.generated,
             distinct: self.out.initial,
@@ -982,13 +990,14 @@ pub fn check(
                 n += 1;
                 if n.is_multiple_of(options.batch.max(1))
                     && store_error.is_none()
-                    && let Err(e) = seen.between_batches()
+                    && let Err(e) = pool.install(|| seen.between_batches())
                 {
                     store_error = Some(e);
                 }
             })
             .map_err(CheckError::Checkpoint)?;
-            if let Some(e) = store_error.or_else(|| search.seen.between_batches().err()) {
+            let last = || pool.install(|| search.seen.between_batches()).err();
+            if let Some(e) = store_error.or_else(last) {
                 return Err(CheckError::Checkpoint(e));
             }
             search.log = r.log;

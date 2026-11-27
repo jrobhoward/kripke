@@ -523,6 +523,14 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The set of seen states writes a run to disk about seven times as fast
+  (100 million keys in 3.3 s against 22.5 s; BASELINE.md, "Fingerprint runs
+  written faster"): its Bloom filter keeps a key's bits in one cache line,
+  and the table's chunks are sorted and the blocks coded on the workers'
+  threads. A lookup no longer takes a lock every worker shared once the
+  table is in use (20 million lookups of new states on 16 threads in 0.5 s
+  against 3.0 s). A checkpoint whose runs an earlier build wrote rebuilds
+  the set from the log on `-recover`, saying so.
 - An action applied to an argument that is not a constant (`\E s \in S :
   Step(s, x)`) is one action, as TLC takes it, named after its operator at
   the application's place (`<Step line 16, col 27 to line 16, col 36 of

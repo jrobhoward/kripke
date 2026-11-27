@@ -483,3 +483,16 @@ The 16-core machine idle, 04:54 to 05:03. `MCBoulanger` (tlaplus/Examples, Baker
 
 - **The gap:** kripke takes 1.69 times TLC's time at one worker. TLC's 539.3 s of 2026-11-26 was on the shared machine, which made the two look level.
 - **Where kripke's time goes** (`perf`, 60 s, the same build and core): the evaluator, `Model::builtin` 18.5%, `Model::place` 14.6%, `builtin_rest` 13.5%, `Model::eval` 12.3%, `apply_def` 3.1%; set membership 6.8%; sorting to normal form 4.6%; TLC's value comparison and equality 8.1%. As on `ElevatorSafetyMedium`, spread over the interpreter's dispatch with no one place to fix (ROADMAP E3b).
+
+### Fingerprint runs written faster (K3c, 2026-11-27)
+
+The 16-core machine idle. The store alone (`cargo test --release -p kripke-check --lib -- --ignored timing --nocapture`): a table of 2²⁷ slots filled to three quarters with random fingerprints from 16 threads and written as a run of 100.7 million keys, four times over, then 20 million lookups from 16 threads of fingerprints in the runs and of new ones; files on the NVMe disk, each run synced.
+
+| Build | Writing a run | Lookups in 4 runs, on disk | Lookups in 4 runs, new |
+| --- | --- | --- | --- |
+| 7cf55c1 | 22.5 s | 8.2 s | 3.0 s |
+| a Bloom filter in blocks of 512 bits, chunks sorted and blocks coded on rayon's threads | 2.9 to 3.5 s | 8.3 s | 3.0 s |
+| and no lock taken to read an empty overflow set | 2.8 s (2 runs) | 7.7 s (2 runs) | 0.5 s (2 runs) |
+
+- **The pause** of phase 2's exit run, about 3 minutes a run of 800 million keys, was the filter's seven probes a key over a gigabyte, on one thread; not measured again at that size.
+- **Results:** bulkhead's 60 quick configurations at 16 workers with `-fpmem 0.000002` (a table of 2¹³ slots, a run every 6,144 states) give the output of 7cf55c1 byte for byte, timing lines apart.
