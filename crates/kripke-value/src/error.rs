@@ -49,6 +49,10 @@ pub enum ValueError {
     /// made it, which alone can test its predicate.
     #[error("a set filter over an infinite set, kept beyond the evaluation that made it")]
     Unkept,
+    /// A function over an infinite set, kept beyond the evaluation that
+    /// made it, which alone can apply its body.
+    #[error("a function over an infinite set, kept beyond the evaluation that made it")]
+    UnkeptFunction,
     /// Bytes that are not a value written by [`crate::snapshot::write()`].
     #[error("not a value written by kripke: {0}")]
     Snapshot(&'static str),

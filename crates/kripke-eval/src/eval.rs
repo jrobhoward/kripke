@@ -25,8 +25,8 @@ use kripke_ir::{
 use std::fmt;
 
 use kripke_value::{
-    BOOLEAN, Bump, Fields, FilterTest, LazySet, Pairs, Symbol, Value, ValueError, Values,
-    cardinality, contains, elements, tlc_cmp, tlc_eq, try_sort,
+    BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Symbol, Value,
+    ValueError, Values, cardinality, contains, elements, tlc_cmp, tlc_eq, try_sort,
 };
 
 use crate::error::{EvalError, Fail, Raised};
@@ -826,6 +826,30 @@ impl Model {
                 .domain
                 .as_ref()
                 .is_some_and(|d| d.level == Some(Level::Constant));
+        let (links, top, cur, next, primed) = self.captured(env, ctx, constant);
+        arena.alloc(SetFilter {
+            model: self,
+            bound,
+            body,
+            links,
+            top,
+            cur,
+            next,
+            primed,
+        })
+    }
+
+    /// The frames and states of `env` and `ctx` copied into the arena, for
+    /// a body kept in a value (a set filter's, a function's); no states
+    /// when `constant`.
+    #[allow(clippy::type_complexity)]
+    fn captured<'a, 'v>(
+        &'a self,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        constant: bool,
+    ) -> (&'v [Link<'a, 'v>], u32, Kept<'v>, Kept<'v>, bool) {
+        let arena = env.arena();
         let copy = |vars: Vars<'_, 'v>| match vars {
             _ if constant => Kept::Absent,
             Vars::Full(values) => Kept::Full(arena.alloc_slice_copy(values)),
@@ -834,16 +858,7 @@ impl Model {
         };
         let (cur, next) = (copy(ctx.cur), copy(ctx.next));
         let links = arena.alloc_slice_copy(&env.frames.links(env.top));
-        arena.alloc(SetFilter {
-            model: self,
-            bound,
-            body,
-            links,
-            top: env.top,
-            cur,
-            next,
-            primed: ctx.primed,
-        })
+        (links, env.top, cur, next, ctx.primed)
     }
 
     /// `elem \in {x \in S : P}` as TLC's `SetPredValue` tests it, without
@@ -1186,7 +1201,7 @@ impl Model {
             && let [p] = name.params.as_slice()
         {
             let inner = env.bind(*p, Binding::FcnDef(d));
-            return self.function(rest, arg_expr(body_arg)?, inner, ctx);
+            return self.function_or_lambda(rest, body_arg, inner, ctx);
         }
         self.eval(body, env, ctx)
     }
@@ -2032,6 +2047,102 @@ impl Model {
         }
     }
 
+    /// `[bounds |-> body]`: the function made, or, over a set that cannot
+    /// be listed, kept as its body ([`Value::Lambda`]), as TLC's
+    /// `FcnLambdaValue`. Its domains are tried as listed first, so that a
+    /// function over listed sets costs nothing more.
+    fn function_or_lambda<'a, 'v>(
+        &'a self,
+        bounds: &'a [Bound],
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Value<'v>, Fail> {
+        match self.function(bounds, arg_expr(body)?, env, ctx) {
+            Ok(v) => Ok(v),
+            Err(e) => match self.lambda(bounds, body, env, ctx)? {
+                Some(l) => Ok(l),
+                None => Err(e),
+            },
+        }
+    }
+
+    /// `[bounds |-> body]` kept as its body, with the frames and states of
+    /// `env` and `ctx`; `None` when every domain can be listed, or a bound
+    /// has no domain.
+    fn lambda<'a, 'v>(
+        &'a self,
+        bounds: &'a [Bound],
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<Value<'v>>, Fail> {
+        let arena = env.arena();
+        let mut domains = Vec::with_capacity(bounds.len());
+        let mut listable = true;
+        for bound in bounds {
+            let Some(domain) = &bound.domain else {
+                return Ok(None);
+            };
+            let set = self.eval(domain, env, ctx)?;
+            if cardinality(&set).is_err() {
+                listable = false;
+            }
+            domains.push(set);
+        }
+        if listable || bounds.is_empty() {
+            return Ok(None);
+        }
+        // Its domain: the set, or the product of each variable's.
+        let mut parts = Vec::new();
+        for (bound, set) in bounds.iter().zip(&domains) {
+            let n = if bound.tuple { 1 } else { bound.params.len() };
+            parts.extend(std::iter::repeat_n(*set, n));
+        }
+        let domain = match parts.as_slice() {
+            [one] => *one,
+            _ => Value::lazy(LazySet::Product(arena.alloc_slice_copy(&parts)), arena),
+        };
+        // As TLC prints it: each bound by its first variable (a tuple's
+        // whole, its set in parentheses), then where the body is written.
+        let name = |p: &ParamId| self.spec.param(*p).name.as_str();
+        let shown_bounds: Vec<String> = bounds
+            .iter()
+            .zip(&domains)
+            .map(|(b, set)| {
+                let set = self.show_value(set);
+                if b.tuple {
+                    let names: Vec<&str> = b.params.iter().map(name).collect();
+                    format!("<<{}>> \\in ({set})", names.join(", "))
+                } else {
+                    format!("{} \\in {set}", b.params.first().map_or("", name))
+                }
+            })
+            .collect();
+        let at = arg_expr(body)?
+            .loc
+            .as_ref()
+            .map_or_else(String::new, |l| format!(" {l}"));
+        let shown = format!("[{} |-> <expression{at}>]", shown_bounds.join(", "));
+        let (links, top, cur, next, primed) = self.captured(env, ctx, false);
+        let body = arena.alloc(FcnBody {
+            model: self,
+            bounds,
+            body,
+            links,
+            top,
+            cur,
+            next,
+            primed,
+        });
+        Ok(Some(Value::Lambda(arena.alloc(Lambda {
+            domain,
+            excepts: &[],
+            shown: arena.alloc_str(&shown),
+            body,
+        }))))
+    }
+
     /// `[x \in S, y \in T |-> body]`, materialized.
     fn function<'a, 'v>(
         &'a self,
@@ -2142,6 +2253,18 @@ impl Model {
                 }
                 Err(missing())
             }
+            // The points `EXCEPT` gave it, then its body, which checks the
+            // argument is in its domain.
+            (Value::Lambda(l), _) => {
+                for (k, v) in l.excepts {
+                    if tlc_eq(k, arg, arena).map_err(|e| EvalError::value(&e, loc))? {
+                        return Ok(*v);
+                    }
+                }
+                l.body
+                    .apply(arg, arena)
+                    .map_err(|e| EvalError::value(&e, loc))
+            }
             _ if f.is_function() => Err(missing()),
             _ => Err(EvalError::raised(
                 format!("A non-function ({}) was applied as a function.", a_kind(f)),
@@ -2211,6 +2334,22 @@ impl Model {
             Ok(None)
         };
         match *f {
+            // A function over a set that cannot be listed: the point added
+            // to its `EXCEPT`s, if the argument is in its domain.
+            Value::Lambda(l) => {
+                if !contains(&l.domain, key, arena).map_err(|e| EvalError::value(&e, loc))? {
+                    return Ok(*f);
+                }
+                let old = self.select(f, key, loc, arena)?;
+                let new = self.except(&old, rest, update, loc, arena)?;
+                let mut excepts = BumpVec::with_capacity_in(l.excepts.len() + 1, arena);
+                excepts.push((*key, new));
+                excepts.extend_from_slice(l.excepts);
+                Ok(Value::Lambda(arena.alloc(Lambda {
+                    excepts: excepts.into_bump_slice(),
+                    ..*l
+                })))
+            }
             Value::Tuple(items) => {
                 let Some(i) = position(
                     &mut (1..=items.len())
@@ -2905,6 +3044,7 @@ impl Model {
             BuiltIn::Domain => {
                 let f = value(0)?;
                 match &f {
+                    Value::Lambda(l) => l.domain,
                     Value::Tuple(items) => {
                         Value::Interval(1, i32::try_from(items.len()).unwrap_or(i32::MAX))
                     }
@@ -3106,7 +3246,7 @@ impl Model {
                 let body = args
                     .first()
                     .ok_or_else(|| EvalError::eval("internal: missing body", loc))?;
-                self.function(bounds, arg_expr(body)?, env, ctx)?
+                self.function_or_lambda(bounds, body, env, ctx)?
             }
             BuiltIn::RecursiveFcnSpec => {
                 return Err(EvalError::unsupported(
@@ -3279,6 +3419,57 @@ impl<'a: 'v, 'v> FilterTest for SetFilter<'a, 'v> {
         self.model
             .bind_pattern(self.bound, item, env)
             .and_then(|inner| self.model.arg_bool(self.body, inner, ctx))
+            .map_err(|e| ValueError::Filter(e.to_string()))
+    }
+}
+
+/// A function's body kept as a value's ([`Value::Lambda`]): its bounds
+/// and body, with the frames and states it was written in, copied into the
+/// arena it was made in, where each application is evaluated.
+struct FcnBody<'a, 'v> {
+    model: &'a Model,
+    bounds: &'a [Bound],
+    body: &'a Arg,
+    links: &'v [Link<'a, 'v>],
+    top: u32,
+    cur: Kept<'v>,
+    next: Kept<'v>,
+    primed: bool,
+}
+
+impl fmt::Debug for FcnBody<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FcnBody")
+    }
+}
+
+impl<'a: 'v, 'v> LambdaBody for FcnBody<'a, 'v> {
+    fn apply<'x>(&self, arg: &Value<'x>, arena: &'x Bump) -> Result<Value<'x>, ValueError>
+    where
+        Self: 'x,
+    {
+        let frames = Frames::new(arena);
+        frames.restore(self.links);
+        let env = Env::new(&frames, self.top);
+        let ctx = Ctx {
+            cur: self.cur.vars(),
+            next: self.next.vars(),
+            primed: self.primed,
+        };
+        self.model
+            .apply_lambda(
+                self.bounds,
+                self.body,
+                None,
+                "the function",
+                *arg,
+                env,
+                ctx,
+                None,
+            )
+            .and_then(|v| {
+                v.ok_or_else(|| EvalError::eval("internal: a function's bounds changed", None))
+            })
             .map_err(|e| ValueError::Filter(e.to_string()))
     }
 }

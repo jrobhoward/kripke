@@ -38,9 +38,14 @@ pub fn permute<'v>(
             .iter()
             .find(|(from, _)| *from == name)
             .map_or(*value, |(_, to)| *to),
-        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Text(_) | Value::Interval(..) => {
-            *value
-        }
+        // A function over an infinite set has no fingerprint to take
+        // (`encode` refuses it): left as it is.
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Str(_)
+        | Value::Text(_)
+        | Value::Interval(..)
+        | Value::Lambda(_) => *value,
         Value::Set(items) => Value::set(each(items)?)?,
         Value::Tuple(items) => Value::tuple(each(items)?),
         Value::Record(items) => Value::Record(fields(items)?.into_bump_slice()),

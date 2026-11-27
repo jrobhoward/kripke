@@ -138,7 +138,58 @@ pub enum Value<'v> {
     Fcn(&'v Fcn<'v>),
     /// A set kept as a description.
     Lazy(&'v LazySet<'v>),
+    /// A function over a set that cannot be listed (`[n \in Nat |-> e]`),
+    /// kept as its body, as TLC's `FcnLambdaValue`.
+    Lambda(&'v Lambda<'v>),
 }
+
+/// A function over a set that cannot be listed, as TLC's
+/// `FcnLambdaValue`: applied by evaluating its body at the argument, with
+/// the points `EXCEPT` gave it first. Equality and ordering need its
+/// elements and are errors, as in TLC; it is never cached beyond the
+/// evaluation that made it ([`Value::holds_filter`]), and copied out of
+/// it, every application is an error.
+#[derive(Debug, Clone, Copy)]
+pub struct Lambda<'v> {
+    /// Its domain, a set that cannot be listed.
+    pub domain: Value<'v>,
+    /// The points `EXCEPT` gave it, the latest first.
+    pub excepts: &'v [(Value<'v>, Value<'v>)],
+    /// How TLC prints it: `[n \in Nat |-> <expression ...>]`.
+    pub shown: &'v str,
+    /// The body, which only the evaluator can apply.
+    pub body: &'v (dyn LambdaBody + 'v),
+}
+
+/// A [`Lambda`]'s body, which the evaluator makes and applies.
+pub trait LambdaBody: fmt::Debug + Send + Sync {
+    /// The function's value at `arg`, an element of its domain, made in
+    /// `arena`, which lives no longer than the body.
+    ///
+    /// # Errors
+    ///
+    /// [`ValueError::Filter`] with the evaluator's message, or
+    /// [`ValueError::UnkeptFunction`] for a function copied out of the
+    /// evaluation that made it.
+    fn apply<'x>(&self, arg: &Value<'x>, arena: &'x Bump) -> Result<Value<'x>, ValueError>
+    where
+        Self: 'x;
+}
+
+/// The body of a [`Lambda`] copied out of the evaluation that made it.
+#[derive(Debug)]
+struct UnkeptBody;
+
+impl LambdaBody for UnkeptBody {
+    fn apply<'x>(&self, _: &Value<'x>, _: &'x Bump) -> Result<Value<'x>, ValueError>
+    where
+        Self: 'x,
+    {
+        Err(ValueError::UnkeptFunction)
+    }
+}
+
+static UNKEPT_BODY: UnkeptBody = UnkeptBody;
 
 /// `BOOLEAN`.
 pub const BOOLEAN: Value<'static> = Value::Set(&[Value::Bool(false), Value::Bool(true)]);
@@ -296,7 +347,7 @@ impl<'v> Value<'v> {
             Self::Set(_) | Self::Interval(..) | Self::Lazy(_) => "set",
             Self::Tuple(_) => "tuple",
             Self::Record(_) => "record",
-            Self::Fcn(_) => "function",
+            Self::Fcn(_) | Self::Lambda(_) => "function",
         }
     }
 
@@ -310,7 +361,10 @@ impl<'v> Value<'v> {
     /// record or other).
     #[must_use]
     pub fn is_function(&self) -> bool {
-        matches!(self, Self::Tuple(_) | Self::Record(_) | Self::Fcn(_))
+        matches!(
+            self,
+            Self::Tuple(_) | Self::Record(_) | Self::Fcn(_) | Self::Lambda(_)
+        )
     }
 
     /// A function's `(argument, value)` pairs in TLC's order of the
@@ -377,11 +431,13 @@ impl<'v> Value<'v> {
         }
     }
 
-    /// Whether a set filter's predicate is in it ([`LazySet::Filter`]),
-    /// which only the evaluation that made it can test.
+    /// Whether a set filter's predicate ([`LazySet::Filter`]) or a
+    /// function's body ([`Value::Lambda`]) is in it, which only the
+    /// evaluation that made it can test or apply.
     #[must_use]
     pub fn holds_filter(&self) -> bool {
         match self {
+            Self::Lambda(_) => true,
             Self::Set(items) | Self::Tuple(items) => items.iter().any(Self::holds_filter),
             Self::Record(fields) => fields.iter().any(|(_, v)| v.holds_filter()),
             Self::Fcn(f) => f
@@ -497,6 +553,20 @@ impl<'v> Value<'v> {
                 }
                 LazySet::Unkept => LazySet::Unkept,
             })),
+            // The body lives in the arena it was made in.
+            Self::Lambda(l) => {
+                let excepts: Vec<(Value<'t>, Value<'t>)> = l
+                    .excepts
+                    .iter()
+                    .map(|(k, v)| (k.copied(to, None), v.copied(to, None)))
+                    .collect();
+                Value::Lambda(to.lambda(Lambda {
+                    domain: l.domain.copied(to, None),
+                    excepts: to.pairs(&excepts),
+                    shown: to.text(l.shown),
+                    body: &UNKEPT_BODY,
+                }))
+            }
         }
     }
 }

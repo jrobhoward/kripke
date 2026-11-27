@@ -440,6 +440,10 @@ fn lazy_contains<'v>(
             Ok(true)
         }
         LazySet::Functions { domain, range } => {
+            // TLC counts the function's domain first.
+            if let Value::Lambda(l) = element {
+                return Err(crate::order::uncountable(l));
+            }
             let (Some(pairs), Some(n)) = (element.pairs(), element.function_len()) else {
                 return Err(not_member(element, "a set of functions"));
             };

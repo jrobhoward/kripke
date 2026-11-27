@@ -1232,6 +1232,62 @@ fn kripke____view_with_the_level____tells_a_repeated_state_apart() {
     );
 }
 
+/// Runs a model of `crates/kripke/tests/lambda`.
+fn lambda_model(name: &str) -> Output {
+    let dir = repo().join("crates/kripke/tests/lambda");
+    let meta = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join(format!("{name}.cfg")))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join(format!("{name}.tla")))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn kripke____functions_over_infinite_sets_held_in_values____tlcs_results() {
+    let got = lambda_model("Lambdas");
+
+    // TLC 2026.02.28's output (2026-11-27).
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    for line in [
+        r#"<<"record", 4>>"#,
+        r#"<<"tuple", 6>>"#,
+        r#"<<"operator", 5>>"#,
+        r#"<<"nested", 5>>"#,
+        r#"<<"recursive", 55>>"#,
+        r#"<<"table", -2>>"#,
+        r#"<<"except", 0, 5>>"#,
+        r#"<<"domain", Nat>>"#,
+        r#"<<"pairs", -3>>"#,
+        r#"<<"sequences", 3>>"#,
+        r#"<<"shown", [n \in Nat |-> <expression line 7, col 24 to line 7, col 28 of module Lambdas>]>>"#,
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}: {text}");
+    }
+    assert!(
+        text.contains("3 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____function_over_nat_compared____is_an_error() {
+    let got = lambda_model("Compared");
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(10), "{text}");
+    assert!(
+        text.contains("cannot enumerate the infinite set Nat"),
+        "{text}"
+    );
+}
+
 #[test]
 fn kripke____variable_read_before_it_has_a_value____is_reported_in_tlcs_words() {
     let dir = tempfile::tempdir().unwrap();

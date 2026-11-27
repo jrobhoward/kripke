@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Functions over sets that cannot be listed (`[n \in Nat |-> n + 1]`,
+  `[s \in Seq(S) |-> Len(s)]`, a recursive `f[n \in Nat] == ...`) as
+  values, as TLC's `FcnLambdaValue`: held in records, tuples and other
+  functions, returned by operators with parameters (`Apply(Shift(2), 3)`),
+  changed by `EXCEPT`, their `DOMAIN` taken, and printed as TLC prints them
+  (`[n \in Nat |-> <expression line 7, col 24 to line 7, col 28 of module
+  M>]`), where kripke applied them only where written or by a definition's
+  name and refused the rest ("cannot enumerate the infinite set Nat").
+  Comparing one, or keeping one in a state, is an error, as in TLC.
 - VectorClocks' `CausalOrder`, refused until now: the log sorted as TLC's
   Java override sorts it, the nodes visited in the order of a Java
   `HashMap` of TLC's hash codes under the run's `-fp` (TLC's FP64

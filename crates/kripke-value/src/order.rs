@@ -16,7 +16,7 @@ use bumpalo::Bump;
 
 use crate::error::ValueError;
 use crate::set::elements;
-use crate::value::{LazySet, Value};
+use crate::value::{Lambda, LazySet, Value};
 
 /// TLC's comparison of two values. `arena` holds the elements of a
 /// described set that must be listed to be compared.
@@ -38,6 +38,9 @@ pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Orde
         }
         (Model { .. }, _) => Ok(Ordering::Less),
         (_, Model { .. }) => Ok(Ordering::Greater),
+        // TLC counts a `FcnLambdaValue`'s domain to compare it, with
+        // anything, itself too: an error, its domain being infinite.
+        (Value::Lambda(l), _) | (_, Value::Lambda(l)) => Err(uncountable(l)),
         (Bool(x), Bool(y)) => Ok(x.cmp(y)),
         (Int(x), Int(y)) => Ok(x.cmp(y)),
         (Str(x), Str(y)) => Ok(x.cmp(y)),
@@ -83,7 +86,7 @@ pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Orde
 pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
     // A value is equal to itself: a function application's argument is
     // often the very value in the function's domain.
-    if !matches!(a, Value::Lazy(_)) && Value::same(a, b) {
+    if !matches!(a, Value::Lazy(_) | Value::Lambda(_)) && Value::same(a, b) {
         return Ok(true);
     }
     match (a, b) {
@@ -118,6 +121,14 @@ pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool,
             Ok(true)
         }
         _ => Ok(tlc_cmp(a, b, arena)? == Ordering::Equal),
+    }
+}
+
+/// The error of counting a function's infinite domain.
+pub(crate) fn uncountable(l: &Lambda<'_>) -> ValueError {
+    match crate::set::cardinality(&l.domain) {
+        Err(e) => e,
+        Ok(_) => ValueError::Infinite("the domain of a function"),
     }
 }
 
