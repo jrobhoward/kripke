@@ -2416,12 +2416,32 @@ impl Model {
         // `worker` is the number of the worker evaluating: kripke's
         // results are one worker's, and TLC's postcondition is evaluated
         // by none, so 0. A simulation's record has its own fields, those
-        // TLC does not count -1; its `behavior` and `actions` are not
-        // given.
-        let wanted: &[(&str, Value<'v>)] = if crate::tlc::run().simulate.is_some() {
+        // TLC does not count -1, and the actions taken, which TLC counts
+        // only when asked to (empty records, as TLC gives them after the
+        // simulation), with the last behavior's number, the traces made.
+        let simulating = crate::tlc::run().simulate.is_some();
+        let named = |wanted: &[(&str, Value<'v>)]| {
+            let mut fields = Fields::with_capacity_in(wanted.len(), arena);
+            for &(name, v) in wanted {
+                if let Some(name) = self.symbols.get(name) {
+                    fields.push((name, v));
+                }
+            }
+            Value::record(fields).map_err(|e| EvalError::value(&e, loc))
+        };
+        let (no_actions, behavior) = if simulating {
+            let none = named(&[])?;
+            let behavior = named(&[("id", int(st.traces)), ("actions", none)])?;
+            (none, behavior)
+        } else {
+            (Value::Bool(false), Value::Bool(false))
+        };
+        let wanted: &[(&str, Value<'v>)] = if simulating {
             &[
                 ("traces", int(st.traces)),
+                ("behavior", behavior),
                 ("worker", int(0)),
+                ("actions", no_actions),
                 ("duration", int(crate::tlc::duration())),
                 ("generated", int(st.generated)),
                 ("distinct", Value::Int(-1)),
@@ -2441,13 +2461,7 @@ impl Model {
                 ("worker", int(0)),
             ]
         };
-        let mut fields = Fields::with_capacity_in(wanted.len(), arena);
-        for &(name, v) in wanted {
-            if let Some(name) = self.symbols.get(name) {
-                fields.push((name, v));
-            }
-        }
-        Value::record(fields).map_err(|e| EvalError::value(&e, loc))
+        named(wanted)
     }
 
     fn elements_of<'v>(

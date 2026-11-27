@@ -834,6 +834,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `TLCGet("stats")` after a simulation has TLC's `behavior` (`[id |-> N,
+  actions |-> ...]`, `N` the traces made) and `actions` fields, in TLC's
+  order, so `TLCGet("stats").behavior.id` evaluates as in TLC; the actions,
+  which TLC gives as empty records (`[]`), print as `<<>>`, the value kripke
+  has for both.
 - `Print` output while a trace is rebuilt is printed where TLC prints it:
   the output of the states TLC finds before the behavior's header there
   (all but the last for a deadlock or an error in the next-state action, all
