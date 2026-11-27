@@ -549,6 +549,12 @@ All notable changes are recorded here. The format follows
   `-recover` goes on from it. The 3 × 3 × 3 cube scrambled with seven turns
   (96 million states on the queue) takes 8.4 GB where it took 23.7, in
   84.8 s against 87.9 (BASELINE.md, "The queue on disk").
+- A specification of one variable no longer keeps every state it finds:
+  its waiting states hold the variable's value itself rather than an index
+  into a table that held each state whole for the rest of the run.
+  `HanoiSeq` with 16 disks (43 million states) takes 1.56 GB and 83.8 s
+  where it took 25 GB and 123 s (BASELINE.md, "One variable"). Checkpoint
+  format 5.
 - `-recover` reads a checkpoint's states a piece at a time and puts those
   past `-queuemem` back in the queue's files, where it read the states file
   whole: recovering the cube's run at 65 million waiting states peaks at

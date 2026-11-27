@@ -47,7 +47,7 @@ use crate::tracelog::{LOG, TraceLog};
 /// 2: the states file holds the queue's tables and rows (K3a). 3: a
 /// state's place in the log is 40 bits in the log and 64 in the states
 /// file, where both were 32 (K3d).
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 const MANIFEST: &str = "checkpoint.json";
 const STATES_MAGIC: &[u8; 8] = b"KRIPKEST";
 const GRAPH_MAGIC: &[u8; 8] = b"KRIPKELG";

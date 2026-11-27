@@ -159,6 +159,52 @@ fn encode____thousands_of_values_from_many_threads____each_has_one_index() {
     }
 }
 
+#[test]
+fn whole_states____one_variable____its_rows_hold_the_value_and_no_table_does() {
+    let herd = Herd::new();
+    let symbols = kripke_value::Symbols::new();
+    let tables = Tables::new(1, &herd).whole_states(&symbols);
+    let states: Vec<Vec<Value<'static>>> = (0..40).map(|i| state(&[i])).collect();
+
+    let rows: Vec<Vec<u8>> = states
+        .iter()
+        .enumerate()
+        .map(|(i, st)| {
+            let mut row = Vec::new();
+            tables.encode(st, None, &[1000 + i as u128], &mut row);
+            row
+        })
+        .collect();
+
+    assert_eq!(tables.sizes(), [0]);
+    for (i, (st, row)) in states.iter().zip(&rows).enumerate() {
+        let (mut ids, mut hashes) = (Vec::new(), Vec::new());
+        let got = tables.decode(row, &mut ids, &mut hashes, arena()).unwrap();
+        assert!(same_values(got, st));
+        assert_eq!((ids, hashes), (vec![u32::MAX], vec![1000 + i as u128]));
+        // A successor's row takes nothing from an index that is none.
+        let mut again = Vec::new();
+        tables.encode(got, Some(&[u32::MAX]), &[1000 + i as u128], &mut again);
+        assert_eq!(&again, row);
+    }
+    assert_eq!(tables.images(&[u32::MAX]), None);
+    let cut = tables.decode(&rows[0][..10], &mut Vec::new(), &mut Vec::new(), arena());
+    assert_eq!(cut.unwrap_err(), BadRow);
+}
+
+#[test]
+fn whole_states____several_variables____keep_their_tables() {
+    let herd = Herd::new();
+    let symbols = kripke_value::Symbols::new();
+    let tables = Tables::new(2, &herd).whole_states(&symbols);
+    let mut row = Vec::new();
+
+    tables.encode(&state(&[1, 2]), None, &[], &mut row);
+
+    assert_eq!(tables.sizes(), [1, 1]);
+    assert_eq!(row, [0, 0]);
+}
+
 /// The level's blocks, as a checkpoint is given them.
 fn blocks_of(level: &Level) -> Vec<Block> {
     let mut blocks = Vec::new();

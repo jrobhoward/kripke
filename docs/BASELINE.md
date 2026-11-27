@@ -543,3 +543,26 @@ The same machine, idle, 16 workers, the build of 0be1275 through `kripke-puzzle`
 
 - **On disk:** 20,457 blocks of the queue (335 million states); the set of seen states stayed in memory (its table of 2³⁰ slots from 268 million states).
 - **Recovery a frame at a time** (the build after, checkpoint format 4): the seven-turn run killed at 70 s (a states file of 1.9 GB, 65.5 million states to expand) and recovered peaks at 7.9 GB, where the recovery that read the file whole took 10.1 GB; the same verdict, counts and solution as the whole run (84.0 s, 8.5 GB).
+
+### One variable (D5, 2026-11-27)
+
+The same machine, idle, 16 workers, through `kripke-puzzle`: `HanoiSeq` (tlaplus/Examples), whose one variable is the three pegs.
+
+| Build | 15 disks (14,337,985 states) | 16 disks (43,003,031 states) |
+| --- | --- | --- |
+| 7cf55c1's layout: every state a value of the variable's table (docs/tutorials/hanoi.md for 16 disks, 2026-11-25; the build before the queue on disk for 15) | 43.9 s, 7.5 GB | 123 s, 25 GB |
+| the tables' indices read without a lock | 36.7 s, 7.1 GB | |
+| rows that hold the value, no table | 30.0 s, 0.58 GB | 83.8 s, 1.56 GB |
+
+Both solve the puzzle in the fewest moves (32,767 and 65,535), with the tutorial's state counts.
+
+### `L2_Crashes_Fixed1` at the default `-fpmem`, again (K3c, 2026-11-27)
+
+As "Fingerprint store" above (16 workers, `-checkpoint 0`, a table of 2³⁰ slots that the set moves into at 268 million states), the build of ffcbc32, a build at low priority beside it:
+
+| Build | Time | Peak memory | Result |
+| --- | --- | --- | --- |
+| 2026-11-23 | 14 min 55 s | 20.5 GB | 288,754,513 distinct, 445,710,149 generated, depth 340 |
+| ffcbc32 | 9 min 25 s | 9.9 GB | the same, and the reached-set digest of the run with a table of 2²² slots |
+
+The peak is no longer the move: the shards of whole fingerprints before it (268 million at about 34 bytes) and the table after it (8 GB) are never held together. The time is also that of everything since 2026-11-23 (values in arenas, phases 2 and 3 beside the next batch), not of the store alone.

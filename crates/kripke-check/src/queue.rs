@@ -23,6 +23,10 @@
 //! [`crate::Fingerprinter`]'s hash of one variable), given when it is
 //! first stored, so a state taken off the queue comes with its variables'
 //! hashes and its successors' fingerprints need not encode it again.
+//!
+//! A specification of one variable has no tables: every state would be a
+//! value of its own, kept whole for the rest of the run, so a row holds
+//! the value's snapshot instead, with its hash ([`Tables::whole_states`]).
 
 use std::cell::RefCell;
 use std::fs::{self, File};
@@ -31,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use kripke_value::{Bump, Herd, Value, snapshot};
+use kripke_value::{Bump, Herd, Symbols, Value, snapshot};
 use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
 use crate::error::StoreError;
@@ -228,6 +232,9 @@ pub(crate) struct Tables<'h> {
     /// The search's arena, which holds the tables' values.
     herd: &'h Herd,
     vars: Vec<Table<'h>>,
+    /// For a specification of one variable ([`Tables::whole_states`]): the
+    /// strings its rows' values are read back with.
+    whole: Option<&'h Symbols>,
 }
 
 thread_local! {
@@ -253,7 +260,22 @@ impl<'h> Tables<'h> {
                     images: Store::new(),
                 })
                 .collect(),
+            whole: None,
         }
+    }
+
+    /// For a specification of one variable, rows that hold the variable's
+    /// value itself, with its fingerprint hash, rather than an index: its
+    /// table would hold every state found, whole, for the rest of the run
+    /// (`HanoiSeq` at 16 disks: 25 GB), where a row is freed once its
+    /// state is expanded. `symbols` are the model's. Other specifications'
+    /// tables are left as they are.
+    #[must_use]
+    pub(crate) fn whole_states(mut self, symbols: &'h Symbols) -> Self {
+        if self.vars.len() == 1 {
+            self.whole = Some(symbols);
+        }
+        self
     }
 
     /// Each variable's distinct values so far.
@@ -346,6 +368,15 @@ impl<'h> Tables<'h> {
         images: Option<&[u128]>,
         out: &mut Vec<u8>,
     ) {
+        if self.whole.is_some() {
+            // The one variable's hash, then its value.
+            let hash = hashes.first().copied().unwrap_or(0);
+            out.extend_from_slice(&hash.to_le_bytes());
+            if let Some(value) = state.first() {
+                snapshot::write(value, out);
+            }
+            return;
+        }
         let n = state.len();
         BUF.with_borrow_mut(|buf| {
             for (var, value) in state.iter().enumerate() {
@@ -391,6 +422,17 @@ impl<'h> Tables<'h> {
     {
         ids.clear();
         hashes.clear();
+        if let Some(symbols) = self.whole {
+            let (hash, mut rest) = row.split_first_chunk::<16>().ok_or(BadRow)?;
+            let value = snapshot::read(&mut rest, symbols, &arena).map_err(|_| BadRow)?;
+            if !rest.is_empty() {
+                return Err(BadRow);
+            }
+            // No index: the successors' rows take none from it.
+            ids.push(u32::MAX);
+            hashes.push(u128::from_le_bytes(*hash));
+            return Ok(arena.alloc_slice_copy(&[value]));
+        }
         let mut input = row;
         let mut values = bumpalo::collections::Vec::with_capacity_in(self.vars.len(), arena);
         for var in 0..self.vars.len() {

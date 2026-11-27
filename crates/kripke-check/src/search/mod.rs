@@ -1041,7 +1041,7 @@ pub fn check(
         pool: &pool,
         seen: seen_store(options, dir.clone()),
         log: TraceLog::new(dir.clone(), options.log_mem),
-        tables: Tables::new(model.variables().len(), &herd),
+        tables: Tables::new(model.variables().len(), &herd).whole_states(model.symbols()),
         graph: plan.live.as_ref().map_or_else(Graph::default, Graph::new),
         next: Level::on_disk(options.batch, queue_disk.clone()),
         out: empty,
@@ -1107,7 +1107,8 @@ pub fn check(
                     .map_err(|e| CheckError::Checkpoint(StoreError::Mismatch(e.to_string())))?;
                 Ok(h.first().copied().unwrap_or(0))
             };
-            search.tables = Tables::from_snapshot(r.values, &herd, &hash)?;
+            search.tables =
+                Tables::from_snapshot(r.values, &herd, &hash)?.whole_states(model.symbols());
             search.out.initial = r.initial;
             search.out.generated = r.generated;
             search.out.distinct = r.distinct;
