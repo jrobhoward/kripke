@@ -540,6 +540,13 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The liveness check at the end of a search keeps the behavior graph's
+  steps in arrays (a step's target place and two table indices, 16 bytes,
+  and 12 bytes a state) rather than a vector of 40-byte steps for each
+  state, and the search for its components keeps a product node's
+  predecessor and component in 8 bytes each where an `Option` took 16:
+  tlaplus/Examples' `EWD998` with `N = 3` peaks at 1.42 GB where it took
+  1.86 GB, the same counts.
 - `CHOOSE` over `SUBSET S`, or a filter of one, of more than 64 subsets goes
   through the subsets one at a time in a scratch arena, only the subset
   chosen kept, as quantifiers over them do.

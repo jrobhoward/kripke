@@ -12,6 +12,73 @@ use super::*;
 /// state conditions.
 pub(super) type Edge<'b> = (usize, &'b [u64], &'b [u64]);
 
+/// The behavior graph's steps by place, for the check at the end, in
+/// arrays rather than a vector a state: a step is its target's place and
+/// two indices into the graph's table of conditions (16 bytes, where an
+/// [`Edge`] in a vector of its own state's took 40 and the vector 24),
+/// read back as [`Edge`]s.
+pub(super) struct Edges<'b> {
+    /// Where each state's steps start in `to`, one more than the states.
+    starts: Vec<usize>,
+    to: Vec<usize>,
+    bits: Vec<u32>,
+    /// The target's own state conditions, or [`NONE`] for those of its
+    /// first step (`own`).
+    target: Vec<u32>,
+    /// Each state's own state conditions: its first step's, [`NONE`] for
+    /// a state without steps.
+    own: Vec<u32>,
+    table: &'b [Box<[u64]>],
+}
+
+impl<'b> Edges<'b> {
+    /// No steps yet, over the graph's table of conditions.
+    pub(super) fn new(table: &'b [Box<[u64]>]) -> Self {
+        Self {
+            starts: vec![0],
+            to: Vec::new(),
+            bits: Vec::new(),
+            target: Vec::new(),
+            own: Vec::new(),
+            table,
+        }
+    }
+
+    /// The next state's steps, each its target, its conditions' index and
+    /// its target's own (or [`NONE`]); `own` its own conditions' index.
+    pub(super) fn push(&mut self, own: u32, steps: impl Iterator<Item = (usize, u32, u32)>) {
+        for (w, bits, target) in steps {
+            self.to.push(w);
+            self.bits.push(bits);
+            self.target.push(target);
+        }
+        self.starts.push(self.to.len());
+        self.own.push(own);
+    }
+
+    /// How many states.
+    pub(super) fn len(&self) -> usize {
+        self.own.len()
+    }
+
+    fn row(&self, i: u32) -> &'b [u64] {
+        self.table.get(i as usize).map_or(&[][..], |b| &b[..])
+    }
+
+    /// State `s`'s steps; `None` past the last state.
+    pub(super) fn get(&self, s: usize) -> Option<impl Iterator<Item = Edge<'b>> + '_> {
+        let (start, end) = (*self.starts.get(s)?, *self.starts.get(s + 1)?);
+        Some((start..end).map(move |i| {
+            let w = self.to[i];
+            let target = match self.target[i] {
+                NONE => self.own.get(w).map_or(&[][..], |&o| self.row(o)),
+                t => self.row(t),
+            };
+            (w, self.row(self.bits[i]), target)
+        }))
+    }
+}
+
 /// The product of the behavior graph and a tableau: node `s * k + t` is
 /// state `s` at tableau node `t`, and it steps along each step of `s`
 /// (when `t`'s predicates hold of `s`) to each successor of `t` whose
@@ -20,7 +87,7 @@ pub(super) type Edge<'b> = (usize, &'b [u64], &'b [u64]);
 /// the two tests are one; with them, both, as TLC finds the violations
 /// of a symmetric model it finds.
 pub(super) struct Product<'g, 'b> {
-    pub(super) edges: &'g [Vec<Edge<'b>>],
+    pub(super) edges: &'g Edges<'b>,
     pub(super) tableau: &'g Tableau,
     pub(super) k: usize,
 }
@@ -41,9 +108,8 @@ impl<'b> Product<'_, 'b> {
             return Vec::new();
         };
         let nodes = &self.tableau.nodes;
-        out.iter()
-            .filter(|(_, bits, _)| bit(bits, node.init_cond) && ok(bits))
-            .flat_map(|&(w, bits, target)| {
+        out.filter(|(_, bits, _)| bit(bits, node.init_cond) && ok(bits))
+            .flat_map(|(w, bits, target)| {
                 node.next
                     .iter()
                     .filter(move |&&m| nodes.get(m).is_some_and(|n| bit(target, n.init_cond)))
@@ -71,8 +137,8 @@ pub(super) fn within(
             .collect()
     });
     let mut members: Vec<Vec<usize>> = Vec::new();
-    for (i, c) in found.iter().enumerate() {
-        if let Some(c) = *c {
+    for (i, &c) in found.iter().enumerate() {
+        if c != NO_NODE {
             if members.len() <= c {
                 members.resize_with(c + 1, Vec::new);
             }
@@ -90,7 +156,9 @@ pub(super) fn within(
 /// What [`Graph::reach`] finds: each node's predecessor on a shortest
 /// path, whether it is reached, and when, breadth first.
 pub(super) struct Reach {
-    pub(super) pred: Vec<Option<usize>>,
+    /// Each node's predecessor on a shortest behavior to it, [`NO_NODE`]
+    /// for none (8 bytes a product node, where an `Option` took 16).
+    pub(super) pred: Vec<usize>,
     pub(super) seen: Vec<bool>,
     pub(super) order: Vec<usize>,
 }
@@ -115,10 +183,8 @@ pub(super) fn components(
             .collect()
     });
     let mut members: Vec<Vec<usize>> = Vec::new();
-    for (v, c) in comp.iter().enumerate() {
-        if let Some(c) = *c
-            && reach.seen[v]
-        {
+    for (v, &c) in comp.iter().enumerate() {
+        if c != NO_NODE && reach.seen[v] {
             if members.len() <= c {
                 members.resize_with(c + 1, Vec::new);
             }
@@ -218,12 +284,17 @@ pub(super) fn way(inner: &[Vec<(usize, &[u64])>], from: usize, to: usize) -> Opt
 /// algorithm without recursion: each node's component, numbered in the
 /// order the components complete. Every node has one; whether a
 /// component has a step inside it is for the caller to see.
-pub(super) fn tarjan(n: usize, succ: impl Fn(usize) -> Vec<usize>) -> Vec<Option<usize>> {
+/// No node or component: what an index of either is before it has one.
+pub(super) const NO_NODE: usize = usize::MAX;
+
+/// Each node's strongly connected component, numbered in the order they
+/// are completed; [`NO_NODE`] for none (not reached).
+pub(super) fn tarjan(n: usize, succ: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
     let mut index = vec![usize::MAX; n];
     let mut low = vec![0usize; n];
     let mut on_stack = vec![false; n];
     let mut stack = Vec::new();
-    let mut comp = vec![None; n];
+    let mut comp = vec![NO_NODE; n];
     let mut next_index = 0;
     let mut next_comp = 0;
     for root in 0..n {
@@ -260,7 +331,7 @@ pub(super) fn tarjan(n: usize, succ: impl Fn(usize) -> Vec<usize>) -> Vec<Option
                 if low[v] == index[v] {
                     while let Some(w) = stack.pop() {
                         on_stack[w] = false;
-                        comp[w] = Some(next_comp);
+                        comp[w] = next_comp;
                         if w == v {
                             break;
                         }
