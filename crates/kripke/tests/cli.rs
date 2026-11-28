@@ -1313,6 +1313,7 @@ fn kripke____quantifiers_and_filters_over_large_subsets____tlcs_results() {
         r#"<<"filtered", TRUE>>"#,
         r#"<<"filtered-all", TRUE>>"#,
         r#"<<"first", {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}>>"#,
+        r#"<<"first-filtered", {1, 2, 5, 6, 7, 8, 9, 10, 11, 12}>>"#,
     ] {
         assert!(text.lines().any(|l| l == line), "{line}: {text}");
     }

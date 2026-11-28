@@ -13,6 +13,7 @@ ASSUME PrintT(<<"none", \E T \in SUBSET S : Cardinality(T) = 13>>)
 ASSUME PrintT(<<"filtered", \E T \in Big : Sum(T) = 78>>)
 ASSUME PrintT(<<"filtered-all", \A T \in Big : Cardinality(T) >= 10>>)
 ASSUME PrintT(<<"first", CHOOSE T \in SUBSET S : Cardinality(T) = 11>>)
+ASSUME PrintT(<<"first-filtered", CHOOSE T \in Big : Sum(T) > 70>>)
 
 VARIABLE x
 Init == x = 0

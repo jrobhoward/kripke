@@ -540,6 +540,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `CHOOSE` over `SUBSET S`, or a filter of one, of more than 64 subsets goes
+  through the subsets one at a time in a scratch arena, only the subset
+  chosen kept, as quantifiers over them do.
 - An operator's argument, and a function applied through a parameter, no
   longer look for a function over a set that cannot be listed before
   evaluating: such a function is a value since `FcnLambdaValue`, so the

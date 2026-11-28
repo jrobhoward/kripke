@@ -2651,6 +2651,57 @@ impl Model {
             .map(Some)
     }
 
+    /// `CHOOSE p \in set : body` when `set` is `SUBSET S`, or a filter of
+    /// one, of more than 2^`SUBSETS_LISTED` subsets: the first subset in
+    /// TLC's order whose body holds, each tested in a scratch arena emptied
+    /// after it and only the one chosen made in the arena; `Some(None)` when
+    /// none holds. `None` for any other set.
+    fn choose_subset<'a, 'v>(
+        &'a self,
+        p: ParamId,
+        set: &Value<'v>,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<Option<Value<'v>>>, Fail> {
+        let (base, test) = match set {
+            Value::Lazy(LazySet::Subset(base)) => (*base, None),
+            Value::Lazy(LazySet::Filter {
+                domain: Value::Lazy(LazySet::Subset(base)),
+                test,
+            }) => (*base, Some(*test)),
+            _ => return Ok(None),
+        };
+        let arena = env.arena();
+        let Ok(base) = elements(&base, arena) else {
+            return Ok(None);
+        };
+        if base.len() <= SUBSETS_LISTED || base.len() >= 64 {
+            return Ok(None);
+        }
+        let links = env.frames.links(env.top);
+        let mut scratch = Bump::new();
+        let mut outcome: Result<Option<Value<'v>>, Fail> = Ok(None);
+        let _ = for_each_combination(base.len(), &mut |idx| {
+            let held = self.subset_holds(&links, env.top, &scratch, p, base, idx, test, body, ctx);
+            scratch.reset();
+            match held {
+                Ok(Some(true)) => {
+                    outcome = Ok(Some(Value::Set(
+                        arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])),
+                    )));
+                    ControlFlow::Break(())
+                }
+                Ok(_) => ControlFlow::Continue(()),
+                Err(e) => {
+                    outcome = Err(e);
+                    ControlFlow::Break(())
+                }
+            }
+        });
+        outcome.map(Some)
+    }
+
     /// `{p \in set : body}` when `set` is `SUBSET S` of more than
     /// 2^`SUBSETS_LISTED` subsets: each subset made and tested in a scratch
     /// arena emptied after it, in TLC's order, and only those that pass
@@ -3245,18 +3296,40 @@ impl Model {
                 let [bound] = bounds else {
                     return Err(EvalError::unsupported("CHOOSE over several bounds", loc));
                 };
-                let chosen =
-                    self.for_each_binding(bounds, env, ctx, false, &mut |inner, values| {
-                        Ok(if self.arg_bool(body, inner, ctx)? {
-                            ControlFlow::Break(if bound.tuple {
-                                Value::Tuple(arena.alloc_slice_copy(values))
-                            } else {
-                                values.first().copied().unwrap_or(Value::FALSE)
-                            })
+                let mut pick = |inner: Env<'_, 'a, 'v>, values: &[Value<'v>]| {
+                    Ok(if self.arg_bool(body, inner, ctx)? {
+                        ControlFlow::Break(if bound.tuple {
+                            Value::Tuple(arena.alloc_slice_copy(values))
                         } else {
-                            ControlFlow::Continue(())
+                            values.first().copied().unwrap_or(Value::FALSE)
                         })
-                    })?;
+                    } else {
+                        ControlFlow::Continue(())
+                    })
+                };
+                // One variable: its set evaluated once, and gone through a
+                // subset at a time when it is a large `SUBSET`.
+                let chosen = if let (false, [p], Some(domain)) =
+                    (bound.tuple, bound.params.as_slice(), &bound.domain)
+                {
+                    let set = self.eval(domain, env, ctx)?;
+                    match self.choose_subset(*p, &set, body, env, ctx)? {
+                        Some(Some(v)) => return Ok(v),
+                        Some(None) => ControlFlow::Continue(()),
+                        None => {
+                            let items = elements(&set, arena)
+                                .map_err(|e| EvalError::value(&e, domain.loc.as_ref()))?;
+                            let mut walk = Walk {
+                                keep: false,
+                                values: Vec::new(),
+                                f: &mut pick,
+                            };
+                            self.bind_bounds(bounds, &[items], env, &mut walk)?
+                        }
+                    }
+                } else {
+                    self.for_each_binding(bounds, env, ctx, false, &mut pick)?
+                };
                 if let ControlFlow::Break(v) = chosen {
                     return Ok(v);
                 }
