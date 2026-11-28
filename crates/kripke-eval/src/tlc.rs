@@ -85,6 +85,8 @@ pub struct Run {
     pub workers: u64,
     /// The seed (`-seed`), which `RandomElement` draws from too.
     pub seed: u64,
+    /// A simulation's adjustment of the seed (`-aril`).
+    pub aril: u64,
     /// The fingerprint index (`-fp`): which of TLC's polynomials its hash
     /// codes follow where a result depends on them (`CausalOrder`).
     pub fp: u64,
@@ -95,6 +97,7 @@ static RUN: RwLock<Run> = RwLock::new(Run {
     deadlock: true,
     workers: 1,
     seed: 0,
+    aril: 0,
     fp: 0,
 });
 
@@ -117,6 +120,7 @@ pub(crate) fn run() -> Run {
             deadlock: true,
             workers: 1,
             seed: 0,
+            aril: 0,
             fp: 0,
         },
         |r| *r,

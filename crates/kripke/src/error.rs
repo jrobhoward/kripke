@@ -41,4 +41,12 @@ pub enum CliError {
     /// Options that cannot be used together.
     #[error("{0} and {1} cannot be used together")]
     Conflict(&'static str, &'static str),
+    /// One of TLC's options kripke refuses, and why.
+    #[error("{option} is not supported: {why}")]
+    Refused {
+        /// The option, with its dash.
+        option: &'static str,
+        /// Why.
+        why: &'static str,
+    },
 }

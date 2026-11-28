@@ -14,7 +14,7 @@ use crate::error::{CheckError, ConfigError, SymmetryError, TemporalError, Unsupp
 use crate::fingerprint::Fingerprinter;
 use crate::liveness::Liveness;
 
-use super::Options;
+use super::{Options, Shown};
 
 /// A part of a property, as TLC divides one (its implied inits,
 /// invariants and actions, and the temporal formulas left), each part
@@ -189,6 +189,8 @@ pub(super) struct Plan<'a> {
     /// `-continue`: an invariant's violation is reported and the search
     /// goes on.
     pub(super) continue_after: bool,
+    /// `-view` and `-difftrace`: how a counterexample's states are printed.
+    pub(super) shown: Shown,
     /// `-dump dot` with labels or colors: phase 1 records each successor's
     /// action.
     pub(super) dump_actions: bool,
@@ -482,6 +484,7 @@ pub(super) fn plan<'a>(
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
         continue_after: options.continue_after,
+        shown: shown(options, config)?,
         dump_actions: options
             .dump
             .as_ref()
@@ -504,6 +507,15 @@ pub(super) fn plan<'a>(
             n => (1u64 << n) - 1,
         }),
     })
+}
+
+/// `-view` and `-difftrace` as given, refused together with `ALIAS`: TLC
+/// prints only a trace's first state then.
+fn shown(options: &Options, config: &Config) -> Result<Shown, CheckError> {
+    if options.shown.diff && config.alias.is_some() {
+        return Err(Unsupported::DiffTraceWithAlias.into());
+    }
+    Ok(options.shown)
 }
 
 /// The reachability goals, resolved: each name, the predicate it names,

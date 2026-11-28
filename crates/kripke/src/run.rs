@@ -3,17 +3,18 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, IsTerminal, Write, stdout};
+use std::io::{self, IsTerminal, LineWriter, Write, stdout};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use kripke_cfg::Config;
 use kripke_check::{
-    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, QUEUE_MEM, Simulate,
-    Verdict, check, checkpoint, report, table_bits,
+    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, QUEUE_MEM, Shown,
+    Simulate, Verdict, check, checkpoint, report, table_bits,
 };
-use kripke_eval::{EvalError, Model};
+use kripke_eval::{EvalError, Model, output};
 use kripke_sany::Sany;
 use serde::Serialize;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
@@ -294,6 +295,22 @@ fn spec_file(spec: &Path) -> PathBuf {
     }
 }
 
+/// TLC's status when `-userFile`'s file cannot be made.
+const EXIT_USER_FILE: u8 = 1;
+
+/// Sends `Print` and `PrintT` to `path` (`-userFile`), made anew as TLC
+/// makes it, a line written as it is printed.
+fn user_file(path: &Path) -> std::io::Result<()> {
+    let file = Mutex::new(LineWriter::new(File::create(path)?));
+    output::set_user_sink(Some(Arc::new(move |line: &str| {
+        if let Ok(mut f) = file.lock() {
+            // A line that cannot be written is lost, as on a closed stdout.
+            let _ = writeln!(f, "{line}");
+        }
+    })));
+    Ok(())
+}
+
 /// Runs the check `args` describes and returns the exit status.
 pub(crate) fn run(args: &CheckArgs) -> u8 {
     let start = Instant::now();
@@ -304,6 +321,15 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     if args.tui && !stdout().is_terminal() {
         out.line("Warning: -tui needs a terminal; printing TLC's messages instead.");
         out.log = None;
+    }
+    if let Some(path) = &args.user_file
+        && let Err(e) = user_file(path)
+    {
+        println!(
+            "Error: Failed to create user output log file {}: {e}.",
+            path.display()
+        );
+        return EXIT_USER_FILE;
     }
     let spec = spec_file(&args.spec);
     let cfg = args
@@ -324,6 +350,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             traces: traces.map(std::num::NonZeroU64::get),
             depth: args.depth.map_or(100, |d| u64::from(d.get())),
             seed: args.seed.map_or_else(clock_seed, |s| s as u64),
+            aril: args.aril.map_or(0, |a| a as u64),
         }),
     };
     let plural = if workers == 1 { "" } else { "s" };
@@ -403,6 +430,10 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             .map_or(QUEUE_MEM, |mb| (mb as usize).saturating_mul(1 << 20)),
         goals: args.reach.clone(),
         continue_after: args.continue_after,
+        shown: Shown {
+            view: args.view,
+            diff: args.difftrace,
+        },
         dump: args.dump.clone(),
         // Relative to the specification's directory, as TLC writes it.
         dump_trace: args

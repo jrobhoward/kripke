@@ -2890,7 +2890,7 @@ impl Model {
                 ("mode", text("simulate")),
                 ("depth", int(depth)),
                 ("traces", int(traces)),
-                ("aril", text("0")),
+                ("aril", text(&run.aril.to_string())),
                 ("sched", text("random")),
             ]),
         }

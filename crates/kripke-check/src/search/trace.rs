@@ -4,8 +4,8 @@
 //! `ALIAS`.
 
 use kripke_eval::{EvalError, Model, State, output, set_level};
-use kripke_ir::Expr;
-use kripke_value::{Bump, Value};
+use kripke_ir::{Arg, BuiltIn, DeclId, Expr, ExprKind, OpRef};
+use kripke_value::{Bump, Value, tlc_eq};
 
 use crate::fingerprint::Fingerprint;
 use crate::tracelog::{Place, ROOT};
@@ -69,6 +69,11 @@ pub(super) fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
         let next = steps.get(i + 1).map_or(steps[i].state, |s| s.state);
         set_level(i as u64 + 1);
         let shown = match model.value_of(alias, steps[i].state, Some(next), &arena) {
+            // A record of one field without the conjunction, as TLC
+            // prints a state of one variable.
+            Ok(Value::Record([(name, v)])) => {
+                format!("{} = {}", model.symbols().text(*name), model.show_value(v))
+            }
             Ok(Value::Record(fields)) => fields
                 .iter()
                 .map(|(name, v)| {
@@ -84,6 +89,144 @@ pub(super) fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
         };
         steps[i].alias = Some(shown);
     }
+}
+
+/// Which of TLC's printers a trace goes through: they differ under
+/// `-difftrace`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Printed {
+    /// A search's counterexample, or a goal's trace: its last state in
+    /// full.
+    Search,
+    /// A liveness lasso: every state in full.
+    Lasso,
+    /// A simulation's trace: its last state only as it changed too.
+    Simulation,
+}
+
+/// Each step's state as TLC prints it: through `ALIAS` when there is one;
+/// otherwise under `-difftrace` (TLC 2026.02.28) only the variables
+/// changed since the step before, but for the first state and a search's
+/// last, and under `-view` through `VIEW`.
+pub(super) fn show(model: &Model, plan: &Plan<'_>, steps: &mut [Step], printed: Printed) {
+    // Under `-userFile`, the rebuild's output goes to the file, in order.
+    if output::to_user_sink() {
+        release(steps);
+    }
+    if let Some(alias) = plan.alias {
+        show_alias(model, alias, steps);
+        return;
+    }
+    let view = plan.view.filter(|_| plan.shown.view);
+    let n = steps.len();
+    for i in 0..n {
+        let diffed = plan.shown.diff
+            && printed != Printed::Lasso
+            && i > 0
+            && (i + 1 < n || printed == Printed::Simulation);
+        if diffed {
+            steps[i].alias = Some(changed(model, steps[i - 1].state, steps[i].state));
+        } else if let Some(view) = view
+            && let Some((text, bare)) = view_text(model, view, steps[i].state, i as u64 + 1)
+        {
+            steps[i].alias = Some(text);
+            steps[i].bare = bare;
+        }
+    }
+}
+
+/// The variables of `state` whose values differ from `before`'s, as a
+/// state is printed.
+fn changed(model: &Model, before: &[Value<'_>], state: &[Value<'_>]) -> String {
+    let arena = Bump::new();
+    let lines: Vec<(DeclId, String)> = model
+        .variables()
+        .iter()
+        .zip(before.iter().zip(state))
+        .filter(|(_, (a, b))| !tlc_eq(a, b, &arena).unwrap_or(false))
+        .map(|(&v, (_, b))| (v, model.show_value(b)))
+        .collect();
+    state_lines(model, &lines)
+}
+
+/// Variables and their values as TLC prints a state: `/\ v = value` a
+/// line, without the conjunction for a specification of one variable.
+fn state_lines(model: &Model, lines: &[(DeclId, String)]) -> String {
+    let one = model.variables().len() == 1;
+    lines
+        .iter()
+        .map(|(v, value)| {
+            let name = &model.spec().decl(*v).name;
+            if one {
+                format!("{name} = {value}")
+            } else {
+                format!("/\\ {name} = {value}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `state` through `VIEW` at its `level`, as TLC prints it under `-view`:
+/// a tuple of distinct variables as a state of those variables, named in
+/// declaration order and given the tuple's values in its order (TLC
+/// 2026.02.28 prints `<<z, x>>` as `x` with `z`'s value); any other view
+/// as its value, `bare`. `None` when the view fails.
+fn view_text(
+    model: &Model,
+    view: &Expr,
+    state: &[Value<'_>],
+    level: u64,
+) -> Option<(String, bool)> {
+    let arena = Bump::new();
+    let back = kripke_eval::level();
+    set_level(level);
+    let value = model.value_of(view, state, None, &arena);
+    set_level(back);
+    let value = value.ok()?;
+    if let (Some(mut vars), Value::Tuple(items)) = (view_variables(model, view), value) {
+        vars.sort_by_key(|v| model.variables().iter().position(|w| w == v));
+        let lines: Vec<(DeclId, String)> = vars
+            .into_iter()
+            .zip(items.iter())
+            .map(|(v, item)| (v, model.show_value(item)))
+            .collect();
+        return Some((state_lines(model, &lines), false));
+    }
+    Some((model.show_value(&value), true))
+}
+
+/// The variables of a view written as a tuple of distinct state
+/// variables, in the tuple's order.
+fn view_variables(model: &Model, view: &Expr) -> Option<Vec<DeclId>> {
+    let ExprKind::Apply {
+        op: OpRef::BuiltIn(BuiltIn::Tuple),
+        args,
+        ..
+    } = &view.kind
+    else {
+        return None;
+    };
+    let mut vars = Vec::with_capacity(args.len());
+    for arg in args {
+        let Arg::Expr(Expr {
+            kind:
+                ExprKind::Apply {
+                    op: OpRef::Decl(d),
+                    args: inner,
+                    ..
+                },
+            ..
+        }) = arg
+        else {
+            return None;
+        };
+        if !inner.is_empty() || !model.variables().contains(d) || vars.contains(d) {
+            return None;
+        }
+        vars.push(*d);
+    }
+    (!vars.is_empty()).then_some(vars)
 }
 
 /// Prints the `Print` output kept in `steps` now, for a trace whose
@@ -132,6 +275,7 @@ impl Search<'_, '_, '_> {
                 state: last,
                 alias: None,
                 printed,
+                bare: false,
             });
         }
         steps
@@ -167,6 +311,7 @@ impl Search<'_, '_, '_> {
                                 state: self.model.keep(s),
                                 alias: None,
                                 printed: Vec::new(),
+                                bare: false,
                             });
                         }
                         Ok(())
@@ -340,6 +485,7 @@ impl Search<'_, '_, '_> {
                     state,
                     alias: None,
                     printed: Vec::new(),
+                    bare: false,
                 });
             }
         }

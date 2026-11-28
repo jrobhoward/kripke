@@ -38,6 +38,8 @@ pub struct Simulate {
     pub depth: u64,
     /// The run's seed (`-seed`).
     pub seed: u64,
+    /// TLC's adjustment of the seed (`-aril`), mixed into each trace's.
+    pub aril: u64,
 }
 
 /// What a simulation found besides TLC's counts.
@@ -45,6 +47,8 @@ pub struct Simulate {
 pub struct Simulation {
     /// The seed it ran with.
     pub seed: u64,
+    /// The adjustment of the seed it ran with (`-aril`).
+    pub aril: u64,
     /// Traces counted.
     pub traces: u64,
     /// Distinct states among those its traces went through.
@@ -84,9 +88,12 @@ impl Rng {
         usize::try_from(self.next() % n as u64).unwrap_or(0)
     }
 
-    /// Trace `k`'s generator of a run seeded `seed`.
-    fn for_trace(seed: u64, k: u64) -> Self {
-        let mut r = Self(seed ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03));
+    /// Trace `k`'s generator of a run seeded `seed` and adjusted by
+    /// `aril` (0: the seed's own).
+    fn for_trace(seed: u64, aril: u64, k: u64) -> Self {
+        let mut r = Self(
+            seed ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ aril.wrapping_mul(0x8CB9_2BA7_2F3D_8DD7),
+        );
         r.next();
         r
     }
@@ -271,6 +278,7 @@ pub(super) fn simulate(
                 state: model.keep(s),
                 alias: None,
                 printed: Vec::new(),
+                bare: false,
             }];
             out.verdict = match v {
                 Ok(name) if plan.invariants.iter().any(|(n, _)| *n == name) => {
@@ -375,6 +383,7 @@ pub(super) fn simulate(
     out.distinct = c.seen.len() as u64;
     out.simulation = Some(Simulation {
         seed: sim.seed,
+        aril: sim.aril,
         traces: c.traces,
         distinct: c.seen.len() as u64,
         actions: plan
@@ -430,7 +439,7 @@ fn run_one(
     label: &str,
     k: u64,
 ) -> Trace {
-    let mut rng = Rng::for_trace(sim.seed, k);
+    let mut rng = Rng::for_trace(sim.seed, sim.aril, k);
     let arena = Bump::new();
     let first = inits[rng.below(inits.len())];
     let mut trace = Trace {
@@ -457,6 +466,7 @@ fn run_one(
                     state: model.keep(s),
                     alias: None,
                     printed: Vec::new(),
+                    bare: false,
                 })
                 .collect();
             (verdict, steps)
@@ -610,6 +620,7 @@ fn run_one(
                         state: model.keep(states[i]),
                         alias: None,
                         printed: Vec::new(),
+                        bare: false,
                     })
                     .collect();
                 trace.lasso = Some(match lasso.back {

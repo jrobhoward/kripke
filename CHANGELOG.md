@@ -8,6 +8,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLC's `-view` (a counterexample's states printed through `VIEW`: a tuple
+  of variables as a state of those variables, named in declaration order
+  and given the tuple's values in its order, as TLC prints it; another
+  view as its value), `-difftrace` (of the states after the first, only
+  the variables that changed, but a search's last state and a lasso's
+  states in full, as TLC prints them; refused with `ALIAS`, after which
+  TLC prints only the first state), `-userFile FILE` (what `Print` and
+  `PrintT` print, a trace's rebuild included, to `FILE` instead) and
+  `-aril N` (a simulation's seed adjusted, printed and in
+  `TLCGet("config")`), compared with TLC 2026.02.28 on 30 probes;
+  `-fpbits`, `-gzip` and `-teSpecOutDir` accepted without effect;
+  `-terse`, `-dfid`, `-generate`, `-loadTrace`, `-cleanup`, `-coverage`,
+  `-tool` and `-debugger` refused by name, with the reason.
 - Functions over sets that cannot be listed (`[n \in Nat |-> n + 1]`,
   `[s \in Seq(S) |-> Len(s)]`, a recursive `f[n \in Nat] == ...`) as
   values, as TLC's `FcnLambdaValue`: held in records, tuples and other
@@ -1008,6 +1021,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An `ALIAS` record of one field is printed `f = v`, without the
+  conjunction, as TLC prints it.
 - `kripke-puzzle` builds on Windows without warnings: its `Interrupted`
   error and its `signal-hook` dependency are Unix's only, as the signal
   forwarding that uses them is (`windows-latest` refused the dead code).

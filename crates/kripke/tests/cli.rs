@@ -785,6 +785,77 @@ fn kripke____union_across_kinds____is_an_evaluation_error() {
 }
 
 #[test]
+fn kripke____view_and_difftrace____print_the_states_as_tlc() {
+    let got = kripke("Shown", "Shown", &["-view", "-difftrace"]);
+
+    // TLC 2026.02.28: the first and last states through VIEW, without
+    // the blank line after them; the others only as they changed.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    let next = "<Next line 7, col 12 to line 7, col 52 of module Shown>";
+    assert!(
+        text.contains(&format!(
+            "State 1: <Initial predicate>\n[s |-> 0, t |-> 0]\nState 2: {next}\n/\\ x = 1\n\nState 3: {next}\n/\\ x = 2\n\nState 4: {next}\n[s |-> 3, t |-> 0]\n"
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____view_of_variables____prints_a_state_in_declaration_order() {
+    let got = kripke("Shown", "ShownPair", &["-view"]);
+
+    // TLC 2026.02.28: VIEW <<z, x>> printed as x and z, given z's value
+    // and x's in turn.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("State 1: <Initial predicate>\n/\\ x = \"s\"\n/\\ z = 0\n\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____user_file____takes_what_print_prints() {
+    let dir = std::env::temp_dir().join(format!("kripke-user-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("user.txt");
+
+    let got = kripke("Shown", "Shown", &["-userFile", path.to_str().unwrap()]);
+
+    // TLC 2026.02.28: the three lines of PrintT in the file, none on
+    // stdout.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(!text.contains("\"init\""), "{text}");
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(file, "\"init\"\n\"init\"\n\"init\"\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn kripke____difftrace_with_alias____is_refused() {
+    let got = kripke("Shown", "ShownAlias", &["-difftrace"]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(text.contains("-difftrace with ALIAS"), "{text}");
+}
+
+#[test]
+fn kripke____alias_of_one_field____prints_it_without_the_conjunction() {
+    let got = kripke("Shown", "ShownAlias", &[]);
+
+    // TLC 2026.02.28: `xx = 0`, as a state of one variable.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("State 1: <Initial predicate>\nxx = 0\n\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

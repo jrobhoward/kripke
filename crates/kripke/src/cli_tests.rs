@@ -53,6 +53,10 @@ fn parse____spec_alone____gives_tlc_defaults() {
             max_set_size: None,
             invariants: Vec::new(),
             postcondition: None,
+            view: false,
+            difftrace: false,
+            user_file: None,
+            aril: None,
         }
     );
 }
@@ -218,6 +222,67 @@ fn parse____unknown_option____is_refused() {
     let got = parse(args(line));
 
     assert_eq!(got, Err(CliError::UnknownOption("-lncheck".to_owned())));
+}
+
+#[test]
+fn parse____trace_printing_options____are_kept() {
+    let line = "-view -difftrace -userFile out.txt -aril 5 Spec";
+
+    let got = check(line);
+
+    assert!(got.view && got.difftrace);
+    assert_eq!(got.user_file, Some(PathBuf::from("out.txt")));
+    assert_eq!(got.aril, Some(5));
+}
+
+#[test]
+fn parse____options_without_effect____are_accepted() {
+    let line = "-fpbits 30 -gzip -teSpecOutDir te Spec";
+
+    let got = check(line);
+
+    assert_eq!(got.spec, PathBuf::from("Spec"));
+}
+
+#[test]
+fn parse____fpbits_past_30____is_refused_as_in_tlc() {
+    let line = "-fpbits 31 Spec";
+
+    let got = parse(args(line));
+
+    assert!(matches!(
+        got,
+        Err(CliError::InvalidValue {
+            option: "-fpbits",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn parse____tlc_options_not_implemented____are_refused_by_name() {
+    let options = [
+        "-terse",
+        "-dfid",
+        "-generate",
+        "-loadTrace",
+        "-cleanup",
+        "-tool",
+        "-coverage",
+        "-debugger",
+    ];
+
+    let got: Vec<_> = options
+        .iter()
+        .map(|o| parse(args(&format!("{o} Spec"))))
+        .collect();
+
+    for (option, result) in options.iter().zip(got) {
+        assert!(
+            matches!(result, Err(CliError::Refused { option: o, .. }) if o == *option),
+            "{option}: {result:?}"
+        );
+    }
 }
 
 #[test]
