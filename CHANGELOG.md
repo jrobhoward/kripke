@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-oracle --max-runtime SECS`: only the models whose corpus records
+  that TLC took at most that long (tlaplus/Examples' `runtime`).
+  `scripts/examples-quick.sh` runs kripke on the 138 tlaplus/Examples
+  models of at most 10 seconds against their manifests' results, each
+  difference listed with its cause in `corpus/examples-quick.txt` (6, all
+  depths the manifests recorded otherwise), and a nightly CI job runs it
+  (`.github/workflows/examples.yml`, 8.5 minutes at one worker locally).
 - TLC's `-view` (a counterexample's states printed through `VIEW`: a tuple
   of variables as a state of those variables, named in declaration order
   and given the tuple's values in its order, as TLC prints it; another

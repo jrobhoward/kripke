@@ -1,0 +1,70 @@
+name: Examples
+
+# Nightly, plus on demand: kripke on the tlaplus/Examples models TLC checks
+# in at most 10 seconds, against the results their manifests record
+# (scripts/examples-quick.sh, ROADMAP R6). Scheduled, so it never blocks a
+# pull request; a failure is a model whose result changed.
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+# The jobs only read the repository; the token can do nothing else.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  quick:
+    name: examples (quick models)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The checkout corpus/examples-quick.txt was written against; a newer
+      # one changes the models and their recorded results.
+      - uses: actions/checkout@v4
+        with:
+          repository: tlaplus/Examples
+          ref: 334c3983a2f44ac78fce89d1d20aa79ceb3e6987
+          path: corpus-examples
+
+      # The modules the specifications extend, from where tlaplus/Examples'
+      # own CI takes them (.github/scripts/linux-setup.sh there).
+      - name: CommunityModules and the TLAPS library
+        run: |
+          mkdir -p deps/community
+          wget -nv https://github.com/tlaplus/CommunityModules/releases/latest/download/CommunityModules-deps.jar -O deps/modules.jar
+          unzip -q deps/modules.jar '*.tla' -d deps/community
+          wget -nv https://github.com/tlaplus/tlapm/archive/main.tar.gz -O deps/tlapm.tar.gz
+          tar -xzf deps/tlapm.tar.gz --directory deps
+          ls deps/community | head -3
+          ls deps/tlapm-main/library | head -3
+
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: examples-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: examples-cargo-
+
+      - name: Build kripke and kripke-oracle
+        run: cargo build --release --locked -p kripke -p kripke-oracle
+
+      - name: The quick models
+        env:
+          KRIPKE_CORPUS_EXAMPLES: ${{ github.workspace }}/corpus-examples
+          KRIPKE_TLA_LIBRARY: ${{ github.workspace }}/deps/community:${{ github.workspace }}/deps/tlapm-main/library
+        run: scripts/examples-quick.sh

@@ -31,6 +31,9 @@ pub struct Expected {
     pub generated: Option<u64>,
     /// Search depth (`stateDepth`).
     pub depth: Option<u64>,
+    /// How long TLC took, in seconds (`runtime`, `HH:MM:SS`; not when
+    /// `unknown`).
+    pub runtime: Option<u64>,
 }
 
 /// A manifest's `result`.
@@ -91,6 +94,7 @@ struct ModelEntry {
     path: String,
     mode: serde_json::Value,
     result: String,
+    runtime: Option<String>,
     distinct_states: Option<u64>,
     total_states: Option<u64>,
     state_depth: Option<u64>,
@@ -121,6 +125,20 @@ pub fn models(root: &Path) -> Result<Vec<Model>, OracleError> {
         out.extend(parse(&text, &path, root, &dir)?);
     }
     Ok(out)
+}
+
+/// A manifest's `runtime`, `HH:MM:SS`, in seconds; `None` otherwise
+/// (`unknown`).
+fn seconds(text: &str) -> Option<u64> {
+    let parts: Vec<u64> = text
+        .split(':')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    match parts.as_slice() {
+        [h, m, s] => Some(h * 3600 + m * 60 + s),
+        _ => None,
+    }
 }
 
 /// The models of one specification's manifest, `text` read from `path`
@@ -166,6 +184,7 @@ pub(crate) fn parse(
                     distinct: model.distinct_states,
                     generated: model.total_states,
                     depth: model.state_depth,
+                    runtime: model.runtime.as_deref().and_then(seconds),
                 }),
             });
         }
