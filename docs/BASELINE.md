@@ -623,3 +623,21 @@ The 16-core machine with a browser in use beside the runs (load 5 to 16), 16 wor
 | the 3 × 3 × 3 cube at seven turns, the default `-queuemem` (59 million states on disk) | 3,610 | 1,568 MB, 26.6 bytes a state | 1,110 MB, 18.8 bytes a state | 96.5 s, 99.5 s |
 
 The cube's rows are six indices into tables of 1.68 million values each, about 21 bits of each index its own: little for zstd to find. Bulkhead's 60 quick configurations with `-queuemem 0 -fpmem 0.000002` give 7cf55c1's output byte for byte.
+
+### `SUBSET`, generated counts and growing variables (2026-11-27, evening)
+
+The 16-core machine shared with a second session's runs and examples A/Bs (load 8 to 16), so the times below are of pairs run back to back, not idle-machine figures. Builds without profile guidance. TLC 2026.02.28, `-XX:+UseParallelGC`.
+
+| Model | What | Before | After | TLC |
+| --- | --- | --- | --- | --- |
+| `MCInnerSerial`, 1 worker | peak memory, whole run | 6.77 GB (idle, 17 min 29 s) | 62.5 MB (21 min 48 s, shared) | 1.48 GB, 10 min 38 s (idle) |
+| `EnvironmentController`, 1 worker, to depth 24 | states generated, time | 420,160, 34.8 s | 48,604, 27.6 s | 48,604, 29.2 s |
+| `TLCSailfish2`, 1 worker, at 190,000 distinct states | resident memory | 790 MB | 289 MB | 1.8 GB (heap) |
+| `TLCSailfish2`, 1 worker, first minute | states generated a minute | 396,000 to 398,000 | 415,000 to 419,000 | 509,000 |
+| `byzpaxos.VoteProof`, 1 worker | time, generated | 2.1 s, 27,727 | (unchanged) | 18.6 s, 318,877 |
+
+- **`MCInnerSerial`:** quantifiers and filters over a large `SUBSET` one subset at a time in a scratch arena (ROADMAP X2); the same counts. Its time beside the other session's runs says nothing yet about its time idle.
+- **`EnvironmentController`:** the next-state action evaluated once every variable has its value, as TLC's `getNextStatesAllAssigned`; before, a `\/` inside `\A m \in inTransit'` after the assignments gave a successor per true disjunct. The same distinct states.
+- **`TLCSailfish2`:** memory from a variable whose table grew with the states found now keeping its values in the rows (D5); pace from operator arguments no longer checked for functions over sets that cannot be listed. At about 0.82 of TLC's pace at one worker.
+- **`VoteProof`:** TLC walks an action's application of a function it has not made yet; kripke evaluates it, so it generates fewer states (ROADMAP "States generated, the rest").
+
