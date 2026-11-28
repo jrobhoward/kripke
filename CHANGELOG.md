@@ -8,6 +8,14 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLC's `-inv EXPR` (repeatable) and `-postCondition M!OP`, as TLC reads
+  them (probed against TLC 2026.02.28): each expression an invariant after
+  the configuration's, named `__DebuggerExpr__` and the time as in TLC, an
+  expression that does not parse or name what exists refused in TLC's
+  words; `M` extended by the specification and `OP` checked after the search
+  before the configuration's `POSTCONDITION`, an `OP` that `M` lacks
+  refused as TLC refuses it (before the search, where TLC fails after it).
+  With kripke's own front end only.
 - 39 more CommunityModules operators natively, as TLC's Java overrides
   compute them (probed against TLC 2026.02.28 with CommunityModules'
   jar): SequencesExt's `SetToSeq`, `SetToSeqs`, `AllSubSeqs`, the folds,

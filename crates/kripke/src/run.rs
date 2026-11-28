@@ -488,13 +488,21 @@ fn load(
     spec: &Path,
     cfg: &Path,
 ) -> Result<(Config, String, kripke_ir::Spec), u8> {
-    let config = match kripke_cfg::read(cfg) {
+    let mut config = match kripke_cfg::read(cfg) {
         Ok(c) => c,
         Err(e) => {
             println!("Error: {e}");
             return Err(EXIT_CONFIG);
         }
     };
+    let additions = Additions::of(args);
+    if !additions.is_empty() && (args.xml.is_some() || env::var_os("KRIPKE_SANY_JAR").is_some()) {
+        println!(
+            "Error: -inv and -postCondition need kripke's own front end, not SANY (-xml, KRIPKE_SANY_JAR)"
+        );
+        return Err(EXIT_SPEC_PARSE);
+    }
+    additions.configure(&mut config);
     let exported = match &args.xml {
         Some(xml) => std::fs::read_to_string(xml).map_err(|e| format!("{}: {e}", xml.display())),
         // SANY only when asked: `KRIPKE_SANY_JAR` names the
@@ -515,7 +523,7 @@ fn load(
     // end; the inputs' digest is then of the modules' text.
     let loaded = exported.and_then(|xml| {
         if xml.is_empty() && args.xml.is_none() {
-            own_front_end(spec)
+            own_front_end(spec, &additions)
         } else {
             kripke_sany::from_xml(&xml)
                 .map(|ir| (xml, ir))
@@ -523,6 +531,17 @@ fn load(
         }
     });
     match loaded {
+        // `-postCondition M!OP` with no `OP` in `M`: TLC's exception (TLC
+        // throws it after the search; kripke before it).
+        Ok((_, ir)) if additions.missing_postcondition(&ir) => {
+            if let Some((module, op)) = &additions.postcondition {
+                println!(
+                    "Error: {}Could not find operator: {op} in module: {module}",
+                    kripke_eval::JAVA_EXCEPTION
+                );
+            }
+            Err(EXIT_SYSTEM)
+        }
         Ok((xml, ir)) => Ok((config, xml, ir)),
         Err(e) => {
             println!("Error: {e}");
@@ -849,7 +868,7 @@ fn library() -> Vec<PathBuf> {
 /// directories, TLC's standard modules and, as SANY finds them, the
 /// modules after the root in its own file; with the text of every module
 /// read, for the inputs' digest.
-fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
+fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_ir::Spec), String> {
     let source = std::fs::read_to_string(spec).map_err(|e| format!("{}: {e}", spec.display()))?;
     let mut modules = kripke_syntax::parse_all(&source)
         .map_err(|e| format!("{}: {e}", spec.display()))?
@@ -874,7 +893,24 @@ fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
         texts.push_str(&text);
         kripke_syntax::parse(&text).ok()
     };
-    let ir = kripke_syntax::lower(&root, &mut load).map_err(|e| match e {
+    let added = additions.applied(&root)?;
+    let lowered = kripke_syntax::lower(&added, &mut load);
+    // A semantic error with `-inv` added: the expression's, in TLC's
+    // words, when the specification lowers without it.
+    let lowered = match lowered {
+        Err(kripke_syntax::LowerError::Semantic(_)) if !additions.invariants.is_empty() => {
+            match additions.blamed(&root, &mut load) {
+                Some(expr) => {
+                    return Err(format!(
+                        "{BREAKPOINT_FAILED}Unknown location\n\nSemantic error while parsing breakpoint expression \"{expr}\""
+                    ));
+                }
+                None => lowered,
+            }
+        }
+        other => other,
+    };
+    let ir = lowered.map_err(|e| match e {
         // SANY's report of every semantic error, then TLC's line after it.
         kripke_syntax::LowerError::Semantic(_) => {
             print!("{e}");
@@ -883,6 +919,121 @@ fn own_front_end(spec: &Path) -> Result<(String, kripke_ir::Spec), String> {
         other => format!("{}: {other}", spec.display()),
     })?;
     Ok((texts, ir))
+}
+
+/// The start of TLC's message for an `-inv` expression it cannot read, as
+/// TLC prints it (twice, without a space).
+const BREAKPOINT_FAILED: &str =
+    "Parsing or semantic analysis failed.Parsing or semantic analysis failed.";
+
+/// What the command line adds to the specification: the module
+/// `-postCondition` names, which the root module then extends as in TLC,
+/// and each `-inv` expression as a definition named as TLC names it.
+struct Additions {
+    /// `-postCondition`'s module and operator.
+    postcondition: Option<(String, String)>,
+    /// Each `-inv`: its definition's name and the expression.
+    invariants: Vec<(String, String)>,
+}
+
+impl Additions {
+    fn of(args: &CheckArgs) -> Self {
+        // TLC's `__DebuggerExpr__` and the time in milliseconds; one apart
+        // for each further `-inv`.
+        let millis = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        Self {
+            postcondition: args.postcondition.clone(),
+            invariants: args
+                .invariants
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (format!("__DebuggerExpr__{}", millis + i as u128), e.clone()))
+                .collect(),
+        }
+    }
+
+    /// Whether `-postCondition`'s module, in `ir`, lacks its operator.
+    fn missing_postcondition(&self, ir: &kripke_ir::Spec) -> bool {
+        let Some((module, op)) = &self.postcondition else {
+            return false;
+        };
+        !ir.modules
+            .iter()
+            .filter(|m| m.name == *module)
+            .any(|m| m.defs.iter().any(|&d| ir.def(d).name == *op))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.postcondition.is_none() && self.invariants.is_empty()
+    }
+
+    /// The configuration with the additions: `-inv`'s invariants after its
+    /// own, `-postCondition`'s operator before its postconditions.
+    fn configure(&self, config: &mut Config) {
+        let name = |text: &str| kripke_cfg::Name {
+            text: text.to_owned(),
+            pos: kripke_cfg::Pos { line: 0, column: 0 },
+        };
+        config
+            .invariants
+            .extend(self.invariants.iter().map(|(n, _)| name(n)));
+        if let Some((_, op)) = &self.postcondition {
+            config.postconditions.insert(0, name(op));
+        }
+    }
+
+    /// `root` with the additions.
+    fn applied(&self, root: &kripke_syntax::Module) -> Result<kripke_syntax::Module, String> {
+        let mut out = root.clone();
+        if let Some((module, _)) = &self.postcondition
+            && *module != root.name
+            && !out.extends.contains(module)
+        {
+            out.extends.push(module.clone());
+        }
+        for (name, expr) in &self.invariants {
+            out.units.push(Self::definition(name, expr)?);
+        }
+        Ok(out)
+    }
+
+    /// `name == expr` as a unit of a module, or TLC's message.
+    fn definition(name: &str, expr: &str) -> Result<kripke_syntax::Unit, String> {
+        let text = format!("---- MODULE {name} ----\n{name} == {expr}\n====\n");
+        let failed = || {
+            format!(
+                "{BREAKPOINT_FAILED}Syntax error while parsing breakpoint expression \"{expr}\""
+            )
+        };
+        let module = kripke_syntax::parse(&text).map_err(|_| failed())?;
+        match module.units.into_iter().next() {
+            Some(unit @ kripke_syntax::Unit::Definition(_)) => Ok(unit),
+            _ => Err(failed()),
+        }
+    }
+
+    /// The first `-inv` expression that `root` does not lower with, when
+    /// it lowers without them.
+    fn blamed(
+        &self,
+        root: &kripke_syntax::Module,
+        load: &mut dyn FnMut(&str) -> Option<kripke_syntax::Module>,
+    ) -> Option<String> {
+        let mut base = Self {
+            postcondition: self.postcondition.clone(),
+            invariants: Vec::new(),
+        };
+        kripke_syntax::lower(&base.applied(root).ok()?, load).ok()?;
+        for added in &self.invariants {
+            base.invariants = vec![added.clone()];
+            if kripke_syntax::lower(&base.applied(root).ok()?, load).is_err() {
+                return Some(added.1.clone());
+            }
+        }
+        None
+    }
 }
 
 /// TLC's string order (DESIGN.md, "TLC's string order, reproduced"), from

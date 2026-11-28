@@ -30,6 +30,11 @@ Options (TLC's spelling and meaning):
   -fpmem F            share of physical memory, in (0, 1), for the set of
                       seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
+  -inv EXPR           also check the state predicate EXPR as an invariant
+                      (repeatable), after the configuration's
+  -postCondition M!OP check OP of module M, which the specification then
+                      extends, after the search, before the configuration's
+                      POSTCONDITION
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
   -nowarning          print no warnings
   -help               this text
@@ -117,6 +122,10 @@ pub struct CheckArgs {
     pub no_warning: bool,
     /// `-reach P,~Q`: reachability goals (not TLC's).
     pub reach: Vec<String>,
+    /// `-inv EXPR`: further invariants, as written.
+    pub invariants: Vec<String>,
+    /// `-postCondition M!OP`: the module and the operator.
+    pub postcondition: Option<(String, String)>,
 }
 
 /// What a command line asks for.
@@ -150,6 +159,8 @@ struct Options {
     tui: bool,
     no_warning: bool,
     reach: Vec<String>,
+    invariants: Vec<String>,
+    postcondition: Option<(String, String)>,
 }
 
 impl Default for Options {
@@ -172,6 +183,8 @@ impl Default for Options {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            invariants: Vec::new(),
+            postcondition: None,
         }
     }
 }
@@ -240,6 +253,8 @@ where
         tui: options.tui,
         no_warning: options.no_warning,
         reach: options.reach,
+        invariants: options.invariants,
+        postcondition: options.postcondition,
     })))
 }
 
@@ -268,6 +283,19 @@ fn apply(
                 .map(str::to_owned),
         ),
         "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
+        "-inv" => options.invariants.push(value(rest, "-inv")?),
+        "-postCondition" => {
+            let given = value(rest, "-postCondition")?;
+            let (module, op) = given
+                .split_once('!')
+                .filter(|(m, o)| !m.is_empty() && !o.is_empty())
+                .ok_or_else(|| CliError::InvalidValue {
+                    option: "-postCondition",
+                    value: given.clone(),
+                    expected: "Module!Operator",
+                })?;
+            options.postcondition = Some((module.to_owned(), op.to_owned()));
+        }
         "-workers" => options.workers = workers(&value(rest, "-workers")?)?,
         "-checkpoint" => {
             options.checkpoint_minutes = Some(number(

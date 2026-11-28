@@ -47,8 +47,49 @@ fn parse____spec_alone____gives_tlc_defaults() {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            invariants: Vec::new(),
+            postcondition: None,
         }
     );
+}
+
+#[test]
+fn parse____inv_and_post_condition____keep_each_expression_and_split_the_name() {
+    let line = [
+        "-inv",
+        "x < 2",
+        "-inv",
+        "x # 7",
+        "-postCondition",
+        "Lib!Done",
+        "Spec",
+    ];
+
+    let got = match parse(line.map(OsString::from)) {
+        Ok(Command::Check(check)) => *check,
+        other => panic!("expected a check, got {other:?}"),
+    };
+
+    assert_eq!(got.invariants, ["x < 2", "x # 7"]);
+    assert_eq!(
+        got.postcondition,
+        Some(("Lib".to_owned(), "Done".to_owned()))
+    );
+}
+
+#[test]
+fn parse____post_condition_without_a_module____is_refused_as_tlc_does() {
+    let line = "-postCondition Done Spec";
+
+    let got = parse(args(line));
+
+    assert!(matches!(
+        got,
+        Err(CliError::InvalidValue {
+            option: "-postCondition",
+            ..
+        })
+    ));
 }
 
 #[test]

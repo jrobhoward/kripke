@@ -2248,3 +2248,71 @@ fn kripke____sigint_without_checkpoints____ends_the_run_at_once() {
     assert!(!stdout(&got).contains("The search was stopped"));
     assert!(!meta.join("checkpoint.json").exists());
 }
+
+/// kripke's own front end on `tests/specs/Counter`, with `extra` options.
+fn own(cfg: &str, extra: &[&str]) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-metadir")
+        .arg(dir.path())
+        .arg("-config")
+        .arg(repo().join(format!("tests/specs/{cfg}.cfg")))
+        .args(extra)
+        .arg(repo().join("tests/specs/Counter"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn kripke____inv_option____checks_the_expression_after_the_configuration_s() {
+    let got = own("Counter", &["-inv", "x < 2"]);
+
+    // TLC 2026.02.28: the expression is an invariant named by the time,
+    // violated in the third state.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(text.contains("Error: Invariant __DebuggerExpr__"), "{text}");
+    assert!(
+        text.contains("is violated.\nError: The behavior up to this point is:"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "State 3: <Next line 13, col 9 to line 13, col 39 of module Counter>\nx = 2\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____inv_option_that_does_not_parse____is_refused_in_tlc_s_words() {
+    let got = own("Counter", &["-inv", "x <"]);
+
+    // TLC 2026.02.28 prints its first sentence twice, without a space.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(150), "{text}");
+    assert!(
+        text.contains("Error: Parsing or semantic analysis failed.Parsing or semantic analysis failed.Syntax error while parsing breakpoint expression \"x <\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____post_condition_option____checks_the_module_s_operator_after_the_search() {
+    let holds = own("Counter", &["-postCondition", "CounterDone!Four"]);
+    let fails = own("Counter", &["-postCondition", "CounterDone!Five"]);
+
+    // TLC 2026.02.28: Four holds; Five is reported as a false assumption,
+    // exit 10.
+    assert_eq!(holds.status.code(), Some(0), "{}", stdout(&holds));
+    let text = stdout(&fails);
+    assert_eq!(fails.status.code(), Some(10), "{text}");
+    assert!(
+        text.contains(
+            "Error: Assumption line 5, col 9 to line 5, col 36 of module CounterDone is false."
+        ),
+        "{text}"
+    );
+}
