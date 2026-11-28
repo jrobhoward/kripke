@@ -11,6 +11,8 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use kripke_check::{DotOptions, DumpOptions};
+
 use crate::error::CliError;
 
 /// The usage text printed by `-help`.
@@ -30,6 +32,21 @@ Options (TLC's spelling and meaning):
   -fpmem F            share of physical memory, in (0, 1), for the set of
                       seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
+  -dump [dot[,colorize][,actionlabels][,constrained]] FILE
+                      write every state found to FILE.dump, or with dot the
+                      state graph to FILE.dot in GraphViz's dot language
+  -dumpTrace tla FILE write a counterexample found as a TLA+ module to FILE,
+                      relative to the specification's directory (repeatable;
+                      TLC's json is refused: TLC 2026.02.28 fails writing it)
+  -continue           report every state that violates an invariant and go
+                      on, rather than stop at the first
+  -maxSetSize N       accepted; kripke's limit is 2^31 - 1 elements (see
+                      docs/DESIGN.md, Differences from TLC)
+  -inv EXPR           also check the state predicate EXPR as an invariant
+                      (repeatable), after the configuration's
+  -postCondition M!OP check OP of module M, which the specification then
+                      extends, after the search, before the configuration's
+                      POSTCONDITION
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
   -nowarning          print no warnings
   -help               this text
@@ -117,6 +134,18 @@ pub struct CheckArgs {
     pub no_warning: bool,
     /// `-reach P,~Q`: reachability goals (not TLC's).
     pub reach: Vec<String>,
+    /// `-dump`: what to write and where.
+    pub dump: Option<DumpOptions>,
+    /// `-dumpTrace tla FILE`: where to write a counterexample as a module.
+    pub dump_trace: Vec<PathBuf>,
+    /// `-continue`: go on after an invariant's violation.
+    pub continue_after: bool,
+    /// `-maxSetSize`, as given (kripke's own limit stays).
+    pub max_set_size: Option<NonZeroU64>,
+    /// `-inv EXPR`: further invariants, as written.
+    pub invariants: Vec<String>,
+    /// `-postCondition M!OP`: the module and the operator.
+    pub postcondition: Option<(String, String)>,
 }
 
 /// What a command line asks for.
@@ -150,6 +179,12 @@ struct Options {
     tui: bool,
     no_warning: bool,
     reach: Vec<String>,
+    dump: Option<DumpOptions>,
+    dump_trace: Vec<PathBuf>,
+    continue_after: bool,
+    max_set_size: Option<NonZeroU64>,
+    invariants: Vec<String>,
+    postcondition: Option<(String, String)>,
 }
 
 impl Default for Options {
@@ -172,6 +207,12 @@ impl Default for Options {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            dump: None,
+            dump_trace: Vec::new(),
+            continue_after: false,
+            max_set_size: None,
+            invariants: Vec::new(),
+            postcondition: None,
         }
     }
 }
@@ -221,6 +262,15 @@ where
     if options.recover.is_some() && matches!(options.mode, Mode::Simulate { .. }) {
         return Err(CliError::Conflict("-recover", "-simulate"));
     }
+    if options.continue_after && matches!(options.mode, Mode::Simulate { .. }) {
+        return Err(CliError::Conflict("-continue", "-simulate"));
+    }
+    if options.dump.is_some() && matches!(options.mode, Mode::Simulate { .. }) {
+        return Err(CliError::Conflict("-dump", "-simulate"));
+    }
+    if options.dump.is_some() && options.recover.is_some() {
+        return Err(CliError::Conflict("-dump", "-recover"));
+    }
     Ok(Command::Check(Box::new(CheckArgs {
         spec,
         config: options.config,
@@ -240,6 +290,12 @@ where
         tui: options.tui,
         no_warning: options.no_warning,
         reach: options.reach,
+        dump: options.dump,
+        dump_trace: options.dump_trace,
+        continue_after: options.continue_after,
+        max_set_size: options.max_set_size,
+        invariants: options.invariants,
+        postcondition: options.postcondition,
     })))
 }
 
@@ -268,6 +324,40 @@ fn apply(
                 .map(str::to_owned),
         ),
         "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
+        "-continue" => options.continue_after = true,
+        "-dump" => options.dump = Some(dump(rest)?),
+        "-dumpTrace" => {
+            let format = value(rest, "-dumpTrace")?;
+            let file = value(rest, "-dumpTrace")?;
+            if format != "tla" {
+                return Err(CliError::InvalidValue {
+                    option: "-dumpTrace",
+                    value: format,
+                    expected: "tla (TLC 2026.02.28 fails writing json itself)",
+                });
+            }
+            options.dump_trace.push(PathBuf::from(file));
+        }
+        "-maxSetSize" => {
+            options.max_set_size = Some(number(
+                "-maxSetSize",
+                &value(rest, "-maxSetSize")?,
+                "a positive number",
+            )?);
+        }
+        "-inv" => options.invariants.push(value(rest, "-inv")?),
+        "-postCondition" => {
+            let given = value(rest, "-postCondition")?;
+            let (module, op) = given
+                .split_once('!')
+                .filter(|(m, o)| !m.is_empty() && !o.is_empty())
+                .ok_or_else(|| CliError::InvalidValue {
+                    option: "-postCondition",
+                    value: given.clone(),
+                    expected: "Module!Operator",
+                })?;
+            options.postcondition = Some((module.to_owned(), op.to_owned()));
+        }
         "-workers" => options.workers = workers(&value(rest, "-workers")?)?,
         "-checkpoint" => {
             options.checkpoint_minutes = Some(number(
@@ -339,6 +429,37 @@ fn workers(value: &str) -> Result<Workers, CliError> {
         return Ok(Workers::Auto);
     }
     number("-workers", value, "a positive number or auto").map(Workers::Count)
+}
+
+/// `-dump`'s value: a file, or `dot` with its choices and then a file, as
+/// TLC reads them.
+fn dump(rest: &mut impl Iterator<Item = String>) -> Result<DumpOptions, CliError> {
+    let first = value(rest, "-dump")?;
+    if first != "dot" && !first.starts_with("dot,") {
+        return Ok(DumpOptions {
+            path: PathBuf::from(first),
+            dot: None,
+        });
+    }
+    let mut dot = DotOptions::default();
+    for choice in first.split(',').skip(1) {
+        match choice {
+            "colorize" => dot.colorize = true,
+            "actionlabels" => dot.action_labels = true,
+            "constrained" => dot.constrained = true,
+            _ => {
+                return Err(CliError::InvalidValue {
+                    option: "-dump",
+                    value: choice.to_owned(),
+                    expected: "dot, then colorize, actionlabels or constrained",
+                });
+            }
+        }
+    }
+    Ok(DumpOptions {
+        path: PathBuf::from(value(rest, "-dump")?),
+        dot: Some(dot),
+    })
 }
 
 /// Whether the argument after `-simulate` is its `key=value` list rather

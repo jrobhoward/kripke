@@ -75,6 +75,17 @@ pub enum LazySet<'v> {
     Diff(Value<'v>, Value<'v>),
     /// `UNION S`, kept as a description when a set of `S` is infinite.
     Union(Value<'v>),
+    /// `kSubset(k, S)` of the CommunityModules' `FiniteSetsExt`: the
+    /// subsets of `S` with `k` elements. TLC's Java override lists them
+    /// in an order of its own, which its quantifiers and `CHOOSE` follow
+    /// ([`crate::elements_in_tlc_order`]), and refuses a `k` outside `0..|S|` only when
+    /// they are listed or counted.
+    KSubset {
+        /// The number of elements of each subset.
+        k: i32,
+        /// The set `S`.
+        base: Value<'v>,
+    },
     /// `{x \in S : P}` over a set `S` that is a description itself, as
     /// TLC's `SetPredValue`: membership is `S`'s and `P`'s, the elements
     /// listed only when something asks for them.
@@ -447,7 +458,10 @@ impl<'v> Value<'v> {
                 .any(Self::holds_filter),
             Self::Lazy(lazy) => match lazy {
                 LazySet::Filter { .. } => true,
-                LazySet::Seq(s) | LazySet::Subset(s) | LazySet::Union(s) => s.holds_filter(),
+                LazySet::Seq(s)
+                | LazySet::Subset(s)
+                | LazySet::Union(s)
+                | LazySet::KSubset { base: s, .. } => s.holds_filter(),
                 LazySet::Functions { domain, range } => {
                     domain.holds_filter() || range.holds_filter()
                 }
@@ -542,6 +556,10 @@ impl<'v> Value<'v> {
                 LazySet::Cap(a, b) => LazySet::Cap(a.copied(to, None), b.copied(to, None)),
                 LazySet::Diff(a, b) => LazySet::Diff(a.copied(to, None), b.copied(to, None)),
                 LazySet::Union(s) => LazySet::Union(s.copied(to, None)),
+                LazySet::KSubset { k, base } => LazySet::KSubset {
+                    k,
+                    base: base.copied(to, None),
+                },
                 // The predicate lives in the arena it was made in: the
                 // elements are kept instead, when they can be listed.
                 LazySet::Filter { .. } => {

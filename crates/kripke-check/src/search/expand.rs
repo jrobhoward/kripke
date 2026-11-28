@@ -223,9 +223,10 @@ impl Batch<'_> {
 
 /// Phase 1's result for one frontier state.
 pub(super) enum Expanded {
-    /// Its successors, their rows for the queue end to end, and its steps
-    /// in the behavior graph when there are liveness properties.
-    Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>),
+    /// Its successors, their rows for the queue end to end, its steps in
+    /// the behavior graph when there are liveness properties, and each
+    /// successor's action when `-dump` labels or colors them (else none).
+    Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>, Vec<u16>),
     Failed(EvalError),
     /// Its steps in the behavior graph failed to evaluate: an error of
     /// the liveness check, which TLC reports apart.
@@ -233,10 +234,18 @@ pub(super) enum Expanded {
 }
 
 impl Expanded {
+    /// The index of successor `j`'s action, when phase 1 recorded it.
+    pub(super) fn action(&self, j: usize) -> Option<usize> {
+        match self {
+            Self::Successors(_, _, _, actions) => actions.get(j).map(|&a| usize::from(a)),
+            _ => None,
+        }
+    }
+
     /// Successor `j` and its row.
     pub(super) fn get(&self, j: usize) -> Option<(&Succ, Option<&[u8]>)> {
         match self {
-            Self::Successors(succs, rows, _) => {
+            Self::Successors(succs, rows, ..) => {
                 let s = succs.get(j)?;
                 let row = s
                     .row
@@ -397,10 +406,24 @@ where
     // actions and action constraints, the successor's in its constraints
     // and invariants.
     set_level(level);
-    let found = model.all_action_states(&plan.actions, state, arena, &mut |t| {
-        successors.push(t);
-        Ok(())
-    });
+    // Each successor's action, for `-dump`'s labels and colors: the
+    // actions walked one by one, as `all_action_states` walks them.
+    let mut actions: Vec<u16> = Vec::new();
+    let found = if plan.dump_actions {
+        plan.actions.iter().enumerate().try_for_each(|(k, action)| {
+            let k = u16::try_from(k).unwrap_or(u16::MAX);
+            model.action_states(action, state, arena, &mut |t| {
+                successors.push(t);
+                actions.push(k);
+                Ok(())
+            })
+        })
+    } else {
+        model.all_action_states(&plan.actions, state, arena, &mut |t| {
+            successors.push(t);
+            Ok(())
+        })
+    };
     if let Err(e) = found {
         return Expanded::Failed(e);
     }
@@ -520,7 +543,10 @@ where
             }
             // Kept, in the model's arena, only to be reported: the
             // worker's arena is reset when this state is done.
-            if succ.property().is_some() || (!known && succ.invariant().is_some()) {
+            // With `-dump`, every state not seen before, to be written.
+            if succ.property().is_some()
+                || (!known && (succ.invariant().is_some() || plan.dump_states))
+            {
                 succ.state = Some(model.keep(t));
             }
             succ
@@ -544,7 +570,7 @@ where
             }
         }
     };
-    Expanded::Successors(succs, rows, steps)
+    Expanded::Successors(succs, rows, steps, actions)
 }
 
 /// The first invariant a state violates (`Ok`), or an error evaluating

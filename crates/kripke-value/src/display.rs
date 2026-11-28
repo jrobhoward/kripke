@@ -7,7 +7,7 @@ use std::fmt::{self, Display, Formatter};
 
 use bumpalo::Bump;
 
-use crate::set::{cardinality, elements, enumerate};
+use crate::set::{cardinality, elements, elements_in_tlc_order, enumerate};
 use crate::symbol::Symbols;
 use crate::value::{LazySet, Value};
 
@@ -87,6 +87,8 @@ fn listed<'v>(set: &Value<'v>, lazy: &LazySet<'v>, arena: &'v Bump) -> Option<&'
         | LazySet::Diff(..)
         | LazySet::Union(_)
         | LazySet::Filter { .. } => enumerate(lazy, arena).ok(),
+        // In the order TLC's override lists them.
+        LazySet::KSubset { .. } => elements_in_tlc_order(set, arena).ok(),
         _ => None,
     }
 }
@@ -213,6 +215,7 @@ impl Shown<'_> {
             LazySet::Cap(a, b) => write!(f, "({} \\cap {})", a.show(s), b.show(s)),
             LazySet::Diff(a, b) => write!(f, "({} \\ {})", a.show(s), b.show(s)),
             LazySet::Union(set) => write!(f, "UNION {}", set.show(s)),
+            LazySet::KSubset { k, base } => write!(f, "kSubset({k}, {})", base.show(s)),
             LazySet::Filter { domain, .. } => {
                 write!(f, "{{x \\in {} : ...}}", domain.show(s))
             }

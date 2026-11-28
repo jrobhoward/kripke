@@ -24,6 +24,10 @@ pub(super) struct InOrder<'s, 'p> {
     pub(super) next: &'s mut Level,
     pub(super) out: &'s mut Outcome,
     pub(super) goal_at: &'s mut Vec<Option<Place>>,
+    pub(super) violations: &'s mut Vec<Violated>,
+    /// `-dump`'s file, written in TLC's order.
+    pub(super) dump: &'s mut Option<Dump>,
+    pub(super) model: &'s Model,
 }
 
 /// A new state whose invariants no successor of its batch has: the batch
@@ -77,6 +81,105 @@ impl InOrder<'_, '_> {
     /// new; in TLC's order, the first violation, with the counts as of
     /// that moment. The batch is then freed, by `pool`'s workers if given.
     /// The result is that of one worker taking the states in turn.
+    /// With `-continue`, an invariant's violation kept to report, and true;
+    /// false when the search stops at it.
+    /// `item`, a successor of the batch's `parent`, is `state`, as a
+    /// [`Stop`] places it: at its own record, or after its parent's.
+    fn continued<E>(
+        &mut self,
+        found: &Result<String, E>,
+        item: &Kept,
+        parent: Place,
+        state: Option<State>,
+    ) -> bool {
+        let (true, Ok(name)) = (self.plan.continue_after, found) else {
+            return false;
+        };
+        self.violations.push(Violated {
+            name: name.clone(),
+            initial: false,
+            at: item.recorded.or(Some(parent)),
+            then: if item.recorded.is_none() { state } else { None },
+        });
+        true
+    }
+
+    /// `kept`'s steps into `-dump`'s file, in TLC's order: each step in
+    /// the model an edge, a new state a node of level `level` (or a state
+    /// of the list).
+    fn dump_steps(
+        &mut self,
+        batch: &Block,
+        kept: &[Kept],
+        expanded: &[Expanded],
+        level: u64,
+    ) -> Result<(), Stop> {
+        let Some(mut dump) = self.dump.take() else {
+            return Ok(());
+        };
+        let written = self.dump_into(&mut dump, batch, kept, expanded, level);
+        *self.dump = Some(dump);
+        written
+    }
+
+    fn dump_into(
+        &self,
+        dump: &mut Dump,
+        batch: &Block,
+        kept: &[Kept],
+        expanded: &[Expanded],
+        level: u64,
+    ) -> Result<(), Stop> {
+        // The expanded states' level, from 0.
+        let at = usize::try_from(level.saturating_sub(1)).unwrap_or(usize::MAX);
+        for item in kept {
+            let Some((s, _)) = expanded[item.i].get(item.j) else {
+                continue;
+            };
+            let from = self.log.get(batch.parent(item.i)).map_or(0, |(fp, _)| fp);
+            let action = expanded[item.i].action(item.j);
+            if !s.in_model {
+                if let Some((to, text, failed)) = self.outside(s.state, level) {
+                    dump.outside((from, at), to, action, (&text, &failed))
+                        .map_err(Search::failed)?;
+                }
+                continue;
+            }
+            let text = item.recorded.map(|_| {
+                let shown = s.state.or_else(|| {
+                    expanded[item.checked.0]
+                        .get(item.checked.1)
+                        .and_then(|(by, _)| by.state)
+                });
+                shown.map_or_else(String::new, |st| self.model.show_state(st))
+            });
+            dump.step((from, at), s.fp, action, text.as_deref())
+                .map_err(Search::failed)?;
+        }
+        Ok(())
+    }
+
+    /// With `-dump dot,constrained`, a state outside the constraints: a
+    /// name for its node, its text, and TLC's place of the first state
+    /// constraint it fails (else of the first action constraint, which
+    /// cannot be evaluated again here, without the step's first state).
+    fn outside(&self, state: Option<State>, level: u64) -> Option<(Fingerprint, String, String)> {
+        let state = state.filter(|_| self.plan.dump_constrained)?;
+        let arena = Bump::new();
+        set_level(level + 1);
+        let failed = self
+            .plan
+            .constraints
+            .iter()
+            .find(|c| matches!(self.model.holds(c, state, &arena), Ok(false)))
+            .or_else(|| self.plan.action_constraints.first())
+            .and_then(|c| c.loc.as_ref())
+            .map_or_else(String::new, ToString::to_string);
+        set_level(level);
+        let fp = self.plan.fingerprints.of(self.model, state, &arena).ok()?;
+        Some((fp, self.model.show_state(state), failed))
+    }
+
     pub(super) fn finish(
         &mut self,
         batch: &Block,
@@ -167,8 +270,11 @@ impl InOrder<'_, '_> {
             let checked = expanded[item.checked.0]
                 .get(item.checked.1)
                 .map(|(by, _)| by);
+            // `-continue`: a violation reported at the batch's end, and the
+            // state counted and queued like any other.
             if item.unseen
                 && let Some(found) = checked.and_then(Succ::invariant).cloned()
+                && !self.continued(&found, item, parent, state())
             {
                 stop = Some((
                     item.i,
@@ -232,6 +338,7 @@ impl InOrder<'_, '_> {
             skip = None;
         }
         self.count(&kept[..counted], &expanded, skip, level);
+        self.dump_steps(batch, &kept[..counted], &expanded, level)?;
         if stop.is_none() {
             // The successor that failed to be admitted was generated, and
             // so was one not completely specified, as TLC counts them.
@@ -282,7 +389,7 @@ impl InOrder<'_, '_> {
         let live = self.plan.live.as_ref()?;
         let log = &*self.log;
         for (i, ex) in expanded.iter_mut().enumerate().take(other) {
-            let Expanded::Successors(_, _, steps) = ex else {
+            let Expanded::Successors(_, _, steps, _) = ex else {
                 continue;
             };
             let Some(steps) = steps.take() else {

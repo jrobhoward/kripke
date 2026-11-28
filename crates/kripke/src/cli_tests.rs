@@ -47,8 +47,53 @@ fn parse____spec_alone____gives_tlc_defaults() {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            dump: None,
+            dump_trace: Vec::new(),
+            continue_after: false,
+            max_set_size: None,
+            invariants: Vec::new(),
+            postcondition: None,
         }
     );
+}
+
+#[test]
+fn parse____inv_and_post_condition____keep_each_expression_and_split_the_name() {
+    let line = [
+        "-inv",
+        "x < 2",
+        "-inv",
+        "x # 7",
+        "-postCondition",
+        "Lib!Done",
+        "Spec",
+    ];
+
+    let got = match parse(line.map(OsString::from)) {
+        Ok(Command::Check(check)) => *check,
+        other => panic!("expected a check, got {other:?}"),
+    };
+
+    assert_eq!(got.invariants, ["x < 2", "x # 7"]);
+    assert_eq!(
+        got.postcondition,
+        Some(("Lib".to_owned(), "Done".to_owned()))
+    );
+}
+
+#[test]
+fn parse____post_condition_without_a_module____is_refused_as_tlc_does() {
+    let line = "-postCondition Done Spec";
+
+    let got = parse(args(line));
+
+    assert!(matches!(
+        got,
+        Err(CliError::InvalidValue {
+            option: "-postCondition",
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -300,4 +345,73 @@ fn usage____xml____replaces_either_front_end() {
     );
 
     assert!(got, "{USAGE}");
+}
+
+#[test]
+fn parse____continue_with_simulate____is_refused() {
+    let line = "-continue -simulate Spec";
+
+    let got = parse(args(line));
+
+    assert_eq!(got, Err(CliError::Conflict("-continue", "-simulate")));
+}
+
+#[test]
+fn parse____max_set_size____reads_a_positive_number() {
+    let got = check("-maxSetSize 3000000 Spec");
+
+    assert_eq!(got.max_set_size, NonZeroU64::new(3_000_000));
+    assert!(matches!(
+        parse(args("-maxSetSize 0 Spec")),
+        Err(CliError::InvalidValue {
+            option: "-maxSetSize",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn parse____dump____reads_a_file_or_dot_with_its_choices() {
+    let states = check("-dump states.txt Spec");
+    let graph = check("-dump dot,colorize,actionlabels g.dot Spec");
+
+    assert_eq!(
+        states.dump,
+        Some(kripke_check::DumpOptions {
+            path: PathBuf::from("states.txt"),
+            dot: None
+        })
+    );
+    assert_eq!(
+        graph.dump.and_then(|d| d.dot),
+        Some(kripke_check::DotOptions {
+            action_labels: true,
+            colorize: true,
+            constrained: false
+        })
+    );
+    assert!(matches!(
+        parse(args("-dump dot,unknown g Spec")),
+        Err(CliError::InvalidValue {
+            option: "-dump",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn parse____dump_trace____takes_tla_and_refuses_json() {
+    let got = check("-dumpTrace tla a.tla -dumpTrace tla b.tla Spec");
+
+    assert_eq!(
+        got.dump_trace,
+        [PathBuf::from("a.tla"), PathBuf::from("b.tla")]
+    );
+    assert!(matches!(
+        parse(args("-dumpTrace json t.json Spec")),
+        Err(CliError::InvalidValue {
+            option: "-dumpTrace",
+            ..
+        })
+    ));
 }

@@ -64,6 +64,11 @@ fn lazy_cardinality(lazy: &LazySet<'_>) -> Result<u64, ValueError> {
         LazySet::Product(sets) => sets
             .iter()
             .try_fold(1u64, |acc, s| too_large(acc.checked_mul(size_of(s)?))),
+        LazySet::KSubset { k, base } => {
+            let n = size_of(base)?;
+            let k = k_of(*k, n)?;
+            too_large(binomial(n, k))
+        }
         LazySet::Unkept => Err(ValueError::Unkept),
         // Listed to be counted, where they can be (`enumerate`).
         LazySet::Cup(..)
@@ -176,6 +181,13 @@ pub(crate) fn enumerate<'v>(
             });
             in_order = true;
         }
+        // As `SUBSET`'s subsets of one size: in TLC's order of sets.
+        LazySet::KSubset { k, base } => {
+            let base = elements(&base, arena)?;
+            let k = k_of(k, base.len() as u64)?;
+            combinations(base, k, false, &mut out, arena);
+            in_order = true;
+        }
         LazySet::Functions { domain, range } => {
             let domain = elements(&domain, arena)?;
             let range = elements(&range, arena)?;
@@ -264,6 +276,98 @@ pub(crate) fn enumerate<'v>(
         out.truncate(n);
     }
     Ok(out.into_bump_slice())
+}
+
+/// A set's elements in the order TLC enumerates them for a quantifier,
+/// `CHOOSE`, `x' \in S` and printing: [`elements`]' normalized order,
+/// except for `kSubset(k, S)`, whose subsets TLC's override lists by
+/// their largest element first (`{1, 2}, {1, 3}, {2, 3}, {1, 4}`).
+///
+/// # Errors
+///
+/// Those of [`elements`].
+pub fn elements_in_tlc_order<'v>(
+    set: &Value<'v>,
+    arena: &'v Bump,
+) -> Result<&'v [Value<'v>], ValueError> {
+    let Value::Lazy(LazySet::KSubset { k, base }) = set else {
+        return elements(set, arena);
+    };
+    let base = elements(base, arena)?;
+    let k = k_of(*k, base.len() as u64)?;
+    let n = binomial(base.len() as u64, k).unwrap_or(u64::MAX);
+    if n > MAX_ELEMENTS {
+        return Err(ValueError::TooLarge(n));
+    }
+    let mut out = Values::new_in(arena);
+    combinations(base, k, true, &mut out, arena);
+    Ok(out.into_bump_slice())
+}
+
+/// `k` as a size of subsets of a set of `n` elements, as TLC's `kSubset`
+/// takes it: between 0 and `n`.
+fn k_of(k: i32, n: u64) -> Result<u64, ValueError> {
+    u64::try_from(k)
+        .ok()
+        .filter(|&k| k <= n)
+        .ok_or(ValueError::KSubset { k, n })
+}
+
+/// The number of subsets of `k` elements of a set of `n`, if it fits.
+fn binomial(n: u64, k: u64) -> Option<u64> {
+    let k = k.min(n - k);
+    let mut c: u128 = 1;
+    for i in 0..k {
+        c = c * u128::from(n - i) / u128::from(i + 1);
+        if c > u128::from(u64::MAX) {
+            return None;
+        }
+    }
+    u64::try_from(c).ok()
+}
+
+/// The subsets of `k` elements of normalized `base`, each normalized,
+/// pushed to `out`: in lexicographic order of their indices (TLC's order
+/// of sets of one size), or with `colex` in TLC's `kSubset` order, where
+/// the last index turns slowest.
+fn combinations<'v>(
+    base: &[Value<'v>],
+    k: u64,
+    colex: bool,
+    out: &mut Values<'v>,
+    arena: &'v Bump,
+) {
+    let n = base.len();
+    let k = usize::try_from(k).unwrap_or(n);
+    let mut idx: Vec<usize> = (0..k).collect();
+    loop {
+        let mut members = Values::with_capacity_in(k, arena);
+        members.extend(idx.iter().map(|&i| base[i]));
+        // Already in order and without duplicates.
+        out.push(Value::Set(members.into_bump_slice()));
+        if colex {
+            // The first index that can move up without meeting the next,
+            // moved, and those before it back to the start.
+            let Some(i) = (0..k).find(|&i| idx[i] + 1 < idx.get(i + 1).copied().unwrap_or(n))
+            else {
+                break;
+            };
+            idx[i] += 1;
+            for (j, slot) in idx.iter_mut().enumerate().take(i) {
+                *slot = j;
+            }
+        } else {
+            // The rightmost index that can move, moved, and those after it
+            // just past it.
+            let Some(i) = (0..k).rev().find(|&i| idx[i] < n - k + i) else {
+                break;
+            };
+            idx[i] += 1;
+            for j in i + 1..k {
+                idx[j] = idx[j - 1] + 1;
+            }
+        }
+    }
 }
 
 /// Every choice of one index below each of `sizes`, in odometer order.
@@ -425,6 +529,20 @@ fn lazy_contains<'v>(
             }
             for e in elements(element, arena)? {
                 if !contains(s, e, arena)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        LazySet::KSubset { k, base } => {
+            if !element.is_set() {
+                return Err(not_member(element, "a set of subsets"));
+            }
+            if u64::try_from(*k).ok() != Some(size_of(element)?) {
+                return Ok(false);
+            }
+            for e in elements(element, arena)? {
+                if !contains(base, e, arena)? {
                     return Ok(false);
                 }
             }

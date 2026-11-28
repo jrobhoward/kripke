@@ -163,6 +163,9 @@ pub enum CheckError {
     /// A checkpoint that cannot be recovered.
     #[error("cannot recover the checkpoint: {0}")]
     Checkpoint(StoreError),
+    /// `-dump`'s file could not be made or finished.
+    #[error("cannot write the dump: {0}")]
+    Dump(StoreError),
 }
 
 /// TLC's refusal of an invariant that is not a state predicate.

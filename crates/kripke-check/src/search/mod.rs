@@ -21,6 +21,7 @@ use kripke_value::{Bump, Herd, Value};
 use rayon::prelude::*;
 
 use crate::checkpoint::{self, At, Checkpointing, Writer};
+use crate::dump::{Dump, DumpOptions};
 use crate::error::{CheckError, StoreError};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::fpstore::FpStore;
@@ -103,6 +104,14 @@ pub struct Options {
     pub goals: Vec<String>,
     /// Simulate (`-simulate`) rather than search exhaustively.
     pub simulate: Option<Simulate>,
+    /// Write the states found, or the state graph, to a file (`-dump`).
+    pub dump: Option<DumpOptions>,
+    /// Write a counterexample found as a TLA+ module to each of these
+    /// files (`-dumpTrace tla`).
+    pub dump_trace: Vec<PathBuf>,
+    /// Go on after an invariant's violation, reporting each violating
+    /// state as it is found (`-continue`), rather than stop at the first.
+    pub continue_after: bool,
     /// `-seed`, which `RandomElement` draws from (a simulation's own seed
     /// is [`Simulate::seed`]).
     pub seed: u64,
@@ -126,6 +135,9 @@ impl Default for Options {
             goals: Vec::new(),
             simulate: None,
             seed: 0,
+            continue_after: false,
+            dump: None,
+            dump_trace: Vec::new(),
         }
     }
 }
@@ -369,6 +381,9 @@ pub enum Event {
     ComputedInitialStates(u64),
     /// A simulation's periodic progress report.
     SimulationProgress(SimProgress),
+    /// An invariant violated with `-continue`: TLC's lines for it, its
+    /// behavior rebuilt; the search goes on.
+    Violation(Vec<String>),
     /// The search is done, and the liveness properties are being checked
     /// on its behavior graph.
     CheckingLiveness {
@@ -401,6 +416,57 @@ struct Search<'m, 'a, 'h> {
     goal_at: Vec<Option<Place>>,
     /// The widest level so far: its states and its blocks' bytes.
     widest: (usize, usize),
+    /// Violations found with `-continue`, to report at the batch's end.
+    violations: Vec<Violated>,
+    /// `-dump`'s file, being written.
+    dump: Option<Dump>,
+}
+
+/// An invariant's violation with `-continue`: the invariant, and where
+/// the violating state is, as a [`Stop`] says it.
+pub(super) struct Violated {
+    name: String,
+    initial: bool,
+    at: Option<Place>,
+    then: Option<State>,
+}
+
+/// The files a search writes at its end: `-dump`'s finished, and with
+/// `-dumpTrace tla` the counterexample of a violation, as TLC writes it.
+fn write_files(
+    search: &mut Search<'_, '_, '_>,
+    options: &Options,
+    model: &Model,
+    plan: &Plan<'_>,
+) -> Result<(), CheckError> {
+    if let Some(dump) = search.dump.take() {
+        dump.finish().map_err(CheckError::Dump)?;
+    }
+    if !matches!(
+        search.out.verdict,
+        Verdict::InvariantViolated(_)
+            | Verdict::InvariantViolatedInitial(_)
+            | Verdict::PropertyViolatedInitial(_)
+            | Verdict::ActionPropertyViolated(_)
+            | Verdict::Deadlock
+            | Verdict::TemporalViolated(_)
+    ) {
+        return Ok(());
+    }
+    for path in &options.dump_trace {
+        let name = path
+            .file_stem()
+            .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        let text = crate::dump::trace_module(
+            &name,
+            model,
+            &plan.actions,
+            &search.out.trace,
+            search.out.lasso.as_ref(),
+        );
+        std::fs::write(path, text).map_err(|e| CheckError::Dump(StoreError::io(path, &e)))?;
+    }
+    Ok(())
 }
 
 /// The empty set of seen states of a run with `options`, its runs in `dir`:
@@ -486,6 +552,10 @@ impl Search<'_, '_, '_> {
             let new = self.seen.insert(fp);
             if new {
                 recorded = Some(self.log.push(fp, ROOT).map_err(Self::failed)?);
+                if let Some(dump) = &mut self.dump {
+                    dump.initial(fp, &self.model.show_state(state))
+                        .map_err(Self::failed)?;
+                }
                 self.out.reached = self.out.reached.wrapping_add(fp);
                 self.out.distinct += 1;
                 self.out.depth = 1;
@@ -539,16 +609,29 @@ impl Search<'_, '_, '_> {
                 })
             });
         if unseen && let Some(found) = found {
-            let (error_in, verdict) = match found {
-                Ok(v) => (None, v),
-                Err((at, e)) => (at, Verdict::Error(e)),
-            };
-            return Err(Stop {
-                error_in,
-                verdict,
-                at: recorded,
-                then: recorded.is_none().then(|| self.model.keep(state)),
-            });
+            // With `-continue` a violated invariant is reported and the
+            // state queued like any other.
+            if let (true, Ok(Verdict::InvariantViolatedInitial(name))) =
+                (self.plan.continue_after, &found)
+            {
+                self.violations.push(Violated {
+                    name: name.clone(),
+                    initial: true,
+                    at: recorded,
+                    then: Some(self.model.keep(state)),
+                });
+            } else {
+                let (error_in, verdict) = match found {
+                    Ok(v) => (None, v),
+                    Err((at, e)) => (at, Verdict::Error(e)),
+                };
+                return Err(Stop {
+                    error_in,
+                    verdict,
+                    at: recorded,
+                    then: recorded.is_none().then(|| self.model.keep(state)),
+                });
+            }
         }
         let symmetric = self.plan.fingerprints.symmetric() && self.plan.view.is_none();
         let hashes = if self.plan.view.is_some() {
@@ -625,6 +708,8 @@ impl Search<'_, '_, '_> {
                     next,
                     out,
                     goal_at,
+                    violations,
+                    dump,
                     ..
                 } = self;
                 let (model, plan, pool): (&Model, &Plan<'_>, &rayon::ThreadPool) =
@@ -645,6 +730,9 @@ impl Search<'_, '_, '_> {
                     next,
                     out,
                     goal_at,
+                    violations,
+                    dump,
+                    model,
                 };
                 let finished = match following {
                     Some(following) => pool.in_place_scope(|scope| {
@@ -664,6 +752,7 @@ impl Search<'_, '_, '_> {
                     None => order.finish(batch, this, level, after, Some(pool)),
                 };
                 finished?;
+                self.report_violations(events);
                 self.between_batches()?;
                 set_stats(Stats {
                     initial: self.out.initial,
@@ -761,6 +850,34 @@ impl Search<'_, '_, '_> {
 
     /// The set of seen states at a batch boundary: moved into its table,
     /// or written as a run, on the workers' threads.
+    /// Each violation `-continue` went on after, its behavior rebuilt and
+    /// sent as TLC's lines.
+    fn report_violations(&mut self, events: &mut dyn FnMut(Event)) {
+        for v in std::mem::take(&mut self.violations) {
+            let (verdict, mut trace) = if v.initial {
+                let steps = v
+                    .then
+                    .map(|state| Step {
+                        label: "<Initial predicate>".to_owned(),
+                        state,
+                        alias: None,
+                        printed: Vec::new(),
+                    })
+                    .into_iter()
+                    .collect();
+                (Verdict::InvariantViolatedInitial(v.name), steps)
+            } else {
+                (Verdict::InvariantViolated(v.name), self.trace(v.at, v.then))
+            };
+            if let Some(alias) = self.plan.alias {
+                show_alias(self.model, alias, &mut trace);
+            }
+            events(Event::Violation(crate::report::violation_lines(
+                self.model, &verdict, &trace,
+            )));
+        }
+    }
+
     fn between_batches(&mut self) -> Result<(), Stop> {
         if let Some(e) = self.next.take_error() {
             return Err(Self::failed(e));
@@ -797,6 +914,7 @@ impl Search<'_, '_, '_> {
                 self.out.left = self.next.len() as u64 + u64::from(queued);
                 return Err(stop);
             }
+            self.report_violations(events);
         }
         self.out.initial = self.out.distinct;
         self.between_batches()?;
@@ -1065,6 +1183,13 @@ pub fn check(
         writer: None,
         goal_at: vec![None; options.goals.len()],
         widest: (0, 0),
+        violations: Vec::new(),
+        dump: options
+            .dump
+            .as_ref()
+            .map(|d| Dump::open(d, plan.actions.iter().map(|a| a.label.clone()).collect()))
+            .transpose()
+            .map_err(CheckError::Dump)?,
     };
     let recovered = match (&options.checkpoint, options.recover) {
         (Some(cfg), true) => {
@@ -1221,6 +1346,7 @@ pub fn check(
             }
         }
     }
+    write_files(&mut search, options, model, &plan)?;
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());
     search.memory_report();

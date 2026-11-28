@@ -198,3 +198,44 @@ fn check____each_level_expanded____is_reported_with_its_counts() {
         (0, outcome.distinct, outcome.generated)
     );
 }
+
+#[test]
+fn check____continue____reports_each_violating_state_in_tlc_s_order_and_goes_on() {
+    let (model, config) = model("Continued", "Continued");
+
+    // TLC 2026.02.28 with -continue: six states, each under the first
+    // invariant it violates, in this order; no error, 18 generated, 12
+    // distinct, depth 6. The same at any batch size and worker count.
+    for (batch, workers) in [(1, 1), (1, 3), (64, 3)] {
+        let options = Options {
+            continue_after: true,
+            batch,
+            workers,
+            ..Options::default()
+        };
+        let mut reported = Vec::new();
+        let got = check(&model, &config, &options, &mut |e| {
+            if let Event::Violation(lines) = e {
+                reported.push(lines);
+            }
+        })
+        .unwrap();
+
+        assert_eq!(got.verdict, Verdict::Pass);
+        assert_eq!(counts(&got), (1, 12, 18, 6));
+        let heads: Vec<&str> = reported.iter().map(|l| l[0].as_str()).collect();
+        assert_eq!(
+            heads,
+            [
+                "Error: Invariant NotTwo is violated.",
+                "Error: Invariant NoY is violated.",
+                "Error: Invariant NotTwo is violated.",
+                "Error: Invariant NoY is violated.",
+                "Error: Invariant NotTwo is violated.",
+                "Error: Invariant NoY is violated.",
+            ]
+        );
+        // The third: (2, 1), by x to 2 then y to 1.
+        assert_eq!(reported[2][reported[2].len() - 2], "/\\ x = 2\n/\\ y = 1");
+    }
+}

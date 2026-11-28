@@ -38,7 +38,9 @@ pub use encode::encode;
 pub use error::ValueError;
 pub use order::{tlc_cmp, tlc_eq, try_sort};
 pub use permute::permute;
-pub use set::{MAX_ELEMENTS, cardinality, contains, elements, for_each_combination};
+pub use set::{
+    MAX_ELEMENTS, cardinality, contains, elements, elements_in_tlc_order, for_each_combination,
+};
 pub use symbol::{Symbol, Symbols, model_type};
 pub use value::{
     BOOLEAN, Fcn, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, PairsIter, Value, Values,

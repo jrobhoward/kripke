@@ -25,6 +25,55 @@ All notable changes are recorded here. The format follows
   a trace check generates, are TLC's at each `-fp`. tlaplus/Examples'
   `EWD998ChanTrace` gives TLC's verdict and counts at `-fp` 0, 1, 7, 63
   and 100 (11,154 to 11,202 states generated, 659 distinct, depth 655).
+- TLC's `-dumpTrace tla FILE` (repeatable): a counterexample found (an
+  invariant's, a property's, a deadlock's, a liveness lasso's) written as
+  TLC writes it, a module of a `CounterExample` record of its states and
+  steps, the file relative to the specification's directory (probed
+  against TLC 2026.02.28 with CommunityModules on eight models, identical).
+  `-dumpTrace json` is refused: TLC 2026.02.28 fails writing it.
+- TLC's `-dump FILE` and `-dump dot[,colorize][,actionlabels][,constrained] FILE`: every
+  state found, in TLC's order, to `FILE.dump`, or the state graph to
+  `FILE.dot` in GraphViz's dot language, with TLC's edges, nodes, ranks,
+  colors and legend (probed against TLC 2026.02.28 on seven models in 37
+  forms; nodes are named by kripke's fingerprints, as TLC names them by
+  its own); with `constrained` the steps outside the constraints too, as
+  TLC draws them (an action constraint's step labeled with the first
+  action constraint, where TLC names the one that fails). `-dump` with
+  `-simulate` or `-recover` is refused.
+- TLC's `-continue`: every state that violates an invariant is reported as
+  TLC reports it during the search, an initial one included, with its
+  behavior, and the search goes on, ending with TLC's "No error has been
+  found." (exit 0) unless something else stops it (probed against TLC
+  2026.02.28; the same at any worker count). Refused with `-simulate`.
+- `-maxSetSize` is accepted; kripke keeps its own limit of 2^31 - 1
+  elements (DESIGN.md, "Differences from TLC").
+- TLC's `-inv EXPR` (repeatable) and `-postCondition M!OP`, as TLC reads
+  them (probed against TLC 2026.02.28): each expression an invariant after
+  the configuration's, named `__DebuggerExpr__` and the time as in TLC, an
+  expression that does not parse or name what exists refused in TLC's
+  words; `M` extended by the specification and `OP` checked after the search
+  before the configuration's `POSTCONDITION`, an `OP` that `M` lacks
+  refused as TLC refuses it (before the search, where TLC fails after it).
+  With kripke's own front end only.
+- 39 more CommunityModules operators natively, as TLC's Java overrides
+  compute them (probed against TLC 2026.02.28 with CommunityModules'
+  jar): SequencesExt's `SetToSeq`, `SetToSeqs`, `AllSubSeqs`, the folds,
+  the selections, `Contains`, `IsPrefix`, `LongestCommonPrefix`,
+  `RemoveFirst`, `RemoveFirstMatch`, `Suffixes`; FiniteSetsExt's `FoldSet`,
+  `Quantify`, `kSubset`; Functions' `FoldFunction`, `FoldFunctionOnSet`,
+  `IsInjective`, `AntiFunction`; Bitwise's operators; Combinatorics'
+  `choose`; DyadicRationals' `Reduce`; Statistics' `ChiSquare`; IOUtils'
+  `atoi`; Json's `ToJson`, `ToJsonArray`, `ToJsonObject`, `JsonSerialize`
+  and `ndJsonSerialize`. Their definitions were slow (`SetToSeq(1..9)` ran
+  out of memory, `FoldSet` of 100,000 numbers took minutes), errors (`atoi`,
+  `Not(-1)`, `choose(30, 15)`), placeholders (`ChiSquare`), or gave other
+  values: the folds took a set's elements in the reverse of TLC's order,
+  `AllSubSeqs` gave subsequences reversed, `shiftR` of a negative number
+  kept its sign. CBOR's, GraphViz's and SVG's operators whose definitions
+  are placeholders are refused by name.
+- `kSubset(k, S)`'s subsets are enumerated by quantifiers, `CHOOSE`,
+  `x' \in S` and printing in the order of TLC's override (`{1, 2}, {1, 3},
+  {2, 3}, {1, 4}`), so the states found and the counterexample are TLC's.
 - A filter over a set that cannot be listed (`{n \in Nat : n > x'}`) reading
   the state being built, inside a set of records or functions
   (`[a : {n \in Nat : n > x'}]`), tested as TLC tests it, where kripke tried

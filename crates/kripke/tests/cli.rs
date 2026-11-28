@@ -719,6 +719,40 @@ fn kripke____community_graph_operators____are_native_as_in_tlc() {
 }
 
 #[test]
+fn kripke____community_overridden_operators____give_tlc_s_values() {
+    let got = kripke("Overrides", "Overrides", &[]);
+
+    // TLC 2026.02.28 with CommunityModules' Java overrides: every ASSUME
+    // holds, 43 generated, 7 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("43 states generated, 7 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____ksubset_in_an_action____is_walked_in_tlc_s_order() {
+    let got = kripke("Overrides", "OverridesPicked", &[]);
+
+    // TLC 2026.02.28 with CommunityModules: {2, 3} is found first, after 4
+    // states generated, 2 left on the queue.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains(
+            "State 2: <Next line 56, col 37 to line 56, col 42 of module Overrides>\nx = {2, 3}\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("4 states generated, 4 distinct states found, 2 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -2357,4 +2391,199 @@ fn kripke____sigint_without_checkpoints____ends_the_run_at_once() {
     assert_eq!(got.status.signal(), Some(2));
     assert!(!stdout(&got).contains("The search was stopped"));
     assert!(!meta.join("checkpoint.json").exists());
+}
+
+/// kripke's own front end on `tests/specs/Counter`, with `extra` options.
+fn own(cfg: &str, extra: &[&str]) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-metadir")
+        .arg(dir.path())
+        .arg("-config")
+        .arg(repo().join(format!("tests/specs/{cfg}.cfg")))
+        .args(extra)
+        .arg(repo().join("tests/specs/Counter"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn kripke____inv_option____checks_the_expression_after_the_configuration_s() {
+    let got = own("Counter", &["-inv", "x < 2"]);
+
+    // TLC 2026.02.28: the expression is an invariant named by the time,
+    // violated in the third state.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(text.contains("Error: Invariant __DebuggerExpr__"), "{text}");
+    assert!(
+        text.contains("is violated.\nError: The behavior up to this point is:"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "State 3: <Next line 13, col 9 to line 13, col 39 of module Counter>\nx = 2\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____inv_option_that_does_not_parse____is_refused_in_tlc_s_words() {
+    let got = own("Counter", &["-inv", "x <"]);
+
+    // TLC 2026.02.28 prints its first sentence twice, without a space.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(150), "{text}");
+    assert!(
+        text.contains("Error: Parsing or semantic analysis failed.Parsing or semantic analysis failed.Syntax error while parsing breakpoint expression \"x <\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____post_condition_option____checks_the_module_s_operator_after_the_search() {
+    let holds = own("Counter", &["-postCondition", "CounterDone!Four"]);
+    let fails = own("Counter", &["-postCondition", "CounterDone!Five"]);
+
+    // TLC 2026.02.28: Four holds; Five is reported as a false assumption,
+    // exit 10.
+    assert_eq!(holds.status.code(), Some(0), "{}", stdout(&holds));
+    let text = stdout(&fails);
+    assert_eq!(fails.status.code(), Some(10), "{text}");
+    assert!(
+        text.contains(
+            "Error: Assumption line 5, col 9 to line 5, col 36 of module CounterDone is false."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____continue____prints_each_violation_then_tlc_s_pass() {
+    let got = kripke("Continued", "Continued", &["-continue"]);
+
+    // TLC 2026.02.28: six violations, each with its behavior, then "No
+    // error has been found." and exit 0.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text.matches(" is violated.\nError: The behavior up to this point is:\n")
+            .count(),
+        6,
+        "{text}"
+    );
+    assert!(
+        text.contains("Error: Invariant NotTwo is violated.\nError: The behavior up to this point is:\nState 1: <Initial predicate>\n/\\ x = 0\n/\\ y = 0\n\nState 2: <Next line 7, col 12 to line 7, col 45 of module Continued>\n/\\ x = 1\n/\\ y = 0\n\nState 3: <Next line 7, col 12 to line 7, col 45 of module Continued>\n/\\ x = 2\n/\\ y = 0\n\nError: Invariant NoY is violated."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Model checking completed. No error has been found."),
+        "{text}"
+    );
+    assert!(
+        text.contains("18 states generated, 12 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____dump____writes_the_states_as_tlc_writes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("states");
+
+    let got = kripke("Counter", "Counter", &["-dump", file.to_str().unwrap()]);
+
+    // TLC 2026.02.28 adds `.dump` and writes each state as found.
+    assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
+    let written = std::fs::read_to_string(dir.path().join("states.dump")).unwrap();
+    assert_eq!(
+        written,
+        "State 1:\nx = 0\n\nState 2:\nx = 1\n\nState 3:\nx = 2\n\nState 4:\nx = 3\n\n"
+    );
+}
+
+#[test]
+fn kripke____dump_dot____writes_the_state_graph_as_tlc_draws_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("graph");
+
+    let got = kripke(
+        "Continued",
+        "Continued",
+        &[
+            "-continue",
+            "-dump",
+            "dot,colorize,actionlabels",
+            file.to_str().unwrap(),
+        ],
+    );
+
+    // TLC 2026.02.28 (with -continue past the invariants): `.dot` added;
+    // an edge a step generated (17), a node a state (12), the initial one
+    // filled; ranks of the levels whose states have successors (the last
+    // one's has none); one action's definition, so no legend.
+    assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
+    let written = std::fs::read_to_string(dir.path().join("graph.dot")).unwrap();
+    assert!(written.starts_with("strict digraph DiskGraph {\nnode [shape=box,style=rounded]\nedge [colorscheme=\"paired12\"]\nnodesep=0.35;\nsubgraph cluster_graph {\ncolor=\"white\";\n"), "{written}");
+    assert_eq!(written.matches(" -> ").count(), 17, "{written}");
+    assert_eq!(
+        written
+            .matches("[label=\"Next\",color=\"2\",fontcolor=\"2\"];")
+            .count(),
+        17,
+        "{written}"
+    );
+    assert_eq!(written.matches("style = filled]").count(), 1, "{written}");
+    assert_eq!(written.matches(",tooltip=\"").count(), 11, "{written}");
+    assert_eq!(written.matches("{rank = same; ").count(), 5, "{written}");
+    assert!(written.ends_with(";}\n}\n}"), "{written}");
+    assert!(!written.contains("cluster_legend"), "{written}");
+}
+
+#[test]
+fn kripke____dump_trace_tla____writes_the_counterexample_as_tlc_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("found.tla");
+
+    let got = kripke(
+        "Counter",
+        "CounterSmall",
+        &["-dumpTrace", "tla", file.to_str().unwrap()],
+    );
+
+    // TLC 2026.02.28 with CommunityModules, byte for byte.
+    assert_eq!(got.status.code(), Some(12), "{}", stdout(&got));
+    let at = "[name |-> \"Next\", location |-> [beginLine |-> 13, beginColumn |-> 9, endLine |-> 13, endColumn |-> 39, module |-> \"Counter\"]]";
+    let want = format!(
+        "---- MODULE found ----\nLOCAL INSTANCE TLC\n\nCounterExample == \n\t[action |-> {{<<<<1, [x |-> 0]>>, {at}, <<2, [x |-> 1]>>>>, <<<<2, [x |-> 1]>>, {at}, <<3, [x |-> 2]>>>>, <<<<3, [x |-> 2]>>, {at}, <<4, [x |-> 3]>>>>}}, state |-> {{<<1, [x |-> 0]>>, <<2, [x |-> 1]>>, <<3, [x |-> 2]>>, <<4, [x |-> 3]>>}}]\n\n===="
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), want);
+}
+
+#[test]
+fn kripke____dump_dot_constrained____draws_the_steps_outside_the_constraints() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("graph");
+
+    let got = kripke(
+        "Constrained",
+        "Constrained",
+        &["-dump", "dot,constrained", file.to_str().unwrap()],
+    );
+
+    // TLC 2026.02.28: the step to x = 2 labeled with a newline and the
+    // constraint's place, x = 2 filled light yellow, x = 1 ranked.
+    assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
+    let written = std::fs::read_to_string(dir.path().join("graph.dot")).unwrap();
+    assert!(written.contains(" [label=\"\nline 8, col 10 to line 8, col 14 of module Constrained\",color=\"black\",fontcolor=\"black\"];\n"), "{written}");
+    assert!(
+        written.contains(
+            " [label=\"x = 2\",tooltip=\"x = 2\",style = filled, fillcolor=lightyellow];\n"
+        ),
+        "{written}"
+    );
+    assert_eq!(written.matches("{rank = same; ").count(), 2, "{written}");
 }

@@ -73,6 +73,10 @@ pub fn permute<'v>(
                     LazySet::Cap(permute(&a, map, arena)?, permute(&b, map, arena)?)
                 }
                 LazySet::Union(s) => LazySet::Union(permute(&s, map, arena)?),
+                LazySet::KSubset { k, base } => LazySet::KSubset {
+                    k,
+                    base: permute(&base, map, arena)?,
+                },
                 // Listed, then permuted as a set.
                 LazySet::Filter { .. } => {
                     let items = crate::set::enumerate(lazy, arena)?;

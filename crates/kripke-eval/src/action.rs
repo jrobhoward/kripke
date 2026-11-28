@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef};
-use kripke_value::{Bump, Value, elements, for_each_combination, tlc_eq};
+use kripke_value::{Bump, Value, elements, elements_in_tlc_order, for_each_combination, tlc_eq};
 
 use crate::error::{EvalError, Fail, Raised};
 use crate::eval::{Binding, Ctx, Env, Frames, Vars};
@@ -651,7 +651,7 @@ impl Model {
                         && part[slot].is_none()
                     {
                         let set = self.eval(set, env, Self::ctx(mode, part))?;
-                        let items = elements(&set, env.arena())
+                        let items = elements_in_tlc_order(&set, env.arena())
                             .map_err(|err| EvalError::value(&err, loc))?;
                         for &v in items {
                             self.assign(slot, v, part, k)?;

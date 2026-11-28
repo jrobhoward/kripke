@@ -194,6 +194,9 @@ impl Model {
                         _ => {}
                     }
                 }
+                if let Some(op) = crate::community::bind(module, name, def.params.len()) {
+                    return Some(StdOp::Community(op));
+                }
                 if let Some(u) = undirected {
                     match (name, def.params.len(), u) {
                         ("AreConnectedIn", 3, _) => return Some(StdOp::AreConnectedIn(u)),
@@ -844,6 +847,16 @@ const REFUSED_COMMUNITY: &[(&str, &str)] = &[
     ("CSV", "CSVWriteRecord"),
     ("CSV", "CSVRead"),
     ("CSV", "CSVRecords"),
+    // Placeholders for what the overrides compute with Java libraries:
+    // CBOR's encoding, SVG's strings and layouts, GraphViz's text.
+    ("CBOR", "ToCBOR"),
+    ("CBOR", "FromCBOR"),
+    ("CBOR", "CBORSerialize"),
+    ("CBOR", "CBORDeserialize"),
+    ("SVG", "SVGElemToString"),
+    ("SVG", "NodeOfRingNetwork"),
+    ("SVG", "NodesOfDirectedMultiGraph"),
+    ("GraphViz", "DotDiGraph"),
 ];
 
 fn intern_cfg(symbols: &mut Symbols, value: &CfgValue) {
