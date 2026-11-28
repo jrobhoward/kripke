@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use kripke_value::{Bump, Pairs, Value, tlc_eq};
+use kripke_value::{Bump, LazySet, Pairs, Value, tlc_eq};
 
 use super::{StdOp, apply};
 
@@ -172,4 +172,30 @@ fn apply____empty_record____is_the_empty_sequence_as_in_tlc() {
         "{:?}",
         got.1
     );
+}
+
+#[test]
+fn apply____print_of_a_set_tlc_cannot_list____is_an_error_printing_nothing() {
+    let nat = Value::Lazy(arena().alloc(LazySet::Nat));
+    let one = Value::Set(arena().alloc_slice_copy(&[int(1)]));
+    let cup = Value::Lazy(arena().alloc(LazySet::Cup(nat, one)));
+    let mut printed = 0;
+    let mut count = |_: &[Value<'static>]| printed += 1;
+
+    let got = [
+        apply(StdOp::PrintT, &[cup], arena(), &mut count, &|_| {
+            String::new()
+        })
+        .is_err(),
+        apply(StdOp::Print, &[one, cup], arena(), &mut count, &|_| {
+            String::new()
+        })
+        .is_err(),
+        apply(StdOp::PrintT, &[nat], arena(), &mut count, &|_| {
+            String::new()
+        })
+        .is_err(),
+    ];
+
+    assert_eq!((got, printed), ([true, true, false], 1));
 }

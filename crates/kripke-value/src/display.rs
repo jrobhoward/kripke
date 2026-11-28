@@ -7,6 +7,7 @@ use std::fmt::{self, Display, Formatter};
 
 use bumpalo::Bump;
 
+use crate::error::ValueError;
 use crate::set::{cardinality, elements, elements_in_tlc_order, enumerate};
 use crate::symbol::Symbols;
 use crate::value::{LazySet, Value};
@@ -29,6 +30,55 @@ impl<'v> Value<'v> {
             value: *self,
             symbols,
         }
+    }
+
+    /// Whether TLC prints the value (`Print`, `PrintT`, `ToString`)
+    /// rather than failing: it lists a union, intersection, difference,
+    /// `UNION` or filter, and counts a `SUBSET`, `kSubset`, set of
+    /// functions, records or tuples to decide whether to list it, at any
+    /// depth of the value.
+    ///
+    /// # Errors
+    ///
+    /// The error listing or counting meets, in kripke's words:
+    /// [`ValueError::Infinite`] for a set over an infinite one (where TLC
+    /// says it is not enumerable, or cannot count the elements of `Nat`),
+    /// [`ValueError::TooLarge`] for one listed past kripke's limit, which
+    /// TLC goes through however long that takes.
+    pub fn printable(&self) -> Result<(), ValueError> {
+        printable(self, &Bump::new())
+    }
+}
+
+/// [`Value::printable`] in `arena`.
+fn printable<'v>(value: &Value<'v>, arena: &'v Bump) -> Result<(), ValueError> {
+    let all = |items: &[Value<'v>]| items.iter().try_for_each(|v| printable(v, arena));
+    match value {
+        Value::Set(items) | Value::Tuple(items) => all(items),
+        Value::Record(fields) => fields.iter().try_for_each(|(_, v)| printable(v, arena)),
+        Value::Fcn(fcn) => {
+            all(fcn.domain)?;
+            all(fcn.values)
+        }
+        Value::Lazy(lazy) => match listed(value, lazy, arena)? {
+            Some(items) => all(items),
+            // Printed as written: its parts are printed.
+            None => match lazy {
+                LazySet::Seq(set) | LazySet::Subset(set) | LazySet::KSubset { base: set, .. } => {
+                    printable(set, arena)
+                }
+                LazySet::Functions { domain, range } => {
+                    printable(domain, arena)?;
+                    printable(range, arena)
+                }
+                LazySet::Records(fields) => {
+                    fields.iter().try_for_each(|(_, set)| printable(set, arena))
+                }
+                LazySet::Product(sets) => all(sets),
+                _ => Ok(()),
+            },
+        },
+        _ => Ok(()),
     }
 }
 
@@ -64,32 +114,55 @@ fn string(f: &mut Formatter<'_>, text: &str) -> fmt::Result {
     f.write_str("\"")
 }
 
-/// TLC's `enumBound`: a set of subsets, functions, records or tuples is
-/// printed by its elements only below this many.
+/// TLC's `enumBound`: a set of functions, records or tuples is printed by
+/// its elements only below this many.
 const ENUM_BOUND: u64 = 2000;
+
+/// A `SUBSET` or `kSubset` is printed by its elements only when its base
+/// has fewer elements than this (probed against TLC 2026.02.28: `SUBSET
+/// (1..6)` listed, `SUBSET (1..7)` and `kSubset(2, 1..7)` printed as
+/// `SUBSET (1..7)`).
+const SUBSET_BOUND: u64 = 7;
 
 /// A lazy set's elements, as TLC prints the set (its `expand`, the
 /// default, read from TLC's `toString` of each kind): a union,
-/// intersection, difference, `UNION` or filter whenever they can be
-/// listed; a `SUBSET`, set of functions, records or tuples when it has
-/// fewer than [`ENUM_BOUND`] elements; `None` to print it as written.
-fn listed<'v>(set: &Value<'v>, lazy: &LazySet<'v>, arena: &'v Bump) -> Option<&'v [Value<'v>]> {
+/// intersection, difference, `UNION` or filter always; a set of
+/// functions, records or tuples when it has fewer than [`ENUM_BOUND`]
+/// elements; a `SUBSET` or `kSubset` when its base has fewer than
+/// [`SUBSET_BOUND`]; `Ok(None)` to print it as written. An error where
+/// TLC's printing fails ([`Value::printable`]).
+fn listed<'v>(
+    set: &Value<'v>,
+    lazy: &LazySet<'v>,
+    arena: &'v Bump,
+) -> Result<Option<&'v [Value<'v>]>, ValueError> {
+    // Whether a count is below `bound`; a set past kripke's limit is
+    // printed as written, as TLC prints it, and an infinite one fails.
+    let below = |count: Result<Option<u64>, ValueError>, bound: u64| match count {
+        Ok(Some(n)) => Ok(n < bound),
+        Ok(None) | Err(ValueError::TooLarge(_)) => Ok(false),
+        Err(e) => Err(e),
+    };
     match lazy {
-        LazySet::Subset(_)
-        | LazySet::Functions { .. }
-        | LazySet::Records(_)
-        | LazySet::Product(_) => match cardinality(set) {
-            Ok(Some(n)) if n < ENUM_BOUND => elements(set, arena).ok(),
-            _ => None,
-        },
+        LazySet::Subset(base) if below(cardinality(base), SUBSET_BOUND)? => {
+            elements(set, arena).map(Some)
+        }
+        // In the order TLC's override lists them.
+        LazySet::KSubset { base, .. } if below(cardinality(base), SUBSET_BOUND)? => {
+            elements_in_tlc_order(set, arena).map(Some)
+        }
+        LazySet::Functions { .. } | LazySet::Records(_) | LazySet::Product(_)
+            if below(cardinality(set), ENUM_BOUND)? =>
+        {
+            elements(set, arena).map(Some)
+        }
         LazySet::Cup(..)
         | LazySet::Cap(..)
         | LazySet::Diff(..)
         | LazySet::Union(_)
-        | LazySet::Filter { .. } => enumerate(lazy, arena).ok(),
-        // In the order TLC's override lists them.
-        LazySet::KSubset { .. } => elements_in_tlc_order(set, arena).ok(),
-        _ => None,
+        | LazySet::Filter { .. } => enumerate(lazy, arena).map(Some),
+        LazySet::Unkept => Err(ValueError::Unkept),
+        _ => Ok(None),
     }
 }
 
@@ -178,9 +251,11 @@ impl Display for Shown<'_> {
             }
             Value::Lazy(lazy) => {
                 let scratch = Bump::new();
+                // A value [`Value::printable`] refuses is printed as
+                // written where nothing checked it first.
                 match listed(&self.value, lazy, &scratch) {
-                    Some(items) => Value::Set(items).show(s).fmt(f),
-                    None => self.written(f, lazy),
+                    Ok(Some(items)) => Value::Set(items).show(s).fmt(f),
+                    Ok(None) | Err(_) => self.written(f, lazy),
                 }
             }
         }
@@ -196,7 +271,12 @@ impl Shown<'_> {
             LazySet::Int => f.write_str("Int"),
             LazySet::Strings => f.write_str("STRING"),
             LazySet::Seq(set) => write!(f, "Seq({})", set.show(s)),
-            LazySet::Subset(set) => write!(f, "SUBSET {}", set.show(s)),
+            // TLC prints a `kSubset` as the `SUBSET` of its base, and an
+            // interval there in parentheses.
+            LazySet::Subset(set) | LazySet::KSubset { base: set, .. } => match set {
+                Value::Interval(lo, hi) if lo <= hi => write!(f, "SUBSET ({lo}..{hi})"),
+                _ => write!(f, "SUBSET {}", set.show(s)),
+            },
             LazySet::Functions { domain, range } => {
                 write!(f, "[{} -> {}]", domain.show(s), range.show(s))
             }
@@ -206,16 +286,19 @@ impl Shown<'_> {
                     if i > 0 {
                         f.write_str(", ")?;
                     }
-                    write!(f, "{} : {}", s.text(*name), set.show(s))?;
+                    write!(f, "{}: {}", s.text(*name), set.show(s))?;
                 }
                 f.write_str("]")
             }
-            LazySet::Product(sets) => list(f, s, sets.iter(), " \\X "),
+            LazySet::Product(sets) => {
+                f.write_str("(")?;
+                list(f, s, sets.iter(), " \\X ")?;
+                f.write_str(")")
+            }
             LazySet::Cup(a, b) => write!(f, "({} \\cup {})", a.show(s), b.show(s)),
             LazySet::Cap(a, b) => write!(f, "({} \\cap {})", a.show(s), b.show(s)),
             LazySet::Diff(a, b) => write!(f, "({} \\ {})", a.show(s), b.show(s)),
             LazySet::Union(set) => write!(f, "UNION {}", set.show(s)),
-            LazySet::KSubset { k, base } => write!(f, "kSubset({k}, {})", base.show(s)),
             LazySet::Filter { domain, .. } => {
                 write!(f, "{{x \\in {} : ...}}", domain.show(s))
             }

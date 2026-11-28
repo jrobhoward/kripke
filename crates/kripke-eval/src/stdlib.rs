@@ -319,12 +319,18 @@ pub(crate) fn apply<'v>(
             }
             Value::function(pairs)?
         }
+        // Each value checked first, where TLC's printing fails.
         StdOp::Print => {
-            print(&[*a(0)?, *a(1)?]);
-            *a(1)?
+            let (out, val) = (*a(0)?, *a(1)?);
+            out.printable()?;
+            val.printable()?;
+            print(&[out, val]);
+            val
         }
         StdOp::PrintT => {
-            print(&[*a(0)?]);
+            let out = *a(0)?;
+            out.printable()?;
+            print(&[out]);
             Value::TRUE
         }
         StdOp::TlcEval => *a(0)?,

@@ -115,10 +115,13 @@ fn show____every_set_kept_as_a_description____prints_as_tlc_prints_it() {
     let nat = vlazy(LazySet::Nat);
     let fields: &'static [_] = Box::leak(Box::new([(f, one)]));
     let sets: &'static [_] = Box::leak(Box::new([one, two]));
-    // Listed where TLC lists it (a set of subsets, functions, records or
-    // tuples below 2000 elements, any other set that can be listed),
-    // written where it is infinite or at the bound (`SUBSET 1..11` has
-    // 2048 elements).
+    let wide: &'static [_] =
+        Box::leak(Box::new([Value::Interval(1, 100), Value::Interval(1, 100)]));
+    let wide_fields: &'static [_] = Box::leak(Box::new([(f, Value::Interval(1, 3000))]));
+    // Listed where TLC lists it (a set of functions, records or tuples
+    // below 2000 elements, a `SUBSET` of fewer than 7, any other set that
+    // can be listed), written where it is infinite or at the bound, as TLC
+    // writes it (probed against TLC 2026.02.28).
     let cases = [
         (nat, "Nat"),
         (vlazy(LazySet::Int), "Int"),
@@ -127,8 +130,21 @@ fn show____every_set_kept_as_a_description____prints_as_tlc_prints_it() {
         (vlazy(LazySet::Subset(two)), "{{}, {1}, {2}, {1, 2}}"),
         (
             vlazy(LazySet::Subset(Value::Interval(1, 11))),
-            "SUBSET 1..11",
+            "SUBSET (1..11)",
         ),
+        (
+            vlazy(LazySet::Subset(Value::Interval(1, 7))),
+            "SUBSET (1..7)",
+        ),
+        (
+            vlazy(LazySet::KSubset {
+                k: 2,
+                base: Value::Interval(1, 7),
+            }),
+            "SUBSET (1..7)",
+        ),
+        (vlazy(LazySet::Records(wide_fields)), "[f: 1..3000]"),
+        (vlazy(LazySet::Product(wide)), "(1..100 \\X 1..100)"),
         (
             vlazy(LazySet::Functions {
                 domain: one,
@@ -151,6 +167,53 @@ fn show____every_set_kept_as_a_description____prints_as_tlc_prints_it() {
     for (value, expected) in cases {
         assert_eq!(value.show(&symbols).to_string(), expected);
     }
+}
+
+#[test]
+fn printable____sets_tlc_cannot_list_or_count____are_errors() {
+    let nat = vlazy(LazySet::Nat);
+    let one = vset(vec![Value::Int(1)]).unwrap();
+    let cases = [
+        vlazy(LazySet::Cup(nat, one)),
+        vlazy(LazySet::Diff(nat, one)),
+        vlazy(LazySet::Subset(vlazy(LazySet::Strings))),
+        vlazy(LazySet::KSubset { k: 2, base: nat }),
+        vlazy(LazySet::Functions {
+            domain: nat,
+            range: one,
+        }),
+        vlazy(LazySet::Unkept),
+        vset(vec![vlazy(LazySet::Cup(nat, one))]).unwrap(),
+        vtuple(vec![
+            Value::Int(1),
+            vlazy(LazySet::Seq(vlazy(LazySet::Diff(nat, one)))),
+        ]),
+    ];
+
+    let got: Vec<bool> = cases.iter().map(|v| v.printable().is_err()).collect();
+
+    assert_eq!(got, vec![true; cases.len()]);
+}
+
+#[test]
+fn printable____sets_tlc_prints____are_accepted() {
+    let nat = vlazy(LazySet::Nat);
+    let one = vset(vec![Value::Int(1)]).unwrap();
+    let cases = [
+        nat,
+        vlazy(LazySet::Seq(nat)),
+        vlazy(LazySet::Cap(nat, one)),
+        vlazy(LazySet::Subset(Value::Interval(1, 40))),
+        vlazy(LazySet::Functions {
+            domain: Value::Interval(1, 20),
+            range: Value::Interval(1, 20),
+        }),
+        vtuple(vec![one, vlazy(LazySet::Subset(one))]),
+    ];
+
+    let got: Vec<bool> = cases.iter().map(|v| v.printable().is_ok()).collect();
+
+    assert_eq!(got, vec![true; cases.len()]);
 }
 
 #[test]

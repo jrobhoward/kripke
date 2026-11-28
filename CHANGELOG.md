@@ -1043,6 +1043,15 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `Print`, `PrintT` and `ToString` of a set TLC cannot list or count are
+  errors, as in TLC: a filter, `\cup`, `\cap`, `\` or `UNION` over an
+  infinite set, a `SUBSET`, `kSubset` or set of functions, records or
+  tuples of one, and a filter past kripke's limit on a set's size (kripke
+  printed them as written, `{x \in Nat : ...}`, so `CarTalkPuzzle` Model_3
+  passed in 0.1 s where TLC goes through 121^5 functions). A `SUBSET` or
+  `kSubset` is listed only when its base has fewer than 7 elements, and
+  `SUBSET (1..7)`, `[a: S]` and `(A \X B)` are written as TLC writes them.
+  50 probes identical to TLC 2026.02.28 but for the errors' words.
 - A counterexample's rebuild ends where a trace log's parents go round
   (one only a log past its checkpoint's digest could hold); it went on
   for ever. A fuzz target, `run_files`, reads the queue's blocks, saved

@@ -1444,7 +1444,9 @@ impl Model {
                 let [a] = args else {
                     return Err(fail("ToString takes one argument".to_owned()));
                 };
-                let shown = self.arg_value(a, env, ctx)?.show(&self.symbols).to_string();
+                let value = self.arg_value(a, env, ctx)?;
+                value.printable().map_err(|e| EvalError::value(&e, loc))?;
+                let shown = value.show(&self.symbols).to_string();
                 Ok(Value::text(&shown, &self.symbols, env.arena()))
             }
             // `Len`, `Tail` and `SubSeq` of a string, which TLC takes as
