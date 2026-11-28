@@ -1005,6 +1005,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- On Windows, the terminal view's free disk space for a directory not made
+  yet: its nearest ancestor is made absolute rather than canonical, whose
+  verbatim form (`\\?\C:\...`) no disk's mount point is a prefix of, so
+  none was found (two tests failed on `windows-latest`).
 - What is left of the next-state action once every primed variable has its
   value is evaluated, not walked, as TLC's `getNextStatesAllAssigned`
   evaluates it, as the initial predicate already was: a `\/` there (or in
