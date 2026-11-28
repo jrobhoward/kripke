@@ -1520,6 +1520,30 @@ fn kripke____definitions_in_a_loop_over_next_values____tlcs_states() {
 }
 
 #[test]
+fn kripke____definitions_in_an_actions_exists____tlcs_states() {
+    let dir = repo().join("crates/kripke/tests/loopkept");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("LoopKeptE.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("LoopKeptE.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (2026-11-28).
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("131 states generated, 25 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____definitions_that_print____evaluated_once_or_at_each_use_as_tlc() {
     let dir = repo().join("crates/kripke/tests/printed");
     let meta = tempfile::tempdir().unwrap();
