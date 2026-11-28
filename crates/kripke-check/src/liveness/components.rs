@@ -61,8 +61,23 @@ impl<'b> Edges<'b> {
         self.own.len()
     }
 
-    fn row(&self, i: u32) -> &'b [u64] {
+    /// Row `i` of the graph's table of conditions; empty for [`NONE`].
+    pub(super) fn row(&self, i: u32) -> &'b [u64] {
         self.table.get(i as usize).map_or(&[][..], |b| &b[..])
+    }
+
+    /// State `s`'s steps as their targets, their conditions' indices in the
+    /// table and their targets' own conditions; `None` past the last state.
+    fn get_ids(&self, s: usize) -> Option<impl Iterator<Item = (usize, u32, &'b [u64])> + '_> {
+        let (start, end) = (*self.starts.get(s)?, *self.starts.get(s + 1)?);
+        Some((start..end).map(move |i| {
+            let w = self.to[i];
+            let target = match self.target[i] {
+                NONE => self.own.get(w).map_or(&[][..], |&o| self.row(o)),
+                t => self.row(t),
+            };
+            (w, self.bits[i], target)
+        }))
     }
 
     /// State `s`'s steps; `None` past the last state.
@@ -116,6 +131,96 @@ impl<'b> Product<'_, 'b> {
                     .map(move |&m| (w * self.k + m, bits))
             })
             .collect()
+    }
+}
+
+impl Product<'_, '_> {
+    /// [`Product::succ`] with each step's conditions as their index in the
+    /// graph's table rather than the row ([`Edges::row`] reads it).
+    pub(super) fn succ_ids(&self, v: usize, ok: &dyn Fn(&[u64]) -> bool) -> Vec<(usize, u32)> {
+        let (s, t) = (v / self.k, v % self.k);
+        let (Some(out), Some(node)) = (self.edges.get_ids(s), self.tableau.nodes.get(t)) else {
+            return Vec::new();
+        };
+        let nodes = &self.tableau.nodes;
+        out.filter(|&(_, bits, _)| {
+            let row = self.edges.row(bits);
+            bit(row, node.init_cond) && ok(row)
+        })
+        .flat_map(|(w, bits, target)| {
+            node.next
+                .iter()
+                .filter(move |&&m| nodes.get(m).is_some_and(|n| bit(target, n.init_cond)))
+                .map(move |&m| (w * self.k + m, bits))
+        })
+        .collect()
+    }
+}
+
+/// A strongly connected component's own steps, by each node's index in it,
+/// in arrays (a step a target and a table index, 12 bytes, where a vector
+/// a node of 24-byte steps took a vector's header, its allocation and its
+/// slack besides): what [`cycle`] and [`way`] walk.
+pub(super) struct Inner<'g, 'b> {
+    starts: Vec<usize>,
+    to: Vec<usize>,
+    bits: Vec<u32>,
+    edges: &'g Edges<'b>,
+}
+
+impl<'g, 'b> Inner<'g, 'b> {
+    /// The steps of `nodes` that stay among them and meet `ok`.
+    pub(super) fn new(
+        product: &Product<'g, 'b>,
+        nodes: &[usize],
+        ok: &dyn Fn(&[u64]) -> bool,
+    ) -> Self {
+        // Each node's index, by a binary search of the nodes sorted.
+        let mut sorted: Vec<(usize, usize)> =
+            nodes.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+        sorted.sort_unstable();
+        let local = |w: usize| {
+            sorted
+                .binary_search_by_key(&w, |&(v, _)| v)
+                .ok()
+                .map(|k| sorted[k].1)
+        };
+        let mut inner = Self {
+            starts: Vec::with_capacity(nodes.len() + 1),
+            to: Vec::new(),
+            bits: Vec::new(),
+            edges: product.edges,
+        };
+        inner.starts.push(0);
+        for &v in nodes {
+            for (w, bits) in product.succ_ids(v, ok) {
+                if let Some(i) = local(w) {
+                    inner.to.push(i);
+                    inner.bits.push(bits);
+                }
+            }
+            inner.starts.push(inner.to.len());
+        }
+        inner
+    }
+
+    /// How many nodes.
+    pub(super) fn len(&self) -> usize {
+        self.starts.len().saturating_sub(1)
+    }
+
+    /// Whether no step stays inside.
+    pub(super) fn no_steps(&self) -> bool {
+        self.to.is_empty()
+    }
+
+    /// Node `v`'s steps: each target's index and the step's conditions.
+    pub(super) fn out(&self, v: usize) -> impl Iterator<Item = (usize, &'b [u64])> + '_ {
+        let (start, end) = (
+            self.starts.get(v).copied().unwrap_or(0),
+            self.starts.get(v + 1).copied().unwrap_or(0),
+        );
+        (start..end).map(move |i| (self.to[i], self.edges.row(self.bits[i])))
     }
 }
 
@@ -212,7 +317,7 @@ pub(super) type StepTest<'w> = Box<dyn Fn(&[u64]) -> bool + 'w>;
 /// A cycle from node 0 of a strongly connected component back to it, at
 /// least one step, through each of `wants`; `inner` gives each node's
 /// steps inside the component. Its nodes after the first, the last 0.
-pub(super) fn cycle(wants: &[Want<'_>], inner: &[Vec<(usize, &[u64])>]) -> Option<Vec<usize>> {
+pub(super) fn cycle(wants: &[Want<'_>], inner: &Inner<'_, '_>) -> Option<Vec<usize>> {
     let mut cycle: Vec<usize> = Vec::new();
     let mut cur = 0;
     let met = |cycle: &[usize], want: &Want<'_>| match want {
@@ -220,7 +325,7 @@ pub(super) fn cycle(wants: &[Want<'_>], inner: &[Vec<(usize, &[u64])>]) -> Optio
         Want::Step(ok) => {
             let mut from = 0;
             cycle.iter().any(|&to| {
-                let hit = inner[from].iter().any(|(w, bits)| *w == to && ok(bits));
+                let hit = inner.out(from).any(|(w, bits)| w == to && ok(bits));
                 from = to;
                 hit
             })
@@ -232,9 +337,8 @@ pub(super) fn cycle(wants: &[Want<'_>], inner: &[Vec<(usize, &[u64])>]) -> Optio
         }
         match want {
             Want::Step(ok) => {
-                let (a, b) = inner.iter().enumerate().find_map(|(v, out)| {
-                    out.iter().find(|(_, bits)| ok(bits)).map(|(w, _)| (v, *w))
-                })?;
+                let (a, b) = (0..inner.len())
+                    .find_map(|v| inner.out(v).find(|(_, bits)| ok(bits)).map(|(w, _)| (v, w)))?;
                 if a != cur {
                     cycle.extend(way(inner, cur, a)?);
                 }
@@ -256,23 +360,23 @@ pub(super) fn cycle(wants: &[Want<'_>], inner: &[Vec<(usize, &[u64])>]) -> Optio
 
 /// A shortest way from `from` to `to` along `inner`'s steps, at least one
 /// step: its nodes after `from`.
-pub(super) fn way(inner: &[Vec<(usize, &[u64])>], from: usize, to: usize) -> Option<Vec<usize>> {
-    let mut prev: Vec<Option<usize>> = vec![None; inner.len()];
+pub(super) fn way(inner: &Inner<'_, '_>, from: usize, to: usize) -> Option<Vec<usize>> {
+    let mut prev: Vec<usize> = vec![NO_NODE; inner.len()];
     let mut queue = VecDeque::from([from]);
     while let Some(v) = queue.pop_front() {
-        for &(w, _) in &inner[v] {
+        for (w, _) in inner.out(v) {
             if w == to {
                 let mut out = vec![w];
                 let mut cur = v;
                 while cur != from {
                     out.push(cur);
-                    cur = prev[cur]?;
+                    cur = *prev.get(cur).filter(|&&p| p != NO_NODE)?;
                 }
                 out.reverse();
                 return Some(out);
             }
-            if w != from && prev[w].is_none() {
-                prev[w] = Some(v);
+            if w != from && prev[w] == NO_NODE {
+                prev[w] = v;
                 queue.push_back(w);
             }
         }

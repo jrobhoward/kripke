@@ -634,7 +634,7 @@ mod components;
 mod graph;
 mod saved;
 
-use components::{Edges, NO_NODE, Product, Reach, Want, components, cycle, within};
+use components::{Edges, Inner, NO_NODE, Product, Reach, Want, components, cycle, within};
 use graph::Early;
 pub(crate) use graph::Graph;
 

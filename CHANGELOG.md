@@ -589,6 +589,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The liveness check keeps a strongly connected component's own steps in
+  arrays (a step's target and a 4-byte index of its conditions) rather than
+  a vector of 24-byte steps for each node and a hash map of its nodes:
+  tlaplus/Examples' `EWD998` with `N = 3` peaks at 1.39 GB of heap where it
+  took 1.51 (heaptrack), and takes 32.5 to 37.3 s where it took 43.8 to
+  44.9, the same counts.
 - The liveness check at the end of a search keeps the behavior graph's
   steps in arrays (a step's target place and two table indices, 16 bytes,
   and 12 bytes a state) rather than a vector of 40-byte steps for each

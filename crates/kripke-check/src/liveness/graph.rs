@@ -365,18 +365,8 @@ impl Graph {
         taken: &[usize],
     ) -> Option<(Vec<Place>, Option<usize>)> {
         // The component's own steps, by node.
-        let local: HashMap<usize, usize> = nodes.iter().enumerate().map(|(i, &v)| (v, i)).collect();
-        let inner: Vec<Vec<(usize, &[u64])>> = nodes
-            .iter()
-            .map(|&v| {
-                product
-                    .succ(v, cycle_ok)
-                    .into_iter()
-                    .filter_map(|(w, bits)| Some((*local.get(&w)?, bits)))
-                    .collect()
-            })
-            .collect();
-        if inner.iter().all(Vec::is_empty) {
+        let inner = Inner::new(product, nodes, cycle_ok);
+        if inner.no_steps() {
             return None;
         }
         // What the cycle must pass through: a step meeting each
@@ -393,7 +383,7 @@ impl Graph {
             })));
         }
         if !wants.iter().all(|want| match want {
-            Want::Step(ok) => inner.iter().flatten().any(|(_, bits)| ok(bits)),
+            Want::Step(ok) => (0..inner.len()).any(|v| inner.out(v).any(|(_, bits)| ok(bits))),
             Want::Node(ok) => (0..inner.len()).any(ok),
         }) {
             return None;
