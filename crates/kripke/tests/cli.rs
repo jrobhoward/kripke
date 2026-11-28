@@ -1544,6 +1544,43 @@ fn kripke____definitions_in_an_actions_exists____tlcs_states() {
 }
 
 #[test]
+fn kripke____subsets_bounded_by_a_first_conjunct____tlcs_states_and_trace() {
+    let dir = repo().join("crates/kripke/tests/narrowed");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Narrowed.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("Narrowed.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (2026-11-28): its counts and its trace's states.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("25 states generated, 24 distinct states found, 21 states left on queue"),
+        "{text}"
+    );
+    let states: Vec<&str> = text.lines().filter(|l| l.starts_with("/\\ ")).collect();
+    assert_eq!(
+        states,
+        [
+            "/\\ s = {1, 3}",
+            "/\\ x = {}",
+            "/\\ s = {1, 3, 4}",
+            "/\\ x = {}",
+            "/\\ s = {1, 3, 4, 8}",
+            "/\\ x = {1, 3, 4, 7}",
+        ],
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____definitions_that_print____evaluated_once_or_at_each_use_as_tlc() {
     let dir = repo().join("crates/kripke/tests/printed");
     let meta = tempfile::tempdir().unwrap();

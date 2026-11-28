@@ -13,7 +13,7 @@
 use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
-use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef};
+use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef, ParamId};
 use kripke_value::{Bump, Value, elements, elements_in_tlc_order, for_each_combination, tlc_eq};
 
 use crate::error::{EvalError, Fail, Raised};
@@ -809,6 +809,7 @@ impl Model {
         if base.len() <= SUBSETS_WALKED || base.len() >= 64 {
             return Ok(None);
         }
+        let base = self.narrowed(base, *p, body, env, Self::ctx(mode, part));
         let mut failed = None;
         let _ = for_each_combination(base.len(), &mut |idx| {
             let subset = Value::Set(arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])));
@@ -826,6 +827,79 @@ impl Model {
         match failed {
             Some(e) => Err(e),
             None => Ok(Some(())),
+        }
+    }
+
+    /// `base`, the elements of `SUBSET S` in `\E p \in SUBSET S : body`,
+    /// narrowed to those in `E` when `body`'s first conjunct is
+    /// `p \subseteq E` and `E` names neither `p` nor anything that prints,
+    /// reads the run or draws at random: the subsets that conjunct leaves
+    /// are exactly those of the narrowed elements, gone through in the same
+    /// order (by size, then by their elements' places, which keep their
+    /// order among the fewer), `E` evaluated once rather than for each
+    /// subset (bosco's `Receive`). `base` as it is where `E` cannot be
+    /// evaluated here or an element cannot be looked for in it: the walk
+    /// then meets what it would have.
+    fn narrowed<'a, 'v>(
+        &'a self,
+        base: &'v [Value<'v>],
+        p: ParamId,
+        body: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> &'v [Value<'v>] {
+        let first = match body.as_apply() {
+            Some((OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), [Arg::Expr(x), ..], _)) => x,
+            _ => body,
+        };
+        let Some((OpRef::BuiltIn(BuiltIn::SubsetEq), [Arg::Expr(lhs), Arg::Expr(bound)], _)) =
+            first.as_apply()
+        else {
+            return base;
+        };
+        if !matches!(lhs.as_apply(), Some((OpRef::Param(q), [], [])) if q == p)
+            || !self.closed_pure(bound, p)
+        {
+            return base;
+        }
+        let Ok(bound) = self.eval(bound, env, ctx) else {
+            return base;
+        };
+        let arena = env.arena();
+        let mut kept = BumpVec::with_capacity_in(base.len(), arena);
+        for b in base {
+            match kripke_value::contains(&bound, b, arena) {
+                Ok(true) => kept.push(*b),
+                Ok(false) => {}
+                Err(_) => return base,
+            }
+        }
+        kept.into_bump_slice()
+    }
+
+    /// Whether `e` names neither parameter `p` nor anything impure
+    /// ([`Model::impure`]), nor a `LET` or an operator argument (not looked
+    /// into).
+    fn closed_pure(&self, e: &Expr, p: ParamId) -> bool {
+        let arg = |a: &Arg| match a {
+            Arg::Expr(x) => self.closed_pure(x, p),
+            Arg::Op { .. } => false,
+        };
+        match &e.kind {
+            ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => true,
+            ExprKind::Apply { op, args, bounds } => {
+                let own = match op {
+                    OpRef::Param(q) => *q != p,
+                    OpRef::Def(d) => !self.impure.get(d.index()).copied().unwrap_or(true),
+                    OpRef::Decl(_) | OpRef::BuiltIn(_) => true,
+                };
+                own && args.iter().all(arg)
+                    && bounds
+                        .iter()
+                        .all(|b| b.domain.as_ref().is_none_or(|d| self.closed_pure(d, p)))
+            }
+            ExprKind::Label { body, .. } => self.closed_pure(body, p),
+            ExprKind::Let { .. } | ExprKind::At { .. } | ExprKind::SubstIn { .. } => false,
         }
     }
 

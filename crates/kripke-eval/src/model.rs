@@ -94,6 +94,9 @@ pub struct Model {
     /// computed once as a constant, not replaced by the configuration, and
     /// reaching no operator that prints, reads the run or draws at random.
     pub(crate) memoizable: Vec<bool>,
+    /// The definitions that print, read the run's state or draw at random,
+    /// themselves or through what they use.
+    pub(crate) impure: Vec<bool>,
     /// The variables each definition reads, by slot, in its body or
     /// through the definitions and replaced constants it uses; `None`
     /// where it reads one without a slot of its own (an instance's,
@@ -309,6 +312,7 @@ impl Model {
             substituted,
             let_defs,
             memoizable: Vec::new(),
+            impure: Vec::new(),
             reads: Vec::new(),
             primes: Vec::new(),
             herd: Box::leak(Box::new(Herd::new())),
@@ -319,6 +323,7 @@ impl Model {
         // Once the configuration is bound and the specification's tree no
         // longer changes: its expressions are found by address.
         let impure = impure_defs(&model.spec);
+        model.impure.clone_from(&impure);
         let instantiated = |d: DefId| {
             instantiated
                 .get(model.spec.def(d).module.index())

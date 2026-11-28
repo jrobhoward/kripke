@@ -612,6 +612,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An action's `\E r \in SUBSET S` (of more than 2^6 subsets) whose first
+  conjunct is `r \subseteq E`, `E` not naming `r` and pure, goes through
+  the subsets of the elements of `S` in `E` only, in TLC's order, `E`
+  evaluated once: tlaplus/Examples' `bosco` takes 56.7 s on 8 workers
+  where it took 103.1 (TLC 107.4), the same counts.
 - The behavior graph a search with liveness properties keeps takes 20
   bytes a step where it took 24, a step's target's own state conditions
   kept apart and only under `SYMMETRY` or `VIEW`: tlaplus/Examples'
