@@ -809,10 +809,19 @@ impl Model {
         if base.len() <= SUBSETS_WALKED || base.len() >= 64 {
             return Ok(None);
         }
-        let base = self.narrowed(base, *p, body, env, Self::ctx(mode, part));
+        let Some((fixed, free)) = self.narrowed(base, *p, body, env, Self::ctx(mode, part)) else {
+            // No subset meets the bounds: nothing to walk.
+            return Ok(Some(()));
+        };
         let mut failed = None;
-        let _ = for_each_combination(base.len(), &mut |idx| {
-            let subset = Value::Set(arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])));
+        let mut chosen: Vec<usize> = Vec::with_capacity(base.len());
+        let _ = for_each_combination(free.len(), &mut |idx| {
+            // The fixed elements and the chosen free ones, in the base's order.
+            chosen.clear();
+            chosen.extend(fixed.iter().copied());
+            chosen.extend(idx.iter().map(|&i| free[i]));
+            chosen.sort_unstable();
+            let subset = Value::Set(arena.alloc_slice_fill_iter(chosen.iter().map(|&i| base[i])));
             let mark = env.mark();
             let walked = self.action(body, env.bind(*p, Binding::Value(subset)), mode, part, k);
             env.end(mark);
@@ -830,16 +839,19 @@ impl Model {
         }
     }
 
-    /// `base`, the elements of `SUBSET S` in `\E p \in SUBSET S : body`,
-    /// narrowed to those in `E` when `body`'s first conjunct is
-    /// `p \subseteq E` and `E` names neither `p` nor anything that prints,
-    /// reads the run or draws at random: the subsets that conjunct leaves
-    /// are exactly those of the narrowed elements, gone through in the same
-    /// order (by size, then by their elements' places, which keep their
-    /// order among the fewer), `E` evaluated once rather than for each
-    /// subset (bosco's `Receive`). `base` as it is where `E` cannot be
-    /// evaluated here or an element cannot be looked for in it: the walk
-    /// then meets what it would have.
+    /// The elements of `base` (those of `SUBSET S` in `\E p \in SUBSET S :
+    /// body`) every subset to walk has, and those it may have, by place in
+    /// `base`, from `body`'s leading conjuncts `p \subseteq E` (an element
+    /// not in `E` is never chosen) and `L \subseteq p` (an element of `L`
+    /// always is), `E` and `L` naming neither `p` nor anything that prints,
+    /// reads the run or draws at random. The subsets those conjuncts leave
+    /// are exactly these, gone through in the same order: by size, then by
+    /// their elements' places, which the smallest place two of them differ
+    /// in decides, always a free one (bosco's `Receive`). `None` when no
+    /// subset is left. A bound that cannot be evaluated here, or an element
+    /// that cannot be looked for, ends the narrowing where it is, so that
+    /// the walk meets what it would have.
+    #[allow(clippy::type_complexity)]
     fn narrowed<'a, 'v>(
         &'a self,
         base: &'v [Value<'v>],
@@ -847,34 +859,81 @@ impl Model {
         body: &'a Expr,
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
-    ) -> &'v [Value<'v>] {
-        let first = match body.as_apply() {
-            Some((OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), [Arg::Expr(x), ..], _)) => x,
-            _ => body,
-        };
-        let Some((OpRef::BuiltIn(BuiltIn::SubsetEq), [Arg::Expr(lhs), Arg::Expr(bound)], _)) =
-            first.as_apply()
-        else {
-            return base;
-        };
-        if !matches!(lhs.as_apply(), Some((OpRef::Param(q), [], [])) if q == p)
-            || !self.closed_pure(bound, p)
-        {
-            return base;
-        }
-        let Ok(bound) = self.eval(bound, env, ctx) else {
-            return base;
+    ) -> Option<(Vec<usize>, Vec<usize>)> {
+        let mut fixed: Vec<usize> = Vec::new();
+        let mut free: Vec<usize> = (0..base.len()).collect();
+        let conjuncts: Vec<&Expr> = match body.as_apply() {
+            Some((OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), args, _)) => args
+                .iter()
+                .map_while(|a| match a {
+                    Arg::Expr(x) => Some(x),
+                    Arg::Op { .. } => None,
+                })
+                .collect(),
+            _ => vec![body],
         };
         let arena = env.arena();
-        let mut kept = BumpVec::with_capacity_in(base.len(), arena);
-        for b in base {
-            match kripke_value::contains(&bound, b, arena) {
-                Ok(true) => kept.push(*b),
-                Ok(false) => {}
-                Err(_) => return base,
+        let is_p = |e: &Expr| matches!(e.as_apply(), Some((OpRef::Param(q), [], [])) if q == p);
+        for c in conjuncts {
+            let Some((OpRef::BuiltIn(BuiltIn::SubsetEq), [Arg::Expr(lhs), Arg::Expr(rhs)], _)) =
+                c.as_apply()
+            else {
+                break;
+            };
+            if is_p(lhs) && self.closed_pure(rhs, p) {
+                // An upper bound: the elements outside it go.
+                let Ok(upper) = self.eval(rhs, env, ctx) else {
+                    break;
+                };
+                let inside = |i: usize| kripke_value::contains(&upper, &base[i], arena);
+                if fixed.iter().any(|&i| !matches!(inside(i), Ok(true))) {
+                    if fixed.iter().any(|&i| inside(i).is_err()) {
+                        break;
+                    }
+                    return None;
+                }
+                let mut kept = Vec::with_capacity(free.len());
+                for &i in &free {
+                    match inside(i) {
+                        Ok(true) => kept.push(i),
+                        Ok(false) => {}
+                        Err(_) => return Some((fixed, free)),
+                    }
+                }
+                free = kept;
+            } else if is_p(rhs) && self.closed_pure(lhs, p) {
+                // A lower bound: its elements are always chosen.
+                let Ok(lower) = self.eval(lhs, env, ctx) else {
+                    break;
+                };
+                let Ok(needed) = elements(&lower, arena) else {
+                    break;
+                };
+                for l in needed {
+                    let mut at = None;
+                    for (i, b) in base.iter().enumerate() {
+                        match tlc_eq(b, l, arena) {
+                            Ok(true) => {
+                                at = Some(i);
+                                break;
+                            }
+                            Ok(false) => {}
+                            Err(_) => return Some((fixed, free)),
+                        }
+                    }
+                    let i = at?;
+                    if let Some(k) = free.iter().position(|&f| f == i) {
+                        free.remove(k);
+                        fixed.push(i);
+                    } else if !fixed.contains(&i) {
+                        return None;
+                    }
+                }
+            } else {
+                break;
             }
         }
-        kept.into_bump_slice()
+        Some((fixed, free))
     }
 
     /// Whether `e` names neither parameter `p` nor anything impure
