@@ -1005,6 +1005,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `scripts/check.sh deny` checks `examples/` without `--config`, which
+  cargo-deny 0.22 no longer takes after `check`; it finds the repository's
+  `deny.toml` above `examples/` by itself (the CI job installs the latest
+  cargo-deny and failed).
 - On Windows, the terminal view's free disk space for a directory not made
   yet: its nearest ancestor is made absolute rather than canonical, whose
   verbatim form (`\\?\C:\...`) no disk's mount point is a prefix of, so
