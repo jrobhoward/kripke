@@ -640,5 +640,5 @@ The 16-core machine shared with a second session's runs and examples A/Bs (load 
 - **`MCInnerSerial`:** quantifiers and filters over a large `SUBSET` one subset at a time in a scratch arena (ROADMAP X2); the same counts. Its time beside the other session's runs says nothing yet about its time idle.
 - **`EnvironmentController`:** the next-state action evaluated once every variable has its value, as TLC's `getNextStatesAllAssigned`; before, a `\/` inside `\A m \in inTransit'` after the assignments gave a successor per true disjunct. The same distinct states.
 - **`TLCSailfish2`:** memory from a variable whose table grew with the states found now keeping its values in the rows (D5); pace from operator arguments no longer checked for functions over sets that cannot be listed. At about 0.82 of TLC's pace at one worker with a build without profile guidance, and 1.10 times it with the profile-guided build (`scripts/pgo.sh`), the two run side by side.
-- **`VoteProof`:** TLC walks an action's application of a function it has not made yet; kripke evaluates it, so it generates fewer states (ROADMAP "States generated, the rest").
+- **`VoteProof`:** TLC walks an action's application of a function it has not made yet; kripke evaluates it, so it generates fewer states, on purpose (DESIGN.md, "Differences from TLC").
 
