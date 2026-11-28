@@ -2398,3 +2398,23 @@ fn kripke____dump_dot____writes_the_state_graph_as_tlc_draws_it() {
     assert!(written.ends_with(";}\n}\n}"), "{written}");
     assert!(!written.contains("cluster_legend"), "{written}");
 }
+
+#[test]
+fn kripke____dump_trace_tla____writes_the_counterexample_as_tlc_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("found.tla");
+
+    let got = kripke(
+        "Counter",
+        "CounterSmall",
+        &["-dumpTrace", "tla", file.to_str().unwrap()],
+    );
+
+    // TLC 2026.02.28 with CommunityModules, byte for byte.
+    assert_eq!(got.status.code(), Some(12), "{}", stdout(&got));
+    let at = "[name |-> \"Next\", location |-> [beginLine |-> 13, beginColumn |-> 9, endLine |-> 13, endColumn |-> 39, module |-> \"Counter\"]]";
+    let want = format!(
+        "---- MODULE found ----\nLOCAL INSTANCE TLC\n\nCounterExample == \n\t[action |-> {{<<<<1, [x |-> 0]>>, {at}, <<2, [x |-> 1]>>>>, <<<<2, [x |-> 1]>>, {at}, <<3, [x |-> 2]>>>>, <<<<3, [x |-> 2]>>, {at}, <<4, [x |-> 3]>>>>}}, state |-> {{<<1, [x |-> 0]>>, <<2, [x |-> 1]>>, <<3, [x |-> 2]>>, <<4, [x |-> 3]>>}}]\n\n===="
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), want);
+}

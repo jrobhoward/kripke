@@ -48,6 +48,7 @@ fn parse____spec_alone____gives_tlc_defaults() {
             no_warning: false,
             reach: Vec::new(),
             dump: None,
+            dump_trace: Vec::new(),
             continue_after: false,
             max_set_size: None,
             invariants: Vec::new(),
@@ -392,6 +393,23 @@ fn parse____dump____reads_a_file_or_dot_with_its_choices() {
         parse(args("-dump dot,constrained g Spec")),
         Err(CliError::InvalidValue {
             option: "-dump",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn parse____dump_trace____takes_tla_and_refuses_json() {
+    let got = check("-dumpTrace tla a.tla -dumpTrace tla b.tla Spec");
+
+    assert_eq!(
+        got.dump_trace,
+        [PathBuf::from("a.tla"), PathBuf::from("b.tla")]
+    );
+    assert!(matches!(
+        parse(args("-dumpTrace json t.json Spec")),
+        Err(CliError::InvalidValue {
+            option: "-dumpTrace",
             ..
         })
     ));

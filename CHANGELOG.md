@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLC's `-dumpTrace tla FILE` (repeatable): a counterexample found (an
+  invariant's, a property's, a deadlock's, a liveness lasso's) written as
+  TLC writes it, a module of a `CounterExample` record of its states and
+  steps, the file relative to the specification's directory (probed
+  against TLC 2026.02.28 with CommunityModules on eight models, identical).
+  `-dumpTrace json` is refused: TLC 2026.02.28 fails writing it.
 - TLC's `-dump FILE` and `-dump dot[,colorize][,actionlabels] FILE`: every
   state found, in TLC's order, to `FILE.dump`, or the state graph to
   `FILE.dot` in GraphViz's dot language, with TLC's edges, nodes, ranks,

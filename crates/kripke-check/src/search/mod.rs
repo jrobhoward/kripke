@@ -106,6 +106,9 @@ pub struct Options {
     pub simulate: Option<Simulate>,
     /// Write the states found, or the state graph, to a file (`-dump`).
     pub dump: Option<DumpOptions>,
+    /// Write a counterexample found as a TLA+ module to each of these
+    /// files (`-dumpTrace tla`).
+    pub dump_trace: Vec<PathBuf>,
     /// Go on after an invariant's violation, reporting each violating
     /// state as it is found (`-continue`), rather than stop at the first.
     pub continue_after: bool,
@@ -134,6 +137,7 @@ impl Default for Options {
             seed: 0,
             continue_after: false,
             dump: None,
+            dump_trace: Vec::new(),
         }
     }
 }
@@ -425,6 +429,44 @@ pub(super) struct Violated {
     initial: bool,
     at: Option<Place>,
     then: Option<State>,
+}
+
+/// The files a search writes at its end: `-dump`'s finished, and with
+/// `-dumpTrace tla` the counterexample of a violation, as TLC writes it.
+fn write_files(
+    search: &mut Search<'_, '_, '_>,
+    options: &Options,
+    model: &Model,
+    plan: &Plan<'_>,
+) -> Result<(), CheckError> {
+    if let Some(dump) = search.dump.take() {
+        dump.finish().map_err(CheckError::Dump)?;
+    }
+    if !matches!(
+        search.out.verdict,
+        Verdict::InvariantViolated(_)
+            | Verdict::InvariantViolatedInitial(_)
+            | Verdict::PropertyViolatedInitial(_)
+            | Verdict::ActionPropertyViolated(_)
+            | Verdict::Deadlock
+            | Verdict::TemporalViolated(_)
+    ) {
+        return Ok(());
+    }
+    for path in &options.dump_trace {
+        let name = path
+            .file_stem()
+            .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        let text = crate::dump::trace_module(
+            &name,
+            model,
+            &plan.actions,
+            &search.out.trace,
+            search.out.lasso.as_ref(),
+        );
+        std::fs::write(path, text).map_err(|e| CheckError::Dump(StoreError::io(path, &e)))?;
+    }
+    Ok(())
 }
 
 /// The empty set of seen states of a run with `options`, its runs in `dir`:
@@ -1300,9 +1342,7 @@ pub fn check(
             }
         }
     }
-    if let Some(dump) = search.dump.take() {
-        dump.finish().map_err(CheckError::Dump)?;
-    }
+    write_files(&mut search, options, model, &plan)?;
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());
     search.memory_report();

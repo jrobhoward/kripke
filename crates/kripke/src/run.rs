@@ -404,6 +404,12 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         goals: args.reach.clone(),
         continue_after: args.continue_after,
         dump: args.dump.clone(),
+        // Relative to the specification's directory, as TLC writes it.
+        dump_trace: args
+            .dump_trace
+            .iter()
+            .map(|f| spec.parent().map_or_else(|| f.clone(), |d| d.join(f)))
+            .collect(),
         simulate: simulate.clone(),
         seed: args.seed.map_or(0, |s| s as u64),
         ..Options::default()

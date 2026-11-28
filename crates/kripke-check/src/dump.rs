@@ -233,6 +233,116 @@ impl Dump {
     }
 }
 
+/// `-dumpTrace tla FILE`'s module: the counterexample as TLC writes it, a
+/// record of its states (`<<n, [v |-> ...]>>`, in a set) and its steps
+/// (`<<<<n, s>>, action, <<m, t>>>>`, in a set), each action a record of
+/// its definition's name, its place and, with parameters, their values.
+/// `name` is the module's (the file's name without `.tla`).
+pub(crate) fn trace_module(
+    name: &str,
+    model: &kripke_eval::Model,
+    actions: &[kripke_eval::Action<'_>],
+    trace: &[crate::Step],
+    lasso: Option<&crate::LassoEnd>,
+) -> String {
+    let state = |i: usize| -> String {
+        let step = &trace[i];
+        format!("<<{}, {}>>", i + 1, state_record(model, step.state))
+    };
+    let action = |label: &str| -> String {
+        let found = actions.iter().find(|a| a.trace_label() == label);
+        let Some(a) = found else {
+            return "[name |-> \"UnnamedAction\", location |-> [beginLine |-> 0, beginColumn |-> 0, endLine |-> 0, endColumn |-> 0, module |-> \"--TLA+ BUILTINS--\"]]".to_owned();
+        };
+        let def = a.label.split('(').next().unwrap_or(&a.label);
+        let place = a.loc.as_ref().map_or_else(
+            || "[beginLine |-> 0, beginColumn |-> 0, endLine |-> 0, endColumn |-> 0, module |-> \"--TLA+ BUILTINS--\"]".to_owned(),
+            |l| {
+                format!(
+                    "[beginLine |-> {}, beginColumn |-> {}, endLine |-> {}, endColumn |-> {}, module |-> {}]",
+                    l.begin_line,
+                    l.begin_column,
+                    l.end_line,
+                    l.end_column,
+                    quoted(&l.module)
+                )
+            },
+        );
+        let mut out = format!("[name |-> {}, location |-> {place}", quoted(def));
+        if !a.params.is_empty() {
+            let mut context: Vec<&(String, String)> = a.params.iter().collect();
+            // Fields by name, as TLC writes the trace's records.
+            context.sort_by(|x, y| x.0.cmp(&y.0));
+            let fields: Vec<String> = context
+                .iter()
+                .map(|(n, v)| format!("{n} |-> {v}"))
+                .collect();
+            let names: Vec<String> = a.params.iter().map(|(n, _)| quoted(n)).collect();
+            out.push_str(&format!(
+                ", context |-> [{}], parameters |-> <<{}>>",
+                fields.join(", "),
+                names.join(", ")
+            ));
+        }
+        out.push(']');
+        out
+    };
+    let mut steps: Vec<String> = (1..trace.len())
+        .map(|i| {
+            format!(
+                "<<{}, {}, {}>>",
+                state(i - 1),
+                action(&trace[i].label),
+                state(i)
+            )
+        })
+        .collect();
+    if let (Some(end), Some(last)) = (lasso, trace.len().checked_sub(1)) {
+        steps.push(match end {
+            crate::LassoEnd::Back { to, label } => {
+                format!("<<{}, {}, {}>>", state(last), action(label), state(to - 1))
+            }
+            crate::LassoEnd::Stuttering => {
+                format!("<<{}, {}, {}>>", state(last), action(""), state(last))
+            }
+        });
+    }
+    let states: Vec<String> = (0..trace.len()).map(state).collect();
+    format!(
+        "---- MODULE {name} ----\nLOCAL INSTANCE TLC\n\nCounterExample == \n\t[action |-> {{{}}}, state |-> {{{}}}]\n\n====",
+        steps.join(", "),
+        states.join(", ")
+    )
+}
+
+/// A string as TLA+ writes it.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// A state as a record of its variables, by name as TLC writes it in the
+/// trace (`[a |-> 0, b |-> 1]` for `VARIABLE b, a`).
+fn state_record(model: &kripke_eval::Model, state: kripke_eval::State) -> String {
+    let symbols = model.symbols();
+    let mut fields: Vec<(&str, String)> = model
+        .variables()
+        .iter()
+        .zip(state)
+        .map(|(&v, value)| {
+            (
+                model.spec().decl(v).name.as_str(),
+                value.show(symbols).to_string(),
+            )
+        })
+        .collect();
+    fields.sort_by(|x, y| x.0.cmp(y.0));
+    let shown: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("{name} |-> {value}"))
+        .collect();
+    format!("[{}]", shown.join(", "))
+}
+
 #[cfg(test)]
 #[path = "dump_tests.rs"]
 mod dump_tests;

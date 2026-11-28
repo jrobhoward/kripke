@@ -25,6 +25,9 @@ pub struct Action<'a> {
     pub(crate) top: u32,
     /// TLC's name for it: a definition with its arguments.
     pub label: String,
+    /// The parameters of the definition it is named after, each with its
+    /// value as TLC prints it (TLC's `context` of the action).
+    pub params: Vec<(String, String)>,
     /// The definition's body, where TLC locates the action.
     pub loc: Option<Loc>,
 }
@@ -55,7 +58,7 @@ impl Model {
         self.split_into(
             next,
             Env::new(&frames, 0),
-            name.to_owned(),
+            (name.to_owned(), Vec::new()),
             next.loc.clone(),
             &mut out,
         )
@@ -87,7 +90,7 @@ impl Model {
         &'a self,
         e: &'a Expr,
         env: Env<'_, 'a, '_>,
-        label: String,
+        named: (String, Vec<(String, String)>),
         loc: Option<Loc>,
         out: &mut Vec<Action<'a>>,
     ) -> Result<(), Fail> {
@@ -96,14 +99,14 @@ impl Model {
             // the split actions keep in their frames.
             ExprKind::SubstIn { substs, body } => {
                 let inner = Self::substitute(substs, env);
-                return self.split_into(body, inner, label, loc, out);
+                return self.split_into(body, inner, named, loc, out);
             }
             // As TLC: split through a `LET`, its definitions bound in the
             // frames the actions keep, located at its body.
             ExprKind::Let { defs, body } => {
                 let inner = self.bind_lets(defs, env);
                 let at = body.loc.clone().or_else(|| loc.clone());
-                return self.split_into(body, inner, label, at, out);
+                return self.split_into(body, inner, named, at, out);
             }
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::Or | BuiltIn::DisjList),
@@ -115,7 +118,7 @@ impl Model {
                 for a in args {
                     if let Arg::Expr(a) = a {
                         let at = a.loc.clone().or_else(|| loc.clone());
-                        self.split_into(a, env, label.clone(), at, out)?;
+                        self.split_into(a, env, named.clone(), at, out)?;
                     }
                 }
                 return Ok(());
@@ -131,7 +134,7 @@ impl Model {
                 {
                     let at = body.loc.clone().or_else(|| loc.clone());
                     for inner in envs {
-                        self.split_into(body, inner, label.clone(), at.clone(), out)?;
+                        self.split_into(body, inner, named.clone(), at.clone(), out)?;
                     }
                     return Ok(());
                 }
@@ -154,6 +157,7 @@ impl Model {
                         links,
                         top: env.top,
                         label: def.name.clone(),
+                        params: Vec::new(),
                         loc: e.loc.clone(),
                     });
                     return Ok(());
@@ -161,6 +165,7 @@ impl Model {
                 let inner =
                     self.bind_args(&def.params, args, env, Ctx::CONSTANT, e.loc.as_ref())?;
                 let mut name = def.name.clone();
+                let mut params = Vec::new();
                 if !def.params.is_empty() {
                     let shown: Vec<String> = def
                         .params
@@ -179,17 +184,31 @@ impl Model {
                         .collect();
                     // TLC's separator: a comma alone (`JugToJug("j2","j1")`).
                     name = format!("{name}({})", shown.join(","));
+                    params = def
+                        .params
+                        .iter()
+                        .map(|&p| self.spec.param(p).name.clone())
+                        .zip(shown)
+                        .collect();
                 }
-                return self.split_into(&def.body, inner, name, def.body.loc.clone(), out);
+                return self.split_into(
+                    &def.body,
+                    inner,
+                    (name, params),
+                    def.body.loc.clone(),
+                    out,
+                );
             }
             _ => {}
         }
         let links = self.kept_links(env);
+        let (label, params) = named;
         out.push(Action {
             expr: e,
             links,
             top: env.top,
             label,
+            params,
             loc,
         });
         Ok(())

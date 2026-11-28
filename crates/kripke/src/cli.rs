@@ -35,6 +35,9 @@ Options (TLC's spelling and meaning):
   -dump [dot[,colorize][,actionlabels]] FILE
                       write every state found to FILE.dump, or with dot the
                       state graph to FILE.dot in GraphViz's dot language
+  -dumpTrace tla FILE write a counterexample found as a TLA+ module to FILE,
+                      relative to the specification's directory (repeatable;
+                      TLC's json is refused: TLC 2026.02.28 fails writing it)
   -continue           report every state that violates an invariant and go
                       on, rather than stop at the first
   -maxSetSize N       accepted; kripke's limit is 2^31 - 1 elements (see
@@ -133,6 +136,8 @@ pub struct CheckArgs {
     pub reach: Vec<String>,
     /// `-dump`: what to write and where.
     pub dump: Option<DumpOptions>,
+    /// `-dumpTrace tla FILE`: where to write a counterexample as a module.
+    pub dump_trace: Vec<PathBuf>,
     /// `-continue`: go on after an invariant's violation.
     pub continue_after: bool,
     /// `-maxSetSize`, as given (kripke's own limit stays).
@@ -175,6 +180,7 @@ struct Options {
     no_warning: bool,
     reach: Vec<String>,
     dump: Option<DumpOptions>,
+    dump_trace: Vec<PathBuf>,
     continue_after: bool,
     max_set_size: Option<NonZeroU64>,
     invariants: Vec<String>,
@@ -202,6 +208,7 @@ impl Default for Options {
             no_warning: false,
             reach: Vec::new(),
             dump: None,
+            dump_trace: Vec::new(),
             continue_after: false,
             max_set_size: None,
             invariants: Vec::new(),
@@ -284,6 +291,7 @@ where
         no_warning: options.no_warning,
         reach: options.reach,
         dump: options.dump,
+        dump_trace: options.dump_trace,
         continue_after: options.continue_after,
         max_set_size: options.max_set_size,
         invariants: options.invariants,
@@ -318,6 +326,18 @@ fn apply(
         "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
         "-continue" => options.continue_after = true,
         "-dump" => options.dump = Some(dump(rest)?),
+        "-dumpTrace" => {
+            let format = value(rest, "-dumpTrace")?;
+            let file = value(rest, "-dumpTrace")?;
+            if format != "tla" {
+                return Err(CliError::InvalidValue {
+                    option: "-dumpTrace",
+                    value: format,
+                    expected: "tla (TLC 2026.02.28 fails writing json itself)",
+                });
+            }
+            options.dump_trace.push(PathBuf::from(file));
+        }
         "-maxSetSize" => {
             options.max_set_size = Some(number(
                 "-maxSetSize",
