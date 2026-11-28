@@ -29,6 +29,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "lower"
+path = "fuzz_targets/lower.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "cfg"
 path = "fuzz_targets/cfg.rs"
 test = false

@@ -78,6 +78,10 @@ struct CorpusArgs {
     /// follows a leading `=` (repeatable; any match).
     #[arg(long = "filter")]
     filters: Vec<String>,
+    /// Only models whose corpus records that TLC took at most this many
+    /// seconds (tlaplus/Examples' `runtime`).
+    #[arg(long)]
+    max_runtime: Option<u64>,
     /// Where records are kept (default: KRIPKE_ORACLE_CACHE, else
     /// $XDG_CACHE_HOME/kripke/oracle, else ~/.cache/kripke/oracle).
     #[arg(long)]
@@ -197,6 +201,14 @@ impl CorpusArgs {
             .models
             .iter()
             .filter(|m| selected(&m.id, &self.filters))
+            .filter(|m| {
+                self.max_runtime.is_none_or(|max| {
+                    m.expected
+                        .as_ref()
+                        .and_then(|e| e.runtime)
+                        .is_some_and(|r| r <= max)
+                })
+            })
             .cloned()
             .collect();
         let root = match &self.cache {

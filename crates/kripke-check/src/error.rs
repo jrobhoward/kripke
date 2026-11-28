@@ -119,6 +119,10 @@ pub enum Unsupported {
     /// `simulate`).
     #[error("-reach with -{0}")]
     ReachWith(&'static str),
+    /// `-difftrace` with `ALIAS`, after which TLC prints only a trace's
+    /// first state.
+    #[error("-difftrace with ALIAS (TLC 2026.02.28 prints only the trace's first state)")]
+    DiffTraceWithAlias,
 }
 
 /// A model kripke cannot check as configured.

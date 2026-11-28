@@ -3,21 +3,23 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, IsTerminal, Write, stdout};
+use std::io::{self, IsTerminal, LineWriter, Write, stdout};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use kripke_cfg::Config;
 use kripke_check::{
-    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, QUEUE_MEM, Simulate,
-    Verdict, check, checkpoint, report, table_bits,
+    CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, QUEUE_MEM, Shown,
+    Simulate, Verdict, check, checkpoint, report, table_bits,
 };
-use kripke_eval::{EvalError, Model};
+use kripke_eval::{EvalError, Model, output};
 use kripke_sany::Sany;
 use serde::Serialize;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
+use crate::additions::{Additions, BREAKPOINT_FAILED};
 use crate::cli::{CheckArgs, Mode, Workers};
 use crate::json::{LassoJson, StepJson, lasso_json, trace_json};
 use crate::transcript::{TLC_PROGRESS_EVERY, Transcript};
@@ -294,6 +296,22 @@ fn spec_file(spec: &Path) -> PathBuf {
     }
 }
 
+/// TLC's status when `-userFile`'s file cannot be made.
+const EXIT_USER_FILE: u8 = 1;
+
+/// Sends `Print` and `PrintT` to `path` (`-userFile`), made anew as TLC
+/// makes it, a line written as it is printed.
+fn user_file(path: &Path) -> std::io::Result<()> {
+    let file = Mutex::new(LineWriter::new(File::create(path)?));
+    output::set_user_sink(Some(Arc::new(move |line: &str| {
+        if let Ok(mut f) = file.lock() {
+            // A line that cannot be written is lost, as on a closed stdout.
+            let _ = writeln!(f, "{line}");
+        }
+    })));
+    Ok(())
+}
+
 /// Runs the check `args` describes and returns the exit status.
 pub(crate) fn run(args: &CheckArgs) -> u8 {
     let start = Instant::now();
@@ -304,6 +322,15 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     if args.tui && !stdout().is_terminal() {
         out.line("Warning: -tui needs a terminal; printing TLC's messages instead.");
         out.log = None;
+    }
+    if let Some(path) = &args.user_file
+        && let Err(e) = user_file(path)
+    {
+        println!(
+            "Error: Failed to create user output log file {}: {e}.",
+            path.display()
+        );
+        return EXIT_USER_FILE;
     }
     let spec = spec_file(&args.spec);
     let cfg = args
@@ -324,6 +351,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             traces: traces.map(std::num::NonZeroU64::get),
             depth: args.depth.map_or(100, |d| u64::from(d.get())),
             seed: args.seed.map_or_else(clock_seed, |s| s as u64),
+            aril: args.aril.map_or(0, |a| a as u64),
         }),
     };
     let plural = if workers == 1 { "" } else { "s" };
@@ -387,33 +415,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             "Warning: {run_dir} holds a checkpoint; this run's first checkpoint replaces it (-recover {run_dir} resumes it instead)."
         ));
     }
-    let options = Options {
-        check_deadlock: args.check_deadlock,
-        fp_seed: seed,
-        workers,
-        recover: args.recover.is_some(),
-        checkpoint: checkpointing.clone(),
-        metadir: Some(dir.clone()),
-        fp_bits: table_bits(
-            physical_memory(),
-            args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6),
-        ),
-        queue_mem: args
-            .queuemem
-            .map_or(QUEUE_MEM, |mb| (mb as usize).saturating_mul(1 << 20)),
-        goals: args.reach.clone(),
-        continue_after: args.continue_after,
-        dump: args.dump.clone(),
-        // Relative to the specification's directory, as TLC writes it.
-        dump_trace: args
-            .dump_trace
-            .iter()
-            .map(|f| spec.parent().map_or_else(|| f.clone(), |d| d.join(f)))
-            .collect(),
-        simulate: simulate.clone(),
-        seed: args.seed.map_or(0, |s| s as u64),
-        ..Options::default()
-    };
+    let options = search_options(args, &spec, &dir, seed, workers, &checkpointing, &simulate);
     let mut view = open_view(&mut out, title(&spec, &cfg, workers), &dir);
     // The view's log, written as the run goes: what came before the view
     // first.
@@ -485,6 +487,50 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
         );
     }
     status
+}
+
+/// The search's options from the command line: the fingerprint seed, the
+/// workers, the checkpoints and the simulation already worked out.
+fn search_options(
+    args: &CheckArgs,
+    spec: &Path,
+    dir: &Path,
+    seed: u64,
+    workers: usize,
+    checkpointing: &Option<Checkpointing>,
+    simulate: &Option<Simulate>,
+) -> Options {
+    Options {
+        check_deadlock: args.check_deadlock,
+        fp_seed: seed,
+        workers,
+        recover: args.recover.is_some(),
+        checkpoint: checkpointing.clone(),
+        metadir: Some(dir.to_owned()),
+        fp_bits: table_bits(
+            physical_memory(),
+            args.fpmem.map_or(FPMEM, |m| f64::from(m) / 1e6),
+        ),
+        queue_mem: args
+            .queuemem
+            .map_or(QUEUE_MEM, |mb| (mb as usize).saturating_mul(1 << 20)),
+        goals: args.reach.clone(),
+        continue_after: args.continue_after,
+        shown: Shown {
+            view: args.view,
+            diff: args.difftrace,
+        },
+        dump: args.dump.clone(),
+        // Relative to the specification's directory, as TLC writes it.
+        dump_trace: args
+            .dump_trace
+            .iter()
+            .map(|f| spec.parent().map_or_else(|| f.clone(), |d| d.join(f)))
+            .collect(),
+        simulate: simulate.clone(),
+        seed: args.seed.map_or(0, |s| s as u64),
+        ..Options::default()
+    }
 }
 
 /// The configuration and the specification's semantic tree, with the text
@@ -902,7 +948,7 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
         kripke_syntax::parse(&text).ok()
     };
     let added = additions.applied(&root)?;
-    let lowered = kripke_syntax::lower(&added, &mut load);
+    let lowered = kripke_syntax::lower_warned(&added, &mut load);
     // A semantic error with `-inv` added: the expression's, in TLC's
     // words, when the specification lowers without it.
     let lowered = match lowered {
@@ -918,7 +964,7 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
         }
         other => other,
     };
-    let ir = lowered.map_err(|e| match e {
+    let (ir, warnings) = lowered.map_err(|e| match e {
         // SANY's report of every semantic error, then TLC's line after it.
         kripke_syntax::LowerError::Semantic(_) => {
             print!("{e}");
@@ -926,122 +972,11 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
         }
         other => format!("{}: {other}", spec.display()),
     })?;
+    // SANY's warnings alone fail nothing; TLC prints them, then runs.
+    if !warnings.is_empty() {
+        print!("{}", kripke_syntax::sany_report(&warnings));
+    }
     Ok((texts, ir))
-}
-
-/// The start of TLC's message for an `-inv` expression it cannot read, as
-/// TLC prints it (twice, without a space).
-const BREAKPOINT_FAILED: &str =
-    "Parsing or semantic analysis failed.Parsing or semantic analysis failed.";
-
-/// What the command line adds to the specification: the module
-/// `-postCondition` names, which the root module then extends as in TLC,
-/// and each `-inv` expression as a definition named as TLC names it.
-struct Additions {
-    /// `-postCondition`'s module and operator.
-    postcondition: Option<(String, String)>,
-    /// Each `-inv`: its definition's name and the expression.
-    invariants: Vec<(String, String)>,
-}
-
-impl Additions {
-    fn of(args: &CheckArgs) -> Self {
-        // TLC's `__DebuggerExpr__` and the time in milliseconds; one apart
-        // for each further `-inv`.
-        let millis = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        Self {
-            postcondition: args.postcondition.clone(),
-            invariants: args
-                .invariants
-                .iter()
-                .enumerate()
-                .map(|(i, e)| (format!("__DebuggerExpr__{}", millis + i as u128), e.clone()))
-                .collect(),
-        }
-    }
-
-    /// Whether `-postCondition`'s module, in `ir`, lacks its operator.
-    fn missing_postcondition(&self, ir: &kripke_ir::Spec) -> bool {
-        let Some((module, op)) = &self.postcondition else {
-            return false;
-        };
-        !ir.modules
-            .iter()
-            .filter(|m| m.name == *module)
-            .any(|m| m.defs.iter().any(|&d| ir.def(d).name == *op))
-    }
-
-    fn is_empty(&self) -> bool {
-        self.postcondition.is_none() && self.invariants.is_empty()
-    }
-
-    /// The configuration with the additions: `-inv`'s invariants after its
-    /// own, `-postCondition`'s operator before its postconditions.
-    fn configure(&self, config: &mut Config) {
-        let name = |text: &str| kripke_cfg::Name {
-            text: text.to_owned(),
-            pos: kripke_cfg::Pos { line: 0, column: 0 },
-        };
-        config
-            .invariants
-            .extend(self.invariants.iter().map(|(n, _)| name(n)));
-        if let Some((_, op)) = &self.postcondition {
-            config.postconditions.insert(0, name(op));
-        }
-    }
-
-    /// `root` with the additions.
-    fn applied(&self, root: &kripke_syntax::Module) -> Result<kripke_syntax::Module, String> {
-        let mut out = root.clone();
-        if let Some((module, _)) = &self.postcondition
-            && *module != root.name
-            && !out.extends.contains(module)
-        {
-            out.extends.push(module.clone());
-        }
-        for (name, expr) in &self.invariants {
-            out.units.push(Self::definition(name, expr)?);
-        }
-        Ok(out)
-    }
-
-    /// `name == expr` as a unit of a module, or TLC's message.
-    fn definition(name: &str, expr: &str) -> Result<kripke_syntax::Unit, String> {
-        let text = format!("---- MODULE {name} ----\n{name} == {expr}\n====\n");
-        let failed = || {
-            format!(
-                "{BREAKPOINT_FAILED}Syntax error while parsing breakpoint expression \"{expr}\""
-            )
-        };
-        let module = kripke_syntax::parse(&text).map_err(|_| failed())?;
-        match module.units.into_iter().next() {
-            Some(unit @ kripke_syntax::Unit::Definition(_)) => Ok(unit),
-            _ => Err(failed()),
-        }
-    }
-
-    /// The first `-inv` expression that `root` does not lower with, when
-    /// it lowers without them.
-    fn blamed(
-        &self,
-        root: &kripke_syntax::Module,
-        load: &mut dyn FnMut(&str) -> Option<kripke_syntax::Module>,
-    ) -> Option<String> {
-        let mut base = Self {
-            postcondition: self.postcondition.clone(),
-            invariants: Vec::new(),
-        };
-        kripke_syntax::lower(&base.applied(root).ok()?, load).ok()?;
-        for added in &self.invariants {
-            base.invariants = vec![added.clone()];
-            if kripke_syntax::lower(&base.applied(root).ok()?, load).is_err() {
-                return Some(added.1.clone());
-            }
-        }
-        None
-    }
 }
 
 /// TLC's string order (DESIGN.md, "TLC's string order, reproduced"), from

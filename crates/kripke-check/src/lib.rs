@@ -30,7 +30,7 @@ pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use fpstore::{FPMEM, table_bits};
 pub use queue::QUEUE_MEM;
 pub use search::{
-    BATCH, ErrorIn, Event, LassoEnd, Options, Outcome, Progress, SimProgress, Simulate, Simulation,
-    Spilled, Step, Verdict, check,
+    BATCH, ErrorIn, Event, LassoEnd, Options, Outcome, Progress, Shown, SimProgress, Simulate,
+    Simulation, Spilled, Step, Verdict, check,
 };
 pub use tracelog::LOG_MEM;

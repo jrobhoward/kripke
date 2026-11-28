@@ -8,6 +8,29 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A fuzz target, `lower`: text through `kripke-syntax` to the semantic tree,
+  SANY's semantic and level errors included, run nightly with the others
+  (255,192 runs in 15 minutes locally, 2026-11-27, nothing found).
+- `kripke-oracle --max-runtime SECS`: only the models whose corpus records
+  that TLC took at most that long (tlaplus/Examples' `runtime`).
+  `scripts/examples-quick.sh` runs kripke on the 138 tlaplus/Examples
+  models of at most 10 seconds against their manifests' results, each
+  difference listed with its cause in `corpus/examples-quick.txt` (6, all
+  depths the manifests recorded otherwise), and a nightly CI job runs it
+  (`.github/workflows/examples.yml`, 8.5 minutes at one worker locally).
+- TLC's `-view` (a counterexample's states printed through `VIEW`: a tuple
+  of variables as a state of those variables, named in declaration order
+  and given the tuple's values in its order, as TLC prints it; another
+  view as its value), `-difftrace` (of the states after the first, only
+  the variables that changed, but a search's last state and a lasso's
+  states in full, as TLC prints them; refused with `ALIAS`, after which
+  TLC prints only the first state), `-userFile FILE` (what `Print` and
+  `PrintT` print, a trace's rebuild included, to `FILE` instead) and
+  `-aril N` (a simulation's seed adjusted, printed and in
+  `TLCGet("config")`), compared with TLC 2026.02.28 on 30 probes;
+  `-fpbits`, `-gzip` and `-teSpecOutDir` accepted without effect;
+  `-terse`, `-dfid`, `-generate`, `-loadTrace`, `-cleanup`, `-coverage`,
+  `-tool` and `-debugger` refused by name, with the reason.
 - Functions over sets that cannot be listed (`[n \in Nat |-> n + 1]`,
   `[s \in Seq(S) |-> Len(s)]`, a recursive `f[n \in Nat] == ...`) as
   values, as TLC's `FcnLambdaValue`: held in records, tuples and other
@@ -601,6 +624,9 @@ All notable changes are recorded here. The format follows
   tlaplus/Examples' `EWD998` with `N = 3` peaks at 1.39 GB of heap where it
   took 1.51 (heaptrack), and takes 32.5 to 37.3 s where it took 43.8 to
   44.9, the same counts.
+- A union of two listed sets is merged instead of sorted again, and an
+  intersection or difference keeps its left set's order: bosco
+  (tlaplus/Examples) is expanded about 1.2 times as fast at 1 worker.
 - The liveness check at the end of a search keeps the behavior graph's
   steps in arrays (a step's target place and two table indices, 16 bytes,
   and 12 bytes a state) rather than a vector of 40-byte steps for each
@@ -1025,6 +1051,27 @@ All notable changes are recorded here. The format follows
   among the states generated, as TLC counts them: tlaplus/Examples'
   `MCCRDT` and `MCReplicatedLog` generate TLC's 1,350,001 and 17,425
   states where they generated two thirds of them.
+- The front end refuses a name used above where its module declares or
+  defines it (`Room == x + 12` above `VARIABLE x`), as SANY does with
+  `Unknown operator`; a name declared `RECURSIVE` before is known. kripke
+  had taken such a module (found by session A, 2026-11-28; probed against
+  SANY of TLC 2026.02.28, both test suites lower as before).
+- The front end refuses a name declared, defined or bound where it
+  already is, as SANY does, in its words and places (`Multiply-defined
+  symbol 'x'`, `Operator D already defined or declared.` and its warning);
+  a constant or variable declared again as the same kind is SANY's
+  warning alone, printed before the run as TLC prints it, and one
+  declaration. kripke had taken such a module, with `D == 1` and
+  `D == 2` both. Also SANY's errors, in its words and places, of an
+  assumption above constants, a record's field written twice, a name
+  declared `RECURSIVE` and not defined, an operator's argument that is
+  not what its parameter takes (an expression or an operator of another
+  arity where an operator is taken, an operator where a value is), and
+  `x!y` of a declaration, of an unknown name or of a label not there.
+  Compared with SANY of TLC 2026.02.28 on 80 probes; both test suites'
+  modules lower as before (289, 5,610 definitions as SANY's).
+- An `ALIAS` record of one field is printed `f = v`, without the
+  conjunction, as TLC prints it.
 - `kripke-puzzle` builds on Windows without warnings: its `Interrupted`
   error and its `signal-hook` dependency are Unix's only, as the signal
   forwarding that uses them is (`windows-latest` refused the dead code).

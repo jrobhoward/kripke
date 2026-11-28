@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::{Expected, ExpectedResult, parse};
+use super::{Expected, ExpectedResult, parse, seconds};
 
 const MANIFEST: &str = r#"{
   "sources": [],
@@ -60,6 +60,7 @@ fn parse____manifest____gives_its_exhaustive_models_with_tlcs_results() {
             distinct: None,
             generated: None,
             depth: None,
+            runtime: Some(1),
         })
     );
     assert_eq!(
@@ -69,6 +70,7 @@ fn parse____manifest____gives_its_exhaustive_models_with_tlcs_results() {
             distinct: Some(16),
             generated: Some(97),
             depth: Some(8),
+            runtime: Some(2),
         })
     );
     assert_eq!(got[2].expected, None);
@@ -86,4 +88,13 @@ fn parse____not_the_schema____is_refused() {
     );
 
     assert!(got.is_err());
+}
+
+#[test]
+fn seconds____runtime_as_written____is_its_seconds_or_none() {
+    let written = ["00:00:01", "01:02:03", "unknown", "1:2"];
+
+    let got: Vec<Option<u64>> = written.iter().map(|w| seconds(w)).collect();
+
+    assert_eq!(got, [Some(1), Some(3723), None, None]);
 }

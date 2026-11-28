@@ -157,6 +157,7 @@ fn expected(result: ExpectedResult, distinct: Option<u64>) -> Expected {
         distinct,
         generated: distinct.map(|d| d * 3),
         depth: distinct.map(|_| 5),
+        runtime: None,
     }
 }
 

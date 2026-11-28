@@ -47,6 +47,14 @@ Options (TLC's spelling and meaning):
   -postCondition M!OP check OP of module M, which the specification then
                       extends, after the search, before the configuration's
                       POSTCONDITION
+  -view               print a counterexample's states through VIEW
+  -difftrace          print of a counterexample's states after the first only
+                      the variables that changed (refused with ALIAS)
+  -userFile FILE      write what Print and PrintT print to FILE instead
+  -aril N             adjust the seed of a simulation's traces by N
+  -fpbits N           accepted (0 to 30); no effect on kripke's set of states
+  -gzip               accepted; no effect
+  -teSpecOutDir DIR   accepted; kripke writes no trace-exploration module
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
   -nowarning          print no warnings
   -help               this text
@@ -146,6 +154,15 @@ pub struct CheckArgs {
     pub invariants: Vec<String>,
     /// `-postCondition M!OP`: the module and the operator.
     pub postcondition: Option<(String, String)>,
+    /// `-view`: a counterexample's states printed through `VIEW`.
+    pub view: bool,
+    /// `-difftrace`: of a counterexample's states after the first, only
+    /// the variables that changed.
+    pub difftrace: bool,
+    /// `-userFile FILE`: where `Print` and `PrintT` write instead.
+    pub user_file: Option<PathBuf>,
+    /// `-aril`: TLC's adjustment of a simulation's seed.
+    pub aril: Option<i64>,
 }
 
 /// What a command line asks for.
@@ -185,6 +202,10 @@ struct Options {
     max_set_size: Option<NonZeroU64>,
     invariants: Vec<String>,
     postcondition: Option<(String, String)>,
+    view: bool,
+    difftrace: bool,
+    user_file: Option<PathBuf>,
+    aril: Option<i64>,
 }
 
 impl Default for Options {
@@ -213,6 +234,10 @@ impl Default for Options {
             max_set_size: None,
             invariants: Vec::new(),
             postcondition: None,
+            view: false,
+            difftrace: false,
+            user_file: None,
+            aril: None,
         }
     }
 }
@@ -296,6 +321,10 @@ where
         max_set_size: options.max_set_size,
         invariants: options.invariants,
         postcondition: options.postcondition,
+        view: options.view,
+        difftrace: options.difftrace,
+        user_file: options.user_file,
+        aril: options.aril,
     })))
 }
 
@@ -325,6 +354,31 @@ fn apply(
         ),
         "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
         "-continue" => options.continue_after = true,
+        "-view" => options.view = true,
+        "-difftrace" => options.difftrace = true,
+        "-userFile" => options.user_file = Some(PathBuf::from(value(rest, "-userFile")?)),
+        "-aril" => {
+            options.aril = Some(number("-aril", &value(rest, "-aril")?, "a 64-bit integer")?);
+        }
+        // TLC's nesting of its fingerprint sets: no effect on kripke's.
+        "-fpbits" => {
+            let bits: u32 = number("-fpbits", &value(rest, "-fpbits")?, "a number from 0 to 30")?;
+            if bits > 30 {
+                return Err(CliError::InvalidValue {
+                    option: "-fpbits",
+                    value: bits.to_string(),
+                    expected: "a number from 0 to 30",
+                });
+            }
+        }
+        // TLC's compression of its own files, and where it writes the
+        // trace-exploration module kripke does not write: no effect.
+        "-gzip" => {}
+        "-teSpecOutDir" => {
+            value(rest, "-teSpecOutDir")?;
+        }
+        "-terse" | "-dfid" | "-generate" | "-loadTrace" | "-cleanup" | "-tool" | "-coverage"
+        | "-debugger" => return Err(refused(option)),
         "-dump" => options.dump = Some(dump(rest)?),
         "-dumpTrace" => {
             let format = value(rest, "-dumpTrace")?;
@@ -408,6 +462,39 @@ fn number<T: FromStr>(
         value: value.to_owned(),
         expected,
     })
+}
+
+/// TLC's options kripke refuses by name, each with the reason.
+fn refused(option: &str) -> CliError {
+    let (option, why) = match option {
+        "-terse" => (
+            "-terse",
+            "TLC prints a set it has not listed as written (SUBSET S, [S -> T]), and kripke lists some of those TLC does not",
+        ),
+        "-dfid" => (
+            "-dfid",
+            "depth-first iterative deepening is not implemented",
+        ),
+        "-generate" => (
+            "-generate",
+            "TLC's generation of random behaviors is not implemented",
+        ),
+        "-loadTrace" => (
+            "-loadTrace",
+            "a trace read from a file as a constraint is not implemented",
+        ),
+        "-cleanup" => (
+            "-cleanup",
+            "TLC empties its directory of runs; kripke's -metadir is one run's directory",
+        ),
+        "-tool" => ("-tool", "TLC's message codes are not implemented"),
+        "-coverage" => (
+            "-coverage",
+            "counts of each subexpression's evaluations are not implemented",
+        ),
+        _ => ("-debugger", "TLC's debugger server is not implemented"),
+    };
+    CliError::Refused { option, why }
 }
 
 /// A share in (0, 1), in millionths.

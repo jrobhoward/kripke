@@ -161,6 +161,20 @@ fn estimate_lines(collision: f64) -> Vec<String> {
     ]
 }
 
+/// A step's state as shown (through `ALIAS`, `VIEW` or `-difftrace`, or
+/// as it is), then the blank line TLC prints after a state, not after a
+/// value.
+fn push_step(model: &Model, step: &crate::Step, out: &mut Vec<String>) {
+    out.push(
+        step.alias
+            .clone()
+            .unwrap_or_else(|| model.show_state(step.state)),
+    );
+    if !step.bare {
+        out.push(String::new());
+    }
+}
+
 /// The counterexample, TLC's way: `State n: <label>` then the state.
 fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
     for (i, step) in outcome.trace.iter().enumerate() {
@@ -171,12 +185,7 @@ fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
             out.extend(step.printed.iter().cloned());
         }
         out.push(format!("State {}: {}", i + 1, step.label));
-        out.push(
-            step.alias
-                .clone()
-                .unwrap_or_else(|| model.show_state(step.state)),
-        );
-        out.push(String::new());
+        push_step(model, step, out);
     }
 }
 
@@ -185,19 +194,15 @@ fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
 /// by a state found later, with its behavior.
 #[must_use]
 pub fn violation_lines(model: &Model, verdict: &Verdict, trace: &[crate::Step]) -> Vec<String> {
-    let shown = |step: &crate::Step| {
-        step.alias
-            .clone()
-            .unwrap_or_else(|| model.show_state(step.state))
-    };
     let mut out = Vec::new();
     match verdict {
         Verdict::InvariantViolatedInitial(name) => {
             out.push(format!(
                 "Error: Invariant {name} is violated by the initial state:"
             ));
-            out.extend(trace.last().map(shown));
-            out.push(String::new());
+            if let Some(step) = trace.last() {
+                push_step(model, step, &mut out);
+            }
         }
         Verdict::InvariantViolated(name) => {
             out.push(format!("Error: Invariant {name} is violated."));
@@ -205,8 +210,7 @@ pub fn violation_lines(model: &Model, verdict: &Verdict, trace: &[crate::Step]) 
             for (i, step) in trace.iter().enumerate() {
                 out.extend(step.printed.iter().cloned());
                 out.push(format!("State {}: {}", i + 1, step.label));
-                out.push(shown(step));
-                out.push(String::new());
+                push_step(model, step, &mut out);
             }
         }
         _ => {}
@@ -223,12 +227,7 @@ fn goal_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
                 out.push(format!("Goal {name} is reached by this behavior:"));
                 for (i, step) in steps.iter().enumerate() {
                     out.push(format!("State {}: {}", i + 1, step.label));
-                    out.push(
-                        step.alias
-                            .clone()
-                            .unwrap_or_else(|| model.show_state(step.state)),
-                    );
-                    out.push(String::new());
+                    push_step(model, step, out);
                 }
             }
             None => out.push(format!("Goal {name} is not reached.")),
@@ -295,12 +294,7 @@ pub fn result_lines(
                 "Error: {kind} {name} is violated by the initial state:"
             ));
             if let Some(step) = outcome.trace.last() {
-                out.push(
-                    step.alias
-                        .clone()
-                        .unwrap_or_else(|| model.show_state(step.state)),
-                );
-                out.push(String::new());
+                push_step(model, step, &mut out);
             }
         }
         Verdict::InvariantViolated(name) => {
@@ -569,12 +563,7 @@ fn simulation_lines(
                 "Error: Invariant {name} is violated by the initial state:"
             ));
             if let Some(step) = outcome.trace.last() {
-                out.push(
-                    step.alias
-                        .clone()
-                        .unwrap_or_else(|| model.show_state(step.state)),
-                );
-                out.push(String::new());
+                push_step(model, step, &mut out);
             }
             true
         }
@@ -626,8 +615,8 @@ fn simulation_lines(
         outcome.generated
     ));
     out.push(format!(
-        "Simulation using seed {} and aril 0",
-        sim.seed as i64
+        "Simulation using seed {} and aril {}",
+        sim.seed as i64, sim.aril as i64
     ));
     if violated {
         out.push(progress);

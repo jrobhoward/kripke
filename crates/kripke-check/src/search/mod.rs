@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{EvalError, Model, State, Stats, set_level, set_stats};
+use kripke_eval::{EvalError, Model, State, Stats, output, set_level, set_stats};
 use kripke_value::{Bump, Herd, Value};
 use rayon::prelude::*;
 
@@ -43,7 +43,7 @@ use expand::{
 };
 use in_order::InOrder;
 use plan::{Plan, extended, goal_bits, plan};
-use trace::{release, show_alias, view_fingerprint};
+use trace::{Printed, release, show, view_fingerprint};
 
 /// Each worker's stack.
 pub(crate) const WORKER_STACK: usize = 64 << 20;
@@ -112,6 +112,8 @@ pub struct Options {
     /// Go on after an invariant's violation, reporting each violating
     /// state as it is found (`-continue`), rather than stop at the first.
     pub continue_after: bool,
+    /// `-view` and `-difftrace`: how a counterexample's states are printed.
+    pub shown: Shown,
     /// `-seed`, which `RandomElement` draws from (a simulation's own seed
     /// is [`Simulate::seed`]).
     pub seed: u64,
@@ -136,6 +138,7 @@ impl Default for Options {
             simulate: None,
             seed: 0,
             continue_after: false,
+            shown: Shown::default(),
             dump: None,
             dump_trace: Vec::new(),
         }
@@ -206,6 +209,19 @@ pub struct Step {
     /// What `Print` printed while the state was found again in the
     /// trace's rebuild, which TLC prints before the state.
     pub printed: Vec<String>,
+    /// Shown as a value, a `VIEW`'s under `-view`: TLC prints no blank
+    /// line after it, as it does after a state.
+    pub bare: bool,
+}
+
+/// How a counterexample's states are printed, as TLC's options ask.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// `-view`: each state as the configuration's `VIEW` gives it.
+    pub view: bool,
+    /// `-difftrace`: of each state after the first, only the variables
+    /// that changed; a search's last state in full.
+    pub diff: bool,
 }
 
 /// What a run found.
@@ -862,6 +878,7 @@ impl Search<'_, '_, '_> {
                         state,
                         alias: None,
                         printed: Vec::new(),
+                        bare: false,
                     })
                     .into_iter()
                     .collect();
@@ -869,9 +886,7 @@ impl Search<'_, '_, '_> {
             } else {
                 (Verdict::InvariantViolated(v.name), self.trace(v.at, v.then))
             };
-            if let Some(alias) = self.plan.alias {
-                show_alias(self.model, alias, &mut trace);
-            }
+            show(self.model, self.plan, &mut trace, Printed::Search);
             events(Event::Violation(crate::report::violation_lines(
                 self.model, &verdict, &trace,
             )));
@@ -1055,6 +1070,7 @@ pub fn check(
         deadlock: plan.check_deadlock,
         workers: options.workers.max(1) as u64,
         seed: options.simulate.as_ref().map_or(options.seed, |s| s.seed),
+        aril: options.simulate.as_ref().map_or(0, |s| s.aril),
         fp: options.fp_seed,
     });
     // TLC's order: its warnings, the liveness branches, the assumptions,
@@ -1133,9 +1149,7 @@ pub fn check(
         {
             out.verdict = verdict;
         }
-        if let Some(alias) = plan.alias {
-            show_alias(model, alias, &mut out.trace);
-        }
+        show(model, &plan, &mut out.trace, Printed::Simulation);
         return Ok(out);
     }
     if !options.recover {
@@ -1338,12 +1352,18 @@ pub fn check(
             (name.clone(), trace)
         })
         .collect();
-    if let Some(alias) = plan.alias {
-        show_alias(model, alias, &mut search.out.trace);
-        for (_, trace) in &mut search.out.goals {
-            if let Some(t) = trace {
-                show_alias(model, alias, t);
-            }
+    let printed = if search.out.lasso.is_some() {
+        Printed::Lasso
+    } else {
+        Printed::Search
+    };
+    show(model, &plan, &mut search.out.trace, printed);
+    if output::to_user_sink() {
+        output::print_all(&std::mem::take(&mut search.out.trace_after));
+    }
+    for (_, trace) in &mut search.out.goals {
+        if let Some(t) = trace {
+            show(model, &plan, t, Printed::Search);
         }
     }
     write_files(&mut search, options, model, &plan)?;

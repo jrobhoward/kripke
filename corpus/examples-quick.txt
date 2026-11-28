@@ -1,0 +1,16 @@
+# The tlaplus/Examples models of scripts/examples-quick.sh (TLC's runtime
+# at most 10 seconds, at commit 334c398 of tlaplus/Examples) whose result
+# with kripke is not the manifest's, each line as kripke-oracle prints it,
+# after its cause. scripts/examples-quick.sh fails on a line not listed
+# here and on a line listed here and not found.
+
+# The depth the manifest records is not TLC 2026.02.28's at one worker,
+# which is kripke's (SpanTree 5 and EWD840 9 with TLC, 2026-11-27): it was
+# recorded with another TLC or with several workers, whose depth is not
+# the breadth-first one. The distinct states are the same.
+Prisoners_Single_Switch.PrisonerLightUnknown DIFFERENT: depth: 10 against 11
+SpanningTree.SpanTree DIFFERENT: depth: 5 against 6
+braf.BufferedRandomAccessFile DIFFERENT: depth: 10 against 11
+btree.kvstore DIFFERENT: depth: 9 against 11
+byzpaxos.VoteProof DIFFERENT: depth: 14 against 15
+ewd840.EWD840 DIFFERENT: depth: 9 against 10

@@ -297,6 +297,13 @@ impl Parser {
         }
     }
 
+    /// A name and where it is.
+    fn spanned_ident(&mut self) -> R<(String, Span)> {
+        let start = self.pos;
+        let name = self.ident()?;
+        Ok((name, self.span_from(start)))
+    }
+
     fn ident(&mut self) -> R<String> {
         match self.tok(0) {
             Some(Tok::Ident(s)) => {
@@ -314,6 +321,16 @@ impl Parser {
             kind,
             span: self.span_from(start),
         }
+    }
+
+    /// Where token `i` is.
+    fn span_of(&self, i: usize) -> Span {
+        self.tokens.get(i).map_or_else(Span::default, |t| Span {
+            line: t.line,
+            col: t.col,
+            end_line: t.end_line,
+            end_col: t.end_col,
+        })
     }
 
     /// From token `start` to the last token read.
@@ -411,16 +428,18 @@ impl Parser {
             }
             Tok::Keyword("VARIABLE" | "VARIABLES") => {
                 self.pos += 1;
-                let mut names = vec![self.ident()?];
+                let mut names = vec![self.spanned_ident()?];
                 while self.eat_op(",") {
-                    names.push(self.ident()?);
+                    names.push(self.spanned_ident()?);
                 }
                 Ok(Unit::Variables(names))
             }
             Tok::Keyword("ASSUME" | "ASSUMPTION" | "AXIOM") => {
+                let start = self.pos;
                 self.pos += 1;
                 let name = self.statement_name()?;
-                Ok(Unit::Assume(name, self.expr()?))
+                let e = self.expr()?;
+                Ok(Unit::Assume(name, e, self.span_from(start)))
             }
             Tok::Keyword("THEOREM" | "LEMMA" | "PROPOSITION" | "COROLLARY") => {
                 self.pos += 1;
@@ -492,7 +511,7 @@ impl Parser {
     }
 
     /// Names with their arities: `N`, `F(_, _)`, `_ ** _`, `-. _`.
-    fn declarations(&mut self) -> R<Vec<(String, usize)>> {
+    fn declarations(&mut self) -> R<Vec<(String, usize, Span)>> {
         let mut out = Vec::new();
         loop {
             out.push(self.declaration()?);
@@ -502,7 +521,14 @@ impl Parser {
         }
     }
 
-    fn declaration(&mut self) -> R<(String, usize)> {
+    /// A declaration, `F(_, _)` or `_ + _` or `x`, and where it is.
+    fn declaration(&mut self) -> R<(String, usize, Span)> {
+        let start = self.pos;
+        let (name, arity) = self.declared()?;
+        Ok((name, arity, self.span_from(start)))
+    }
+
+    fn declared(&mut self) -> R<(String, usize)> {
         if self.eat_op("_") {
             // `_ op _` or `_ op`.
             let Some(Tok::Op(o)) = self.tok(0).cloned() else {
@@ -538,7 +564,7 @@ impl Parser {
     /// A definition, or a named instance (`I == INSTANCE M`).
     fn definition_unit(&mut self, local: bool, from: usize) -> R<Unit> {
         let start = self.pos;
-        let (name, params, function, line) = self.head()?;
+        let (name, params, param_spans, function, line) = self.head()?;
         if self.kw(0, "INSTANCE") {
             if function.is_some() {
                 self.pos = start;
@@ -554,6 +580,7 @@ impl Parser {
         Ok(Unit::Definition(Definition {
             name,
             params,
+            param_spans,
             function,
             body,
             local,
@@ -563,11 +590,21 @@ impl Parser {
         }))
     }
 
-    /// A definition's head, through `==`: its name, parameters, a
-    /// function's bounds, and its line.
+    /// A definition's head, through `==`: its name, parameters and where
+    /// each is, a function's bounds, and its line.
     #[allow(clippy::type_complexity)]
-    fn head(&mut self) -> R<(String, Vec<(String, usize)>, Option<Vec<Bound>>, u32)> {
+    fn head(
+        &mut self,
+    ) -> R<(
+        String,
+        Vec<(String, usize)>,
+        Vec<Span>,
+        Option<Vec<Bound>>,
+        u32,
+    )> {
         let line = self.tokens.get(self.pos).map_or(0, |t| t.line);
+        let at = self.pos;
+        let one = |p: &Self, i: usize| p.span_of(at + i);
         let found = match (
             self.tok(0).cloned(),
             self.tok(1).cloned(),
@@ -575,42 +612,52 @@ impl Parser {
         ) {
             (Some(Tok::Ident(n)), Some(Tok::Op("==")), _) => {
                 self.pos += 2;
-                return Ok((n, Vec::new(), None, line));
+                return Ok((n, Vec::new(), Vec::new(), None, line));
             }
             (Some(Tok::Ident(n)), Some(Tok::Op("(")), _) => {
                 self.pos += 2;
                 let mut params = Vec::new();
+                let mut spans = Vec::new();
                 loop {
-                    params.push(self.declaration()?);
+                    let (p, arity, span) = self.declaration()?;
+                    params.push((p, arity));
+                    spans.push(span);
                     if !self.eat_op(",") {
                         break;
                     }
                 }
                 self.expect_op(")")?;
-                (n, params, None)
+                (n, params, spans, None)
             }
             (Some(Tok::Ident(n)), Some(Tok::Op("[")), _) => {
                 self.pos += 2;
                 let bounds = self.fenced(Self::bounds)?;
                 self.expect_op("]")?;
-                (n, Vec::new(), Some(bounds))
+                (n, Vec::new(), Vec::new(), Some(bounds))
             }
             (Some(Tok::Op(o)), Some(Tok::Ident(a)), _) => {
                 self.pos += 2;
-                (o.to_owned(), vec![(a, 0)], None)
+                (o.to_owned(), vec![(a, 0)], vec![one(self, 1)], None)
             }
             (Some(Tok::Ident(a)), Some(Tok::Op(o)), Some(Tok::Ident(b))) => {
                 self.pos += 3;
-                (o.to_owned(), vec![(a, 0), (b, 0)], None)
+                let spans = vec![one(self, 0), one(self, 2)];
+                (o.to_owned(), vec![(a, 0), (b, 0)], spans, None)
             }
             (Some(Tok::Ident(a)), Some(Tok::Op(o)), Some(Tok::Op("=="))) if is_postfix(o) => {
                 self.pos += 2;
-                (o.to_owned(), vec![(a, 0)], None)
+                (o.to_owned(), vec![(a, 0)], vec![one(self, 0)], None)
             }
             _ => return self.err(format!("expected a definition, found {}", self.found())),
         };
         self.expect_op("==")?;
-        Ok((canonical(&found.0).to_owned(), found.1, found.2, line))
+        Ok((
+            canonical(&found.0).to_owned(),
+            found.1,
+            found.2,
+            found.3,
+            line,
+        ))
     }
 
     /// `INSTANCE M WITH a <- e, ...`, the `INSTANCE` not yet read.
@@ -994,28 +1041,34 @@ impl Parser {
     fn bounds(&mut self) -> R<Vec<Bound>> {
         let mut out = Vec::new();
         loop {
-            let (names, tuple) = if self.eat_op("<<") {
-                let mut names = vec![self.ident()?];
+            let (named, tuple): (Vec<(String, Span)>, bool) = if self.eat_op("<<") {
+                let mut names = vec![self.spanned_ident()?];
                 while self.eat_op(",") {
-                    names.push(self.ident()?);
+                    names.push(self.spanned_ident()?);
                 }
                 self.expect_op(">>")?;
                 (names, true)
             } else {
-                let mut names = vec![self.ident()?];
+                let mut names = vec![self.spanned_ident()?];
                 while self.op(0, ",") && self.ident_at(1) {
                     self.pos += 1;
-                    names.push(self.ident()?);
+                    names.push(self.spanned_ident()?);
                 }
                 (names, false)
             };
+            let (names, spans) = named.into_iter().unzip();
             let set = if self.eat_op("\\in") {
                 Some(self.expr()?)
             } else {
                 None
             };
             let more = set.is_some() && self.op(0, ",");
-            out.push(Bound { names, tuple, set });
+            out.push(Bound {
+                names,
+                spans,
+                tuple,
+                set,
+            });
             if !more {
                 return Ok(out);
             }
@@ -1137,9 +1190,9 @@ impl Parser {
             let record = self.op(1, "|->");
             let mut fields = Vec::new();
             loop {
-                let name = self.ident()?;
+                let (name, at) = self.spanned_ident()?;
                 self.pos += 1;
-                fields.push((name, self.expr()?));
+                fields.push((name, at, self.expr()?));
                 if !self.eat_op(",") {
                     break;
                 }
