@@ -634,10 +634,11 @@ The 16-core machine shared with a second session's runs and examples A/Bs (load 
 | `EnvironmentController`, 1 worker, to depth 24 | states generated, time | 420,160, 34.8 s | 48,604, 27.6 s | 48,604, 29.2 s |
 | `TLCSailfish2`, 1 worker, at 190,000 distinct states | resident memory | 790 MB | 289 MB | 1.8 GB (heap) |
 | `TLCSailfish2`, 1 worker, first minute | states generated a minute | 396,000 to 398,000 | 415,000 to 419,000 | 509,000 |
+| `TLCSailfish2`, 1 worker, first minute, profile-guided build of 5bb4f9a beside TLC | states generated a minute | | 557,000 | 508,000 |
 | `byzpaxos.VoteProof`, 1 worker | time, generated | 2.1 s, 27,727 | (unchanged) | 18.6 s, 318,877 |
 
 - **`MCInnerSerial`:** quantifiers and filters over a large `SUBSET` one subset at a time in a scratch arena (ROADMAP X2); the same counts. Its time beside the other session's runs says nothing yet about its time idle.
 - **`EnvironmentController`:** the next-state action evaluated once every variable has its value, as TLC's `getNextStatesAllAssigned`; before, a `\/` inside `\A m \in inTransit'` after the assignments gave a successor per true disjunct. The same distinct states.
-- **`TLCSailfish2`:** memory from a variable whose table grew with the states found now keeping its values in the rows (D5); pace from operator arguments no longer checked for functions over sets that cannot be listed. At about 0.82 of TLC's pace at one worker.
+- **`TLCSailfish2`:** memory from a variable whose table grew with the states found now keeping its values in the rows (D5); pace from operator arguments no longer checked for functions over sets that cannot be listed. At about 0.82 of TLC's pace at one worker with a build without profile guidance, and 1.10 times it with the profile-guided build (`scripts/pgo.sh`), the two run side by side.
 - **`VoteProof`:** TLC walks an action's application of a function it has not made yet; kripke evaluates it, so it generates fewer states (ROADMAP "States generated, the rest").
 
