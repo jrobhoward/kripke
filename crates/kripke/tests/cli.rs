@@ -2344,3 +2344,57 @@ fn kripke____continue____prints_each_violation_then_tlc_s_pass() {
         "{text}"
     );
 }
+
+#[test]
+fn kripke____dump____writes_the_states_as_tlc_writes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("states");
+
+    let got = kripke("Counter", "Counter", &["-dump", file.to_str().unwrap()]);
+
+    // TLC 2026.02.28 adds `.dump` and writes each state as found.
+    assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
+    let written = std::fs::read_to_string(dir.path().join("states.dump")).unwrap();
+    assert_eq!(
+        written,
+        "State 1:\nx = 0\n\nState 2:\nx = 1\n\nState 3:\nx = 2\n\nState 4:\nx = 3\n\n"
+    );
+}
+
+#[test]
+fn kripke____dump_dot____writes_the_state_graph_as_tlc_draws_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("graph");
+
+    let got = kripke(
+        "Continued",
+        "Continued",
+        &[
+            "-continue",
+            "-dump",
+            "dot,colorize,actionlabels",
+            file.to_str().unwrap(),
+        ],
+    );
+
+    // TLC 2026.02.28 (with -continue past the invariants): `.dot` added;
+    // an edge a step generated (17), a node a state (12), the initial one
+    // filled; ranks of the levels whose states have successors (the last
+    // one's has none); one action's definition, so no legend.
+    assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
+    let written = std::fs::read_to_string(dir.path().join("graph.dot")).unwrap();
+    assert!(written.starts_with("strict digraph DiskGraph {\nnode [shape=box,style=rounded]\nedge [colorscheme=\"paired12\"]\nnodesep=0.35;\nsubgraph cluster_graph {\ncolor=\"white\";\n"), "{written}");
+    assert_eq!(written.matches(" -> ").count(), 17, "{written}");
+    assert_eq!(
+        written
+            .matches("[label=\"Next\",color=\"2\",fontcolor=\"2\"];")
+            .count(),
+        17,
+        "{written}"
+    );
+    assert_eq!(written.matches("style = filled]").count(), 1, "{written}");
+    assert_eq!(written.matches(",tooltip=\"").count(), 11, "{written}");
+    assert_eq!(written.matches("{rank = same; ").count(), 5, "{written}");
+    assert!(written.ends_with(";}\n}\n}"), "{written}");
+    assert!(!written.contains("cluster_legend"), "{written}");
+}

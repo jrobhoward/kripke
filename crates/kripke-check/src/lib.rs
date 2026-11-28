@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod checkpoint;
+mod dump;
 mod eliasfano;
 mod error;
 mod fingerprint;
@@ -23,6 +24,7 @@ mod tableau;
 mod tracelog;
 
 pub use checkpoint::Checkpointing;
+pub use dump::{DotOptions, DumpOptions};
 pub use error::{CheckError, ConfigError, StoreError, SymmetryError, TemporalError, Unsupported};
 pub use fingerprint::{Fingerprint, Fingerprinter};
 pub use fpstore::{FPMEM, table_bits};

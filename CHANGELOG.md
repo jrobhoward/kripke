@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLC's `-dump FILE` and `-dump dot[,colorize][,actionlabels] FILE`: every
+  state found, in TLC's order, to `FILE.dump`, or the state graph to
+  `FILE.dot` in GraphViz's dot language, with TLC's edges, nodes, ranks,
+  colors and legend (probed against TLC 2026.02.28 on seven models in 37
+  forms; nodes are named by kripke's fingerprints, as TLC names them by
+  its own). TLC's `constrained` is refused; `-dump` with `-simulate` or
+  `-recover` too.
 - TLC's `-continue`: every state that violates an invariant is reported as
   TLC reports it during the search, an initial one included, with its
   behavior, and the search goes on, ending with TLC's "No error has been

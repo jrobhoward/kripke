@@ -21,6 +21,7 @@ use kripke_value::{Bump, Herd, Value};
 use rayon::prelude::*;
 
 use crate::checkpoint::{self, At, Checkpointing, Writer};
+use crate::dump::{Dump, DumpOptions};
 use crate::error::{CheckError, StoreError};
 use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::fpstore::FpStore;
@@ -103,6 +104,8 @@ pub struct Options {
     pub goals: Vec<String>,
     /// Simulate (`-simulate`) rather than search exhaustively.
     pub simulate: Option<Simulate>,
+    /// Write the states found, or the state graph, to a file (`-dump`).
+    pub dump: Option<DumpOptions>,
     /// Go on after an invariant's violation, reporting each violating
     /// state as it is found (`-continue`), rather than stop at the first.
     pub continue_after: bool,
@@ -130,6 +133,7 @@ impl Default for Options {
             simulate: None,
             seed: 0,
             continue_after: false,
+            dump: None,
         }
     }
 }
@@ -410,6 +414,8 @@ struct Search<'m, 'a, 'h> {
     widest: (usize, usize),
     /// Violations found with `-continue`, to report at the batch's end.
     violations: Vec<Violated>,
+    /// `-dump`'s file, being written.
+    dump: Option<Dump>,
 }
 
 /// An invariant's violation with `-continue`: the invariant, and where
@@ -504,6 +510,10 @@ impl Search<'_, '_, '_> {
             let new = self.seen.insert(fp);
             if new {
                 recorded = Some(self.log.push(fp, ROOT).map_err(Self::failed)?);
+                if let Some(dump) = &mut self.dump {
+                    dump.initial(fp, &self.model.show_state(state))
+                        .map_err(Self::failed)?;
+                }
                 self.out.reached = self.out.reached.wrapping_add(fp);
                 self.out.distinct += 1;
                 self.out.depth = 1;
@@ -657,6 +667,7 @@ impl Search<'_, '_, '_> {
                     out,
                     goal_at,
                     violations,
+                    dump,
                     ..
                 } = self;
                 let (model, plan, pool): (&Model, &Plan<'_>, &rayon::ThreadPool) =
@@ -678,6 +689,8 @@ impl Search<'_, '_, '_> {
                     out,
                     goal_at,
                     violations,
+                    dump,
+                    model,
                 };
                 let finished = match following {
                     Some(following) => pool.in_place_scope(|scope| {
@@ -1125,6 +1138,12 @@ pub fn check(
         goal_at: vec![None; options.goals.len()],
         widest: (0, 0),
         violations: Vec::new(),
+        dump: options
+            .dump
+            .as_ref()
+            .map(|d| Dump::open(d, plan.actions.iter().map(|a| a.label.clone()).collect()))
+            .transpose()
+            .map_err(CheckError::Dump)?,
     };
     let recovered = match (&options.checkpoint, options.recover) {
         (Some(cfg), true) => {
@@ -1280,6 +1299,9 @@ pub fn check(
                 show_alias(model, alias, t);
             }
         }
+    }
+    if let Some(dump) = search.dump.take() {
+        dump.finish().map_err(CheckError::Dump)?;
     }
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());

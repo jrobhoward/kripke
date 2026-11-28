@@ -11,6 +11,8 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use kripke_check::{DotOptions, DumpOptions};
+
 use crate::error::CliError;
 
 /// The usage text printed by `-help`.
@@ -30,6 +32,9 @@ Options (TLC's spelling and meaning):
   -fpmem F            share of physical memory, in (0, 1), for the set of
                       seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
+  -dump [dot[,colorize][,actionlabels]] FILE
+                      write every state found to FILE.dump, or with dot the
+                      state graph to FILE.dot in GraphViz's dot language
   -continue           report every state that violates an invariant and go
                       on, rather than stop at the first
   -maxSetSize N       accepted; kripke's limit is 2^31 - 1 elements (see
@@ -126,6 +131,8 @@ pub struct CheckArgs {
     pub no_warning: bool,
     /// `-reach P,~Q`: reachability goals (not TLC's).
     pub reach: Vec<String>,
+    /// `-dump`: what to write and where.
+    pub dump: Option<DumpOptions>,
     /// `-continue`: go on after an invariant's violation.
     pub continue_after: bool,
     /// `-maxSetSize`, as given (kripke's own limit stays).
@@ -167,6 +174,7 @@ struct Options {
     tui: bool,
     no_warning: bool,
     reach: Vec<String>,
+    dump: Option<DumpOptions>,
     continue_after: bool,
     max_set_size: Option<NonZeroU64>,
     invariants: Vec<String>,
@@ -193,6 +201,7 @@ impl Default for Options {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            dump: None,
             continue_after: false,
             max_set_size: None,
             invariants: Vec::new(),
@@ -249,6 +258,12 @@ where
     if options.continue_after && matches!(options.mode, Mode::Simulate { .. }) {
         return Err(CliError::Conflict("-continue", "-simulate"));
     }
+    if options.dump.is_some() && matches!(options.mode, Mode::Simulate { .. }) {
+        return Err(CliError::Conflict("-dump", "-simulate"));
+    }
+    if options.dump.is_some() && options.recover.is_some() {
+        return Err(CliError::Conflict("-dump", "-recover"));
+    }
     Ok(Command::Check(Box::new(CheckArgs {
         spec,
         config: options.config,
@@ -268,6 +283,7 @@ where
         tui: options.tui,
         no_warning: options.no_warning,
         reach: options.reach,
+        dump: options.dump,
         continue_after: options.continue_after,
         max_set_size: options.max_set_size,
         invariants: options.invariants,
@@ -301,6 +317,7 @@ fn apply(
         ),
         "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
         "-continue" => options.continue_after = true,
+        "-dump" => options.dump = Some(dump(rest)?),
         "-maxSetSize" => {
             options.max_set_size = Some(number(
                 "-maxSetSize",
@@ -392,6 +409,36 @@ fn workers(value: &str) -> Result<Workers, CliError> {
         return Ok(Workers::Auto);
     }
     number("-workers", value, "a positive number or auto").map(Workers::Count)
+}
+
+/// `-dump`'s value: a file, or `dot` with its choices and then a file, as
+/// TLC reads them. TLC's `constrained` is refused until kripke draws it.
+fn dump(rest: &mut impl Iterator<Item = String>) -> Result<DumpOptions, CliError> {
+    let first = value(rest, "-dump")?;
+    if first != "dot" && !first.starts_with("dot,") {
+        return Ok(DumpOptions {
+            path: PathBuf::from(first),
+            dot: None,
+        });
+    }
+    let mut dot = DotOptions::default();
+    for choice in first.split(',').skip(1) {
+        match choice {
+            "colorize" => dot.colorize = true,
+            "actionlabels" => dot.action_labels = true,
+            _ => {
+                return Err(CliError::InvalidValue {
+                    option: "-dump",
+                    value: choice.to_owned(),
+                    expected: "dot, then colorize or actionlabels (constrained is not supported yet)",
+                });
+            }
+        }
+    }
+    Ok(DumpOptions {
+        path: PathBuf::from(value(rest, "-dump")?),
+        dot: Some(dot),
+    })
 }
 
 /// Whether the argument after `-simulate` is its `key=value` list rather

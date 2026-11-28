@@ -403,6 +403,7 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
             .map_or(QUEUE_MEM, |mb| (mb as usize).saturating_mul(1 << 20)),
         goals: args.reach.clone(),
         continue_after: args.continue_after,
+        dump: args.dump.clone(),
         simulate: simulate.clone(),
         seed: args.seed.map_or(0, |s| s as u64),
         ..Options::default()

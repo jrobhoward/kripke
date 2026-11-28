@@ -47,6 +47,7 @@ fn parse____spec_alone____gives_tlc_defaults() {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            dump: None,
             continue_after: false,
             max_set_size: None,
             invariants: Vec::new(),
@@ -363,6 +364,34 @@ fn parse____max_set_size____reads_a_positive_number() {
         parse(args("-maxSetSize 0 Spec")),
         Err(CliError::InvalidValue {
             option: "-maxSetSize",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn parse____dump____reads_a_file_or_dot_with_its_choices() {
+    let states = check("-dump states.txt Spec");
+    let graph = check("-dump dot,colorize,actionlabels g.dot Spec");
+
+    assert_eq!(
+        states.dump,
+        Some(kripke_check::DumpOptions {
+            path: PathBuf::from("states.txt"),
+            dot: None
+        })
+    );
+    assert_eq!(
+        graph.dump.and_then(|d| d.dot),
+        Some(kripke_check::DotOptions {
+            action_labels: true,
+            colorize: true
+        })
+    );
+    assert!(matches!(
+        parse(args("-dump dot,constrained g Spec")),
+        Err(CliError::InvalidValue {
+            option: "-dump",
             ..
         })
     ));
