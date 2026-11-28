@@ -1245,26 +1245,170 @@ fn kripke____properties_tlc_splits____count_tlcs_branches() {
     }
 }
 
-#[test]
-fn kripke____vector_clocks_causal_order____is_refused_by_name() {
-    let dir = repo().join("crates/kripke/tests/refused");
+/// Runs a model of `crates/kripke/tests/trace` through kripke's own front
+/// end.
+fn trace_model(name: &str, extra: &[&str]) -> Output {
+    let dir = repo().join("crates/kripke/tests/trace");
     let meta = tempfile::tempdir().unwrap();
-
-    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
         .arg("-config")
-        .arg(dir.join("Sorted.cfg"))
-        .arg(dir.join("Sorted.tla"))
+        .arg(dir.join(format!("{name}.cfg")))
+        .args(extra)
         .arg("-metadir")
         .arg(meta.path())
+        .arg(dir.join(format!("{name}.tla")))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn kripke____vector_clocks_causal_order____tlcs_order_at_each_fp() {
+    // TLC 2026.02.28 with CommunityModules' override (2026-11-27): the
+    // unrelated lines in the order of a Java HashMap of the nodes' names
+    // under each -fp's polynomial (at -fp 1 "3" and "4" share a bucket).
+    for (fp, want) in [
+        ("0", r#"<<"4", "2", "3", "0", "1">>"#),
+        ("1", r#"<<"2", "3", "4", "0", "1">>"#),
+        ("100", r#"<<"4", "0", "2", "1", "3">>"#),
+    ] {
+        let got = trace_model("Causal", &["-fp", fp]);
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(0), "{text}");
+        assert!(text.lines().any(|l| l == want), "-fp {fp}: {text}");
+    }
+}
+
+#[test]
+fn kripke____view_with_the_level____tells_a_repeated_state_apart() {
+    // TLC 2026.02.28: the view is the successor's, at its own level, and
+    // `TLCGet("level")'` is one more than the level.
+    let got = trace_model("Repeats", &[]);
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("5 states generated, 4 distinct states found"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The depth of the complete state graph search is 4."),
+        "{text}"
+    );
+}
+
+/// Runs a model of `crates/kripke/tests/lambda`.
+fn lambda_model(name: &str) -> Output {
+    let dir = repo().join("crates/kripke/tests/lambda");
+    let meta = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join(format!("{name}.cfg")))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join(format!("{name}.tla")))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn kripke____functions_over_infinite_sets_held_in_values____tlcs_results() {
+    let got = lambda_model("Lambdas");
+
+    // TLC 2026.02.28's output (2026-11-27).
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    for line in [
+        r#"<<"record", 4>>"#,
+        r#"<<"tuple", 6>>"#,
+        r#"<<"operator", 5>>"#,
+        r#"<<"nested", 5>>"#,
+        r#"<<"recursive", 55>>"#,
+        r#"<<"table", -2>>"#,
+        r#"<<"except", 0, 5>>"#,
+        r#"<<"domain", Nat>>"#,
+        r#"<<"pairs", -3>>"#,
+        r#"<<"sequences", 3>>"#,
+        r#"<<"shown", [n \in Nat |-> <expression line 7, col 24 to line 7, col 28 of module Lambdas>]>>"#,
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}: {text}");
+    }
+    assert!(
+        text.contains("3 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____function_over_nat_compared____is_an_error() {
+    let got = lambda_model("Compared");
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(10), "{text}");
+    assert!(
+        text.contains("cannot enumerate the infinite set Nat"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____quantifiers_and_filters_over_large_subsets____tlcs_results() {
+    let dir = repo().join("crates/kripke/tests/subsets");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Subsets.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("Subsets.tla"))
         .env_remove("KRIPKE_TLC_JAR")
         .env_remove("KRIPKE_TLA_LIBRARY")
         .output()
         .unwrap();
 
+    // TLC 2026.02.28's output (2026-11-27).
     let text = stdout(&got);
-    assert_eq!(got.status.code(), Some(75), "{text}");
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    for line in [
+        r#"<<"exists", TRUE>>"#,
+        r#"<<"forall", TRUE>>"#,
+        r#"<<"none", FALSE>>"#,
+        r#"<<"filtered", TRUE>>"#,
+        r#"<<"filtered-all", TRUE>>"#,
+        r#"<<"first", {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}>>"#,
+        r#"<<"first-filtered", {1, 2, 5, 6, 7, 8, 9, 10, 11, 12}>>"#,
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}: {text}");
+    }
     assert!(
-        text.contains("Error: not supported: CausalOrder of module VectorClocks"),
+        text.contains("299 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____action_after_every_variable_has_its_value____evaluated_not_walked() {
+    let dir = repo().join("crates/kripke/tests/assigned");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Assigned.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("Assigned.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (2026-11-27): 10 generated, where walking gave 19.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("10 states generated, 4 distinct states found"),
         "{text}"
     );
 }

@@ -27,7 +27,8 @@
 #   test         cargo test --workspace --all-features
 #   doc          rustdoc with warnings as errors
 #   deny         cargo-deny: licenses, bans, sources, advisories, of this
-#                workspace's lock file and examples/'s (with this deny.toml)
+#                workspace's lock file and examples/'s (with this deny.toml,
+#                which cargo-deny finds above examples/)
 #   msrv         cargo check on the workspace's rust-version, in its own
 #                target directory (target/msrv)
 #   secrets      scripts/check-secrets.sh (with --push when there is an upstream)
@@ -113,7 +114,7 @@ check_doc() {
 check_deny() {
     cargo deny --version > /dev/null 2>&1 || { echo "missing: cargo-deny (cargo install cargo-deny)"; return 1; }
     cargo deny check licenses bans sources advisories \
-        && (cd examples && cargo deny check --config ../deny.toml licenses bans sources advisories)
+        && (cd examples && cargo deny check licenses bans sources advisories)
 }
 
 check_msrv() {

@@ -186,7 +186,10 @@ pub fn filesystem(path: &Path) -> Option<Filesystem> {
     }
     #[cfg(windows)]
     {
-        let full = fs::canonicalize(existing).ok()?;
+        // Made absolute, not canonical: `canonicalize` gives a verbatim
+        // path (`\\?\C:\...`), which no disk's mount point (`C:\`)
+        // is a prefix of.
+        let full = std::path::absolute(existing).ok()?;
         let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
         holding(
             &full,

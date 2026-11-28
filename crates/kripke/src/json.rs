@@ -131,7 +131,7 @@ pub(crate) fn value_json(model: &Model, value: &Value<'_>) -> Json {
                 .collect();
             json!({ "#function": pairs })
         }
-        Value::Lazy(_) => as_tla(),
+        Value::Lazy(_) | Value::Lambda(_) => as_tla(),
     }
 }
 

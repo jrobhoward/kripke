@@ -345,3 +345,72 @@ fn tlc_cmp____strings_made_during_the_search____after_the_specifications_by_text
     assert!(matches!(known, Value::Str(_)) && tlc_eq(&known, &z, bump).unwrap());
     assert!(matches!(bz, Value::Text("bz")));
 }
+
+/// `[n \in Nat |-> n + 1]`'s body, for the tests of [`Value::Lambda`].
+#[derive(Debug)]
+struct Succ;
+
+impl crate::value::LambdaBody for Succ {
+    fn apply<'x>(&self, arg: &Value<'x>, _: &'x bumpalo::Bump) -> Result<Value<'x>, ValueError>
+    where
+        Self: 'x,
+    {
+        match arg {
+            Value::Int(n) => Ok(Value::Int(n + 1)),
+            _ => Err(ValueError::Filter("not a number".to_owned())),
+        }
+    }
+}
+
+static SUCC: Succ = Succ;
+
+fn succ() -> Value<'static> {
+    Value::Lambda(arena().alloc(crate::value::Lambda {
+        domain: vlazy(LazySet::Nat),
+        excepts: &[],
+        shown: "[n \\in Nat |-> <expression>]",
+        body: &SUCC,
+    }))
+}
+
+#[test]
+fn tlc_eq____function_over_nat____cannot_be_compared_even_with_itself() {
+    let f = succ();
+
+    assert_eq!(tlc_eq(&f, &f, arena()), Err(ValueError::Infinite("Nat")));
+    assert_eq!(
+        tlc_cmp(&f, &int(1), arena()),
+        Err(ValueError::Infinite("Nat"))
+    );
+}
+
+#[test]
+fn encode____function_over_nat____is_refused() {
+    let mut out = Vec::new();
+
+    let got = crate::encode(&succ(), &Symbols::new(), arena(), &mut out);
+
+    assert_eq!(got, Err(ValueError::Infinite("Nat")));
+}
+
+#[test]
+fn holds_filter____function_over_nat____is_kept_from_caches() {
+    assert!(succ().holds_filter());
+    assert!(vtuple(vec![succ()]).holds_filter());
+    assert!(succ().is_function());
+    assert_eq!(succ().kind(), "function");
+}
+
+#[test]
+fn copied____function_over_nat____keeps_its_form_but_applies_no_more() {
+    let to = bumpalo::Bump::new();
+    let Value::Lambda(kept) = succ().copied(&&to, None) else {
+        panic!("not a function");
+    };
+
+    assert_eq!(kept.shown, "[n \\in Nat |-> <expression>]");
+    assert_eq!(
+        kept.body.apply(&Value::Int(1), &to).err(),
+        Some(ValueError::UnkeptFunction)
+    );
+}

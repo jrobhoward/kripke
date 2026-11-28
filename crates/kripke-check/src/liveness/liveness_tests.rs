@@ -28,7 +28,7 @@ fn tarjan____long_chain____does_not_recurse() {
 
     let got = tarjan(n, |v| if v + 1 < n { vec![v + 1] } else { vec![] });
 
-    assert!(got.iter().all(Option::is_some));
+    assert!(got.iter().all(|&c| c != super::NO_NODE));
     assert_ne!(got[0], got[n - 1]);
 }
 

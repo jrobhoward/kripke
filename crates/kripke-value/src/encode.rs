@@ -56,6 +56,9 @@ pub fn encode<'v>(
         Value::Str(s) => text(out, STR, symbols.text(*s)),
         Value::Text(t) => text(out, STR, t),
         Value::Model { name, .. } => text(out, MODEL, symbols.text(*name)),
+        // TLC fingerprints a function by its elements: an error for one
+        // over an infinite set.
+        Value::Lambda(l) => return Err(crate::order::uncountable(l)),
         Value::Lazy(lazy) if matches!(**lazy, LazySet::Seq(_)) => {
             out.extend_from_slice(&[INFINITE, 3]);
             if let LazySet::Seq(base) = &**lazy {

@@ -3,6 +3,8 @@
 use thiserror::Error;
 
 /// A signal that stopped the run: `kripke` was sent it too and has ended.
+/// Unix only, where signals are forwarded (`forward`).
+#[cfg(unix)]
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("stopped by signal {0}")]
 pub struct Interrupted(pub i32);

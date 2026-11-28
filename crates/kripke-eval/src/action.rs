@@ -10,14 +10,20 @@
 //! conjunct is a guard, evaluated to a boolean. A state is complete when
 //! every variable has a value.
 
+use std::ops::ControlFlow;
+
 use bumpalo::collections::Vec as BumpVec;
 use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef};
-use kripke_value::{Bump, Value, elements_in_tlc_order, tlc_eq};
+use kripke_value::{Bump, Value, elements, elements_in_tlc_order, for_each_combination, tlc_eq};
 
 use crate::error::{EvalError, Fail, Raised};
 use crate::eval::{Binding, Ctx, Env, Frames, Vars};
 use crate::model::Model;
 use crate::split::Action;
+
+/// An action's `\E x \in SUBSET S` of more elements than this is walked a
+/// subset at a time ([`Model::exists_subset`]).
+const SUBSETS_WALKED: usize = 6;
 
 /// Which variables an assignment gives values to.
 #[derive(Debug, Clone, Copy)]
@@ -521,10 +527,12 @@ impl Model {
         part: &mut Partial<'v>,
         k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
-        // TLC's `getInitStates`: once the initial predicate has given every
-        // variable its value, what is left is evaluated, not walked, so a
-        // `\/` or `\E` there gives the state once.
-        if matches!(mode, Mode::Init) && !part.is_empty() && part.iter().all(Option::is_some) {
+        // TLC's `getInitStates` and `getNextStatesAllAssigned`: once the
+        // initial predicate or the action has given every variable its
+        // value, what is left is evaluated, not walked, so a `\/` or `\E`
+        // there gives the state once (`\A m \in S : P \/ Q` after the
+        // assignments, once, not once for each true disjunct of each `m`).
+        if !part.is_empty() && part.iter().all(Option::is_some) {
             return if self.eval_bool(e, env, Self::ctx(mode, part))? {
                 k(part)
             } else {
@@ -733,6 +741,9 @@ impl Model {
         part: &mut Partial<'v>,
         k: &mut Cont<'_, 'v>,
     ) -> Result<(), Fail> {
+        if exists && let Some(walked) = self.exists_subset(bounds, body, env, mode, part, k)? {
+            return Ok(walked);
+        }
         let mark = env.mark();
         let walked = self
             .bindings_first_fastest(bounds, env, Self::ctx(mode, part))
@@ -748,6 +759,56 @@ impl Model {
             });
         env.end(mark);
         walked
+    }
+
+    /// `\E p \in SUBSET S : body` of more than 2^6 subsets, walked a
+    /// subset at a time in TLC's order, each subset's frames taken off
+    /// after it, rather than with an environment made for every subset
+    /// first. `None` (nothing walked) for any other quantifier; the set is
+    /// told by how it is written, so that another quantifier's set is not
+    /// evaluated twice.
+    fn exists_subset<'a, 'v>(
+        &'a self,
+        bounds: &'a [kripke_ir::Bound],
+        body: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        mode: Mode<'_, 'v>,
+        part: &mut Partial<'v>,
+        k: &mut Cont<'_, 'v>,
+    ) -> Result<Option<()>, Fail> {
+        let [b] = bounds else {
+            return Ok(None);
+        };
+        let (false, [p], Some(domain)) = (b.tuple, b.params.as_slice(), &b.domain) else {
+            return Ok(None);
+        };
+        let Some((OpRef::BuiltIn(BuiltIn::Subset), [Arg::Expr(of)], _)) = domain.as_apply() else {
+            return Ok(None);
+        };
+        let arena = env.arena();
+        let base = self.eval(of, env, Self::ctx(mode, part))?;
+        let base = elements(&base, arena).map_err(|e| EvalError::value(&e, of.loc.as_ref()))?;
+        if base.len() <= SUBSETS_WALKED || base.len() >= 64 {
+            return Ok(None);
+        }
+        let mut failed = None;
+        let _ = for_each_combination(base.len(), &mut |idx| {
+            let subset = Value::Set(arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])));
+            let mark = env.mark();
+            let walked = self.action(body, env.bind(*p, Binding::Value(subset)), mode, part, k);
+            env.end(mark);
+            match walked {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(e) => {
+                    failed = Some(e);
+                    ControlFlow::Break(())
+                }
+            }
+        });
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(Some(())),
+        }
     }
 
     fn case<'a, 'v>(

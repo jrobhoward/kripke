@@ -202,7 +202,8 @@ fn whole_states____several_variables____keep_their_tables() {
     tables.encode(&state(&[1, 2]), None, &[], &mut row);
 
     assert_eq!(tables.sizes(), [1, 1]);
-    assert_eq!(row, [0, 0]);
+    // Each variable's index plus one: 0 would be a value in the row.
+    assert_eq!(row, [1, 1]);
 }
 
 /// The level's blocks, as a checkpoint is given them.
@@ -489,4 +490,49 @@ fn images____values_encoded_without_them____are_none() {
     let got = tables.images(&ids);
 
     assert_eq!(got, None);
+}
+
+#[test]
+fn encode____variable_new_in_every_state____goes_in_the_rows() {
+    let herd = Herd::new();
+    let symbols = kripke_value::Symbols::new();
+    let tables = Tables::new(2, &herd).whole_states(&symbols);
+    // Variable 0 takes a new value in every state, variable 1 one of two.
+    let n = i32::try_from(super::INLINE_AFTER).unwrap() + 10;
+    let mut rows = Vec::new();
+    for i in 0..n {
+        let s = vec![int(i), int(i % 2)];
+        let mut row = Vec::new();
+        tables.encode(&s, None, &[u128::from(i.unsigned_abs()), 7], &mut row);
+        rows.push((s, row));
+    }
+
+    assert_eq!(tables.inline(), vec![true, false]);
+    assert!(tables.sizes()[0] <= super::INLINE_AFTER as usize);
+    for (s, row) in &rows {
+        let (mut ids, mut hashes) = (Vec::new(), Vec::new());
+        let got = tables.decode(row, &mut ids, &mut hashes, arena()).unwrap();
+        assert!(same_values(got, s));
+    }
+    // The last value is in its row, with the hash it was given.
+    let (_, row) = rows.last().unwrap();
+    let mut hashes = Vec::new();
+    tables
+        .decode(row, &mut Vec::new(), &mut hashes, arena())
+        .unwrap();
+    assert_eq!(hashes, vec![u128::from((n - 1).unsigned_abs()), 7]);
+}
+
+#[test]
+fn encode____without_hashes____keeps_values_in_tables() {
+    let herd = Herd::new();
+    let symbols = kripke_value::Symbols::new();
+    let tables = Tables::new(1 + 1, &herd).whole_states(&symbols);
+    let n = i32::try_from(super::INLINE_AFTER).unwrap() + 10;
+    for i in 0..n {
+        let mut row = Vec::new();
+        tables.encode(&[int(i), int(0)], None, &[], &mut row);
+    }
+
+    assert_eq!(tables.inline(), vec![false, false]);
 }

@@ -110,6 +110,9 @@ impl Display for Shown<'_> {
             Value::Str(sym) => string(f, s.text(*sym)),
             Value::Text(t) => string(f, t),
             Value::Model { name, .. } => f.write_str(s.text(*name)),
+            // As TLC prints a `FcnLambdaValue`: its bounds and where its
+            // body is written.
+            Value::Lambda(l) => f.write_str(l.shown),
             Value::Set(elements) => {
                 f.write_str("{")?;
                 list(f, s, elements.iter(), ", ")?;

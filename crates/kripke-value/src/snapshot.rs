@@ -189,6 +189,10 @@ pub fn write(value: &Value<'_>, out: &mut Vec<u8>) {
             }
             LazySet::Unkept => out.push(UNKEPT),
         },
+        // Its body cannot be written: unkept, as a filter that cannot be
+        // listed is. A state never holds one, since `encode` refuses it
+        // first.
+        Value::Lambda(_) => out.push(UNKEPT),
     }
 }
 
@@ -348,7 +352,7 @@ fn in_order(items: &[Value<'_>]) -> Result<(), ValueError> {
 /// set, or an interval of more than 65,536 numbers.
 fn heavy(value: &Value<'_>) -> bool {
     match value {
-        Value::Lazy(_) => true,
+        Value::Lazy(_) | Value::Lambda(_) => true,
         Value::Interval(lo, hi) => i64::from(*hi) - i64::from(*lo) >= 1 << 16,
         Value::Set(items) | Value::Tuple(items) => items.iter().any(heavy),
         Value::Record(fields) => fields.iter().any(|(_, v)| heavy(v)),

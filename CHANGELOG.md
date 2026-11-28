@@ -8,6 +8,23 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Functions over sets that cannot be listed (`[n \in Nat |-> n + 1]`,
+  `[s \in Seq(S) |-> Len(s)]`, a recursive `f[n \in Nat] == ...`) as
+  values, as TLC's `FcnLambdaValue`: held in records, tuples and other
+  functions, returned by operators with parameters (`Apply(Shift(2), 3)`),
+  changed by `EXCEPT`, their `DOMAIN` taken, and printed as TLC prints them
+  (`[n \in Nat |-> <expression line 7, col 24 to line 7, col 28 of module
+  M>]`), where kripke applied them only where written or by a definition's
+  name and refused the rest ("cannot enumerate the infinite set Nat").
+  Comparing one, or keeping one in a state, is an error, as in TLC.
+- VectorClocks' `CausalOrder`, refused until now: the log sorted as TLC's
+  Java override sorts it, the nodes visited in the order of a Java
+  `HashMap` of TLC's hash codes under the run's `-fp` (TLC's FP64
+  fingerprint of a string, integer or boolean; a `computeIfAbsent` map
+  puts a new key at the head of its bucket), so the order, and the states
+  a trace check generates, are TLC's at each `-fp`. tlaplus/Examples'
+  `EWD998ChanTrace` gives TLC's verdict and counts at `-fp` 0, 1, 7, 63
+  and 100 (11,154 to 11,202 states generated, 659 distinct, depth 655).
 - TLC's `-dumpTrace tla FILE` (repeatable): a counterexample found (an
   invariant's, a property's, a deadlock's, a liveness lasso's) written as
   TLC writes it, a module of a `CounterExample` record of its states and
@@ -575,6 +592,40 @@ All notable changes are recorded here. The format follows
 - A union of two listed sets is merged instead of sorted again, and an
   intersection or difference keeps its left set's order: bosco
   (tlaplus/Examples) is expanded about 1.2 times as fast at 1 worker.
+- The liveness check at the end of a search keeps the behavior graph's
+  steps in arrays (a step's target place and two table indices, 16 bytes,
+  and 12 bytes a state) rather than a vector of 40-byte steps for each
+  state, and the search for its components keeps a product node's
+  predecessor and component in 8 bytes each where an `Option` took 16:
+  tlaplus/Examples' `EWD998` with `N = 3` peaks at 1.42 GB where it took
+  1.86 GB, the same counts.
+- `CHOOSE` over `SUBSET S`, or a filter of one, of more than 64 subsets goes
+  through the subsets one at a time in a scratch arena, only the subset
+  chosen kept, as quantifiers over them do.
+- An operator's argument, and a function applied through a parameter, no
+  longer look for a function over a set that cannot be listed before
+  evaluating: such a function is a value since `FcnLambdaValue`, so the
+  special paths, which evaluated a listable domain twice, are gone.
+  tlaplus/Examples' `TLCSailfish2` at one worker generates about 5% more
+  states a minute (415,000 to 419,000 against 396,000 to 398,000).
+- A variable whose table grows with the states found (half or more of
+  65,536 lookups adding a value) keeps its new values in the queue's rows,
+  with their fingerprint hashes, rather than in its table for the rest of
+  the run, as a specification of one variable already did; the rows leave
+  memory with the queue (on disk past `-queuemem`) and are freed once
+  expanded. tlaplus/Examples' `TLCSailfish2` at one worker held 289 MB where
+  it held 790 MB at the same point (190,000 distinct states), at the same
+  pace. Never under `SYMMETRY`. Checkpoints are of format 6 (a row's entry
+  for a variable is its index plus one, or 0 and the value).
+- An action's `\E x \in SUBSET S` of more than 64 subsets is walked a
+  subset at a time, each subset's frames taken off after it, where an
+  environment was made for every subset before the first was walked.
+- A quantifier over `SUBSET S` or a filter of one, and a filter
+  `{T \in SUBSET S : P}`, of more than 64 subsets, go through the subsets one
+  at a time, each tested in a scratch arena emptied after it, where every
+  subset and all that testing it made stayed until the state was expanded:
+  tlaplus/Examples' `MCInnerSerial` at one worker in 62.5 MB where it took
+  6.77 GB (TLC 1.48 GB), the same counts.
 - The set of seen states writes a run to disk about seven times as fast
   (100 million keys in 3.3 s against 22.5 s; BASELINE.md, "Fingerprint runs
   written faster"): its Bloom filter keeps a key's bits in one cache line,
@@ -957,6 +1008,33 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `kripke-puzzle` builds on Windows without warnings: its `Interrupted`
+  error and its `signal-hook` dependency are Unix's only, as the signal
+  forwarding that uses them is (`windows-latest` refused the dead code).
+- `scripts/check.sh deny` checks `examples/` without `--config`, which
+  cargo-deny 0.22 no longer takes after `check`; it finds the repository's
+  `deny.toml` above `examples/` by itself (the CI job installs the latest
+  cargo-deny and failed).
+- On Windows, the terminal view's free disk space for a directory not made
+  yet: its nearest ancestor is made absolute rather than canonical, whose
+  verbatim form (`\\?\C:\...`) no disk's mount point is a prefix of, so
+  none was found (two tests failed on `windows-latest`).
+- What is left of the next-state action once every primed variable has its
+  value is evaluated, not walked, as TLC's `getNextStatesAllAssigned`
+  evaluates it, as the initial predicate already was: a `\/` there (or in
+  `\A m \in S : P \/ Q`) gives the successor once, not once for each true
+  disjunct. The states generated were more than TLC's where such a
+  conjunct follows the assignments, the distinct states the same:
+  tlaplus/Examples' `EnvironmentController` to depth 24 generates TLC's
+  48,604 states where it generated 420,160, in 27.6 s where it took 34.8
+  (TLC 29.2 s).
+- `TLCGet("level")` primed (`TLCGet("level")'`, or a definition of it
+  primed) is the successor's level, one more, as in TLC; it was the
+  level.
+- A `VIEW` is evaluated at the level of the state it is of, as TLC
+  evaluates it: a view with `TLCGet("level")` now tells a state from its
+  repetition a step later, as trace checks rely on, where kripke took the
+  successor's view at its parent's level and the repetition as seen.
 - The empty record, which TLC prints `[]`, is a value of its own, where
   kripke printed `<<>>`: Json's `{}` (`JsonDeserialize`,
   `ndJsonDeserialize`) and the actions of `TLCGet("stats")` after a

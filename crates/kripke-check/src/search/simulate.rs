@@ -197,14 +197,16 @@ fn init_label(model: &Model, plan: &Plan<'_>) -> String {
     "<Initial predicate>".to_owned()
 }
 
+/// `state`'s fingerprint, at depth `level`.
 fn fingerprint<'v>(
     model: &Model,
     plan: &Plan<'_>,
     state: &[Value<'v>],
+    level: u64,
     arena: &'v Bump,
 ) -> Result<Fingerprint, EvalError> {
     match plan.view {
-        Some(view) => view_fingerprint(model, plan, view, state, arena),
+        Some(view) => view_fingerprint(model, plan, view, state, level, arena),
         None => plan
             .fingerprints
             .of(model, state, arena)
@@ -279,7 +281,7 @@ pub(super) fn simulate(
             };
             return Ok(out);
         }
-        match fingerprint(model, plan, s, &arena) {
+        match fingerprint(model, plan, s, 1, &arena) {
             Ok(fp) => {
                 fps.insert(fp);
             }
@@ -459,7 +461,7 @@ fn run_one(
                 .collect();
             (verdict, steps)
         };
-    match fingerprint(model, plan, first, &arena) {
+    match fingerprint(model, plan, first, 1, &arena) {
         Ok(fp) => trace.fps.push(fp),
         Err(e) => {
             trace.violation = Some(report(&path, Verdict::Error(e)));
@@ -570,7 +572,7 @@ fn run_one(
         path.push((Some(a), t));
         trace.actions.push(a);
         set_level(depth);
-        match fingerprint(model, plan, t, &arena) {
+        match fingerprint(model, plan, t, depth, &arena) {
             Ok(fp) => trace.fps.push(fp),
             Err(e) => {
                 trace.violation = Some(report(&path, Verdict::Error(e)));

@@ -134,7 +134,7 @@ impl Fingerprinter {
             Value::Set(items) | Value::Tuple(items) => items.iter().any(|v| self.touched(v)),
             Value::Record(fields) => fields.iter().any(|(_, v)| self.touched(v)),
             Value::Fcn(f) => f.domain.iter().chain(f.values).any(|v| self.touched(v)),
-            Value::Lazy(_) => true,
+            Value::Lazy(_) | Value::Lambda(_) => true,
         }
     }
 

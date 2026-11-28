@@ -211,40 +211,22 @@ impl Graph {
                 place_of.entry(fp).or_insert(p);
             }
         }
-        // A state's own state conditions: those of its first step, all of
-        // which share them.
-        let row = |i: u32| self.table.get(i as usize).map_or(&[][..], |b| &b[..]);
-        let own = |w: usize| -> &[u64] {
-            self.steps
-                .get(w)
-                .and_then(Option::as_ref)
-                .and_then(|s| s.first())
-                .map_or(&[], |r| row(r.bits()))
-        };
-        let edges: Vec<Vec<Edge<'_>>> = (0..places)
-            .map(|v| {
-                self.steps
-                    .get(v)
-                    .and_then(Option::as_ref)
-                    .map(|s| {
-                        s.iter()
-                            .filter_map(|r| {
-                                let w = match r.to() {
-                                    None => v,
-                                    Some(fp) => usize::try_from(*place_of.get(&fp)?).ok()?,
-                                };
-                                let target = if r.target == NONE {
-                                    own(w)
-                                } else {
-                                    row(r.target)
-                                };
-                                Some((w, row(r.bits()), target))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            })
-            .collect();
+        // Each state's steps, their targets as places, in arrays; a state's
+        // own state conditions are those of its first step, all of which
+        // share them.
+        let mut edges = Edges::new(&self.table);
+        for v in 0..places {
+            let steps = self.steps.get(v).and_then(Option::as_ref);
+            let own = steps.and_then(|s| s.first()).map_or(NONE, Recorded::bits);
+            let out = steps.into_iter().flatten().filter_map(|r| {
+                let w = match r.to() {
+                    None => v,
+                    Some(fp) => usize::try_from(*place_of.get(&fp)?).ok()?,
+                };
+                Some((w, r.bits(), r.target))
+            });
+            edges.push(own, out);
+        }
         let initial: Vec<(usize, &[u64])> = self
             .initial
             .iter()
@@ -279,7 +261,7 @@ impl Graph {
     /// state stutters).
     fn lasso(
         group: &[&Disjunct],
-        edges: &[Vec<Edge<'_>>],
+        edges: &Edges<'_>,
         initial: &[(usize, &[u64])],
     ) -> Option<(Vec<Place>, Option<usize>)> {
         let first = group.first()?;
@@ -422,7 +404,8 @@ impl Graph {
         let start = nodes[0];
         let mut chain = vec![start];
         let mut at = start;
-        while let Some(p) = reach.pred[at] {
+        while reach.pred[at] != NO_NODE {
+            let p = reach.pred[at];
             chain.push(p);
             at = p;
         }
@@ -464,7 +447,7 @@ impl Graph {
     ) -> Reach {
         let n = product.len();
         let mut reach = Reach {
-            pred: vec![None; n],
+            pred: vec![NO_NODE; n],
             seen: vec![false; n],
             order: vec![usize::MAX; n],
         };
@@ -501,7 +484,7 @@ impl Graph {
                 if dist[v] + cost < dist[w] {
                     dist[w] = dist[v] + cost;
                     reach.seen[w] = true;
-                    reach.pred[w] = Some(v);
+                    reach.pred[w] = v;
                     if cost == 0 {
                         queue.push_front(w);
                     } else {

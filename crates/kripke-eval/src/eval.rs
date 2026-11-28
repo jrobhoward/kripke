@@ -25,8 +25,9 @@ use kripke_ir::{
 use std::fmt;
 
 use kripke_value::{
-    BOOLEAN, Bump, Fields, FilterTest, LazySet, Pairs, Symbol, Value, ValueError, Values,
-    cardinality, contains, elements, elements_in_tlc_order, tlc_cmp, tlc_eq, try_sort,
+    BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Symbol, Value,
+    ValueError, Values, cardinality, contains, elements, elements_in_tlc_order,
+    for_each_combination, tlc_cmp, tlc_eq, try_sort,
 };
 
 use crate::error::{EvalError, Fail, Raised};
@@ -689,17 +690,6 @@ impl Model {
                     _ => Binding::Op(OpRef::Param(*q)),
                 },
                 Arg::Op { op, .. } => Binding::Op(*op),
-                // A function over a set that cannot be listed, written here
-                // or reached through parameters passed on, stays a thunk:
-                // it is applied without being made (`FcnApply`). A thunk of
-                // the parameter, not its body, so that its value, once made,
-                // is the frame's where it was bound.
-                Arg::Expr(e)
-                    if e.level == Some(Level::Constant)
-                        && self.lazy_function(e, env, ctx)?.is_some() =>
-                {
-                    thunk(e, env)
-                }
                 // Evaluated now, and kept as a thunk when that fails: TLC
                 // passes arguments by name, so an error in one the body
                 // never uses is no error (`Pick(1, 1 \div 0)`).
@@ -859,6 +849,30 @@ impl Model {
                 .domain
                 .as_ref()
                 .is_some_and(|d| d.level == Some(Level::Constant));
+        let (links, top, cur, next, primed) = self.captured(env, ctx, constant);
+        arena.alloc(SetFilter {
+            model: self,
+            bound,
+            body,
+            links,
+            top,
+            cur,
+            next,
+            primed,
+        })
+    }
+
+    /// The frames and states of `env` and `ctx` copied into the arena, for
+    /// a body kept in a value (a set filter's, a function's); no states
+    /// when `constant`.
+    #[allow(clippy::type_complexity)]
+    fn captured<'a, 'v>(
+        &'a self,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        constant: bool,
+    ) -> (&'v [Link<'a, 'v>], u32, Kept<'v>, Kept<'v>, bool) {
+        let arena = env.arena();
         let copy = |vars: Vars<'_, 'v>| match vars {
             _ if constant => Kept::Absent,
             Vars::Full(values) => Kept::Full(arena.alloc_slice_copy(values)),
@@ -867,16 +881,7 @@ impl Model {
         };
         let (cur, next) = (copy(ctx.cur), copy(ctx.next));
         let links = arena.alloc_slice_copy(&env.frames.links(env.top));
-        arena.alloc(SetFilter {
-            model: self,
-            bound,
-            body,
-            links,
-            top: env.top,
-            cur,
-            next,
-            primed: ctx.primed,
-        })
+        (links, env.top, cur, next, ctx.primed)
     }
 
     /// `elem \in {x \in S : P}` as TLC's `SetPredValue` tests it, without
@@ -1237,7 +1242,7 @@ impl Model {
             && let [p] = name.params.as_slice()
         {
             let inner = env.bind(*p, Binding::FcnDef(d));
-            return self.function(rest, arg_expr(body_arg)?, inner, ctx);
+            return self.function_or_lambda(rest, body_arg, inner, ctx);
         }
         self.eval(body, env, ctx)
     }
@@ -1303,6 +1308,7 @@ impl Model {
             StdOp::TlcGet | StdOp::TlcSet | StdOp::Assert => self.std_tlc(op, args, env, ctx, loc),
             StdOp::RandomElement | StdOp::RandomSubset => self.std_random(op, args, env, ctx, loc),
             StdOp::IoEnv | StdOp::JsonDeserialize(_) => self.std_io(op, args, env, ctx, loc),
+            StdOp::CausalOrder => self.causal_order(args, env, ctx, loc),
             StdOp::Community(op) => self.std_community(op, args, env, ctx, loc),
             _ => self.std_values(op, args, env, ctx, loc),
         }
@@ -1495,8 +1501,10 @@ impl Model {
                     return Err(fail("TLCGet takes one argument".to_owned()));
                 };
                 match self.arg_value(k, env, ctx)? {
+                    // Primed, the level of the successor being made, as
+                    // TLC reads it from the next state: one more.
                     Value::Str(s) if self.symbols.text(s) == "level" => {
-                        i32::try_from(crate::tlc::level())
+                        i32::try_from(crate::tlc::level() + u64::from(ctx.primed))
                             .map(Value::Int)
                             .map_err(|_| fail("TLCGet(\"level\") past TLC's integers".to_owned()))
                     }
@@ -1656,6 +1664,140 @@ impl Model {
                 "internal: {op:?} is not among std_random's operators"
             ))),
         }
+    }
+
+    /// VectorClocks' `CausalOrder(log, clock, node, domain)`, as TLC's Java
+    /// override orders the log (`vclock`): each line's node and clock
+    /// evaluated, the nodes visited in the order TLC's hash codes give them
+    /// under the run's `-fp`.
+    fn causal_order<'a, 'v>(
+        &'a self,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let fail = |m: String| EvalError::eval(m, loc);
+        let [
+            log,
+            Arg::Op { op: clock, .. },
+            Arg::Op { op: node, .. },
+            Arg::Op { op: domain, .. },
+        ] = args
+        else {
+            return Err(fail(
+                "CausalOrder takes a sequence and three operators".to_owned(),
+            ));
+        };
+        let arena = env.arena();
+        let log = self.arg_value(log, env, ctx)?;
+        let Some(items) = log.as_seq() else {
+            return Err(fail(format!(
+                "The first argument of CausalOrder must be a sequence, but instead it is\n{}",
+                self.show_value(&log)
+            )));
+        };
+        let hasher = crate::vclock::Fp64::new(crate::tlc::run().fp);
+        let key = |v: &Value<'v>| -> Result<crate::vclock::Key<'_>, Fail> {
+            match v {
+                Value::Bool(b) => Ok(crate::vclock::Key::Bool(*b)),
+                Value::Int(n) => Ok(crate::vclock::Key::Int(*n)),
+                _ => v.as_text(&self.symbols).map(crate::vclock::Key::Str).ok_or_else(|| {
+                    EvalError::unsupported(
+                        format!(
+                            "CausalOrder with a node identifier that is not a string, an integer or a boolean: {}",
+                            self.show_value(v)
+                        ),
+                        loc,
+                    )
+                }),
+            }
+        };
+        let time = |v: Value<'v>| match v {
+            Value::Int(n) => Ok(n),
+            other => Err(fail(format!(
+                "CausalOrder: a vector clock's value is not an integer: {}",
+                self.show_value(&other)
+            ))),
+        };
+        // The nodes in the order their first line comes, with their hash
+        // codes, as the override's map is filled.
+        let mut nodes: Vec<(Value<'v>, i32)> = Vec::new();
+        let find =
+            |nodes: &[(Value<'v>, i32)], v: &Value<'v>, h: i32| -> Result<Option<usize>, Fail> {
+                for (i, (n, nh)) in nodes.iter().enumerate() {
+                    if *nh == h && tlc_eq(n, v, arena).map_err(|e| EvalError::value(&e, loc))? {
+                        return Ok(Some(i));
+                    }
+                }
+                Ok(None)
+            };
+        let mut parts = Vec::with_capacity(items.len());
+        for &item in items {
+            let id = self.apply_op_values(*node, &[item], env, ctx, loc)?;
+            let vc = self.apply_op_values(*clock, &[item], env, ctx, loc)?;
+            let own = time(self.select(&vc, &id, loc, arena)?)?;
+            let hosts = self.apply_op_values(*domain, &[vc], env, ctx, loc)?;
+            let hosts = elements(&hosts, arena).map_err(|e| EvalError::value(&e, loc))?;
+            let h = hasher.hash_code(key(&id)?);
+            let n = match find(&nodes, &id, h)? {
+                Some(n) => n,
+                None => {
+                    nodes.push((id, h));
+                    nodes.len() - 1
+                }
+            };
+            let mut seen = Vec::with_capacity(hosts.len());
+            for host in hosts {
+                seen.push((*host, time(self.select(&vc, host, loc, arena)?)?));
+            }
+            parts.push((n, own, seen));
+        }
+        let mut lines = Vec::with_capacity(parts.len());
+        for (node, own, seen) in parts {
+            let mut clock = Vec::with_capacity(seen.len());
+            for (host, t) in seen {
+                let other = match key(&host) {
+                    Ok(k) => find(&nodes, &host, hasher.hash_code(k))?,
+                    Err(_) => None,
+                };
+                clock.push((other, t));
+            }
+            lines.push(crate::vclock::Line {
+                node,
+                time: own,
+                clock,
+            });
+        }
+        let hashes: Vec<i32> = nodes.iter().map(|&(_, h)| h).collect();
+        let Some(order) = crate::vclock::hash_map_order(&hashes) else {
+            return Err(EvalError::unsupported(
+                "CausalOrder with more than eight node identifiers of one hash bucket",
+                loc,
+            ));
+        };
+        let sorted = crate::vclock::causal_order(&lines, nodes.len(), &order).map_err(|e| {
+            let (line, what) = match e {
+                crate::vclock::OrderError::UnknownNode { line } => {
+                    (line, "names a node that has no line in the log".to_owned())
+                }
+                crate::vclock::OrderError::MissingEvent { line, node, time } => (
+                    line,
+                    format!(
+                        "says node {} reached {time}, which the log has no line for",
+                        self.show_value(&nodes[node].0)
+                    ),
+                ),
+            };
+            fail(format!(
+                "CausalOrder: the vector clock of line {} of the log {what}",
+                line + 1
+            ))
+        })?;
+        Ok(Value::tuple(Values::from_iter_in(
+            sorted.into_iter().map(|i| items[i]),
+            arena,
+        )))
     }
 
     /// What reads the process's environment or files: IOUtils' `IOEnv`, Json's readers.
@@ -1949,6 +2091,102 @@ impl Model {
         }
     }
 
+    /// `[bounds |-> body]`: the function made, or, over a set that cannot
+    /// be listed, kept as its body ([`Value::Lambda`]), as TLC's
+    /// `FcnLambdaValue`. Its domains are tried as listed first, so that a
+    /// function over listed sets costs nothing more.
+    fn function_or_lambda<'a, 'v>(
+        &'a self,
+        bounds: &'a [Bound],
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Value<'v>, Fail> {
+        match self.function(bounds, arg_expr(body)?, env, ctx) {
+            Ok(v) => Ok(v),
+            Err(e) => match self.lambda(bounds, body, env, ctx)? {
+                Some(l) => Ok(l),
+                None => Err(e),
+            },
+        }
+    }
+
+    /// `[bounds |-> body]` kept as its body, with the frames and states of
+    /// `env` and `ctx`; `None` when every domain can be listed, or a bound
+    /// has no domain.
+    fn lambda<'a, 'v>(
+        &'a self,
+        bounds: &'a [Bound],
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<Value<'v>>, Fail> {
+        let arena = env.arena();
+        let mut domains = Vec::with_capacity(bounds.len());
+        let mut listable = true;
+        for bound in bounds {
+            let Some(domain) = &bound.domain else {
+                return Ok(None);
+            };
+            let set = self.eval(domain, env, ctx)?;
+            if cardinality(&set).is_err() {
+                listable = false;
+            }
+            domains.push(set);
+        }
+        if listable || bounds.is_empty() {
+            return Ok(None);
+        }
+        // Its domain: the set, or the product of each variable's.
+        let mut parts = Vec::new();
+        for (bound, set) in bounds.iter().zip(&domains) {
+            let n = if bound.tuple { 1 } else { bound.params.len() };
+            parts.extend(std::iter::repeat_n(*set, n));
+        }
+        let domain = match parts.as_slice() {
+            [one] => *one,
+            _ => Value::lazy(LazySet::Product(arena.alloc_slice_copy(&parts)), arena),
+        };
+        // As TLC prints it: each bound by its first variable (a tuple's
+        // whole, its set in parentheses), then where the body is written.
+        let name = |p: &ParamId| self.spec.param(*p).name.as_str();
+        let shown_bounds: Vec<String> = bounds
+            .iter()
+            .zip(&domains)
+            .map(|(b, set)| {
+                let set = self.show_value(set);
+                if b.tuple {
+                    let names: Vec<&str> = b.params.iter().map(name).collect();
+                    format!("<<{}>> \\in ({set})", names.join(", "))
+                } else {
+                    format!("{} \\in {set}", b.params.first().map_or("", name))
+                }
+            })
+            .collect();
+        let at = arg_expr(body)?
+            .loc
+            .as_ref()
+            .map_or_else(String::new, |l| format!(" {l}"));
+        let shown = format!("[{} |-> <expression{at}>]", shown_bounds.join(", "));
+        let (links, top, cur, next, primed) = self.captured(env, ctx, false);
+        let body = arena.alloc(FcnBody {
+            model: self,
+            bounds,
+            body,
+            links,
+            top,
+            cur,
+            next,
+            primed,
+        });
+        Ok(Some(Value::Lambda(arena.alloc(Lambda {
+            domain,
+            excepts: &[],
+            shown: arena.alloc_str(&shown),
+            body,
+        }))))
+    }
+
     /// `[x \in S, y \in T |-> body]`, materialized.
     fn function<'a, 'v>(
         &'a self,
@@ -2059,6 +2297,18 @@ impl Model {
                 }
                 Err(missing())
             }
+            // The points `EXCEPT` gave it, then its body, which checks the
+            // argument is in its domain.
+            (Value::Lambda(l), _) => {
+                for (k, v) in l.excepts {
+                    if tlc_eq(k, arg, arena).map_err(|e| EvalError::value(&e, loc))? {
+                        return Ok(*v);
+                    }
+                }
+                l.body
+                    .apply(arg, arena)
+                    .map_err(|e| EvalError::value(&e, loc))
+            }
             _ if f.is_function() => Err(missing()),
             _ => Err(EvalError::raised(
                 format!("A non-function ({}) was applied as a function.", a_kind(f)),
@@ -2128,6 +2378,22 @@ impl Model {
             Ok(None)
         };
         match *f {
+            // A function over a set that cannot be listed: the point added
+            // to its `EXCEPT`s, if the argument is in its domain.
+            Value::Lambda(l) => {
+                if !contains(&l.domain, key, arena).map_err(|e| EvalError::value(&e, loc))? {
+                    return Ok(*f);
+                }
+                let old = self.select(f, key, loc, arena)?;
+                let new = self.except(&old, rest, update, loc, arena)?;
+                let mut excepts = BumpVec::with_capacity_in(l.excepts.len() + 1, arena);
+                excepts.push((*key, new));
+                excepts.extend_from_slice(l.excepts);
+                Ok(Value::Lambda(arena.alloc(Lambda {
+                    excepts: excepts.into_bump_slice(),
+                    ..*l
+                })))
+            }
             Value::Tuple(items) => {
                 let Some(i) = position(
                     &mut (1..=items.len())
@@ -2258,39 +2524,6 @@ impl Model {
         )
     }
 
-    /// The function constructor over a set that cannot be listed that `e`
-    /// is, or that a parameter `e` names stands for through the thunks of
-    /// parameters passed on, with the environment it is written in.
-    fn lazy_function<'a, 'f, 'v>(
-        &'a self,
-        e: &'a Expr,
-        env: Env<'f, 'a, 'v>,
-        ctx: Ctx<'_, 'v>,
-    ) -> Result<Option<(&'a Expr, Env<'f, 'a, 'v>)>, Fail> {
-        let (mut e, mut at) = (e, env);
-        while let Some((OpRef::Param(p), [], [])) = e.as_apply() {
-            match at.lookup_binding(p) {
-                Some(Binding::Thunk(body, captured)) => {
-                    e = body;
-                    at = at.at(captured);
-                }
-                _ => return Ok(None),
-            }
-        }
-        let Some((OpRef::BuiltIn(BuiltIn::FcnConstructor), _, bounds)) = e.as_apply() else {
-            return Ok(None);
-        };
-        for bound in bounds {
-            let Some(domain) = &bound.domain else {
-                return Ok(None);
-            };
-            if cardinality(&self.eval(domain, at, ctx)?).is_err() {
-                return Ok(Some((e, at)));
-            }
-        }
-        Ok(None)
-    }
-
     /// `[x \in S |-> e][a]` with `S` one that cannot be listed: applied
     /// without making the function, as a definition is
     /// ([`Model::apply_fcn_def`]).
@@ -2405,14 +2638,231 @@ impl Model {
         ctx: Ctx<'_, 'v>,
         exists: bool,
     ) -> Result<bool, Fail> {
-        let found = self.for_each_binding(bounds, env, ctx, false, &mut |inner, _| {
+        let mut decide = |inner: Env<'_, 'a, 'v>, _: &[Value<'v>]| {
             Ok(if self.arg_bool(body, inner, ctx)? == exists {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
             })
-        })?;
+        };
+        // One variable: its set evaluated once, and gone through a subset at
+        // a time when it is a `SUBSET` (or a filter of one) too large to
+        // list cheaply.
+        let found = if let [b] = bounds
+            && !b.tuple
+            && let [p] = b.params.as_slice()
+            && let Some(domain) = &b.domain
+        {
+            let set = self.eval(domain, env, ctx)?;
+            if let Some(found) = self.quantifier_over_subsets(*p, &set, body, env, ctx, exists)? {
+                return Ok(found);
+            }
+            let loc = domain.loc.as_ref();
+            let items =
+                elements_in_tlc_order(&set, env.arena()).map_err(|e| EvalError::value(&e, loc))?;
+            let mut walk = Walk {
+                keep: false,
+                values: Vec::new(),
+                f: &mut decide,
+            };
+            self.bind_bounds(bounds, &[items], env, &mut walk)?
+        } else {
+            self.for_each_binding(bounds, env, ctx, false, &mut decide)?
+        };
         Ok(if found.is_break() { exists } else { !exists })
+    }
+
+    /// `body` with `p` bound to the subset of `base` at indices `idx`, in
+    /// frames of `links` made in `scratch`; `None` when `test` (a set
+    /// filter's predicate) leaves the subset out.
+    #[allow(clippy::too_many_arguments)]
+    fn subset_holds<'a, 'v, 's>(
+        &'a self,
+        links: &[Link<'a, 'v>],
+        top: u32,
+        scratch: &'s Bump,
+        p: ParamId,
+        base: &[Value<'v>],
+        idx: &[usize],
+        test: Option<&(dyn FilterTest + 'v)>,
+        body: &'a Arg,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<bool>, Fail>
+    where
+        'v: 's,
+    {
+        let frames = Frames::new(scratch);
+        frames.restore(links);
+        let inner = Env::new(&frames, top);
+        let subset = Value::Set(scratch.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])));
+        if let Some(test) = test
+            && !test
+                .holds(&subset, scratch)
+                .map_err(|e| EvalError::value(&e, None))?
+        {
+            return Ok(None);
+        }
+        self.arg_bool(body, inner.bind(p, Binding::Value(subset)), ctx)
+            .map(Some)
+    }
+
+    /// `CHOOSE p \in set : body` when `set` is `SUBSET S`, or a filter of
+    /// one, of more than 2^`SUBSETS_LISTED` subsets: the first subset in
+    /// TLC's order whose body holds, each tested in a scratch arena emptied
+    /// after it and only the one chosen made in the arena; `Some(None)` when
+    /// none holds. `None` for any other set.
+    fn choose_subset<'a, 'v>(
+        &'a self,
+        p: ParamId,
+        set: &Value<'v>,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<Option<Value<'v>>>, Fail> {
+        let (base, test) = match set {
+            Value::Lazy(LazySet::Subset(base)) => (*base, None),
+            Value::Lazy(LazySet::Filter {
+                domain: Value::Lazy(LazySet::Subset(base)),
+                test,
+            }) => (*base, Some(*test)),
+            _ => return Ok(None),
+        };
+        let arena = env.arena();
+        let Ok(base) = elements(&base, arena) else {
+            return Ok(None);
+        };
+        if base.len() <= SUBSETS_LISTED || base.len() >= 64 {
+            return Ok(None);
+        }
+        let links = env.frames.links(env.top);
+        let mut scratch = Bump::new();
+        let mut outcome: Result<Option<Value<'v>>, Fail> = Ok(None);
+        let _ = for_each_combination(base.len(), &mut |idx| {
+            let held = self.subset_holds(&links, env.top, &scratch, p, base, idx, test, body, ctx);
+            scratch.reset();
+            match held {
+                Ok(Some(true)) => {
+                    outcome = Ok(Some(Value::Set(
+                        arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])),
+                    )));
+                    ControlFlow::Break(())
+                }
+                Ok(_) => ControlFlow::Continue(()),
+                Err(e) => {
+                    outcome = Err(e);
+                    ControlFlow::Break(())
+                }
+            }
+        });
+        outcome.map(Some)
+    }
+
+    /// `{p \in set : body}` when `set` is `SUBSET S` of more than
+    /// 2^`SUBSETS_LISTED` subsets: each subset made and tested in a scratch
+    /// arena emptied after it, in TLC's order, and only those that pass
+    /// made in the arena, so that what testing the others makes does not
+    /// stay. `None` for any other set or bound.
+    fn filter_subsets<'a, 'v>(
+        &'a self,
+        bound: &'a Bound,
+        set: &Value<'v>,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<Value<'v>>, Fail> {
+        let (Value::Lazy(LazySet::Subset(base)), false, [p]) =
+            (set, bound.tuple, bound.params.as_slice())
+        else {
+            return Ok(None);
+        };
+        let arena = env.arena();
+        let Ok(base) = elements(base, arena) else {
+            return Ok(None);
+        };
+        if base.len() <= SUBSETS_LISTED || base.len() >= 64 {
+            return Ok(None);
+        }
+        let links = env.frames.links(env.top);
+        let mut scratch = Bump::new();
+        let mut kept = Values::new_in(arena);
+        let mut failed = None;
+        let _ = for_each_combination(base.len(), &mut |idx| {
+            let held = self.subset_holds(&links, env.top, &scratch, *p, base, idx, None, body, ctx);
+            scratch.reset();
+            match held {
+                Ok(Some(true)) => {
+                    // Its elements are the base's, already in the arena.
+                    kept.push(Value::Set(
+                        arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])),
+                    ));
+                    ControlFlow::Continue(())
+                }
+                Ok(_) => ControlFlow::Continue(()),
+                Err(e) => {
+                    failed = Some(e);
+                    ControlFlow::Break(())
+                }
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        // Subsets in TLC's order of sets: a normalized set as they are.
+        Ok(Some(Value::Set(kept.into_bump_slice())))
+    }
+
+    /// `\E p \in set : body` (`\A` unless `exists`) when `set` is
+    /// `SUBSET S`, or a filter of one, of more than 2^`SUBSETS_LISTED`
+    /// subsets: each subset made, filtered and its body evaluated in a
+    /// scratch arena emptied after it, in TLC's order of the set, so that
+    /// nothing of a subset outlives it but the truth of the body. `None`
+    /// for any other set.
+    #[allow(clippy::too_many_arguments)]
+    fn quantifier_over_subsets<'a, 'v>(
+        &'a self,
+        p: ParamId,
+        set: &Value<'v>,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        exists: bool,
+    ) -> Result<Option<bool>, Fail> {
+        let (base, test) = match set {
+            Value::Lazy(LazySet::Subset(base)) => (*base, None),
+            Value::Lazy(LazySet::Filter {
+                domain: Value::Lazy(LazySet::Subset(base)),
+                test,
+            }) => (*base, Some(*test)),
+            _ => return Ok(None),
+        };
+        let Ok(base) = elements(&base, env.arena()) else {
+            return Ok(None);
+        };
+        if base.len() <= SUBSETS_LISTED || base.len() >= 64 {
+            return Ok(None);
+        }
+        let links = env.frames.links(env.top);
+        let mut scratch = Bump::new();
+        let mut failed = None;
+        let found = for_each_combination(base.len(), &mut |idx| {
+            let decided =
+                self.subset_holds(&links, env.top, &scratch, p, base, idx, test, body, ctx);
+            scratch.reset();
+            match decided {
+                // A subset the filter leaves out decides nothing.
+                Ok(None) => ControlFlow::Continue(()),
+                Ok(Some(b)) if b == exists => ControlFlow::Break(()),
+                Ok(Some(_)) => ControlFlow::Continue(()),
+                Err(e) => {
+                    failed = Some(e);
+                    ControlFlow::Break(())
+                }
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        Ok(Some(if found.is_break() { exists } else { !exists }))
     }
 
     fn set_of<'v>(&self, items: Values<'v>, loc: Option<&Loc>) -> Result<Value<'v>, Fail> {
@@ -2746,12 +3196,6 @@ impl Model {
                 {
                     return Ok(v);
                 }
-                // An operator's argument that is such a function.
-                if let Some((body, at)) = self.lazy_function(arg_expr(f)?, env, ctx)?
-                    && let Some(v) = self.apply_fcn_constructor(body, argument, at, ctx, loc)?
-                {
-                    return Ok(v);
-                }
                 self.select(&value(0)?, &argument, loc, arena)
             }
             _ => self.builtin_rest(b, args, bounds, e, env, ctx),
@@ -2827,6 +3271,7 @@ impl Model {
             BuiltIn::Domain => {
                 let f = value(0)?;
                 match &f {
+                    Value::Lambda(l) => l.domain,
                     Value::Tuple(items) => {
                         Value::Interval(1, i32::try_from(items.len()).unwrap_or(i32::MAX))
                     }
@@ -2911,18 +3356,40 @@ impl Model {
                 let [bound] = bounds else {
                     return Err(EvalError::unsupported("CHOOSE over several bounds", loc));
                 };
-                let chosen =
-                    self.for_each_binding(bounds, env, ctx, false, &mut |inner, values| {
-                        Ok(if self.arg_bool(body, inner, ctx)? {
-                            ControlFlow::Break(if bound.tuple {
-                                Value::Tuple(arena.alloc_slice_copy(values))
-                            } else {
-                                values.first().copied().unwrap_or(Value::FALSE)
-                            })
+                let mut pick = |inner: Env<'_, 'a, 'v>, values: &[Value<'v>]| {
+                    Ok(if self.arg_bool(body, inner, ctx)? {
+                        ControlFlow::Break(if bound.tuple {
+                            Value::Tuple(arena.alloc_slice_copy(values))
                         } else {
-                            ControlFlow::Continue(())
+                            values.first().copied().unwrap_or(Value::FALSE)
                         })
-                    })?;
+                    } else {
+                        ControlFlow::Continue(())
+                    })
+                };
+                // One variable: its set evaluated once, and gone through a
+                // subset at a time when it is a large `SUBSET`.
+                let chosen = if let (false, [p], Some(domain)) =
+                    (bound.tuple, bound.params.as_slice(), &bound.domain)
+                {
+                    let set = self.eval(domain, env, ctx)?;
+                    match self.choose_subset(*p, &set, body, env, ctx)? {
+                        Some(Some(v)) => return Ok(v),
+                        Some(None) => ControlFlow::Continue(()),
+                        None => {
+                            let items = elements_in_tlc_order(&set, arena)
+                                .map_err(|e| EvalError::value(&e, domain.loc.as_ref()))?;
+                            let mut walk = Walk {
+                                keep: false,
+                                values: Vec::new(),
+                                f: &mut pick,
+                            };
+                            self.bind_bounds(bounds, &[items], env, &mut walk)?
+                        }
+                    }
+                } else {
+                    self.for_each_binding(bounds, env, ctx, false, &mut pick)?
+                };
                 if let ControlFlow::Break(v) = chosen {
                     return Ok(v);
                 }
@@ -2968,6 +3435,9 @@ impl Model {
                 {
                     let test = self.set_filter(bound, body, env, ctx);
                     return Ok(Value::lazy(LazySet::Filter { domain: set, test }, arena));
+                }
+                if let Some(kept) = self.filter_subsets(bound, &set, body, env, ctx)? {
+                    return Ok(kept);
                 }
                 // Each element whose binding satisfies the predicate: a
                 // tuple pattern's elements are the tuples bound.
@@ -3028,7 +3498,7 @@ impl Model {
                 let body = args
                     .first()
                     .ok_or_else(|| EvalError::eval("internal: missing body", loc))?;
-                self.function(bounds, arg_expr(body)?, env, ctx)?
+                self.function_or_lambda(bounds, body, env, ctx)?
             }
             BuiltIn::RecursiveFcnSpec => {
                 return Err(EvalError::unsupported(
@@ -3146,6 +3616,11 @@ impl Model {
     }
 }
 
+/// A quantifier over a `SUBSET` of more elements than this goes through
+/// its subsets one at a time in a scratch arena
+/// ([`Model::quantifier_over_subsets`]); smaller ones are listed.
+const SUBSETS_LISTED: usize = 6;
+
 /// A set filter's predicate kept as a value's test ([`LazySet::Filter`]):
 /// the frames and states it was written in, copied into the arena it
 /// was made in, where each test is evaluated.
@@ -3201,6 +3676,57 @@ impl<'a: 'v, 'v> FilterTest for SetFilter<'a, 'v> {
         self.model
             .bind_pattern(self.bound, item, env)
             .and_then(|inner| self.model.arg_bool(self.body, inner, ctx))
+            .map_err(|e| ValueError::Filter(e.to_string()))
+    }
+}
+
+/// A function's body kept as a value's ([`Value::Lambda`]): its bounds
+/// and body, with the frames and states it was written in, copied into the
+/// arena it was made in, where each application is evaluated.
+struct FcnBody<'a, 'v> {
+    model: &'a Model,
+    bounds: &'a [Bound],
+    body: &'a Arg,
+    links: &'v [Link<'a, 'v>],
+    top: u32,
+    cur: Kept<'v>,
+    next: Kept<'v>,
+    primed: bool,
+}
+
+impl fmt::Debug for FcnBody<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FcnBody")
+    }
+}
+
+impl<'a: 'v, 'v> LambdaBody for FcnBody<'a, 'v> {
+    fn apply<'x>(&self, arg: &Value<'x>, arena: &'x Bump) -> Result<Value<'x>, ValueError>
+    where
+        Self: 'x,
+    {
+        let frames = Frames::new(arena);
+        frames.restore(self.links);
+        let env = Env::new(&frames, self.top);
+        let ctx = Ctx {
+            cur: self.cur.vars(),
+            next: self.next.vars(),
+            primed: self.primed,
+        };
+        self.model
+            .apply_lambda(
+                self.bounds,
+                self.body,
+                None,
+                "the function",
+                *arg,
+                env,
+                ctx,
+                None,
+            )
+            .and_then(|v| {
+                v.ok_or_else(|| EvalError::eval("internal: a function's bounds changed", None))
+            })
             .map_err(|e| ValueError::Filter(e.to_string()))
     }
 }

@@ -62,6 +62,8 @@ pub(crate) enum StdOp {
     SimplePath(bool),
     /// CommunityModules' `UndirectedGraphs!ConnectedComponents(G)`.
     ConnectedComponents,
+    /// VectorClocks' `CausalOrder(log, clock, node, domain)`.
+    CausalOrder,
     /// A CommunityModules operator TLC overrides in Java.
     Community(Cm),
     /// A standard-module operator kripke does not evaluate (yet).
@@ -345,6 +347,7 @@ pub(crate) fn apply<'v>(
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents
+        | StdOp::CausalOrder
         | StdOp::Community(_)
         | StdOp::Unsupported => {
             return Err(StdError::NeedsEvaluator);
