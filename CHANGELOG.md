@@ -612,6 +612,16 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The liveness check at the end of a search takes about half the memory
+  it took: the search's behavior graph is freed a state at a time as the
+  check's arrays are made (made at their size, a step's target 4 bytes),
+  the map from fingerprints to places freed once used, and the search for
+  a lasso keeps only components with a step inside, counts a strong pair's
+  steps without listing them, and keeps one vector of successors for
+  Tarjan's search rather than one a node. tlaplus/Examples' `EWD998` with
+  `N = 3` peaks at 751 MB where it took 1.39 GB (TLC needs between 300 and
+  600 MB of heap; 6 GB by default), bulkhead's S12 `Liveness` at 943 MB
+  where it took 1.32 GB, its check 109 s where it took 116.
 - In an action's loop over a variable's next values (`x' \in S`), a
   definition without parameters or effects that reads only the state and
   the next values given before the loop is evaluated once for it, not for

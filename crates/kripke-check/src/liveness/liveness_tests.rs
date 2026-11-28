@@ -2,16 +2,16 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::components::tarjan;
+use super::components::{tarjan, tarjan_loops};
 
 #[test]
 fn tarjan____cycle_and_tail____are_apart() {
     // 0 -> 1 -> 2 -> 1, 2 -> 3.
-    let succ = |v: usize| match v {
-        0 => vec![1],
-        1 => vec![2],
-        2 => vec![1, 3],
-        _ => vec![],
+    let succ = |v: usize, out: &mut Vec<usize>| match v {
+        0 => out.push(1),
+        1 => out.push(2),
+        2 => out.extend([1, 3]),
+        _ => {}
     };
 
     let got = tarjan(4, succ);
@@ -23,10 +23,49 @@ fn tarjan____cycle_and_tail____are_apart() {
 }
 
 #[test]
+fn tarjan____two_cycles_through_one_node____one_component() {
+    // 0 -> 1 -> 0, 0 -> 2 -> 0, 2 -> 3, 3 alone; a frame's successors
+    // after a deeper frame's are taken off.
+    let succ = |v: usize, out: &mut Vec<usize>| match v {
+        0 => out.extend([1, 2]),
+        1 => out.push(0),
+        2 => out.extend([3, 0]),
+        _ => {}
+    };
+
+    let got = tarjan(4, succ);
+
+    assert_eq!(got[0], got[1]);
+    assert_eq!(got[0], got[2]);
+    assert_ne!(got[3], got[0]);
+}
+
+#[test]
+fn tarjan_loops____step_to_itself____marked() {
+    // 0 -> 0, 0 -> 1, 1 -> 2, 2 -> 2; nodes 65 and 70 of a wider graph.
+    let succ = |v: usize, out: &mut Vec<usize>| match v {
+        0 => out.extend([0, 1]),
+        1 => out.push(2),
+        2 | 65 => out.push(v),
+        _ => {}
+    };
+
+    let (_, loops) = tarjan_loops(80, succ);
+
+    let marked = |v: usize| loops[v / 64] & (1 << (v % 64)) != 0;
+    assert!(marked(0) && marked(2) && marked(65));
+    assert!(!marked(1) && !marked(70));
+}
+
+#[test]
 fn tarjan____long_chain____does_not_recurse() {
     let n = 200_000;
 
-    let got = tarjan(n, |v| if v + 1 < n { vec![v + 1] } else { vec![] });
+    let got = tarjan(n, |v, out: &mut Vec<usize>| {
+        if v + 1 < n {
+            out.push(v + 1);
+        }
+    });
 
     assert!(got.iter().all(|&c| c != super::NO_NODE));
     assert_ne!(got[0], got[n - 1]);

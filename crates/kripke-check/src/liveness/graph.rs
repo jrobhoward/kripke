@@ -197,9 +197,11 @@ impl Graph {
     }
 
     /// The first violation of a property, in their order: a lasso; `fps`
-    /// gives each place's fingerprint.
+    /// gives each place's fingerprint. The search's steps are read here
+    /// once, at its end, each state's freed as they go into the check's
+    /// arrays, so that the two are never held whole at once.
     pub(crate) fn check(
-        &self,
+        &mut self,
         live: &Liveness<'_>,
         places: usize,
         fp_of: &dyn Fn(Place) -> Option<Fingerprint>,
@@ -213,25 +215,33 @@ impl Graph {
         }
         // Each state's steps, their targets as places, in arrays; a state's
         // own state conditions are those of its first step, all of which
-        // share them.
-        let mut edges = Edges::new(&self.table);
+        // share them. A place past 2^32 would not fit, nor would a graph of
+        // so many states in memory.
+        let mut recorded = std::mem::take(&mut self.steps);
+        let total = recorded.iter().flatten().map(|s| s.len()).sum();
+        let mut edges = Edges::with_capacity(&self.table, places, total);
         for v in 0..places {
-            let steps = self.steps.get(v).and_then(Option::as_ref);
-            let own = steps.and_then(|s| s.first()).map_or(NONE, Recorded::bits);
-            let out = steps.into_iter().flatten().filter_map(|r| {
+            let steps = recorded.get_mut(v).and_then(Option::take);
+            let own = steps
+                .as_deref()
+                .and_then(<[Recorded]>::first)
+                .map_or(NONE, Recorded::bits);
+            let out = steps.iter().flat_map(|s| s.iter()).filter_map(|r| {
                 let w = match r.to() {
                     None => v,
                     Some(fp) => usize::try_from(*place_of.get(&fp)?).ok()?,
                 };
-                Some((w, r.bits(), r.target))
+                Some((u32::try_from(w).ok()?, r.bits(), r.target))
             });
             edges.push(own, out);
         }
+        drop(recorded);
         let initial: Vec<(usize, &[u64])> = self
             .initial
             .iter()
             .filter_map(|(fp, bits)| Some((usize::try_from(*place_of.get(fp)?).ok()?, &bits[..])))
             .collect();
+        drop(place_of);
         for property in &live.properties {
             // Cases that share a tableau and their initial and always
             // conditions share a product and its components, as TLC's
@@ -308,34 +318,46 @@ impl Graph {
         let mut work: Vec<(Vec<usize>, Vec<usize>)> = vec![(nodes, Vec::new())];
         while let Some((nodes, cut)) = work.pop() {
             let ok = |bits: &[u64]| cycle_ok(bits) && cut.iter().all(|&c| bit(bits, c));
-            let set: HashSet<usize> = nodes.iter().copied().collect();
-            let steps: Vec<&[u64]> = nodes
-                .iter()
-                .flat_map(|&v| product.succ(v, &ok))
-                .filter(|(w, _)| set.contains(w))
-                .map(|(_, bits)| bits)
-                .collect();
-            if steps.is_empty() {
+            let mut sorted = nodes.clone();
+            sorted.sort_unstable();
+            // Of the steps inside, in one pass rather than kept: whether
+            // there is one, and for each pair whether one takes its action
+            // and whether all keep it disabled.
+            let mut inside = false;
+            let mut acts = vec![false; d.strong.len()];
+            let mut offs = vec![true; d.strong.len()];
+            for &v in &nodes {
+                for (w, bits) in product.succ(v, &ok) {
+                    if sorted.binary_search(&w).is_err() {
+                        continue;
+                    }
+                    inside = true;
+                    for (i, &(off, act)) in d.strong.iter().enumerate() {
+                        acts[i] |= bit(bits, act);
+                        offs[i] &= bit(bits, off);
+                    }
+                }
+            }
+            drop(sorted);
+            if !inside {
                 continue;
             }
             // Pairs neither taken nor kept disabled here.
             let broken: Vec<usize> = d
                 .strong
                 .iter()
-                .filter(|&&(off, act)| {
-                    !steps.iter().any(|b| bit(b, act)) && !steps.iter().all(|b| bit(b, off))
-                })
-                .map(|&(off, _)| off)
+                .enumerate()
+                .filter(|&(i, _)| !acts[i] && !offs[i])
+                .map(|(_, &(off, _))| off)
                 .collect();
             if broken.is_empty() {
                 // The pairs taken here, the cycle through a step of each.
                 let taken: Vec<usize> = d
                     .strong
                     .iter()
-                    .filter(|&&(off, act)| {
-                        steps.iter().any(|b| bit(b, act)) && !steps.iter().all(|b| bit(b, off))
-                    })
-                    .map(|&(_, act)| act)
+                    .enumerate()
+                    .filter(|&(i, _)| acts[i] && !offs[i])
+                    .map(|(_, &(_, act))| act)
                     .collect();
                 if let Some(found) = Self::accept(d, product, reach, &nodes, &ok, &taken) {
                     return Some(found);
