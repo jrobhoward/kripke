@@ -194,6 +194,8 @@ pub(super) struct Plan<'a> {
     pub(super) dump_actions: bool,
     /// `-dump`: phase 1 keeps each state not seen before, to write it.
     pub(super) dump_states: bool,
+    /// `-dump dot,constrained`: the steps outside the constraints too.
+    pub(super) dump_constrained: bool,
     /// The reachability goals: name as given, predicate, negated.
     pub(super) goals: Vec<(String, &'a Expr, bool)>,
     /// `POSTCONDITION`: each name and the body of the definition it names,
@@ -486,6 +488,11 @@ pub(super) fn plan<'a>(
             .and_then(|d| d.dot)
             .is_some_and(|d| d.action_labels || d.colorize),
         dump_states: options.dump.is_some(),
+        dump_constrained: options
+            .dump
+            .as_ref()
+            .and_then(|d| d.dot)
+            .is_some_and(|d| d.constrained),
         goals: goals(model, options)?,
         postconditions: config
             .postconditions

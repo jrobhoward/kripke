@@ -2418,3 +2418,28 @@ fn kripke____dump_trace_tla____writes_the_counterexample_as_tlc_does() {
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), want);
 }
+
+#[test]
+fn kripke____dump_dot_constrained____draws_the_steps_outside_the_constraints() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("graph");
+
+    let got = kripke(
+        "Constrained",
+        "Constrained",
+        &["-dump", "dot,constrained", file.to_str().unwrap()],
+    );
+
+    // TLC 2026.02.28: the step to x = 2 labeled with a newline and the
+    // constraint's place, x = 2 filled light yellow, x = 1 ranked.
+    assert_eq!(got.status.code(), Some(0), "{}", stdout(&got));
+    let written = std::fs::read_to_string(dir.path().join("graph.dot")).unwrap();
+    assert!(written.contains(" [label=\"\nline 8, col 10 to line 8, col 14 of module Constrained\",color=\"black\",fontcolor=\"black\"];\n"), "{written}");
+    assert!(
+        written.contains(
+            " [label=\"x = 2\",tooltip=\"x = 2\",style = filled, fillcolor=lightyellow];\n"
+        ),
+        "{written}"
+    );
+    assert_eq!(written.matches("{rank = same; ").count(), 2, "{written}");
+}

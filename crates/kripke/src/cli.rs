@@ -32,7 +32,7 @@ Options (TLC's spelling and meaning):
   -fpmem F            share of physical memory, in (0, 1), for the set of
                       seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
-  -dump [dot[,colorize][,actionlabels]] FILE
+  -dump [dot[,colorize][,actionlabels][,constrained]] FILE
                       write every state found to FILE.dump, or with dot the
                       state graph to FILE.dot in GraphViz's dot language
   -dumpTrace tla FILE write a counterexample found as a TLA+ module to FILE,
@@ -432,7 +432,7 @@ fn workers(value: &str) -> Result<Workers, CliError> {
 }
 
 /// `-dump`'s value: a file, or `dot` with its choices and then a file, as
-/// TLC reads them. TLC's `constrained` is refused until kripke draws it.
+/// TLC reads them.
 fn dump(rest: &mut impl Iterator<Item = String>) -> Result<DumpOptions, CliError> {
     let first = value(rest, "-dump")?;
     if first != "dot" && !first.starts_with("dot,") {
@@ -446,11 +446,12 @@ fn dump(rest: &mut impl Iterator<Item = String>) -> Result<DumpOptions, CliError
         match choice {
             "colorize" => dot.colorize = true,
             "actionlabels" => dot.action_labels = true,
+            "constrained" => dot.constrained = true,
             _ => {
                 return Err(CliError::InvalidValue {
                     option: "-dump",
                     value: choice.to_owned(),
-                    expected: "dot, then colorize or actionlabels (constrained is not supported yet)",
+                    expected: "dot, then colorize, actionlabels or constrained",
                 });
             }
         }

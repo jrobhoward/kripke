@@ -34,6 +34,9 @@ pub struct DotOptions {
     pub action_labels: bool,
     /// `colorize`: each edge colored by its action, with a legend.
     pub colorize: bool,
+    /// `constrained`: the steps to states outside the constraints too,
+    /// each labeled with the constraint that fails, the state filled.
+    pub constrained: bool,
 }
 
 impl DumpOptions {
@@ -156,6 +159,59 @@ impl Dump {
         self.write(&entry)
     }
 
+    /// With `constrained`, a step from `from`, of level `level`, by action
+    /// `action`, to `to`, shown as `text`, outside the constraint at
+    /// `failed` (TLC's place of it).
+    pub(crate) fn outside(
+        &mut self,
+        (from, level): (Fingerprint, usize),
+        to: Fingerprint,
+        action: Option<usize>,
+        (text, failed): (&str, &str),
+    ) -> Result<(), StoreError> {
+        let Some(dot) = self.dot.filter(|d| d.constrained) else {
+            return Ok(());
+        };
+        self.rank_source(from, level);
+        let (name, color) = self.edge_look(dot, action);
+        let shown = label(text);
+        let line = format!(
+            "{} -> {} [label=\"{}\n{}\",color=\"{color}\",fontcolor=\"{color}\"];\n{} [label=\"{shown}\",tooltip=\"{shown}\",style = filled, fillcolor=lightyellow];\n",
+            node(from),
+            node(to),
+            label(&name),
+            failed,
+            node(to),
+        );
+        self.write(&line)
+    }
+
+    /// The state's first edge ranks it, unless an initial state, ranked
+    /// when found.
+    fn rank_source(&mut self, from: Fingerprint, level: usize) {
+        if self.source != Some(from) {
+            self.source = Some(from);
+            if level > 0 {
+                self.rank(level, from);
+            }
+        }
+    }
+
+    /// An edge's label and color: the action's label with `actionlabels`,
+    /// its definition's color with `colorize`.
+    fn edge_look(&self, dot: DotOptions, action: Option<usize>) -> (String, String) {
+        let name = action
+            .filter(|_| dot.action_labels)
+            .and_then(|a| self.actions.get(a))
+            .cloned()
+            .unwrap_or_default();
+        let color = match (dot.colorize, action.and_then(|a| self.color_of.get(a))) {
+            (true, Some(c)) => (c + 2).to_string(),
+            _ => "black".to_owned(),
+        };
+        (name, color)
+    }
+
     /// A step from `from`, of level `level` (from 0), to `to` by action
     /// `action` (its index, when known); `new`, the state shown, when `to`
     /// was not found before.
@@ -169,27 +225,13 @@ impl Dump {
         let Some(dot) = self.dot else {
             return new.map_or(Ok(()), |text| self.state(text));
         };
-        // The state's first edge ranks it, unless an initial state, ranked
-        // when found.
-        if self.source != Some(from) {
-            self.source = Some(from);
-            if level > 0 {
-                self.rank(level, from);
-            }
-        }
-        let name = action
-            .filter(|_| dot.action_labels)
-            .and_then(|a| self.actions.get(a))
-            .map_or("", String::as_str);
-        let color = match (dot.colorize, action.and_then(|a| self.color_of.get(a))) {
-            (true, Some(c)) => (c + 2).to_string(),
-            _ => "black".to_owned(),
-        };
+        self.rank_source(from, level);
+        let (name, color) = self.edge_look(dot, action);
         let mut line = format!(
             "{} -> {} [label=\"{}\",color=\"{color}\",fontcolor=\"{color}\"];\n",
             node(from),
             node(to),
-            label(name),
+            label(&name),
         );
         if let Some(text) = new {
             let shown = label(text);

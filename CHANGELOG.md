@@ -14,13 +14,15 @@ All notable changes are recorded here. The format follows
   steps, the file relative to the specification's directory (probed
   against TLC 2026.02.28 with CommunityModules on eight models, identical).
   `-dumpTrace json` is refused: TLC 2026.02.28 fails writing it.
-- TLC's `-dump FILE` and `-dump dot[,colorize][,actionlabels] FILE`: every
+- TLC's `-dump FILE` and `-dump dot[,colorize][,actionlabels][,constrained] FILE`: every
   state found, in TLC's order, to `FILE.dump`, or the state graph to
   `FILE.dot` in GraphViz's dot language, with TLC's edges, nodes, ranks,
   colors and legend (probed against TLC 2026.02.28 on seven models in 37
   forms; nodes are named by kripke's fingerprints, as TLC names them by
-  its own). TLC's `constrained` is refused; `-dump` with `-simulate` or
-  `-recover` too.
+  its own); with `constrained` the steps outside the constraints too, as
+  TLC draws them (an action constraint's step labeled with the first
+  action constraint, where TLC names the one that fails). `-dump` with
+  `-simulate` or `-recover` is refused.
 - TLC's `-continue`: every state that violates an invariant is reported as
   TLC reports it during the search, an initial one included, with its
   behavior, and the search goes on, ending with TLC's "No error has been

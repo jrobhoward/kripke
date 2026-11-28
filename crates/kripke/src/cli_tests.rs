@@ -386,11 +386,12 @@ fn parse____dump____reads_a_file_or_dot_with_its_choices() {
         graph.dump.and_then(|d| d.dot),
         Some(kripke_check::DotOptions {
             action_labels: true,
-            colorize: true
+            colorize: true,
+            constrained: false
         })
     );
     assert!(matches!(
-        parse(args("-dump dot,constrained g Spec")),
+        parse(args("-dump dot,unknown g Spec")),
         Err(CliError::InvalidValue {
             option: "-dump",
             ..

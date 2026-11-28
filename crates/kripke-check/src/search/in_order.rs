@@ -114,17 +114,37 @@ impl InOrder<'_, '_> {
         expanded: &[Expanded],
         level: u64,
     ) -> Result<(), Stop> {
-        let Some(dump) = self.dump.as_mut() else {
+        let Some(mut dump) = self.dump.take() else {
             return Ok(());
         };
+        let written = self.dump_into(&mut dump, batch, kept, expanded, level);
+        *self.dump = Some(dump);
+        written
+    }
+
+    fn dump_into(
+        &self,
+        dump: &mut Dump,
+        batch: &Block,
+        kept: &[Kept],
+        expanded: &[Expanded],
+        level: u64,
+    ) -> Result<(), Stop> {
+        // The expanded states' level, from 0.
+        let at = usize::try_from(level.saturating_sub(1)).unwrap_or(usize::MAX);
         for item in kept {
             let Some((s, _)) = expanded[item.i].get(item.j) else {
                 continue;
             };
+            let from = self.log.get(batch.parent(item.i)).map_or(0, |(fp, _)| fp);
+            let action = expanded[item.i].action(item.j);
             if !s.in_model {
+                if let Some((to, text, failed)) = self.outside(s.state, level) {
+                    dump.outside((from, at), to, action, (&text, &failed))
+                        .map_err(Search::failed)?;
+                }
                 continue;
             }
-            let from = self.log.get(batch.parent(item.i)).map_or(0, |(fp, _)| fp);
             let text = item.recorded.map(|_| {
                 let shown = s.state.or_else(|| {
                     expanded[item.checked.0]
@@ -133,13 +153,31 @@ impl InOrder<'_, '_> {
                 });
                 shown.map_or_else(String::new, |st| self.model.show_state(st))
             });
-            let action = expanded[item.i].action(item.j);
-            // The expanded state's level, from 0.
-            let at = usize::try_from(level.saturating_sub(1)).unwrap_or(usize::MAX);
             dump.step((from, at), s.fp, action, text.as_deref())
                 .map_err(Search::failed)?;
         }
         Ok(())
+    }
+
+    /// With `-dump dot,constrained`, a state outside the constraints: a
+    /// name for its node, its text, and TLC's place of the first state
+    /// constraint it fails (else of the first action constraint, which
+    /// cannot be evaluated again here, without the step's first state).
+    fn outside(&self, state: Option<State>, level: u64) -> Option<(Fingerprint, String, String)> {
+        let state = state.filter(|_| self.plan.dump_constrained)?;
+        let arena = Bump::new();
+        set_level(level + 1);
+        let failed = self
+            .plan
+            .constraints
+            .iter()
+            .find(|c| matches!(self.model.holds(c, state, &arena), Ok(false)))
+            .or_else(|| self.plan.action_constraints.first())
+            .and_then(|c| c.loc.as_ref())
+            .map_or_else(String::new, ToString::to_string);
+        set_level(level);
+        let fp = self.plan.fingerprints.of(self.model, state, &arena).ok()?;
+        Some((fp, self.model.show_state(state), failed))
     }
 
     pub(super) fn finish(
