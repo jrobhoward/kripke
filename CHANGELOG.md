@@ -572,6 +572,9 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- A union of two listed sets is merged instead of sorted again, and an
+  intersection or difference keeps its left set's order: bosco
+  (tlaplus/Examples) is expanded about 1.2 times as fast at 1 worker.
 - The set of seen states writes a run to disk about seven times as fast
   (100 million keys in 3.3 s against 22.5 s; BASELINE.md, "Fingerprint runs
   written faster"): its Bloom filter keeps a key's bits in one cache line,

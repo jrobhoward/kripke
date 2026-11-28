@@ -753,6 +753,38 @@ fn kripke____ksubset_in_an_action____is_walked_in_tlc_s_order() {
 }
 
 #[test]
+fn kripke____unions_of_listed_sets____print_in_tlc_s_order() {
+    let got = kripke("Unions", "Unions", &[]);
+
+    // TLC 2026.02.28: Small violated in State 2, after 2 states generated.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains(concat!(
+            "s = [ a |-> {0, 1, 2, 3, 4},\n",
+            "  b |-> {\"x\", \"y\", \"z\"},\n",
+            "  c |-> {{}, {0}, {1}, {2, 3}},\n",
+            "  d |-> {<<1, 2>>},\n",
+            "  e |-> {1, 3, 5},\n",
+            "  f |-> {m1, m2, m3},\n",
+            "  g |-> {[x |-> 0], [x |-> 1]},\n",
+            "  h |-> {1, 2, 3, 4} ]\n"
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____union_across_kinds____is_an_evaluation_error() {
+    let got = kripke("Unions", "UnionsMixed", &[]);
+
+    // TLC 2026.02.28: "Attempted to compare string "a" with non-string",
+    // exit 75.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(75), "{text}");
+}
+
+#[test]
 fn kripke____result_option____writes_json() {
     let dir = std::env::temp_dir().join(format!("kripke-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

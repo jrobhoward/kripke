@@ -308,6 +308,39 @@ fn scalar_kind(v: &Value<'_>) -> Option<u8> {
     }
 }
 
+/// The union of two normalized lists of elements, merged: what
+/// normalizing the two together gives, the left one's element kept of two
+/// equal ones, as the stable sort keeps it. `None` when two elements
+/// cannot be compared, or compare equal without being equal, for the
+/// caller to normalize them as before and report its error.
+fn merged<'v>(xs: &[Value<'v>], ys: &[Value<'v>], arena: &'v Bump) -> Option<&'v [Value<'v>]> {
+    let mut out = Values::with_capacity_in(xs.len() + ys.len(), arena);
+    let (mut i, mut j) = (0, 0);
+    while let (Some(x), Some(y)) = (xs.get(i), ys.get(j)) {
+        match tlc_cmp(x, y, arena).ok()? {
+            Ordering::Less => {
+                out.push(*x);
+                i += 1;
+            }
+            Ordering::Greater => {
+                out.push(*y);
+                j += 1;
+            }
+            Ordering::Equal => {
+                if !tlc_eq(x, y, arena).ok()? {
+                    return None;
+                }
+                out.push(*x);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out.extend_from_slice(xs.get(i..).unwrap_or_default());
+    out.extend_from_slice(ys.get(j..).unwrap_or_default());
+    Some(out.into_bump_slice())
+}
+
 /// `key`'s place among `sorted` by `tlc_cmp`: `Ok(Ok(i))` found at `i`,
 /// `Ok(Err(_))` absent, `Err` a comparison that errs.
 fn binary_search<'v>(
@@ -2569,18 +2602,23 @@ impl Model {
         let mut out = Values::new_in(arena);
         if b == BuiltIn::Cup {
             let right = self.elements_of(&s, loc, arena)?;
+            if let Some(merged) = merged(left, right, arena) {
+                return Ok(Value::Set(merged));
+            }
             out.reserve(left.len() + right.len());
             out.extend_from_slice(left);
             out.extend_from_slice(right);
-        } else {
-            for &x in left {
-                let inside = contains(&s, &x, arena).map_err(|e| EvalError::value(&e, loc))?;
-                if inside == (b == BuiltIn::Cap) {
-                    out.push(x);
-                }
+            return self.set_of(out, loc);
+        }
+        for &x in left {
+            let inside = contains(&s, &x, arena).map_err(|e| EvalError::value(&e, loc))?;
+            if inside == (b == BuiltIn::Cap) {
+                out.push(x);
             }
         }
-        self.set_of(out, loc)
+        // Some of a normalized set's elements, in its order: a set as
+        // they are, as a filter's.
+        Ok(Value::Set(out.into_bump_slice()))
     }
 
     /// A built-in operator passed as an argument, applied to values: the
