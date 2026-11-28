@@ -1074,6 +1074,24 @@ All notable changes are recorded here. The format follows
   TLC evaluates it, where kripke kept its value from the first state: a
   primed set built from one, `(C \cup {})'`, was the first state's, and a
   spec could miss states (11 of 25 in the new test).
+- A counterexample's rebuild ends where a trace log's parents go round
+  (one only a log past its checkpoint's digest could hold); it went on
+  for ever. A fuzz target, `run_files`, reads the queue's blocks, saved
+  behavior graphs and trace log entries as a run's directory could give
+  them past their digests, nightly with the others (16,233,533 runs in 10
+  minutes locally, 2026-11-28, nothing found).
+- More of SANY's semantic errors, in its words and places: an `INSTANCE`
+  substituting a name the instanced module does not declare, or leaving
+  one of its declarations without a substitution (kripke had reported an
+  unknown name in its own words); `TRUE`, `FALSE`, `BOOLEAN` or `STRING`
+  defined or bound; `@` outside `EXCEPT`; an `ASSUME` between a
+  `RECURSIVE` declaration and its definition; a built-in operator of
+  another arity passed as an argument (`F(+)`), and an operator whose
+  parameters take operators passed where they take values; a label's
+  parameters. Labels with parameters (`lab(y) :: e`) are parsed, and a
+  label inside a quantifier must list the names it binds, as SANY
+  requires; kripke had taken `\E y \in S : lab :: y`. Compared with SANY
+  of TLC 2026.02.28 on 38 probes; both test suites lower as before.
 - A definition without parameters that reads a variable but has constant
   level (`Shown == PrintT(<<"x", x>>)`: SANY does not count `PrintT`'s
   argument) is evaluated at each use, as TLC evaluates it, where kripke kept

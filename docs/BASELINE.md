@@ -643,6 +643,18 @@ The 16-core machine shared with a second session's runs and examples A/Bs (load 
 - **bulkhead's spike S12 `Liveness`** (2,010,268 distinct states, three quantified properties; 6 workers, `-deadlock`, the machine shared): today's build (444719e) 272.4 s and 1.30 GB, the morning's (af81d12) 269.6 s and 1.88 GB, the same counts; on 2026-11-25 it took 541 s and 11.3 GB. The liveness check's edges and a component's steps in arrays (5bb4f9a, ca7495e).
 - **`VoteProof`:** TLC walks an action's application of a function it has not made yet; kripke evaluates it, so it generates fewer states, on purpose (DESIGN.md, "Differences from TLC").
 
+
+### Spike S20's `NoKeepSuffix` at one worker, profile-guided (2026-11-28)
+
+The 16-core machine, 10:05 to 10:24, nothing else running but a browser and the two runs of each pair, side by side (the other session ran only edits; load 7.9 falling to 1.5 at the first pair, from runs that had just ended). Bulkhead's spike S20 `NoKeepSuffix.cfg` (`PairReplication.tla`), one worker, as the oracle's record of TLC runs it (no `-deadlock`). Kripke's profile-guided build (`scripts/pgo.sh`) of c9ba2b0 with the front end's changes then not committed, which change nothing in the search; TLC 2026.02.28, `-XX:+UseParallelGC`. Both find `LeaderComplete` violated at depth 19 after 29,620,656 states generated, 7,597,129 distinct, 2,875,943 left on the queue.
+
+| Pair | kripke | TLC | kripke against TLC |
+| --- | --- | --- | --- |
+| 1 | 482.0 s, 619 MB | 577.0 s, 5.5 GB | 0.84 of the time, 0.11 of the memory |
+| 2 | 482.2 s, 610 MB | 562.3 s, 5.5 GB | 0.86 of the time, 0.11 of the memory |
+
+- **Against the oracle's record:** TLC's 574.5 s at one worker (2026-11-26) is within these two; kripke's build of 2026-11-26 had not finished within 600 s.
+
 ### Liveness memory and `MCInnerSerial` (2026-11-28)
 
 The 16-core machine shared with the other session's runs (load 6 to 15), 11:00 to 14:30, peak memory from `/usr/bin/time`, release builds. Peak memory of the same build varied by up to 90 MB from run to run, so each figure is a range or a pair.

@@ -73,6 +73,8 @@ pub struct Instance {
     pub module: String,
     /// The substitutions: what is substituted, and by what.
     pub substs: Vec<(String, Expr)>,
+    /// Where each substitution's target is written.
+    pub target_spans: Vec<Span>,
     /// Declared `LOCAL`.
     pub local: bool,
     /// Where it is written, from `LOCAL` or its name.
@@ -189,6 +191,7 @@ pub enum ExprKind {
     Let(Vec<Unit>, Box<Expr>),
     /// `LAMBDA x, y : e`.
     Lambda(Vec<String>, Box<Expr>),
-    /// `lbl :: e`.
-    Label(String, Box<Expr>),
+    /// `lbl :: e` or `lbl(p, q) :: e`: the label, its parameters with
+    /// where each is, and the expression.
+    Label(String, Vec<(String, Span)>, Box<Expr>),
 }

@@ -8,7 +8,7 @@ use kripke_ir::{Arg, BuiltIn, DeclId, Expr, ExprKind, OpRef};
 use kripke_value::{Bump, Value, tlc_eq};
 
 use crate::fingerprint::Fingerprint;
-use crate::tracelog::{Place, ROOT};
+use crate::tracelog::{Place, ROOT, TraceLog};
 
 use super::*;
 
@@ -89,6 +89,24 @@ pub(super) fn show_alias(model: &Model, alias: &Expr, steps: &mut [Step]) {
         };
         steps[i].alias = Some(shown);
     }
+}
+
+/// The fingerprints from an initial state to the recorded state `at`,
+/// following each entry's parent in `log`. A parent is always written
+/// before its child, so one that is not ends the chain: a damaged log
+/// (a checkpoint's past its digest) cannot make it go round for ever.
+pub(crate) fn chain(log: &TraceLog, at: Option<Place>) -> Vec<Fingerprint> {
+    let mut chain = Vec::new();
+    let mut cursor = at;
+    while let Some(i) = cursor {
+        let Some((fp, parent)) = log.get(i) else {
+            break;
+        };
+        chain.push(fp);
+        cursor = (parent != ROOT && parent < i).then_some(parent);
+    }
+    chain.reverse();
+    chain
 }
 
 /// Which of TLC's printers a trace goes through: they differ under
@@ -243,16 +261,7 @@ impl Search<'_, '_, '_> {
     /// `then`, rebuilt by running the actions again and matching
     /// fingerprints, as TLC rebuilds a trace.
     pub(super) fn trace(&self, at: Option<Place>, then: Option<State>) -> Vec<Step> {
-        let mut chain = Vec::new();
-        let mut cursor = at;
-        while let Some(i) = cursor {
-            let Some((fp, parent)) = self.log.get(i) else {
-                break;
-            };
-            chain.push(fp);
-            cursor = (parent != ROOT).then_some(parent);
-        }
-        chain.reverse();
+        let chain = chain(&self.log, at);
         let mut steps = self.steps_of(&chain);
         if let Some(last) = then {
             let (label, printed) = output::captured(|| {

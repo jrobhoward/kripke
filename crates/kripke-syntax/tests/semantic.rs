@@ -572,3 +572,126 @@ F(n) == IF n = 0 THEN 0 ELSE F(n - 1)
         ]
     );
 }
+
+/// [`reported`], with `others` as modules the root may extend or instance.
+fn reported_with(source: &str, others: &[&str]) -> Vec<String> {
+    let root = parse(source).unwrap();
+    let others: Vec<_> = others.iter().map(|t| parse(t).unwrap()).collect();
+    let mut load = |name: &str| {
+        others
+            .iter()
+            .find(|m| m.name == name)
+            .cloned()
+            .or_else(|| standard_module(name).and_then(|t| parse(t).ok()))
+    };
+    match kripke_syntax::lower(&root, &mut load) {
+        Err(LowerError::Semantic(errors)) => errors
+            .into_iter()
+            .map(|e| {
+                let at = e.at.unwrap();
+                format!(
+                    "{}:{}-{} {}",
+                    at.begin_line, at.begin_column, at.end_column, e.message
+                )
+            })
+            .collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn lower____instances_substituting_what_is_not_there____are_reported_as_sany_does() {
+    let n = "---- MODULE N ----\nCONSTANT k\nVARIABLE v\nK == k\n====\n";
+    let source = "---- MODULE S ----
+VARIABLE x
+I == INSTANCE N WITH zz <- 1, k <- 1, v <- x
+J == INSTANCE N WITH v <- x
+====
+";
+
+    let got = reported_with(source, &[n]);
+
+    // SANY of TLC 2026.02.28.
+    assert_eq!(
+        got,
+        [
+            "3:22-23 Identifier 'zz' is not a legal target of a substitution. \nA legal target must be a declared CONSTANT or VARIABLE in the module being instantiated. \n(Also, check for warnings about multiple declarations of this same identifier.)",
+            "4:1-27 Substitution missing for symbol k declared at line 2, col 10 to line 2, col 10 of module N \nand instantiated in module S.",
+        ]
+    );
+}
+
+#[test]
+fn lower____built_ins_at_and_recursive_sections____are_reported_as_sany_does() {
+    let source = "---- MODULE T ----
+EXTENDS Naturals
+CONSTANT c
+TRUE == 1
+A == \\E STRING \\in {1} : TRUE
+B == @
+RECURSIVE R(_)
+ASSUME c = 1
+R(n) == 1
+====
+";
+
+    let got = reported(source);
+
+    assert_eq!(
+        got,
+        [
+            "4:1-9 Operator TRUE already defined or declared.",
+            "4:1-9 Symbol TRUE is a built-in operator, and cannot be redefined.",
+            "5:9-14 Symbol STRING is a built-in operator, and cannot be redefined.",
+            "6:6-6 @ used where its meaning is not defined.",
+            "8:1-12 An ASSUME may not appear within a recursive definition section.",
+        ]
+    );
+}
+
+#[test]
+fn lower____operators_of_another_shape_as_arguments____are_reported_as_sany_does() {
+    let source = "---- MODULE U2 ----
+EXTENDS Naturals
+F(G(_), b) == G(b)
+A == F(+, 1)
+H(G(_)) == G(1)
+B == H(H)
+====
+";
+
+    let got = reported(source);
+
+    assert_eq!(
+        got,
+        [
+            "4:6-6 Operator with incorrect arity passed as argument. \nOperator '+' of arity 2 is argument number 1 (counting from 1) to operator `line 3, col 1 to line 3, col 18 of module U2', \nbut an operator of arity 1 was expected.",
+            "4:6-12 Argument number 1 to operator 'F' \nshould be a 1-parameter operator.",
+            "6:6-9 Argument number 1 to operator 'H' \nshould be a 1-parameter operator.",
+        ]
+    );
+}
+
+#[test]
+fn lower____labels_and_their_parameters____are_checked_as_sany_does() {
+    let source = "---- MODULE V2 ----
+CONSTANT c
+A(p) == lab(q) :: p
+B == \\E y, z \\in {1} : lb(y) :: y
+C == \\E y \\in {1} : outer(y) :: \\E z \\in {2} : inner :: z
+D == \\E y \\in {1} : ok(y) :: y
+====
+";
+
+    let got = reported(source);
+
+    assert_eq!(
+        got,
+        [
+            "3:13-13 Illegal parameter q of label `lab'.",
+            "3:9-19 Label lab declares extra parameter(s)  q  ",
+            "4:24-33 Label lb must contain formal parameter `z'.",
+            "5:48-57 Label inner must contain formal parameter `z'.",
+        ]
+    );
+}

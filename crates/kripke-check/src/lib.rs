@@ -16,6 +16,9 @@ mod eliasfano;
 mod error;
 mod fingerprint;
 mod fpstore;
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing;
 mod liveness;
 mod queue;
 pub mod report;

@@ -239,3 +239,29 @@ fn check____continue____reports_each_violating_state_in_tlc_s_order_and_goes_on(
         assert_eq!(reported[2][reported[2].len() - 2], "/\\ x = 2\n/\\ y = 1");
     }
 }
+
+#[test]
+fn chain____a_parent_written_after_its_child____ends_the_chain() {
+    // A damaged log: entry 1 names entry 2, written after it, as its
+    // parent, and entry 2 names entry 1.
+    let mut log = crate::tracelog::TraceLog::new(None, 16);
+    log.push(10, crate::tracelog::ROOT).unwrap();
+    log.push(11, 2).unwrap();
+    log.push(12, 1).unwrap();
+
+    let got = super::trace::chain(&log, Some(2));
+
+    assert_eq!(got, [11, 12]);
+}
+
+#[test]
+fn chain____parents_before_children____go_back_to_the_initial_state() {
+    let mut log = crate::tracelog::TraceLog::new(None, 16);
+    log.push(10, crate::tracelog::ROOT).unwrap();
+    log.push(11, 0).unwrap();
+    log.push(12, 1).unwrap();
+
+    let got = super::trace::chain(&log, Some(2));
+
+    assert_eq!(got, [10, 11, 12]);
+}

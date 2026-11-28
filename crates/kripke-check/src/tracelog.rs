@@ -44,7 +44,7 @@ fn encode(fp: Fingerprint, parent: Place, out: &mut Vec<u8>) {
     out.extend_from_slice(&parent.to_le_bytes()[..5]);
 }
 
-fn decode(entry: &[u8; ENTRY]) -> (Fingerprint, Place) {
+pub(crate) fn decode(entry: &[u8; ENTRY]) -> (Fingerprint, Place) {
     let (fp, parent) = entry.split_at(16);
     let mut fp_bytes = [0u8; 16];
     fp_bytes.copy_from_slice(fp);
