@@ -180,6 +180,40 @@ fn trace_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {
     }
 }
 
+/// An invariant's violation that `-continue` goes on after, as TLC prints
+/// it during the search: by an initial state (the trace its one state), or
+/// by a state found later, with its behavior.
+#[must_use]
+pub fn violation_lines(model: &Model, verdict: &Verdict, trace: &[crate::Step]) -> Vec<String> {
+    let shown = |step: &crate::Step| {
+        step.alias
+            .clone()
+            .unwrap_or_else(|| model.show_state(step.state))
+    };
+    let mut out = Vec::new();
+    match verdict {
+        Verdict::InvariantViolatedInitial(name) => {
+            out.push(format!(
+                "Error: Invariant {name} is violated by the initial state:"
+            ));
+            out.extend(trace.last().map(shown));
+            out.push(String::new());
+        }
+        Verdict::InvariantViolated(name) => {
+            out.push(format!("Error: Invariant {name} is violated."));
+            out.push("Error: The behavior up to this point is:".to_owned());
+            for (i, step) in trace.iter().enumerate() {
+                out.extend(step.printed.iter().cloned());
+                out.push(format!("State {}: {}", i + 1, step.label));
+                out.push(shown(step));
+                out.push(String::new());
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The reachability goals (`-reach`, not TLC's): each reached one with
 /// its trace, TLC's way, and each one not reached.
 fn goal_lines(model: &Model, outcome: &Outcome, out: &mut Vec<String>) {

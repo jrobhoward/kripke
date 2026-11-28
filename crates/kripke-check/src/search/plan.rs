@@ -186,6 +186,9 @@ pub(super) struct Plan<'a> {
     pub(super) unfair: Option<String>,
     pub(super) fingerprints: Fingerprinter,
     pub(super) check_deadlock: bool,
+    /// `-continue`: an invariant's violation is reported and the search
+    /// goes on.
+    pub(super) continue_after: bool,
     /// The reachability goals: name as given, predicate, negated.
     pub(super) goals: Vec<(String, &'a Expr, bool)>,
     /// `POSTCONDITION`: each name and the body of the definition it names,
@@ -471,6 +474,7 @@ pub(super) fn plan<'a>(
         }),
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
+        continue_after: options.continue_after,
         goals: goals(model, options)?,
         postconditions: config
             .postconditions

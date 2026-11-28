@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLC's `-continue`: every state that violates an invariant is reported as
+  TLC reports it during the search, an initial one included, with its
+  behavior, and the search goes on, ending with TLC's "No error has been
+  found." (exit 0) unless something else stops it (probed against TLC
+  2026.02.28; the same at any worker count). Refused with `-simulate`.
+- `-maxSetSize` is accepted; kripke keeps its own limit of 2^31 - 1
+  elements (DESIGN.md, "Differences from TLC").
 - TLC's `-inv EXPR` (repeatable) and `-postCondition M!OP`, as TLC reads
   them (probed against TLC 2026.02.28): each expression an invariant after
   the configuration's, named `__DebuggerExpr__` and the time as in TLC, an

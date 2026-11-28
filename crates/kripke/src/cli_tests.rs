@@ -47,6 +47,8 @@ fn parse____spec_alone____gives_tlc_defaults() {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            continue_after: false,
+            max_set_size: None,
             invariants: Vec::new(),
             postcondition: None,
         }
@@ -341,4 +343,27 @@ fn usage____xml____replaces_either_front_end() {
     );
 
     assert!(got, "{USAGE}");
+}
+
+#[test]
+fn parse____continue_with_simulate____is_refused() {
+    let line = "-continue -simulate Spec";
+
+    let got = parse(args(line));
+
+    assert_eq!(got, Err(CliError::Conflict("-continue", "-simulate")));
+}
+
+#[test]
+fn parse____max_set_size____reads_a_positive_number() {
+    let got = check("-maxSetSize 3000000 Spec");
+
+    assert_eq!(got.max_set_size, NonZeroU64::new(3_000_000));
+    assert!(matches!(
+        parse(args("-maxSetSize 0 Spec")),
+        Err(CliError::InvalidValue {
+            option: "-maxSetSize",
+            ..
+        })
+    ));
 }

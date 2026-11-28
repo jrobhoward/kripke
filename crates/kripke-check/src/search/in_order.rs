@@ -24,6 +24,7 @@ pub(super) struct InOrder<'s, 'p> {
     pub(super) next: &'s mut Level,
     pub(super) out: &'s mut Outcome,
     pub(super) goal_at: &'s mut Vec<Option<Place>>,
+    pub(super) violations: &'s mut Vec<Violated>,
 }
 
 /// A new state whose invariants no successor of its batch has: the batch
@@ -77,6 +78,29 @@ impl InOrder<'_, '_> {
     /// new; in TLC's order, the first violation, with the counts as of
     /// that moment. The batch is then freed, by `pool`'s workers if given.
     /// The result is that of one worker taking the states in turn.
+    /// With `-continue`, an invariant's violation kept to report, and true;
+    /// false when the search stops at it.
+    /// `item`, a successor of the batch's `parent`, is `state`, as a
+    /// [`Stop`] places it: at its own record, or after its parent's.
+    fn continued<E>(
+        &mut self,
+        found: &Result<String, E>,
+        item: &Kept,
+        parent: Place,
+        state: Option<State>,
+    ) -> bool {
+        let (true, Ok(name)) = (self.plan.continue_after, found) else {
+            return false;
+        };
+        self.violations.push(Violated {
+            name: name.clone(),
+            initial: false,
+            at: item.recorded.or(Some(parent)),
+            then: if item.recorded.is_none() { state } else { None },
+        });
+        true
+    }
+
     pub(super) fn finish(
         &mut self,
         batch: &Block,
@@ -167,8 +191,11 @@ impl InOrder<'_, '_> {
             let checked = expanded[item.checked.0]
                 .get(item.checked.1)
                 .map(|(by, _)| by);
+            // `-continue`: a violation reported at the batch's end, and the
+            // state counted and queued like any other.
             if item.unseen
                 && let Some(found) = checked.and_then(Succ::invariant).cloned()
+                && !self.continued(&found, item, parent, state())
             {
                 stop = Some((
                     item.i,

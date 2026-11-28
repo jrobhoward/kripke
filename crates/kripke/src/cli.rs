@@ -30,6 +30,10 @@ Options (TLC's spelling and meaning):
   -fpmem F            share of physical memory, in (0, 1), for the set of
                       seen states before it goes to -metadir (default: 0.25)
   -seed N             random seed for simulation
+  -continue           report every state that violates an invariant and go
+                      on, rather than stop at the first
+  -maxSetSize N       accepted; kripke's limit is 2^31 - 1 elements (see
+                      docs/DESIGN.md, Differences from TLC)
   -inv EXPR           also check the state predicate EXPR as an invariant
                       (repeatable), after the configuration's
   -postCondition M!OP check OP of module M, which the specification then
@@ -122,6 +126,10 @@ pub struct CheckArgs {
     pub no_warning: bool,
     /// `-reach P,~Q`: reachability goals (not TLC's).
     pub reach: Vec<String>,
+    /// `-continue`: go on after an invariant's violation.
+    pub continue_after: bool,
+    /// `-maxSetSize`, as given (kripke's own limit stays).
+    pub max_set_size: Option<NonZeroU64>,
     /// `-inv EXPR`: further invariants, as written.
     pub invariants: Vec<String>,
     /// `-postCondition M!OP`: the module and the operator.
@@ -159,6 +167,8 @@ struct Options {
     tui: bool,
     no_warning: bool,
     reach: Vec<String>,
+    continue_after: bool,
+    max_set_size: Option<NonZeroU64>,
     invariants: Vec<String>,
     postcondition: Option<(String, String)>,
 }
@@ -183,6 +193,8 @@ impl Default for Options {
             tui: false,
             no_warning: false,
             reach: Vec::new(),
+            continue_after: false,
+            max_set_size: None,
             invariants: Vec::new(),
             postcondition: None,
         }
@@ -234,6 +246,9 @@ where
     if options.recover.is_some() && matches!(options.mode, Mode::Simulate { .. }) {
         return Err(CliError::Conflict("-recover", "-simulate"));
     }
+    if options.continue_after && matches!(options.mode, Mode::Simulate { .. }) {
+        return Err(CliError::Conflict("-continue", "-simulate"));
+    }
     Ok(Command::Check(Box::new(CheckArgs {
         spec,
         config: options.config,
@@ -253,6 +268,8 @@ where
         tui: options.tui,
         no_warning: options.no_warning,
         reach: options.reach,
+        continue_after: options.continue_after,
+        max_set_size: options.max_set_size,
         invariants: options.invariants,
         postcondition: options.postcondition,
     })))
@@ -283,6 +300,14 @@ fn apply(
                 .map(str::to_owned),
         ),
         "-xml" => options.xml = Some(PathBuf::from(value(rest, "-xml")?)),
+        "-continue" => options.continue_after = true,
+        "-maxSetSize" => {
+            options.max_set_size = Some(number(
+                "-maxSetSize",
+                &value(rest, "-maxSetSize")?,
+                "a positive number",
+            )?);
+        }
         "-inv" => options.invariants.push(value(rest, "-inv")?),
         "-postCondition" => {
             let given = value(rest, "-postCondition")?;

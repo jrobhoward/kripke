@@ -2316,3 +2316,31 @@ fn kripke____post_condition_option____checks_the_module_s_operator_after_the_sea
         "{text}"
     );
 }
+
+#[test]
+fn kripke____continue____prints_each_violation_then_tlc_s_pass() {
+    let got = kripke("Continued", "Continued", &["-continue"]);
+
+    // TLC 2026.02.28: six violations, each with its behavior, then "No
+    // error has been found." and exit 0.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text.matches(" is violated.\nError: The behavior up to this point is:\n")
+            .count(),
+        6,
+        "{text}"
+    );
+    assert!(
+        text.contains("Error: Invariant NotTwo is violated.\nError: The behavior up to this point is:\nState 1: <Initial predicate>\n/\\ x = 0\n/\\ y = 0\n\nState 2: <Next line 7, col 12 to line 7, col 45 of module Continued>\n/\\ x = 1\n/\\ y = 0\n\nState 3: <Next line 7, col 12 to line 7, col 45 of module Continued>\n/\\ x = 2\n/\\ y = 0\n\nError: Invariant NoY is violated."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Model checking completed. No error has been found."),
+        "{text}"
+    );
+    assert!(
+        text.contains("18 states generated, 12 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+}
