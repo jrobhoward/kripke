@@ -1,6 +1,7 @@
 //! A specification bound to a configuration: constants, overrides,
 //! variables, interned strings, and the standard operators recognized.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
@@ -93,6 +94,18 @@ pub struct Model {
     /// computed once as a constant, not replaced by the configuration, and
     /// reaching no operator that prints, reads the run or draws at random.
     pub(crate) memoizable: Vec<bool>,
+    /// The variables each definition reads, by slot, in its body or
+    /// through the definitions and replaced constants it uses; `None`
+    /// where it reads one without a slot of its own (an instance's,
+    /// through its substitutions). An action's loop over a variable's next
+    /// values keeps a definition's value only where these had theirs when
+    /// it began ([`crate::eval::Frames::begin_loop`]).
+    pub(crate) reads: Vec<Option<Box<[usize]>>>,
+    /// Whether each definition reads the next state itself (a prime,
+    /// `UNCHANGED`, an action's `[A]_v`, `ENABLED`) or through the
+    /// definitions it uses: its level does not tell (`x' * 2` is of
+    /// constant level, the standard `a*b == TRUE` weighing neither).
+    pub(crate) primes: Vec<bool>,
     /// The constants and variables some `INSTANCE` substitutes, by
     /// [`DeclId`]: a reference to one looks for its substitution first.
     pub(crate) substituted: Vec<bool>,
@@ -296,6 +309,8 @@ impl Model {
             substituted,
             let_defs,
             memoizable: Vec::new(),
+            reads: Vec::new(),
+            primes: Vec::new(),
             herd: Box::leak(Box::new(Herd::new())),
             symbols,
             spec,
@@ -324,11 +339,17 @@ impl Model {
                     && !def.name.contains('!')
             })
             .collect();
+        (model.reads, model.primes) = model.variables_read();
+        // Constant by its level, yet reading a variable (`x * 2`: the
+        // standard `a*b == TRUE` weighs neither operand), as `precomputed`.
         let constant = |d: DefId| {
             !impure[d.index()]
                 && !model.let_defs[d.index()]
                 && !instantiated(d)
                 && model.spec.def(d).level == Some(Level::Constant)
+                && model.reads[d.index()]
+                    .as_deref()
+                    .is_some_and(<[usize]>::is_empty)
         };
         // A definition or a constant the configuration replaces by a
         // definition is that definition, which must be usable too.
@@ -964,6 +985,131 @@ fn volatile_defs(spec: &Spec) -> Vec<bool> {
         }
     }
     volatile
+}
+
+impl Model {
+    /// [`Model::reads`], once the configuration is bound.
+    /// [`Model::reads`] and [`Model::primes`], once the configuration is
+    /// bound.
+    #[allow(clippy::type_complexity)]
+    fn variables_read(&self) -> (Vec<Option<Box<[usize]>>>, Vec<bool>) {
+        let n = self.spec.defs.len();
+        let mut reads: Vec<Option<BTreeSet<usize>>> = Vec::with_capacity(n);
+        let mut primes: Vec<bool> = Vec::with_capacity(n);
+        let mut uses: Vec<Vec<DefId>> = Vec::with_capacity(n);
+        for def in &self.spec.defs {
+            let mut decls = Vec::new();
+            primes.push(decls_named(&def.body, &mut decls));
+            let mut used = Vec::new();
+            defs_used(&def.body, &mut used);
+            let mut own = Some(BTreeSet::new());
+            for d in decls {
+                let decl = self.spec.decl(d);
+                if decl.kind == kripke_ir::DeclKind::Variable {
+                    match (self.slots[d.index()], own.as_mut()) {
+                        (Some(slot), Some(set)) => {
+                            set.insert(slot);
+                        }
+                        _ => own = None,
+                    }
+                } else if let Some(ConstBinding::Def(other)) = &self.constants[d.index()] {
+                    used.push(*other);
+                }
+            }
+            reads.push(own);
+            uses.push(used);
+        }
+        for (i, over) in self.overrides.iter().enumerate() {
+            if let Some(Override::Def(other)) = over {
+                uses[i].push(*other);
+            }
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for i in 0..n {
+                for u in uses[i].clone() {
+                    if u.index() == i {
+                        continue;
+                    }
+                    if primes[u.index()] && !primes[i] {
+                        primes[i] = true;
+                        changed = true;
+                    }
+                    let theirs = reads[u.index()].clone();
+                    match (theirs, &mut reads[i]) {
+                        (_, None) => {}
+                        (None, mine) => {
+                            *mine = None;
+                            changed = true;
+                        }
+                        (Some(theirs), Some(mine)) => {
+                            let before = mine.len();
+                            mine.extend(theirs);
+                            changed |= mine.len() != before;
+                        }
+                    }
+                }
+            }
+        }
+        let reads = reads
+            .into_iter()
+            .map(|r| r.map(|set| set.into_iter().collect()))
+            .collect();
+        (reads, primes)
+    }
+}
+
+/// The declarations `e` names itself (not through a definition), into
+/// `out`; whether it reads the next state itself ([`Model::primes`]).
+fn decls_named(e: &Expr, out: &mut Vec<DeclId>) -> bool {
+    let arg = |a: &Arg, out: &mut Vec<DeclId>| match a {
+        Arg::Expr(x) => decls_named(x, out),
+        Arg::Op {
+            op: OpRef::Decl(d), ..
+        } => {
+            out.push(*d);
+            false
+        }
+        Arg::Op { .. } => false,
+    };
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => false,
+        ExprKind::Apply { op, args, bounds } => {
+            let mut primes = matches!(
+                op,
+                OpRef::BuiltIn(
+                    BuiltIn::Prime
+                        | BuiltIn::Unchanged
+                        | BuiltIn::Cdot
+                        | BuiltIn::SquareAct
+                        | BuiltIn::AngleAct
+                        | BuiltIn::Enabled
+                )
+            );
+            if let OpRef::Decl(d) = op {
+                out.push(*d);
+            }
+            for a in args {
+                primes |= arg(a, out);
+            }
+            for b in bounds {
+                if let Some(domain) = &b.domain {
+                    primes |= decls_named(domain, out);
+                }
+            }
+            primes
+        }
+        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => decls_named(body, out),
+        ExprKind::At { base, path } => decls_named(base, out) | decls_named(path, out),
+        ExprKind::SubstIn { substs, body } => {
+            let mut primes = false;
+            for s in substs {
+                primes |= arg(&s.with, out);
+            }
+            primes | decls_named(body, out)
+        }
+    }
 }
 
 /// The definitions that read a variable, in their own body or through the

@@ -612,6 +612,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- In an action's loop over a variable's next values (`x' \in S`), a
+  definition without parameters or effects that reads only the state and
+  the next values given before the loop is evaluated once for it, not for
+  each value: tlaplus/Examples' `MCInnerSerial` takes 4.2 s at one worker
+  where it took about 17 minutes (TLC about 10), the same counts.
 - Within a quantifier, filter or `CHOOSE` over a large `SUBSET`, a
   definition without parameters, effects or substitutions is evaluated once
   for the state rather than at each subset, its value kept beside the
@@ -1043,6 +1048,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An expression using a definition of constant level that reads a
+  variable (`Before == x * 2`: the standard `a*b == TRUE` weighs neither
+  operand, so SANY gives it constant level) is evaluated at each use, as
+  TLC evaluates it, where kripke kept its value from the first state: a
+  primed set built from one, `(C \cup {})'`, was the first state's, and a
+  spec could miss states (11 of 25 in the new test).
 - A definition without parameters that reads a variable but has constant
   level (`Shown == PrintT(<<"x", x>>)`: SANY does not count `PrintT`'s
   argument) is evaluated at each use, as TLC evaluates it, where kripke kept

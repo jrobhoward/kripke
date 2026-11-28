@@ -1491,6 +1491,35 @@ fn kripke____action_after_every_variable_has_its_value____evaluated_not_walked()
 }
 
 #[test]
+fn kripke____definitions_in_a_loop_over_next_values____tlcs_states() {
+    let dir = repo().join("crates/kripke/tests/loopkept");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("LoopKept.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("LoopKept.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (2026-11-28). kripke had kept `Before` (`x * 2`, of
+    // constant level) from the first state: 42 and 14.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("131 states generated, 25 distinct states found"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The depth of the complete state graph search is 3."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____definitions_that_print____evaluated_once_or_at_each_use_as_tlc() {
     let dir = repo().join("crates/kripke/tests/printed");
     let meta = tempfile::tempdir().unwrap();

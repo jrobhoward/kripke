@@ -655,10 +655,26 @@ impl Model {
                         let set = self.eval(set, env, Self::ctx(mode, part))?;
                         let items = elements_in_tlc_order(&set, env.arena())
                             .map_err(|err| EvalError::value(&err, loc))?;
+                        // What is evaluated for each value and does not
+                        // read it is evaluated once (`Serializable'` of
+                        // `opOrder' \in SUBSET ...` in MCInnerSerial).
+                        let mark = match mode {
+                            Mode::Next(cur) if items.len() > 1 => {
+                                Some(env.frames.begin_loop(cur, part))
+                            }
+                            _ => None,
+                        };
+                        let mut walked = Ok(());
                         for &v in items {
-                            self.assign(slot, v, part, k)?;
+                            walked = self.assign(slot, v, part, k);
+                            if walked.is_err() {
+                                break;
+                            }
                         }
-                        return Ok(());
+                        if let Some(mark) = mark {
+                            env.frames.end_loop(mark);
+                        }
+                        return walked;
                     }
                 }
                 (OpRef::BuiltIn(BuiltIn::Unchanged), [Arg::Expr(vars)]) => {
