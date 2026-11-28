@@ -9,10 +9,13 @@ publish.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-signal-hook = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
+
+# Signals forwarded to the `kripke` child (`forward`), on Unix only.
+[target.'cfg(unix)'.dependencies]
+signal-hook = { workspace = true }
 
 [lints]
 workspace = true

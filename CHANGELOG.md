@@ -1005,6 +1005,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `kripke-puzzle` builds on Windows without warnings: its `Interrupted`
+  error and its `signal-hook` dependency are Unix's only, as the signal
+  forwarding that uses them is (`windows-latest` refused the dead code).
 - `scripts/check.sh deny` checks `examples/` without `--config`, which
   cargo-deny 0.22 no longer takes after `check`; it finds the repository's
   `deny.toml` above `examples/` by itself (the CI job installs the latest
