@@ -29,4 +29,6 @@ pub use error::{BindError, EvalError, JAVA_EXCEPTION, Raised, partial_state};
 pub use model::{Behavior, Model, State, config_texts};
 pub use split::Action;
 pub use temporal::{Live, OfNext, Pred};
-pub use tlc::{Run, Stats, exit_requested, level, set_level, set_run, set_stats, take_exit};
+pub use tlc::{
+    Run, Stats, exit_requested, level, set_level, set_run, set_stats, take_exit, take_middles,
+};

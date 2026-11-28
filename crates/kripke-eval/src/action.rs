@@ -590,6 +590,8 @@ impl Model {
                             Ok(())
                         };
                         self.action(a, env, Mode::Next(cur), &mut first, &mut keep)?;
+                        // TLC counts these among the states generated.
+                        crate::tlc::add_middles(middle.len() as u64);
                         for m in middle {
                             self.action(b, env, Mode::Next(m), part, k)?;
                         }

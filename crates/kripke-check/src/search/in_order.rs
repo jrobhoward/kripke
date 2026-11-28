@@ -389,7 +389,7 @@ impl InOrder<'_, '_> {
         let live = self.plan.live.as_ref()?;
         let log = &*self.log;
         for (i, ex) in expanded.iter_mut().enumerate().take(other) {
-            let Expanded::Successors(_, _, steps, _) = ex else {
+            let Expanded::Successors(_, _, steps, _, _) = ex else {
                 continue;
             };
             let Some(steps) = steps.take() else {
@@ -410,6 +410,15 @@ impl InOrder<'_, '_> {
     /// distinct, and queues the recorded ones except `skip`.
     fn count(&mut self, kept: &[Kept], expanded: &[Expanded], skip: Option<usize>, level: u64) {
         self.out.generated += kept.len() as u64;
+        // The states `\cdot` made in the middle of the steps, which TLC
+        // counts too.
+        self.out.generated += expanded
+            .iter()
+            .map(|e| match e {
+                Expanded::Successors(.., middles) => *middles,
+                _ => 0,
+            })
+            .sum::<u64>();
         // Each expanded state's new successors, TLC's outdegree sample.
         let mut new = vec![0usize; expanded.len()];
         for (k, item) in kept.iter().enumerate() {

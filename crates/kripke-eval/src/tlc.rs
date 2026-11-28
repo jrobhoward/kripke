@@ -16,6 +16,21 @@ thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
     static REGISTERS: RefCell<HashMap<i32, Value<'static>>> = RefCell::new(HashMap::new());
+    static MIDDLES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts states made in the middle of `A \cdot B` (`A`'s successors), which
+/// TLC counts among the states generated.
+pub(crate) fn add_middles(n: u64) {
+    MIDDLES.with(|m| m.set(m.get() + n));
+}
+
+/// The states made in the middle of `A \cdot B` on this thread since the
+/// last call, and the count reset: TLC counts them among the states
+/// generated, besides the successors.
+#[must_use]
+pub fn take_middles() -> u64 {
+    MIDDLES.with(|m| m.replace(0))
 }
 
 /// Sets `TLCGet("level")` for what this thread evaluates next, as TLC has

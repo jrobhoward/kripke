@@ -1011,6 +1011,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The states made in the middle of `A \cdot B` (`A`'s successors) count
+  among the states generated, as TLC counts them: tlaplus/Examples'
+  `MCCRDT` and `MCReplicatedLog` generate TLC's 1,350,001 and 17,425
+  states where they generated two thirds of them.
 - `kripke-puzzle` builds on Windows without warnings: its `Interrupted`
   error and its `signal-hook` dependency are Unix's only, as the signal
   forwarding that uses them is (`windows-latest` refused the dead code).

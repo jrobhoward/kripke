@@ -225,8 +225,10 @@ impl Batch<'_> {
 pub(super) enum Expanded {
     /// Its successors, their rows for the queue end to end, its steps in
     /// the behavior graph when there are liveness properties, and each
-    /// successor's action when `-dump` labels or colors them (else none).
-    Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>, Vec<u16>),
+    /// successor's action when `-dump` labels or colors them (else none),
+    /// and how many states `\cdot` made in the middle of its steps, which
+    /// TLC counts among the states generated.
+    Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>, Vec<u16>, u64),
     Failed(EvalError),
     /// Its steps in the behavior graph failed to evaluate: an error of
     /// the liveness check, which TLC reports apart.
@@ -237,7 +239,7 @@ impl Expanded {
     /// The index of successor `j`'s action, when phase 1 recorded it.
     pub(super) fn action(&self, j: usize) -> Option<usize> {
         match self {
-            Self::Successors(_, _, _, actions) => actions.get(j).map(|&a| usize::from(a)),
+            Self::Successors(_, _, _, actions, _) => actions.get(j).map(|&a| usize::from(a)),
             _ => None,
         }
     }
@@ -409,6 +411,7 @@ where
     // Each successor's action, for `-dump`'s labels and colors: the
     // actions walked one by one, as `all_action_states` walks them.
     let mut actions: Vec<u16> = Vec::new();
+    let _ = kripke_eval::take_middles();
     let found = if plan.dump_actions {
         plan.actions.iter().enumerate().try_for_each(|(k, action)| {
             let k = u16::try_from(k).unwrap_or(u16::MAX);
@@ -427,6 +430,7 @@ where
     if let Err(e) = found {
         return Expanded::Failed(e);
     }
+    let middles = kripke_eval::take_middles();
     // Under symmetry, the parent's images, from the queue's tables or
     // hashed once for all its successors, which take the hashes of their
     // unchanged variables from them; if they fail, each successor is
@@ -570,7 +574,7 @@ where
             }
         }
     };
-    Expanded::Successors(succs, rows, steps, actions)
+    Expanded::Successors(succs, rows, steps, actions, middles)
 }
 
 /// The first invariant a state violates (`Ok`), or an error evaluating

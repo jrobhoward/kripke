@@ -2011,9 +2011,14 @@ fn kripke____simulation_result____has_its_seed_traces_and_actions() {
 fn kripke____tlcget_config_random_element_and_cdot____as_tlc() {
     let got = kripke("Configured", "Configured", &["-workers", "2"]);
 
+    // TLC 2026.02.28 with -Dtlc2.tool.impl.Tool.cdot=true: the states in
+    // the middle of `Inc \cdot Double` count as generated.
     let text = stdout(&got);
     assert_eq!(got.status.code(), Some(0), "{text}");
-    assert!(text.contains("4 distinct states found"), "{text}");
+    assert!(
+        text.contains("7 states generated, 4 distinct states found"),
+        "{text}"
+    );
 }
 
 #[test]
