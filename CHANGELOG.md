@@ -1043,6 +1043,18 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- More of SANY's semantic errors, in its words and places: an `INSTANCE`
+  substituting a name the instanced module does not declare, or leaving
+  one of its declarations without a substitution (kripke had reported an
+  unknown name in its own words); `TRUE`, `FALSE`, `BOOLEAN` or `STRING`
+  defined or bound; `@` outside `EXCEPT`; an `ASSUME` between a
+  `RECURSIVE` declaration and its definition; a built-in operator of
+  another arity passed as an argument (`F(+)`), and an operator whose
+  parameters take operators passed where they take values; a label's
+  parameters. Labels with parameters (`lab(y) :: e`) are parsed, and a
+  label inside a quantifier must list the names it binds, as SANY
+  requires; kripke had taken `\E y \in S : lab :: y`. Compared with SANY
+  of TLC 2026.02.28 on 38 probes; both test suites lower as before.
 - A definition without parameters that reads a variable but has constant
   level (`Shown == PrintT(<<"x", x>>)`: SANY does not count `PrintT`'s
   argument) is evaluated at each use, as TLC evaluates it, where kripke kept

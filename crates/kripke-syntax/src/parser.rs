@@ -297,6 +297,26 @@ impl Parser {
         }
     }
 
+    /// Whether a label with parameters starts here: a name, then names in
+    /// parentheses, then `::`.
+    fn label_params_ahead(&self) -> bool {
+        if !self.op(1, "(") {
+            return false;
+        }
+        let mut i = 2;
+        loop {
+            if !self.ident_at(i) {
+                return false;
+            }
+            i += 1;
+            if self.op(i, ",") {
+                i += 1;
+                continue;
+            }
+            return self.op(i, ")") && self.op(i + 1, "::");
+        }
+    }
+
     /// A name and where it is.
     fn spanned_ident(&mut self) -> R<(String, Span)> {
         let start = self.pos;
@@ -670,8 +690,10 @@ impl Parser {
         self.expect_kw("INSTANCE")?;
         let module = self.ident()?;
         let mut substs = Vec::new();
+        let mut target_spans = Vec::new();
         if self.eat_kw("WITH") {
             loop {
+                target_spans.push(self.span_of(self.pos));
                 let what = match self.tok(0).cloned() {
                     Some(Tok::Ident(s)) => s,
                     Some(Tok::Op(o)) => o.to_owned(),
@@ -690,6 +712,7 @@ impl Parser {
             name,
             module,
             substs,
+            target_spans,
             local,
             span: self.span_from(start),
         })
@@ -968,7 +991,20 @@ impl Parser {
                 let label = self.ident()?;
                 self.pos += 1;
                 let body = self.expr()?;
-                Ok(ExprKind::Label(label, Box::new(body)))
+                Ok(ExprKind::Label(label, Vec::new(), Box::new(body)))
+            }
+            // `lab(p, q) :: e`.
+            Tok::Ident(_) if self.label_params_ahead() => {
+                let label = self.ident()?;
+                self.expect_op("(")?;
+                let mut params = vec![self.spanned_ident()?];
+                while self.eat_op(",") {
+                    params.push(self.spanned_ident()?);
+                }
+                self.expect_op(")")?;
+                self.expect_op("::")?;
+                let body = self.expr()?;
+                Ok(ExprKind::Label(label, params, Box::new(body)))
             }
             Tok::Ident(_) => self.name(),
             _ => self.err(format!("expected an expression, found {}", self.found())),
