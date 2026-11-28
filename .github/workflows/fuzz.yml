@@ -24,6 +24,8 @@ jobs:
         include:
           - target: syntax
             seeds: ../tests/specs
+          - target: lower
+            seeds: ../tests/specs
           - target: cfg
             seeds: ../tests/specs
           - target: sany_xml

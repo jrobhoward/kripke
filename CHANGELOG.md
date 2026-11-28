@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A fuzz target, `lower`: text through `kripke-syntax` to the semantic tree,
+  SANY's semantic and level errors included, run nightly with the others
+  (255,192 runs in 15 minutes locally, 2026-11-27, nothing found).
 - `kripke-oracle --max-runtime SECS`: only the models whose corpus records
   that TLC took at most that long (tlaplus/Examples' `runtime`).
   `scripts/examples-quick.sh` runs kripke on the 138 tlaplus/Examples
