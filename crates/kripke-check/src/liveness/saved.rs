@@ -36,13 +36,13 @@ pub(crate) fn write(g: &Graph, file: &mut Hashed) -> io::Result<()> {
         file.spill()?;
     }
     put(file.buf(), g.steps.len() as u64);
-    for s in &g.steps {
+    for (v, s) in g.steps.iter().enumerate() {
         let out = file.buf();
         match s {
             None => put(out, NO),
             Some(steps) => {
                 put(out, steps.len() as u64);
-                for r in steps.iter() {
+                for (i, r) in steps.iter().enumerate() {
                     match r.to() {
                         None => out.push(0),
                         Some(fp) => {
@@ -51,7 +51,7 @@ pub(crate) fn write(g: &Graph, file: &mut Hashed) -> io::Result<()> {
                         }
                     }
                     put(out, u64::from(r.bits()));
-                    put(out, u64::from(r.target));
+                    put(out, u64::from(super::graph::target_of(&g.targets, v, i)));
                 }
             }
         }
@@ -145,9 +145,11 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Graph> {
         g.ids.insert(bits.clone(), i);
         g.table.push(bits);
     }
-    for _ in 0..input.usize()? {
-        let steps = read_steps(&mut input)?;
-        g.steps.push(steps);
+    for v in 0..input.usize()? {
+        match read_steps(&mut input)? {
+            None => g.steps.push(None),
+            Some((steps, targets)) => g.put_steps(v, steps, &targets),
+        }
     }
     for _ in 0..input.usize()? {
         let fp = input.fp()?;
@@ -160,24 +162,26 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Graph> {
 }
 
 /// One state's steps, `None` for a state not expanded.
-fn read_steps(input: &mut Input<'_>) -> Option<Option<Box<[Recorded]>>> {
+#[allow(clippy::type_complexity)]
+fn read_steps(input: &mut Input<'_>) -> Option<Option<(Box<[Recorded]>, Vec<u32>)>> {
     let n = input.u64()?;
     if n == NO {
         return Some(None);
     }
     // Not trusting `n` for the allocation: each step takes 17 bytes at
     // least (its flag and two numbers).
-    let mut steps = Vec::with_capacity(usize::try_from(n).ok()?.min(input.0.len() / 17));
+    let cap = usize::try_from(n).ok()?.min(input.0.len() / 17);
+    let (mut steps, mut targets) = (Vec::with_capacity(cap), Vec::with_capacity(cap));
     for _ in 0..n {
         let to = match input.take(1)?[0] {
             0 => None,
             _ => Some(input.fp()?),
         };
         let bits = u32::try_from(input.u64()?).ok()?;
-        let target = u32::try_from(input.u64()?).ok()?;
-        steps.push(Recorded::new(to, bits, target));
+        targets.push(u32::try_from(input.u64()?).ok()?);
+        steps.push(Recorded::new(to, bits));
     }
-    Some(Some(steps.into_boxed_slice()))
+    Some(Some((steps.into_boxed_slice(), targets)))
 }
 
 /// One early check's product so far.

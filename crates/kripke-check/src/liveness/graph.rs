@@ -14,6 +14,10 @@ use super::*;
 #[derive(Debug, Default)]
 pub(crate) struct Graph {
     pub(super) steps: Vec<Option<Box<[Recorded]>>>,
+    /// Under `SYMMETRY` or `VIEW`, each step's target's own state
+    /// conditions by index in `table`, by place and step, for the states
+    /// with one (`NONE` for none); empty otherwise ([`target_of`]).
+    pub(super) targets: Vec<Option<Box<[u32]>>>,
     /// The distinct conditions' values the steps have, each kept once:
     /// most steps share a few.
     pub(super) table: Vec<Box<[u64]>>,
@@ -28,6 +32,20 @@ pub(crate) struct Graph {
     pub(super) early: Vec<Early>,
     /// The behavior the early check found, as places.
     pub(crate) prefix: Option<Vec<Place>>,
+}
+
+/// [`Graph::steps`] and [`Graph::targets`], read together.
+type StepsAndTargets<'g> = (&'g [Option<Box<[Recorded]>>], &'g [Option<Box<[u32]>>]);
+
+/// Step `i` of state `v`'s target's own state conditions in `targets`
+/// ([`Graph::targets`]), `NONE` for none.
+pub(super) fn target_of(targets: &[Option<Box<[u32]>>], v: usize, i: usize) -> u32 {
+    targets
+        .get(v)
+        .and_then(Option::as_deref)
+        .and_then(|t| t.get(i))
+        .copied()
+        .unwrap_or(NONE)
 }
 
 /// The product of the graph so far with one case's tableau, kept as the
@@ -136,6 +154,21 @@ impl Graph {
         i
     }
 
+    /// State `at`'s steps, and their targets' own state conditions (all
+    /// `NONE` but under `SYMMETRY` or `VIEW`, and then kept apart).
+    pub(super) fn put_steps(&mut self, at: usize, steps: Box<[Recorded]>, targets: &[u32]) {
+        if self.steps.len() <= at {
+            self.steps.resize_with(at + 1, || None);
+        }
+        self.steps[at] = Some(steps);
+        if targets.iter().any(|&t| t != NONE) {
+            if self.targets.len() <= at {
+                self.targets.resize_with(at + 1, || None);
+            }
+            self.targets[at] = Some(targets.into());
+        }
+    }
+
     /// Each recorded state's place, as far as the trace log goes.
     fn read_log(&mut self, log_len: Place, fp_of: &dyn Fn(Place) -> Option<Fingerprint>) {
         while self.read < log_len {
@@ -162,22 +195,24 @@ impl Graph {
         if self.steps.len() <= at {
             self.steps.resize_with(at + 1, || None);
         }
+        let mut targets: Vec<u32> = Vec::new();
         let recorded: Box<[Recorded]> = steps
             .steps
             .into_iter()
             .map(|(to, bits, target)| {
                 let bits = self.intern(bits);
-                let target = target.map_or(NONE, |t| self.intern(t));
-                Recorded::new(to, bits, target)
+                targets.push(target.map_or(NONE, |t| self.intern(t)));
+                Recorded::new(to, bits)
             })
             .collect();
-        self.steps[at] = Some(recorded);
+        self.put_steps(at, recorded, &targets);
         if self.early.is_empty() {
             return None;
         }
         self.read_log(log_len, fp_of);
         let Self {
             steps,
+            targets,
             table,
             place_of,
             early,
@@ -188,7 +223,7 @@ impl Graph {
             let Some(d) = live.case(e.property, e.disjunct) else {
                 continue;
             };
-            if let Some(chain) = e.expand(at, &d.tableau, steps, table, place_of) {
+            if let Some(chain) = e.expand(at, &d.tableau, (steps, targets), table, place_of) {
                 *prefix = Some(chain);
                 return Some(live.properties.get(e.property)?.name.clone());
             }
@@ -218,6 +253,7 @@ impl Graph {
         // share them. A place past 2^32 would not fit, nor would a graph of
         // so many states in memory.
         let mut recorded = std::mem::take(&mut self.steps);
+        let targets = std::mem::take(&mut self.targets);
         let total = recorded.iter().flatten().map(|s| s.len()).sum();
         let mut edges = Edges::with_capacity(&self.table, places, total);
         for v in 0..places {
@@ -226,16 +262,21 @@ impl Graph {
                 .as_deref()
                 .and_then(<[Recorded]>::first)
                 .map_or(NONE, Recorded::bits);
-            let out = steps.iter().flat_map(|s| s.iter()).filter_map(|r| {
-                let w = match r.to() {
-                    None => v,
-                    Some(fp) => usize::try_from(*place_of.get(&fp)?).ok()?,
-                };
-                Some((u32::try_from(w).ok()?, r.bits(), r.target))
-            });
+            let out = steps
+                .iter()
+                .flat_map(|s| s.iter())
+                .enumerate()
+                .filter_map(|(i, r)| {
+                    let w = match r.to() {
+                        None => v,
+                        Some(fp) => usize::try_from(*place_of.get(&fp)?).ok()?,
+                    };
+                    Some((u32::try_from(w).ok()?, r.bits(), target_of(&targets, v, i)))
+                });
             edges.push(own, out);
         }
         drop(recorded);
+        drop(targets);
         let initial: Vec<(usize, &[u64])> = self
             .initial
             .iter()
@@ -517,7 +558,7 @@ impl Early {
         &mut self,
         s: usize,
         tableau: &Tableau,
-        steps: &[Option<Box<[Recorded]>>],
+        (steps, targets): StepsAndTargets<'_>,
         table: &[Box<[u64]>],
         place_of: &HashMap<Fingerprint, Place>,
     ) -> Option<Vec<Place>> {
@@ -566,17 +607,18 @@ impl Early {
                 continue;
             };
             // The stuttering step first, as TLC takes it.
+            let last = out.len().saturating_sub(1);
             let order = out
                 .iter()
+                .enumerate()
                 .rev()
                 .take(1)
-                .chain(out.iter().rev().skip(1).rev());
-            for r in order {
+                .chain(out.iter().enumerate().take(last));
+            for (i, r) in order {
                 let (to, bits) = (r.to(), row(r.bits()).unwrap_or_default());
-                let target = if r.target == NONE {
-                    None
-                } else {
-                    row(r.target)
+                let target = match target_of(targets, v, i) {
+                    NONE => None,
+                    t => row(t),
                 };
                 if !holds(bits, t) {
                     continue;

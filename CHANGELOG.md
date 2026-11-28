@@ -612,6 +612,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The behavior graph a search with liveness properties keeps takes 20
+  bytes a step where it took 24, a step's target's own state conditions
+  kept apart and only under `SYMMETRY` or `VIEW`: tlaplus/Examples'
+  `EWD998` with `N = 3` peaks at 717 MB where it took about 760, the same
+  time; checkpoints are written as before.
 - The liveness check at the end of a search takes about half the memory
   it took: the search's behavior graph is freed a state at a time as the
   check's arrays are made (made at their size, a step's target 4 bytes),
