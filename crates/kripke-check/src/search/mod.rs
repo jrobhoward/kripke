@@ -43,6 +43,8 @@ use expand::{
 };
 use in_order::InOrder;
 use plan::{Plan, extended, goal_bits, plan};
+#[cfg(fuzzing)]
+pub(crate) use trace::chain;
 use trace::{Printed, release, show, view_fingerprint};
 
 /// Each worker's stack.

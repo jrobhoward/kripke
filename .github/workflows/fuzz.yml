@@ -26,6 +26,8 @@ jobs:
             seeds: ../tests/specs
           - target: lower
             seeds: ../tests/specs
+          - target: run_files
+            seeds: ""
           - target: cfg
             seeds: ../tests/specs
           - target: sany_xml

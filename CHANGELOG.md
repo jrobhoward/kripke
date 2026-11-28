@@ -1043,6 +1043,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A counterexample's rebuild ends where a trace log's parents go round
+  (one only a log past its checkpoint's digest could hold); it went on
+  for ever. A fuzz target, `run_files`, reads the queue's blocks, saved
+  behavior graphs and trace log entries as a run's directory could give
+  them past their digests, nightly with the others (16,233,533 runs in 10
+  minutes locally, 2026-11-28, nothing found).
 - More of SANY's semantic errors, in its words and places: an `INSTANCE`
   substituting a name the instanced module does not declare, or leaving
   one of its declarations without a substitution (kripke had reported an

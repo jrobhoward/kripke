@@ -17,6 +17,7 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4"
 kripke-cfg = { path = "../crates/kripke-cfg" }
+kripke-check = { path = "../crates/kripke-check" }
 kripke-sany = { path = "../crates/kripke-sany" }
 kripke-syntax = { path = "../crates/kripke-syntax" }
 kripke-value = { path = "../crates/kripke-value" }
@@ -31,6 +32,13 @@ bench = false
 [[bin]]
 name = "lower"
 path = "fuzz_targets/lower.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "run_files"
+path = "fuzz_targets/run_files.rs"
 test = false
 doc = false
 bench = false
