@@ -1017,6 +1017,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A definition without parameters that reads a variable but has constant
+  level (`Shown == PrintT(<<"x", x>>)`: SANY does not count `PrintT`'s
+  argument) is evaluated at each use, as TLC evaluates it, where kripke kept
+  its first value for the whole run and printed it once.
 - The states made in the middle of `A \cdot B` (`A`'s successors) count
   among the states generated, as TLC counts them: tlaplus/Examples'
   `MCCRDT` and `MCReplicatedLog` generate TLC's 1,350,001 and 17,425

@@ -248,15 +248,21 @@ impl Model {
             })
             .collect();
         let volatile = volatile_defs(&spec);
+        let reads_variables = variable_defs(&spec);
         let mut precomputed = vec![false; spec.defs.len()];
         let mut let_defs = vec![true; spec.defs.len()];
         for module in &spec.modules {
             for &d in &module.defs {
                 let_defs[d.index()] = false;
                 let def = spec.def(d);
+                // Constant by its level, yet reading a variable through an
+                // operator that ignores its argument (`PrintT(x)`): TLC's
+                // evaluation of it before the search fails, so TLC
+                // evaluates it at each use, and so does kripke.
                 precomputed[d.index()] = def.params.is_empty()
                     && def.level == Some(Level::Constant)
                     && !volatile[d.index()]
+                    && !reads_variables[d.index()]
                     && !instantiated
                         .get(def.module.index())
                         .copied()
@@ -958,6 +964,65 @@ fn volatile_defs(spec: &Spec) -> Vec<bool> {
         }
     }
     volatile
+}
+
+/// The definitions that read a variable, in their own body or through the
+/// definitions they use: SANY may give such a one constant level (the
+/// argument of `PrintT` does not count toward its level).
+fn variable_defs(spec: &Spec) -> Vec<bool> {
+    let mut reads: Vec<bool> = spec
+        .defs
+        .iter()
+        .map(|def| reads_variable(spec, &def.body))
+        .collect();
+    let uses: Vec<Vec<DefId>> = spec
+        .defs
+        .iter()
+        .map(|def| {
+            let mut out = Vec::new();
+            defs_used(&def.body, &mut out);
+            out
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, used) in uses.iter().enumerate() {
+            if !reads[i]
+                && used
+                    .iter()
+                    .any(|u| reads.get(u.index()).copied().unwrap_or(false))
+            {
+                reads[i] = true;
+                changed = true;
+            }
+        }
+    }
+    reads
+}
+
+/// Whether `e` itself names a variable (not through a definition).
+fn reads_variable(spec: &Spec, e: &Expr) -> bool {
+    let arg = |a: &Arg| match a {
+        Arg::Expr(x) => reads_variable(spec, x),
+        Arg::Op { .. } => false,
+    };
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => false,
+        ExprKind::Apply { op, args, bounds } => {
+            matches!(op, OpRef::Decl(d)
+                if spec.decls.get(d.index()).is_some_and(|x| x.kind == kripke_ir::DeclKind::Variable))
+                || args.iter().any(arg)
+                || bounds
+                    .iter()
+                    .any(|b| b.domain.as_ref().is_some_and(|d| reads_variable(spec, d)))
+        }
+        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => reads_variable(spec, body),
+        ExprKind::At { base, path } => reads_variable(spec, base) || reads_variable(spec, path),
+        ExprKind::SubstIn { substs, body } => {
+            substs.iter().any(|s| arg(&s.with)) || reads_variable(spec, body)
+        }
+    }
 }
 
 /// The definitions a constant subexpression that is evaluated once may

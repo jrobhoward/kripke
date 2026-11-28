@@ -1388,6 +1388,37 @@ fn kripke____action_after_every_variable_has_its_value____evaluated_not_walked()
 }
 
 #[test]
+fn kripke____definitions_that_print____evaluated_once_or_at_each_use_as_tlc() {
+    let dir = repo().join("crates/kripke/tests/printed");
+    let meta = tempfile::tempdir().unwrap();
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("Printed.cfg"))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join("Printed.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (2026-11-28): "once" once; `Shown`, which reads x,
+    // three times for each of the three states.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text.lines().filter(|l| *l == "\"once\"").count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("<<\"x\", ")).count(),
+        9,
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____variable_read_before_it_has_a_value____is_reported_in_tlcs_words() {
     let dir = tempfile::tempdir().unwrap();
     let head = "---- MODULE E ----\nEXTENDS Naturals\nVARIABLES x, y\n";
