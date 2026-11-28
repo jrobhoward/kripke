@@ -589,6 +589,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Within a quantifier, filter or `CHOOSE` over a large `SUBSET`, a
+  definition without parameters, effects or substitutions is evaluated once
+  for the state rather than at each subset, its value kept beside the
+  subsets' scratch arena: tlaplus/Examples' `MCInnerSerial` with
+  `Val = {v1}` takes 194.6 s where it took 257.9 (side by side), the same
+  counts.
 - The liveness check keeps a strongly connected component's own steps in
   arrays (a step's target and a 4-byte index of its conditions) rather than
   a vector of 24-byte steps for each node and a hash map of its nodes:

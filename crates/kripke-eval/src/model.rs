@@ -87,6 +87,12 @@ pub struct Model {
     /// The definitions of a `LET` (not of a module), which may be bound
     /// in an environment where the `LET` is entered.
     pub(crate) let_defs: Vec<bool>,
+    /// The definitions whose value a subset loop may keep while the state
+    /// stays the same ([`crate::eval::Memo`]): without parameters, of a
+    /// module rather than a `LET` or an instance with substitutions, not
+    /// computed once as a constant, not replaced by the configuration, and
+    /// reaching no operator that prints, reads the run or draws at random.
+    pub(crate) memoizable: Vec<bool>,
     /// The constants and variables some `INSTANCE` substitutes, by
     /// [`DeclId`]: a reference to one looks for its substitution first.
     pub(crate) substituted: Vec<bool>,
@@ -283,6 +289,7 @@ impl Model {
             },
             substituted,
             let_defs,
+            memoizable: Vec::new(),
             herd: Box::leak(Box::new(Herd::new())),
             symbols,
             spec,
@@ -297,6 +304,20 @@ impl Model {
                 .copied()
                 .unwrap_or(false)
         };
+        model.memoizable = (0..model.spec.defs.len())
+            .map(|i| {
+                let d = DefId::new(i);
+                let def = model.spec.def(d);
+                !impure[i]
+                    && !model.let_defs[i]
+                    && !instantiated(d)
+                    && def.params.is_empty()
+                    && !model.precomputed[i]
+                    && model.overrides[i].is_none()
+                    && model.std_ops[i].is_none()
+                    && !def.name.contains('!')
+            })
+            .collect();
         let constant = |d: DefId| {
             !impure[d.index()]
                 && !model.let_defs[d.index()]

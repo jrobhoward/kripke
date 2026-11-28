@@ -16,6 +16,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
@@ -101,6 +102,45 @@ pub(crate) struct Frames<'a, 'v> {
     /// The variables of each `UNCHANGED` being walked, and those it gave
     /// values to, innermost last ([`Model::unchanged`]).
     pub(crate) slots: RefCell<BumpVec<'v, usize>>,
+    /// The values of definitions without parameters kept while the state
+    /// evaluated stays the same ([`Model::memoizable`]): set for each subset
+    /// a large `SUBSET`'s quantifier, filter or `CHOOSE` tests.
+    memo: Option<&'v dyn Memo<'v>>,
+}
+
+/// Values of definitions kept across evaluations of one state, by
+/// definition and whether it was evaluated primed.
+pub(crate) trait Memo<'v>: fmt::Debug {
+    fn get(&self, key: (DefId, bool)) -> Option<Value<'v>>;
+    fn put(&self, key: (DefId, bool), value: &Value<'v>);
+}
+
+/// A [`Memo`] whose values are copied into an arena that outlives the
+/// evaluations reading them (a subset's scratch arena is emptied after it).
+#[derive(Debug)]
+pub(crate) struct OuterMemo<'o> {
+    arena: &'o Bump,
+    kept: RefCell<HashMap<(DefId, bool), Value<'o>>>,
+}
+
+impl<'o> OuterMemo<'o> {
+    pub(crate) fn new(arena: &'o Bump) -> Self {
+        Self {
+            arena,
+            kept: RefCell::new(HashMap::new()),
+        }
+    }
+}
+
+impl<'o: 'v, 'v> Memo<'v> for OuterMemo<'o> {
+    fn get(&self, key: (DefId, bool)) -> Option<Value<'v>> {
+        self.kept.borrow().get(&key).copied()
+    }
+
+    fn put(&self, key: (DefId, bool), value: &Value<'v>) {
+        let kept = value.copied(&self.arena, None);
+        self.kept.borrow_mut().insert(key, kept);
+    }
 }
 
 impl<'a, 'v> Frames<'a, 'v> {
@@ -112,6 +152,16 @@ impl<'a, 'v> Frames<'a, 'v> {
             base_kept: RefCell::new(BumpVec::new_in(arena)),
             frames: RefCell::new(BumpVec::with_capacity_in(64, arena)),
             slots: RefCell::new(BumpVec::new_in(arena)),
+            memo: None,
+        }
+    }
+
+    /// No frames, values made in `arena`, definitions' values kept in
+    /// `memo` while the state stays the same.
+    pub(crate) fn with_memo(arena: &'v Bump, memo: &'v dyn Memo<'v>) -> Self {
+        Self {
+            memo: Some(memo),
+            ..Self::new(arena)
         }
     }
 
@@ -1175,6 +1225,18 @@ impl Model {
         if cacheable && let Some(v) = self.cache[d.index()].get() {
             return Ok(*v);
         }
+        // Within a subset loop, where the state does not change, a
+        // definition without parameters or effects evaluated once.
+        let memo = env
+            .frames
+            .memo
+            .filter(|_| args.is_empty() && self.memoizable[d.index()] && !crate::tlc::in_enabled());
+        let key = (d, ctx.primed);
+        if let Some(m) = memo
+            && let Some(v) = m.get(key)
+        {
+            return Ok(v);
+        }
         let _depth = if def.params.is_empty() {
             None
         } else {
@@ -1190,6 +1252,11 @@ impl Model {
         // value holding one is evaluated at each use, not kept.
         if cacheable && !value.holds_filter() {
             let _ = self.cache[d.index()].set(self.keep_value(&value));
+        }
+        if let Some(m) = memo
+            && !value.holds_filter()
+        {
+            m.put(key, &value);
         }
         Ok(value)
     }
@@ -2654,11 +2721,13 @@ impl Model {
         test: Option<&(dyn FilterTest + 'v)>,
         body: &'a Arg,
         ctx: Ctx<'_, 'v>,
+        memo: &'s dyn Memo<'s>,
     ) -> Result<Option<bool>, Fail>
     where
         'v: 's,
+        'a: 's,
     {
-        let frames = Frames::new(scratch);
+        let frames = Frames::with_memo(scratch, memo);
         frames.restore(links);
         let inner = Env::new(&frames, top);
         let subset = Value::Set(scratch.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])));
@@ -2702,10 +2771,13 @@ impl Model {
             return Ok(None);
         }
         let links = env.frames.links(env.top);
+        let memo = OuterMemo::new(env.arena());
         let mut scratch = Bump::new();
         let mut outcome: Result<Option<Value<'v>>, Fail> = Ok(None);
         let _ = for_each_combination(base.len(), &mut |idx| {
-            let held = self.subset_holds(&links, env.top, &scratch, p, base, idx, test, body, ctx);
+            let held = self.subset_holds(
+                &links, env.top, &scratch, p, base, idx, test, body, ctx, &memo,
+            );
             scratch.reset();
             match held {
                 Ok(Some(true)) => {
@@ -2750,11 +2822,14 @@ impl Model {
             return Ok(None);
         }
         let links = env.frames.links(env.top);
+        let memo = OuterMemo::new(env.arena());
         let mut scratch = Bump::new();
         let mut kept = Values::new_in(arena);
         let mut failed = None;
         let _ = for_each_combination(base.len(), &mut |idx| {
-            let held = self.subset_holds(&links, env.top, &scratch, *p, base, idx, None, body, ctx);
+            let held = self.subset_holds(
+                &links, env.top, &scratch, *p, base, idx, None, body, ctx, &memo,
+            );
             scratch.reset();
             match held {
                 Ok(Some(true)) => {
@@ -2809,11 +2884,13 @@ impl Model {
             return Ok(None);
         }
         let links = env.frames.links(env.top);
+        let memo = OuterMemo::new(env.arena());
         let mut scratch = Bump::new();
         let mut failed = None;
         let found = for_each_combination(base.len(), &mut |idx| {
-            let decided =
-                self.subset_holds(&links, env.top, &scratch, p, base, idx, test, body, ctx);
+            let decided = self.subset_holds(
+                &links, env.top, &scratch, p, base, idx, test, body, ctx, &memo,
+            );
             scratch.reset();
             match decided {
                 // A subset the filter leaves out decides nothing.

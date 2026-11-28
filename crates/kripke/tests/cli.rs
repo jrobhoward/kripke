@@ -1355,6 +1355,12 @@ fn kripke____quantifiers_and_filters_over_large_subsets____tlcs_results() {
         text.contains("299 states generated, 4 distinct states found"),
         "{text}"
     );
+    // A constant definition that prints: evaluated once, as TLC does.
+    assert_eq!(
+        text.lines().filter(|l| *l == "\"visit\"").count(),
+        1,
+        "{text}"
+    );
 }
 
 #[test]
