@@ -366,22 +366,22 @@ fn context_from(
     for unit in &module.units {
         match unit {
             Unit::Constants(cs) => {
-                for (name, _) in cs {
+                for (name, _, _) in cs {
                     ctx.add(name, Kind::Constant, false);
                 }
             }
             Unit::Variables(vs) => {
-                for name in vs {
+                for (name, _) in vs {
                     ctx.add(name, Kind::Variable, false);
                 }
             }
             Unit::Recursive(rs) => {
-                for (name, _) in rs {
+                for (name, _, _) in rs {
                     ctx.add(name, Kind::Def, false);
                 }
             }
             Unit::Definition(d) => ctx.add(&d.name, Kind::Def, d.local),
-            Unit::Assume(Some(name), _) | Unit::Theorem(Some(name), _) => {
+            Unit::Assume(Some(name), _, _) | Unit::Theorem(Some(name), _) => {
                 ctx.add(name, Kind::Theorem, false);
             }
             Unit::Instance(inst) => {
@@ -436,7 +436,7 @@ fn context_from(
                 let inner_ctx = context_from(empty, inner, load, done, open);
                 done.insert(inner.name.clone(), inner_ctx);
             }
-            Unit::Proof | Unit::Separator | Unit::Assume(None, _) | Unit::Theorem(None, _) => {}
+            Unit::Proof | Unit::Separator | Unit::Assume(None, _, _) | Unit::Theorem(None, _) => {}
         }
     }
     open.pop();

@@ -89,15 +89,27 @@ pub struct SemanticError {
     pub at: Option<kripke_ir::Loc>,
     /// What, as SANY words it (`Unknown operator: `y'.`).
     pub message: String,
+    /// One of SANY's warnings rather than an error: reported with the
+    /// errors, under `*** Warnings`, and alone it fails nothing.
+    pub warning: bool,
 }
 
-/// SANY's report of semantic errors, as TLC prints it before
-/// `Parsing or semantic analysis failed.`
-fn sany_report(errors: &[SemanticError]) -> String {
-    let mut out = format!("Semantic errors:\n\n*** Errors: {}\n\n", errors.len());
-    for e in errors {
-        let at = e.at.as_ref().map(ToString::to_string).unwrap_or_default();
-        out.push_str(&format!("{at}\n\n{}\n\n\n", e.message));
+/// SANY's report of semantic errors and warnings, as TLC prints it:
+/// before `Parsing or semantic analysis failed.` when there are errors,
+/// before the run when there are only warnings.
+#[must_use]
+pub fn sany_report(found: &[SemanticError]) -> String {
+    let mut out = "Semantic errors:\n\n".to_owned();
+    for (warning, title) in [(false, "Errors"), (true, "Warnings")] {
+        let these: Vec<&SemanticError> = found.iter().filter(|e| e.warning == warning).collect();
+        if these.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("*** {title}: {}\n\n", these.len()));
+        for e in these {
+            let at = e.at.as_ref().map(ToString::to_string).unwrap_or_default();
+            out.push_str(&format!("{at}\n\n{}\n\n\n", e.message));
+        }
     }
     out.push('\n');
     out

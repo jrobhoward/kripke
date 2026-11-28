@@ -452,6 +452,7 @@ impl Walk<'_> {
             {
                 self.found.push(crate::error::SemanticError {
                     at: e.loc.clone(),
+                    warning: false,
                     message: format!(
                         "Level error in applying operator {}:\nThe level of argument {} exceeds the maximum level allowed by the operator.",
                         self.spec.def(id).name,
@@ -489,6 +490,7 @@ fn above_max(e: &Expr, b: BuiltIn, args: &[Arg], found: &mut Vec<crate::error::S
             {
                 found.push(crate::error::SemanticError {
                     at: e.loc.clone(),
+                    warning: false,
                     message: format!(
                         "Level error in applying operator {}:\nThe level of argument {} exceeds the maximum level allowed by the operator.",
                         b.sany_name(),
@@ -526,6 +528,7 @@ fn action_form(e: &Expr, b: BuiltIn, args: &[Arg], found: &mut Vec<crate::error:
             found.push(crate::error::SemanticError {
                 at: e.loc.clone(),
                 message: message.to_owned(),
+                warning: false,
             });
         }
     }
@@ -558,6 +561,7 @@ fn mixed_connective(
         found.push(crate::error::SemanticError {
             at: e.loc.clone(),
             message: format!("{name} has both temporal formula and action as arguments."),
+            warning: false,
         });
     }
 }

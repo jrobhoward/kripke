@@ -16,23 +16,25 @@ pub struct Module {
 /// One unit of a module.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Unit {
-    /// `CONSTANT(S)`: each name and its arity.
-    Constants(Vec<(String, usize)>),
-    /// `VARIABLE(S)`.
-    Variables(Vec<String>),
+    /// `CONSTANT(S)`: each name, its arity, and where it is declared
+    /// (`F(_, _)` whole).
+    Constants(Vec<(String, usize, Span)>),
+    /// `VARIABLE(S)`: each name and where it is.
+    Variables(Vec<(String, Span)>),
     /// An operator or function definition, `LOCAL` or not.
     Definition(Definition),
     /// `I == INSTANCE M WITH ...` or `INSTANCE M WITH ...`.
     Instance(Instance),
-    /// `ASSUME`, `ASSUMPTION` or `AXIOM`, named or not.
-    Assume(Option<String>, Expr),
+    /// `ASSUME`, `ASSUMPTION` or `AXIOM`, named or not, and where it is
+    /// written, from its keyword.
+    Assume(Option<String>, Expr, Span),
     /// `THEOREM` and the like, named or not, with the statement when it
     /// is an expression (not `ASSUME ... PROVE`); proofs are skipped.
     Theorem(Option<String>, Option<Expr>),
     /// `USE` or `HIDE`: not parsed yet.
     Proof,
-    /// `RECURSIVE F(_), G`: each name and its arity.
-    Recursive(Vec<(String, usize)>),
+    /// `RECURSIVE F(_), G`: each name, its arity, and where it is declared.
+    Recursive(Vec<(String, usize, Span)>),
     /// A module inside this one.
     Module(Module),
     /// A line of dashes between units.
@@ -47,6 +49,8 @@ pub struct Definition {
     pub name: String,
     /// Its parameters, each with its arity (`F(_)` is 1).
     pub params: Vec<(String, usize)>,
+    /// Where each parameter is written (`F(_)` whole).
+    pub param_spans: Vec<Span>,
     /// For a function definition, its bounds.
     pub function: Option<Vec<Bound>>,
     /// Its body.
@@ -81,6 +85,8 @@ pub struct Instance {
 pub struct Bound {
     /// The names.
     pub names: Vec<String>,
+    /// Where each name is.
+    pub spans: Vec<Span>,
     /// Written as a tuple, `<<x, y>> \in S`.
     pub tuple: bool,
     /// The set, absent for an unbounded one (`\A x : P`).
@@ -159,10 +165,10 @@ pub enum ExprKind {
     Times(Vec<Expr>),
     /// `[S -> T]`.
     FunctionSet(Box<Expr>, Box<Expr>),
-    /// `[a |-> e, ...]`.
-    Record(Vec<(String, Expr)>),
-    /// `[a : S, ...]`.
-    RecordSet(Vec<(String, Expr)>),
+    /// `[a |-> e, ...]`: each field, where its name is, and its value.
+    Record(Vec<(String, Span, Expr)>),
+    /// `[a : S, ...]`: each field, where its name is, and its set.
+    RecordSet(Vec<(String, Span, Expr)>),
     /// `[f EXCEPT ![x] = e, !.a = e]`.
     Except(Box<Expr>, Vec<(Vec<PathStep>, Expr)>),
     /// `f[x, y]`.

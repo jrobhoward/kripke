@@ -933,7 +933,7 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
         kripke_syntax::parse(&text).ok()
     };
     let added = additions.applied(&root)?;
-    let lowered = kripke_syntax::lower(&added, &mut load);
+    let lowered = kripke_syntax::lower_warned(&added, &mut load);
     // A semantic error with `-inv` added: the expression's, in TLC's
     // words, when the specification lowers without it.
     let lowered = match lowered {
@@ -949,7 +949,7 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
         }
         other => other,
     };
-    let ir = lowered.map_err(|e| match e {
+    let (ir, warnings) = lowered.map_err(|e| match e {
         // SANY's report of every semantic error, then TLC's line after it.
         kripke_syntax::LowerError::Semantic(_) => {
             print!("{e}");
@@ -957,6 +957,10 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
         }
         other => format!("{}: {other}", spec.display()),
     })?;
+    // SANY's warnings alone fail nothing; TLC prints them, then runs.
+    if !warnings.is_empty() {
+        print!("{}", kripke_syntax::sany_report(&warnings));
+    }
     Ok((texts, ir))
 }
 

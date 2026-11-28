@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use kripke_ir::{
     Arg, Assume, Bound as IrBound, BuiltIn, Decl, DeclId, DeclKind, DefId, Expr as IrExpr,
-    ExprKind as IrKind, Loc, Module as IrModule, ModuleId, OpDef, OpRef, Param, ParamId, Spec,
-    StrId, Subst,
+    ExprKind as IrKind, Level, Loc, Module as IrModule, ModuleId, OpDef, OpRef, Param, ParamId,
+    Spec, StrId, Subst,
 };
 
 use crate::ast::{Bound, Definition, Expr, ExprKind, Module, PathStep, Span, Unit};
@@ -34,6 +34,19 @@ type R<T> = Result<T, LowerError>;
 /// [`LowerError`] for a module `load` does not give, a name that is not
 /// defined, and what is not lowered yet.
 pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<Spec> {
+    lower_warned(root, load).map(|(spec, _)| spec)
+}
+
+/// [`lower`], with SANY's warnings of a module that lowers (a variable or
+/// constant declared twice), which TLC prints before the run.
+///
+/// # Errors
+///
+/// As [`lower`]; SANY's warnings are reported with its errors.
+pub fn lower_warned(
+    root: &Module,
+    load: &mut dyn FnMut(&str) -> Option<Module>,
+) -> R<(Spec, Vec<SemanticError>)> {
     let mut modules = Vec::new();
     let mut seen = HashMap::new();
     order(root, load, &mut seen, &mut modules)?;
@@ -41,6 +54,7 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
     for m in &modules {
         l.module(m, load, HashMap::new())?;
     }
+    let failed = l.errors.iter().any(|(_, e)| !e.warning);
     if !l.errors.is_empty() {
         // In order of place within each module, the modules in the order
         // they were read.
@@ -59,9 +73,14 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
             let m = e.at.as_ref().map(|a| a.module.to_string());
             (modules.iter().position(|x| *x == m), *key)
         });
-        return Err(LowerError::Semantic(
-            errors.into_iter().map(|(_, e)| e).collect(),
-        ));
+        l.errors = errors;
+    }
+    let found: Vec<SemanticError> = std::mem::take(&mut l.errors)
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect();
+    if failed {
+        return Err(LowerError::Semantic(found));
     }
     let root_id = ModuleId::new(
         l.modules
@@ -86,11 +105,26 @@ pub fn lower(root: &Module, load: &mut dyn FnMut(&str) -> Option<Module>) -> R<S
         strings: l.strings,
     };
     let maxima = crate::levels::assign(&mut spec);
-    let errors = crate::levels::errors(&spec, &maxima);
+    let mut errors = crate::levels::errors(&spec, &maxima);
+    // SANY's level error of an assumption above constants.
+    for (m, i, at) in &l.assume_at {
+        let level = spec.modules[*m].assumes.get(*i).and_then(|a| a.body.level);
+        if let Some(level) = level.filter(|l| *l > Level::Constant) {
+            errors.push(SemanticError {
+                at: at.clone(),
+                message: format!(
+                    "Level error: assumptions must be level 0 (Constant), \nbut this one has level {}.",
+                    level as u8
+                ),
+                warning: false,
+            });
+        }
+    }
     if !errors.is_empty() {
+        errors.extend(found);
         return Err(LowerError::Semantic(errors));
     }
-    Ok(spec)
+    Ok((spec, found))
 }
 
 /// The modules `m` depends on through `EXTENDS`, then `m`: each once, a
@@ -147,7 +181,7 @@ fn uses(m: &Module, out: &mut Vec<String>) {
     for unit in &m.units {
         match unit {
             Unit::Definition(d) => visit(&d.body, &mut in_let),
-            Unit::Assume(_, e) | Unit::Theorem(_, Some(e)) => visit(e, &mut in_let),
+            Unit::Assume(_, e, _) | Unit::Theorem(_, Some(e)) => visit(e, &mut in_let),
             _ => {}
         }
     }
@@ -208,6 +242,21 @@ struct Lowering {
     /// SANY does, so that all of them are reported together.
     /// Each with the place it is ordered by.
     errors: Vec<((u32, u32), SemanticError)>,
+    /// Where each declaration, parameter and definition is written, for
+    /// SANY's errors of a name declared or defined twice.
+    decl_at: HashMap<DeclId, Loc>,
+    param_at: HashMap<ParamId, Loc>,
+    def_at: HashMap<DefId, Loc>,
+    /// Where the module-level definition or assumption being lowered
+    /// starts: what its module declares or defines after it is not yet
+    /// declared for the names it binds, as in SANY.
+    unit_start: Option<(Arc<str>, u32, u32)>,
+    /// The `LET` definitions whose bodies are being lowered: bound before
+    /// their bodies for recursion, but not declared there for SANY.
+    defining: Vec<DefId>,
+    /// Each assumption's module, place among the module's, and where it
+    /// is written from its keyword: SANY's level error is placed there.
+    assume_at: Vec<(usize, usize, Option<Loc>)>,
 }
 
 /// SANY's built-in for an infix operator.
@@ -256,6 +305,50 @@ fn constant_builtin(name: &str) -> Option<BuiltIn> {
         "STRING" => BuiltIn::String,
         _ => return None,
     })
+}
+
+/// Where each segment of `A(x)!B!C` written at `span` starts: after the
+/// one before, its arguments' parentheses and the `!` (written without
+/// spaces, as such names are).
+fn segment_starts(span: Span, segs: &[(String, Vec<Expr>)]) -> Vec<(u32, u32)> {
+    let mut out = Vec::with_capacity(segs.len());
+    let mut at = (span.line, span.col);
+    for (name, args) in segs {
+        out.push(at);
+        at = match args.last() {
+            Some(a) => (a.span.end_line, a.span.end_col + 3),
+            None => {
+                let width = u32::try_from(name.chars().count()).unwrap_or(0);
+                (at.0, at.1 + width + 1)
+            }
+        };
+    }
+    out
+}
+
+/// Where the segment `name` starting at `start` is.
+fn segment_span(start: (u32, u32), name: &str) -> Span {
+    let width = u32::try_from(name.chars().count()).unwrap_or(1);
+    Span {
+        line: start.0,
+        col: start.1,
+        end_line: start.0,
+        end_col: start.1 + width.saturating_sub(1),
+    }
+}
+
+/// SANY's error of a name declared, defined or bound where it already is.
+fn multiply_defined(name: &str, earlier: &Loc) -> String {
+    format!(
+        "Multiply-defined symbol '{name}': this definition or declaration conflicts \nwith the one at {earlier}."
+    )
+}
+
+/// SANY's warning of a name defined, or declared as the same kind, again.
+fn duplicated(name: &str, earlier: &Loc) -> String {
+    format!(
+        "Multiple declarations or definitions for symbol {name}.  \nThis duplicates the one at {earlier}."
+    )
 }
 
 /// A number as written: decimal, or `\b`, `\o`, `\h` and its digits.
@@ -361,6 +454,7 @@ impl Lowering {
             self.file = Some(Arc::from(m.name.as_str()));
         }
         self.globals = outer;
+        self.unit_start = None;
         // What `EXTENDS` brings: the names of those modules not local.
         let mut own: HashMap<String, (Global, bool)> = HashMap::new();
         for name in &m.extends {
@@ -390,29 +484,38 @@ impl Lowering {
         for unit in &m.units {
             match unit {
                 Unit::Constants(cs) => {
-                    for (name, arity) in cs {
-                        let id = self.decl(name, DeclKind::Constant, *arity);
-                        self.globals.insert(name.clone(), Global::Decl(id, *arity));
-                        own.insert(name.clone(), (Global::Decl(id, *arity), false));
+                    for (name, arity, span) in cs {
+                        let g = self.declared(name, DeclKind::Constant, *arity, *span);
+                        self.globals.insert(name.clone(), g);
+                        own.insert(name.clone(), (g, false));
                     }
                 }
                 Unit::Variables(vs) => {
-                    for name in vs {
-                        let id = self.decl(name, DeclKind::Variable, 0);
-                        self.globals.insert(name.clone(), Global::Decl(id, 0));
-                        own.insert(name.clone(), (Global::Decl(id, 0), false));
+                    for (name, span) in vs {
+                        let g = self.declared(name, DeclKind::Variable, 0, *span);
+                        self.globals.insert(name.clone(), g);
+                        own.insert(name.clone(), (g, false));
                     }
                 }
                 Unit::Definition(d) => {
+                    let at = self.loc(d.span);
+                    let earlier = self.visible(&d.name);
+                    let again = self.defined_again(&d.name, d.params.len(), at.as_ref(), earlier);
                     let id = DefId::new(self.defs.len());
                     self.defs.push(None);
+                    if let Some(at) = at {
+                        self.def_at.insert(id, at);
+                    }
+                    // A definition refused keeps the name the one before.
                     let g = Global::Def(id, d.params.len());
-                    self.globals.insert(d.name.clone(), g);
-                    own.insert(d.name.clone(), (g, d.local));
+                    if !again {
+                        self.globals.insert(d.name.clone(), g);
+                        own.insert(d.name.clone(), (g, d.local));
+                    }
                     bodies.push((id, d.clone()));
                 }
                 // `ASSUME A == e`, `LEMMA L == e`: `A` and `L` name `e`.
-                Unit::Assume(Some(name), e) | Unit::Theorem(Some(name), Some(e)) => {
+                Unit::Assume(Some(name), e, _) | Unit::Theorem(Some(name), Some(e)) => {
                     let id = DefId::new(self.defs.len());
                     self.defs.push(None);
                     let g = Global::Def(id, 0);
@@ -427,6 +530,7 @@ impl Lowering {
                         Definition {
                             name: name.clone(),
                             params: Vec::new(),
+                            param_spans: Vec::new(),
                             function: None,
                             body: e.clone(),
                             local: false,
@@ -472,12 +576,16 @@ impl Lowering {
                 | Unit::Separator => {}
             }
         }
+        self.recursive_undefined(m);
         for (id, d) in &bodies {
             let def = self.definition(d)?;
             self.defs[id.index()] = Some(def);
         }
         for unit in &m.units {
-            if let Unit::Assume(name, e) = unit {
+            if let Unit::Assume(name, e, span) = unit {
+                self.unit_start = self.file.clone().map(|f| (f, e.span.line, e.span.col));
+                let at = self.loc(*span);
+                self.assume_at.push((id, assumes.len(), at));
                 let body = self.expr(e)?;
                 assumes.push(Assume {
                     name: name.clone(),
@@ -521,6 +629,40 @@ impl Lowering {
         self.enumerations
             .insert(m.name.clone(), crate::context::instanced(m, load));
         Ok(())
+    }
+
+    /// SANY's error of each name `m` declares `RECURSIVE` and does not
+    /// define; the name is declared all the same.
+    fn recursive_undefined(&mut self, m: &Module) {
+        for unit in &m.units {
+            let Unit::Recursive(rs) = unit else {
+                continue;
+            };
+            for (name, arity, span) in rs {
+                let defined = m
+                    .units
+                    .iter()
+                    .any(|u| matches!(u, Unit::Definition(d) if d.name == *name));
+                if !defined && !self.globals.contains_key(name) {
+                    // Reported after the module's other errors, as SANY
+                    // finds it at the module's end.
+                    let at = self.loc(*span);
+                    self.errors.push((
+                        (u32::MAX, span.line),
+                        SemanticError {
+                            at,
+                            message: format!(
+                                "Symbol {name} declared in RECURSIVE statement but not defined."
+                            ),
+                            warning: false,
+                        },
+                    ));
+                    let id = DefId::new(self.defs.len());
+                    self.defs.push(None);
+                    self.globals.insert(name.clone(), Global::Def(id, *arity));
+                }
+            }
+        }
     }
 
     /// What an `INSTANCE` brings in, as SANY makes it, and the instance.
@@ -669,15 +811,16 @@ impl Lowering {
     /// A definition of the module or of a `LET`, its id already given.
     fn definition(&mut self, d: &Definition) -> R<OpDef> {
         let depth = self.locals.len();
-        let params: Vec<ParamId> = d
-            .params
-            .iter()
-            .map(|(n, arity)| {
-                let id = self.param(n, *arity, None);
-                self.locals.push((n.clone(), Local::Param(id, *arity)));
-                id
-            })
-            .collect();
+        if depth == 0 {
+            self.unit_start = self.file.clone().map(|f| (f, d.span.line, d.span.col));
+        }
+        let mut params = Vec::with_capacity(d.params.len());
+        for (i, (n, arity)) in d.params.iter().enumerate() {
+            let id = self.param(n, *arity, None);
+            let at = d.param_spans.get(i).and_then(|s| self.loc(*s));
+            self.bind(n, Local::Param(id, *arity), at);
+            params.push(id);
+        }
         let body = match &d.function {
             None => self.expr(&d.body),
             Some(bounds) => self.function_def(&d.name, bounds, &d.body),
@@ -742,12 +885,250 @@ impl Lowering {
         }
     }
 
+    // ---- Names declared twice ----
+
+    /// What `name` already is where it is declared, defined or bound
+    /// now, as SANY's context has it: where that is written, and the
+    /// arity of a definition (`None` for a declaration or bound name).
+    /// What the module writes after the unit being lowered is not
+    /// declared yet.
+    fn visible(&self, name: &str) -> Option<(Option<Loc>, Option<usize>)> {
+        for (n, l) in self.locals.iter().rev() {
+            if matches!(l, Local::Def(id, _) if self.defining.contains(id)) {
+                continue;
+            }
+            if n == name {
+                return Some(match *l {
+                    Local::Param(id, _) => (self.param_at.get(&id).cloned(), None),
+                    Local::Def(id, a) => (self.def_at.get(&id).cloned(), Some(a)),
+                });
+            }
+        }
+        let g = *self.globals.get(name)?;
+        let (at, def) = match g {
+            Global::Decl(id, _) => (self.decl_at.get(&id).cloned(), None),
+            Global::Def(id, a) => (
+                self.def_at.get(&id).cloned().or_else(|| {
+                    self.defs
+                        .get(id.index())
+                        .and_then(|d| d.as_ref())
+                        .and_then(|d| d.loc.clone())
+                }),
+                Some(a),
+            ),
+        };
+        if let (Some(a), Some((file, line, col))) = (&at, &self.unit_start)
+            && a.module == *file
+            && (a.begin_line, a.begin_column) >= (*line, *col)
+        {
+            return None;
+        }
+        Some((at, def))
+    }
+
+    /// `name` bound as `l` (a parameter or a bound name) written at `at`:
+    /// SANY's error when it is already declared, defined or bound.
+    fn bind(&mut self, name: &str, l: Local, at: Option<Loc>) {
+        if let (Some(at), Some((Some(earlier), _))) = (&at, self.visible(name)) {
+            self.error(Some(at.clone()), multiply_defined(name, &earlier));
+        }
+        if let (Local::Param(id, _), Some(at)) = (l, at) {
+            self.param_at.insert(id, at);
+        }
+        self.locals.push((name.to_owned(), l));
+    }
+
+    /// A definition of `name` with `arity` parameters written at `at`,
+    /// where `earlier` is what the name already is: SANY's error, then its
+    /// warning when that was a definition of the same arity, and its error
+    /// otherwise. Whether it was refused.
+    fn defined_again(
+        &mut self,
+        name: &str,
+        arity: usize,
+        at: Option<&Loc>,
+        earlier: Option<(Option<Loc>, Option<usize>)>,
+    ) -> bool {
+        let (Some(at), Some((was, def))) = (at, earlier) else {
+            return false;
+        };
+        self.error(
+            Some(at.clone()),
+            format!("Operator {name} already defined or declared."),
+        );
+        match (was, def) {
+            (Some(was), Some(a)) if a == arity => {
+                self.warning(Some(at.clone()), duplicated(name, &was));
+            }
+            (Some(was), _) => self.error(Some(at.clone()), multiply_defined(name, &was)),
+            (None, _) => {}
+        }
+        true
+    }
+
+    /// A constant or variable `name` declared at `span`: SANY's warning,
+    /// and the declaration before kept, when one of the same kind was
+    /// declared before; its error when the name is something else.
+    fn declared(&mut self, name: &str, kind: DeclKind, arity: usize, span: Span) -> Global {
+        let at = self.loc(span);
+        let earlier = self.globals.get(name).copied();
+        if let (Some(at), Some(g)) = (&at, earlier) {
+            let was = match g {
+                Global::Decl(id, _) => self.decl_at.get(&id).cloned(),
+                Global::Def(..) => self.visible(name).and_then(|(w, _)| w),
+            };
+            let same = matches!(g, Global::Decl(id, _) if self.decls[id.index()].kind == kind);
+            match (was, same) {
+                (Some(was), true) => {
+                    self.warning(Some(at.clone()), duplicated(name, &was));
+                    return g;
+                }
+                (Some(was), false) => self.error(Some(at.clone()), multiply_defined(name, &was)),
+                (None, _) => {}
+            }
+        }
+        let id = self.decl(name, kind, arity);
+        if let Some(at) = at {
+            self.decl_at.insert(id, at);
+        }
+        Global::Decl(id, arity)
+    }
+
+    // ---- Operator arguments ----
+
+    /// The arity of each parameter of what `op` names, where known: a
+    /// definition's (once lowered) and a constant operator's, whose
+    /// parameters take values.
+    fn parameter_arities(&self, op: OpRef) -> Option<Vec<usize>> {
+        match op {
+            OpRef::Def(id) => {
+                let def = self.defs.get(id.index())?.as_ref()?;
+                Some(
+                    def.params
+                        .iter()
+                        .map(|p| self.params[p.index()].arity as usize)
+                        .collect(),
+                )
+            }
+            OpRef::Decl(id) => Some(vec![0; self.decls[id.index()].arity as usize]),
+            _ => None,
+        }
+    }
+
+    /// SANY's errors of `name`'s arguments `args` (lowered as `lowered`)
+    /// that are not what its parameters take: an operator of another
+    /// arity, or an expression, where one taking arguments is required
+    /// (then SANY's second error at the application `whole`), and an
+    /// operator where a value is. `named` is where `name` is written.
+    fn operator_arguments(
+        &mut self,
+        name: &str,
+        op: OpRef,
+        args: &[Expr],
+        lowered: &[Arg],
+        named: Span,
+        whole: Span,
+    ) {
+        let Some(arities) = self.parameter_arities(op) else {
+            return;
+        };
+        for (i, ((&want, a), l)) in arities.iter().zip(args).zip(lowered).enumerate() {
+            let n = i + 1;
+            if want == 0 {
+                // An operator where a value is taken.
+                if let (Arg::Op { op, .. }, ExprKind::Name(segs)) = (l, &a.kind)
+                    && let Some((_, found)) = self.lookup(&segs[0].0).filter(|(r, _)| r == op)
+                    && found > 0
+                {
+                    let at = self.loc(a.span);
+                    let what = &segs[0].0;
+                    self.error(
+                        at,
+                        format!("The operator {what} requires {found} arguments."),
+                    );
+                }
+                continue;
+            }
+            let first = match (&a.kind, l) {
+                (ExprKind::Lambda(params, _), _) if params.len() != want => Some((
+                    named,
+                    format!(
+                        "Lambda expression with arity {} used as argument {n} of operator `{name}', \nbut an operator of arity {want} is required.",
+                        params.len()
+                    ),
+                )),
+                (ExprKind::Lambda(..) | ExprKind::OpArg(_), _) => None,
+                (ExprKind::Name(segs), _) if segs.len() == 1 && segs[0].1.is_empty() => {
+                    match self.lookup(&segs[0].0) {
+                        Some((_, found)) if found != want => Some((
+                            a.span,
+                            format!("Expected arity {want} but found operator of arity {found}."),
+                        )),
+                        _ => None,
+                    }
+                }
+                _ => Some((
+                    a.span,
+                    format!(
+                        "An expression appears as argument number {n} (counting from 1) to operator '{name}', in a position an operator is required."
+                    ),
+                )),
+            };
+            let Some((at, message)) = first else {
+                continue;
+            };
+            // Both ordered by the first's place, as SANY reports them.
+            let key = (at.line, at.col);
+            let (at, whole_at) = (self.loc(at), self.loc(whole));
+            self.errors.push((
+                key,
+                SemanticError {
+                    at,
+                    message,
+                    warning: false,
+                },
+            ));
+            self.errors.push((
+                key,
+                SemanticError {
+                    at: whole_at,
+                    message: format!(
+                        "Argument number {n} to operator '{name}' \nshould be a {want}-parameter operator."
+                    ),
+                    warning: false,
+                },
+            ));
+        }
+    }
+
+    /// One of SANY's warnings at `at`, ordered by its place.
+    fn warning(&mut self, at: Option<Loc>, message: String) {
+        let key = at
+            .as_ref()
+            .map_or((0, 0), |a| (a.begin_line, a.begin_column));
+        self.errors.push((
+            key,
+            SemanticError {
+                at,
+                message,
+                warning: true,
+            },
+        ));
+    }
+
     /// A semantic error at `at`, ordered by its place.
     fn error(&mut self, at: Option<Loc>, message: String) {
         let key = at
             .as_ref()
             .map_or((0, 0), |a| (a.begin_line, a.begin_column));
-        self.errors.push((key, SemanticError { at, message }));
+        self.errors.push((
+            key,
+            SemanticError {
+                at,
+                message,
+                warning: false,
+            },
+        ));
     }
 
     /// A user's operator written as a symbol (`+`, `(+)`, `-.`), written
@@ -778,6 +1159,7 @@ impl Lowering {
             SemanticError {
                 at: self.loc(at),
                 message,
+                warning: false,
             },
         ));
         let message = format!("Couldn't resolve {fix} operator symbol `{op}'.");
@@ -786,6 +1168,7 @@ impl Lowering {
             SemanticError {
                 at: self.loc(whole),
                 message,
+                warning: false,
             },
         ));
         None
@@ -874,15 +1257,18 @@ impl Lowering {
                 None => None,
             };
             let params: Vec<ParamId> = b.names.iter().map(|n| self.param(n, 0, None)).collect();
-            names.extend(b.names.iter().cloned().zip(params.iter().copied()));
+            for (i, (n, id)) in b.names.iter().zip(&params).enumerate() {
+                names.push((n.clone(), *id, b.spans.get(i).copied()));
+            }
             out.push(IrBound {
                 params,
                 tuple: b.tuple,
                 domain,
             });
         }
-        for (n, id) in names {
-            self.locals.push((n, Local::Param(id, 0)));
+        for (n, id, span) in names {
+            let at = span.and_then(|s| self.loc(s));
+            self.bind(&n, Local::Param(id, 0), at);
         }
         Ok(out)
     }
@@ -934,13 +1320,21 @@ impl Lowering {
                 // instance's arguments, then the operator's.
                 let path: Vec<&str> = segs.iter().map(|(n, _)| n.as_str()).collect();
                 let name = path.join("!");
+                let starts = segment_starts(span, segs);
+                // `x!y` of a declaration or bound name: SANY's error at
+                // the name.
+                if let Some((OpRef::Decl(_) | OpRef::Param(_), _)) = self.lookup(path[0]) {
+                    let at = self.loc(segment_span(starts[0], path[0]));
+                    self.error(at, format!("Cannot take subexpression of `{}'.", path[0]));
+                    return Ok(self.node(IrKind::Num(0), span));
+                }
                 // `Inv!2`, `Op!:`, `Op!<<`: a subexpression by its place.
                 // (`R!+` is an operator through an instance, not one.)
                 let selector = |s: &str| {
                     s.chars().all(|c| c.is_ascii_digit()) || matches!(s, ":" | "<<" | ">>" | "@")
                 };
                 if let Some(first) = path.iter().skip(1).position(|s| selector(s)) {
-                    let kind = self.subexpression(segs, first + 1, &name)?;
+                    let kind = self.subexpression(segs, first + 1, &name, &starts)?;
                     return Ok(self.node(kind, span));
                 }
                 let Some((op, _)) = self.lookup(&name) else {
@@ -951,10 +1345,16 @@ impl Lowering {
                     });
                     return match def {
                         Some(k) => {
-                            let kind = self.subexpression(segs, k, &name)?;
+                            let kind = self.subexpression(segs, k, &name, &starts)?;
                             Ok(self.node(kind, span))
                         }
-                        None => Err(LowerError::Undefined { name, at: None }),
+                        // SANY's error names the last segment, where it is.
+                        None => {
+                            let last = segs.len() - 1;
+                            let at = self.loc(segment_span(starts[last], path[last]));
+                            self.error(at, format!("Unknown operator: `{}'.", path[last]));
+                            Ok(self.node(IrKind::Num(0), span))
+                        }
                     };
                 };
                 let args = segs
@@ -1000,11 +1400,19 @@ impl Lowering {
                             format!("The operator {name} requires {arity} arguments."),
                         );
                     }
-                    let args = args
+                    let lowered = args
                         .iter()
                         .map(|a| self.argument(a))
                         .collect::<R<Vec<_>>>()?;
-                    apply(op, args, Vec::new())
+                    if arity == args.len() {
+                        let named = Span {
+                            end_line: span.line,
+                            end_col: span.col + width.saturating_sub(1),
+                            ..span
+                        };
+                        self.operator_arguments(name, op, args, &lowered, named, span);
+                    }
+                    apply(op, lowered, Vec::new())
                 }
             }
             ExprKind::OpArg(sym) => {
@@ -1126,7 +1534,14 @@ impl Lowering {
                     BuiltIn::SetOfRcds
                 };
                 let mut pairs = Vec::new();
-                for (name, value) in fields {
+                let mut seen: Vec<&str> = Vec::new();
+                for (name, at, value) in fields {
+                    // SANY's error of each field named again.
+                    if seen.contains(&name.as_str()) {
+                        let at = self.loc(*at);
+                        self.error(at, "Non-unique fields in constructor.".to_owned());
+                    }
+                    seen.push(name);
                     let n = self.str_expr(name, span);
                     let v = self.expr(value)?;
                     pairs.push(self.node(built(BuiltIn::Pair, vec![n, v]), span));
@@ -1241,7 +1656,14 @@ impl Lowering {
     /// definition's body followed by the selectors: a number takes that
     /// operand (from 1), `:` the body. `at` is the first selector's
     /// segment; the segments before it name the definition.
-    fn subexpression(&mut self, segs: &[(String, Vec<Expr>)], at: usize, name: &str) -> R<IrKind> {
+    /// `starts` is where each segment is written.
+    fn subexpression(
+        &mut self,
+        segs: &[(String, Vec<Expr>)],
+        at: usize,
+        name: &str,
+        starts: &[(u32, u32)],
+    ) -> R<IrKind> {
         let refuse = || LowerError::Unsupported(format!("the subexpression name {name}"));
         if segs.iter().any(|(_, a)| !a.is_empty()) {
             return Err(refuse());
@@ -1264,7 +1686,14 @@ impl Lowering {
                 .next()
                 .is_some_and(|c| c.is_alphabetic() || c == '_')
             {
-                e = labelled(&e, s).ok_or_else(refuse)?;
+                let Some(found) = labelled(&e, s) else {
+                    // SANY's error at the label.
+                    let k = segs.iter().position(|(n, _)| n == s).unwrap_or(0);
+                    let at = self.loc(segment_span(starts[k], s));
+                    self.error(at, format!("Cannot find label `{s}'."));
+                    return Ok(IrKind::Num(0));
+                };
+                e = found;
                 continue;
             }
             let k: usize = s.parse().map_err(|_| refuse())?;
@@ -1311,12 +1740,24 @@ impl Lowering {
                     "an unnamed INSTANCE in a LET".to_owned(),
                 ));
             };
+            let at = self.loc(d.span);
+            let earlier = self.visible(&d.name);
+            let again = self.defined_again(&d.name, d.params.len(), at.as_ref(), earlier);
             let id = DefId::new(self.defs.len());
             self.defs.push(None);
-            // Bound before its body, for a recursive one.
-            self.locals
-                .push((d.name.clone(), Local::Def(id, d.params.len())));
-            let def = self.definition(d)?;
+            if let Some(at) = at {
+                self.def_at.insert(id, at);
+            }
+            // Bound before its body, for a recursive one; a definition
+            // refused keeps the name the one before.
+            if !again {
+                self.locals
+                    .push((d.name.clone(), Local::Def(id, d.params.len())));
+            }
+            self.defining.push(id);
+            let def = self.definition(d);
+            self.defining.pop();
+            let def = def?;
             self.defs[id.index()] = Some(def);
             defs.push(id);
         }
@@ -1400,7 +1841,9 @@ fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
             }
             visit(body, f);
         }
-        ExprKind::Record(fs) | ExprKind::RecordSet(fs) => fs.iter().for_each(|(_, x)| visit(x, f)),
+        ExprKind::Record(fs) | ExprKind::RecordSet(fs) => {
+            fs.iter().for_each(|(_, _, x)| visit(x, f));
+        }
         ExprKind::Except(g, changes) => {
             visit(g, f);
             for (path, v) in changes {

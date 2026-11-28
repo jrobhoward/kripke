@@ -329,3 +329,219 @@ T == [](LET C == x' = x IN [C]_x)
         want.map(|(l, b, e, m)| (l, b, e, m.to_owned())).to_vec()
     );
 }
+
+const REDECLARED: &str = "---- MODULE R ----
+EXTENDS Naturals
+VARIABLE x
+D == 1
+D == 2
+A == CHOOSE x \\in {1} : TRUE
+B(p, p) == 1
+C == \\A y, y \\in {1} : TRUE
+E == LET x == 1 IN x
+G == \\E Nat \\in {1} : TRUE
+====
+";
+
+#[test]
+fn lower____names_declared_twice____are_reported_as_sany_does() {
+    let got = lowered(REDECLARED).unwrap_err().to_string();
+
+    // SANY of TLC 2026.02.28: errors in order of place, then its warning.
+    let multiply = |name: &str, at: &str| {
+        format!(
+            "Multiply-defined symbol '{name}': this definition or declaration conflicts \nwith the one at {at}."
+        )
+    };
+    let want = [
+        (
+            "line 5, col 1 to line 5, col 6 of module R",
+            "Operator D already defined or declared.".to_owned(),
+        ),
+        (
+            "line 6, col 13 to line 6, col 13 of module R",
+            multiply("x", "line 3, col 10 to line 3, col 10 of module R"),
+        ),
+        (
+            "line 7, col 6 to line 7, col 6 of module R",
+            multiply("p", "line 7, col 3 to line 7, col 3 of module R"),
+        ),
+        (
+            "line 8, col 12 to line 8, col 12 of module R",
+            multiply("y", "line 8, col 9 to line 8, col 9 of module R"),
+        ),
+        (
+            "line 9, col 10 to line 9, col 15 of module R",
+            "Operator x already defined or declared.".to_owned(),
+        ),
+        (
+            "line 9, col 10 to line 9, col 15 of module R",
+            multiply("x", "line 3, col 10 to line 3, col 10 of module R"),
+        ),
+        (
+            "line 10, col 9 to line 10, col 11 of module R",
+            multiply(
+                "Nat",
+                "line 14, col 1 to line 14, col 16 of module Naturals",
+            ),
+        ),
+    ];
+    let mut report = format!("Semantic errors:\n\n*** Errors: {}\n\n", want.len());
+    for (at, message) in want {
+        report.push_str(&format!("{at}\n\n{message}\n\n\n"));
+    }
+    report.push_str("*** Warnings: 1\n\nline 5, col 1 to line 5, col 6 of module R\n\nMultiple declarations or definitions for symbol D.  \nThis duplicates the one at line 4, col 1 to line 4, col 6 of module R.\n\n\n\n");
+    assert_eq!(got, report);
+}
+
+#[test]
+fn lower____a_let_definition_s_own_name_in_its_body____is_not_declared_yet() {
+    let source = "---- MODULE S ----
+A == LET x == CHOOSE x \\in {1} : TRUE IN x
+B == \\E y \\in {1} : TRUE
+y == 2
+====
+";
+
+    let got = lowered(source);
+
+    assert!(got.is_ok(), "{got:?}");
+}
+
+#[test]
+fn lower____a_variable_declared_twice____is_a_warning_and_one_variable() {
+    let source = "---- MODULE T ----
+VARIABLES y, x
+VARIABLE x
+====
+";
+    let root = parse(source).unwrap();
+    let mut load = |name: &str| standard_module(name).and_then(|t| parse(t).ok());
+
+    let (spec, warnings) = kripke_syntax::lower_warned(&root, &mut load).unwrap();
+
+    // SANY of TLC 2026.02.28: the warning, and TLC goes on.
+    let root = spec.module(spec.root);
+    assert_eq!(root.variables.len(), 2);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].message,
+        "Multiple declarations or definitions for symbol x.  \nThis duplicates the one at line 2, col 14 to line 2, col 14 of module T."
+    );
+}
+
+/// Each error's line, first and last column, and message, through
+/// SANY's report.
+fn reported(source: &str) -> Vec<String> {
+    match lowered(source) {
+        Err(LowerError::Semantic(errors)) => errors
+            .into_iter()
+            .map(|e| {
+                let at = e.at.unwrap();
+                format!(
+                    "{}:{}-{} {}",
+                    at.begin_line, at.begin_column, at.end_column, e.message
+                )
+            })
+            .collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn lower____records_and_recursive_declarations____are_checked_as_sany_does() {
+    let source = "---- MODULE Q ----
+EXTENDS Naturals
+RECURSIVE R(_)
+A == [a |-> 1, b |-> 2, a |-> 3]
+B == [a : {1}, a : {2}]
+====
+";
+
+    let got = reported(source);
+
+    // SANY of TLC 2026.02.28: the declaration not defined last, found at
+    // the module's end.
+    assert_eq!(
+        got,
+        [
+            "4:25-25 Non-unique fields in constructor.",
+            "5:16-16 Non-unique fields in constructor.",
+            "3:11-14 Symbol R declared in RECURSIVE statement but not defined.",
+        ]
+    );
+}
+
+#[test]
+fn lower____an_assumption_above_constants____is_a_level_error_as_in_sany() {
+    let source = "---- MODULE Q2 ----
+VARIABLE x
+ASSUME x = 1
+====
+";
+
+    let got = reported(source);
+
+    assert_eq!(
+        got,
+        ["3:1-12 Level error: assumptions must be level 0 (Constant), \nbut this one has level 1."]
+    );
+}
+
+#[test]
+fn lower____operator_arguments_not_as_the_parameters_take____are_reported_as_sany_does() {
+    let source = "---- MODULE O ----
+EXTENDS Naturals
+F(G(_)) == G(1)
+H(a, b) == a
+V(v) == v
+A == F(1)
+B == F(H)
+C == F(LAMBDA a, b : a)
+D == V(H)
+====
+";
+
+    let got = reported(source);
+
+    let should = |line: u32, last: u32| {
+        format!(
+            "{line}:6-{last} Argument number 1 to operator 'F' \nshould be a 1-parameter operator."
+        )
+    };
+    assert_eq!(
+        got,
+        [
+            "6:8-8 An expression appears as argument number 1 (counting from 1) to operator 'F', in a position an operator is required.".to_owned(),
+            should(6, 9),
+            "7:8-8 Expected arity 1 but found operator of arity 2.".to_owned(),
+            should(7, 9),
+            "8:6-6 Lambda expression with arity 2 used as argument 1 of operator `F', \nbut an operator of arity 1 is required.".to_owned(),
+            should(8, 23),
+            "9:8-8 The operator H requires 2 arguments.".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn lower____compound_names_that_name_nothing____are_reported_as_sany_does() {
+    let source = "---- MODULE P ----
+VARIABLE x
+D == 1
+A == x!y
+B == Undef(1)!y
+C == D!q
+====
+";
+
+    let got = reported(source);
+
+    assert_eq!(
+        got,
+        [
+            "4:6-6 Cannot take subexpression of `x'.",
+            "5:15-15 Unknown operator: `y'.",
+            "6:8-8 Cannot find label `q'.",
+        ]
+    );
+}

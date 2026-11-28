@@ -1021,6 +1021,20 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The front end refuses a name declared, defined or bound where it
+  already is, as SANY does, in its words and places (`Multiply-defined
+  symbol 'x'`, `Operator D already defined or declared.` and its warning);
+  a constant or variable declared again as the same kind is SANY's
+  warning alone, printed before the run as TLC prints it, and one
+  declaration. kripke had taken such a module, with `D == 1` and
+  `D == 2` both. Also SANY's errors, in its words and places, of an
+  assumption above constants, a record's field written twice, a name
+  declared `RECURSIVE` and not defined, an operator's argument that is
+  not what its parameter takes (an expression or an operator of another
+  arity where an operator is taken, an operator where a value is), and
+  `x!y` of a declaration, of an unknown name or of a label not there.
+  Compared with SANY of TLC 2026.02.28 on 80 probes; both test suites'
+  modules lower as before (289, 5,610 definitions as SANY's).
 - An `ALIAS` record of one field is printed `f = v`, without the
   conjunction, as TLC prints it.
 - `kripke-puzzle` builds on Windows without warnings: its `Interrupted`
