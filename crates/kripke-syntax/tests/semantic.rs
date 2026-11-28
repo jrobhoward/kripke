@@ -545,3 +545,30 @@ C == D!q
         ]
     );
 }
+
+#[test]
+fn lower____names_used_above_their_declaration____are_unknown_as_in_sany() {
+    let source = "---- MODULE Order ----
+EXTENDS Naturals
+Room == x + 12
+VARIABLE x
+A == B + 1
+B == 2
+RECURSIVE F(_)
+G == F(1)
+F(n) == IF n = 0 THEN 0 ELSE F(n - 1)
+====
+";
+
+    let got = reported(source);
+
+    // SANY of TLC 2026.02.28: a name is declared where it is written; a
+    // RECURSIVE statement declares one before its definition.
+    assert_eq!(
+        got,
+        [
+            "3:9-9 Unknown operator: `x'.",
+            "5:6-6 Unknown operator: `B'."
+        ]
+    );
+}

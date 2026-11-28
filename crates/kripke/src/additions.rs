@@ -83,7 +83,16 @@ impl Additions {
             out.extends.push(module.clone());
         }
         for (name, expr) in &self.invariants {
-            out.units.push(Self::definition(name, expr)?);
+            let mut unit = Self::definition(name, expr)?;
+            // After the module's own text, so that it sees every name
+            // the module declares, as TLC's added definition does.
+            if let kripke_syntax::Unit::Definition(d) = &mut unit {
+                let after = u32::MAX / 2;
+                d.line = after;
+                d.span.line = after;
+                d.span.end_line = after;
+            }
+            out.units.push(unit);
         }
         Ok(out)
     }

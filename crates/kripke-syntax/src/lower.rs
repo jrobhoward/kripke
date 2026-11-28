@@ -251,6 +251,10 @@ struct Lowering {
     /// starts: what its module declares or defines after it is not yet
     /// declared for the names it binds, as in SANY.
     unit_start: Option<(Arc<str>, u32, u32)>,
+    /// Where each name of the module being lowered is first declared or
+    /// defined (a `RECURSIVE` statement included): a module-level unit
+    /// written before that does not see it, as in SANY.
+    declared_here: HashMap<String, (u32, u32)>,
     /// The `LET` definitions whose bodies are being lowered: bound before
     /// their bodies for recursion, but not declared there for SANY.
     defining: Vec<DefId>,
@@ -455,6 +459,7 @@ impl Lowering {
         }
         self.globals = outer;
         self.unit_start = None;
+        self.declared_here = HashMap::new();
         // What `EXTENDS` brings: the names of those modules not local.
         let mut own: HashMap<String, (Global, bool)> = HashMap::new();
         for name in &m.extends {
@@ -485,6 +490,7 @@ impl Lowering {
             match unit {
                 Unit::Constants(cs) => {
                     for (name, arity, span) in cs {
+                        self.declare_here(name, *span);
                         let g = self.declared(name, DeclKind::Constant, *arity, *span);
                         self.globals.insert(name.clone(), g);
                         own.insert(name.clone(), (g, false));
@@ -492,12 +498,14 @@ impl Lowering {
                 }
                 Unit::Variables(vs) => {
                     for (name, span) in vs {
+                        self.declare_here(name, *span);
                         let g = self.declared(name, DeclKind::Variable, 0, *span);
                         self.globals.insert(name.clone(), g);
                         own.insert(name.clone(), (g, false));
                     }
                 }
                 Unit::Definition(d) => {
+                    self.declare_here(&d.name, d.span);
                     let at = self.loc(d.span);
                     let earlier = self.visible(&d.name);
                     let again = self.defined_again(&d.name, d.params.len(), at.as_ref(), earlier);
@@ -516,6 +524,7 @@ impl Lowering {
                 }
                 // `ASSUME A == e`, `LEMMA L == e`: `A` and `L` name `e`.
                 Unit::Assume(Some(name), e, _) | Unit::Theorem(Some(name), Some(e)) => {
+                    self.declare_here(name, e.span);
                     let id = DefId::new(self.defs.len());
                     self.defs.push(None);
                     let g = Global::Def(id, 0);
@@ -540,40 +549,16 @@ impl Lowering {
                     ));
                 }
                 Unit::Instance(i) => {
-                    let (names, record) = self.instance(i)?;
-                    for (name, g) in names {
-                        // A name already bound keeps its binding, as in
-                        // SANY's `SymbolTable.addSymbol`.
-                        if self.globals.contains_key(&name) {
-                            continue;
-                        }
-                        // A theorem brought in goes on with this module.
-                        if let Global::Def(id, _) = g
-                            && self.theorem_ids.contains(&id)
-                        {
-                            theorems.push(id);
-                        }
-                        self.globals.insert(name.clone(), g);
-                        own.insert(name, (g, i.local));
-                    }
+                    let record = self.instance_unit(i, &mut own, &mut theorems)?;
                     instances.push(record);
                 }
-                Unit::Module(inner) => {
-                    let saved = (
-                        self.module.clone(),
-                        self.module_id,
-                        self.file.clone(),
-                        self.globals.clone(),
-                    );
-                    let r = self.module(inner, load, saved.3.clone());
-                    (self.module, self.module_id, self.file, self.globals) = saved;
-                    r?;
+                Unit::Module(inner) => self.inner_module(inner, load)?,
+                Unit::Recursive(rs) => {
+                    for (name, _, span) in rs {
+                        self.declare_here(name, *span);
+                    }
                 }
-                Unit::Assume(..)
-                | Unit::Recursive(_)
-                | Unit::Theorem(..)
-                | Unit::Proof
-                | Unit::Separator => {}
+                Unit::Assume(..) | Unit::Theorem(..) | Unit::Proof | Unit::Separator => {}
             }
         }
         self.recursive_undefined(m);
@@ -663,6 +648,61 @@ impl Lowering {
                 }
             }
         }
+    }
+
+    /// A module-level `INSTANCE`: the names it adds bound, with their
+    /// place (a name already bound keeps its binding, as in SANY's
+    /// `SymbolTable.addSymbol`), the theorems it brings kept with the
+    /// module's.
+    fn instance_unit(
+        &mut self,
+        i: &crate::ast::Instance,
+        own: &mut HashMap<String, (Global, bool)>,
+        theorems: &mut Vec<DefId>,
+    ) -> R<kripke_ir::Instance> {
+        let (names, record) = self.instance(i)?;
+        for (name, g) in names {
+            if self.globals.contains_key(&name) {
+                continue;
+            }
+            self.declare_here(&name, i.span);
+            if let Global::Def(id, _) = g
+                && self.theorem_ids.contains(&id)
+            {
+                theorems.push(id);
+            }
+            self.globals.insert(name.clone(), g);
+            own.insert(name, (g, i.local));
+        }
+        Ok(record)
+    }
+
+    /// A module written inside the one being lowered: it sees what the
+    /// outer one declared before it, and the outer one's state is put
+    /// back after it.
+    fn inner_module(
+        &mut self,
+        inner: &Module,
+        load: &mut dyn FnMut(&str) -> Option<Module>,
+    ) -> R<()> {
+        let saved = (
+            self.module.clone(),
+            self.module_id,
+            self.file.clone(),
+            self.globals.clone(),
+            std::mem::take(&mut self.declared_here),
+            self.unit_start.take(),
+        );
+        let r = self.module(inner, load, saved.3.clone());
+        (
+            self.module,
+            self.module_id,
+            self.file,
+            self.globals,
+            self.declared_here,
+            self.unit_start,
+        ) = saved;
+        r
     }
 
     /// What an `INSTANCE` brings in, as SANY makes it, and the instance.
@@ -879,10 +919,25 @@ impl Lowering {
                 });
             }
         }
+        // A name of this module declared after the unit being lowered is
+        // not declared there yet.
+        if let (Some(&at), Some((_, line, col))) = (self.declared_here.get(name), &self.unit_start)
+            && at >= (*line, *col)
+        {
+            return None;
+        }
         match self.globals.get(name)? {
             Global::Def(id, a) => Some((OpRef::Def(*id), *a)),
             Global::Decl(id, a) => Some((OpRef::Decl(*id), *a)),
         }
+    }
+
+    /// `name` declared or defined at `at` in the module being lowered,
+    /// where it was not before.
+    fn declare_here(&mut self, name: &str, at: Span) {
+        self.declared_here
+            .entry(name.to_owned())
+            .or_insert((at.line, at.col));
     }
 
     // ---- Names declared twice ----

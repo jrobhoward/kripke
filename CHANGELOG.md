@@ -1031,6 +1031,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The front end refuses a name used above where its module declares or
+  defines it (`Room == x + 12` above `VARIABLE x`), as SANY does with
+  `Unknown operator`; a name declared `RECURSIVE` before is known. kripke
+  had taken such a module (found by session A, 2026-11-28; probed against
+  SANY of TLC 2026.02.28, both test suites lower as before).
 - The front end refuses a name declared, defined or bound where it
   already is, as SANY does, in its words and places (`Multiply-defined
   symbol 'x'`, `Operator D already defined or declared.` and its warning);
