@@ -612,6 +612,32 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An action's `\E r \in SUBSET S` (of more than 2^6 subsets) whose
+  leading conjuncts are `r \subseteq E`, `E` not naming `r` and pure, goes
+  through the subsets of the elements of `S` in `E` only, in TLC's order, `E`
+  evaluated once, and with leading conjuncts `L \subseteq r` as well, the
+  elements of `L` in every subset: tlaplus/Examples' `bosco` takes 52.0 s
+  on 8 workers where it took 103.1 (TLC 107.4), the same counts.
+- The behavior graph a search with liveness properties keeps takes 20
+  bytes a step where it took 24, a step's target's own state conditions
+  kept apart and only under `SYMMETRY` or `VIEW`: tlaplus/Examples'
+  `EWD998` with `N = 3` peaks at 717 MB where it took about 760, the same
+  time; checkpoints are written as before.
+- The liveness check at the end of a search takes about half the memory
+  it took: the search's behavior graph is freed a state at a time as the
+  check's arrays are made (made at their size, a step's target 4 bytes),
+  the map from fingerprints to places freed once used, and the search for
+  a lasso keeps only components with a step inside, counts a strong pair's
+  steps without listing them, and keeps one vector of successors for
+  Tarjan's search rather than one a node. tlaplus/Examples' `EWD998` with
+  `N = 3` peaks at 751 MB where it took 1.39 GB (TLC needs between 300 and
+  600 MB of heap; 6 GB by default), bulkhead's S12 `Liveness` at 943 MB
+  where it took 1.32 GB, its check 109 s where it took 116.
+- In an action's loop over a variable's next values (`x' \in S`), a
+  definition without parameters or effects that reads only the state and
+  the next values given before the loop is evaluated once for it, not for
+  each value: tlaplus/Examples' `MCInnerSerial` takes 4.2 s at one worker
+  where it took about 17 minutes (TLC about 10), the same counts.
 - Within a quantifier, filter or `CHOOSE` over a large `SUBSET`, a
   definition without parameters, effects or substitutions is evaluated once
   for the state rather than at each subset, its value kept beside the
@@ -1052,6 +1078,12 @@ All notable changes are recorded here. The format follows
   `kSubset` is listed only when its base has fewer than 7 elements, and
   `SUBSET (1..7)`, `[a: S]` and `(A \X B)` are written as TLC writes them.
   50 probes identical to TLC 2026.02.28 but for the errors' words.
+- An expression using a definition of constant level that reads a
+  variable (`Before == x * 2`: the standard `a*b == TRUE` weighs neither
+  operand, so SANY gives it constant level) is evaluated at each use, as
+  TLC evaluates it, where kripke kept its value from the first state: a
+  primed set built from one, `(C \cup {})'`, was the first state's, and a
+  spec could miss states (11 of 25 in the new test).
 - A counterexample's rebuild ends where a trace log's parents go round
   (one only a log past its checkpoint's digest could hold); it went on
   for ever. A fuzz target, `run_files`, reads the queue's blocks, saved

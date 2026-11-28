@@ -654,3 +654,32 @@ The 16-core machine, 10:05 to 10:24, nothing else running but a browser and the 
 | 2 | 482.2 s, 610 MB | 562.3 s, 5.5 GB | 0.86 of the time, 0.11 of the memory |
 
 - **Against the oracle's record:** TLC's 574.5 s at one worker (2026-11-26) is within these two; kripke's build of 2026-11-26 had not finished within 600 s.
+
+### Liveness memory and `MCInnerSerial` (2026-11-28)
+
+The 16-core machine shared with the other session's runs (load 6 to 15), 11:00 to 14:30, peak memory from `/usr/bin/time`, release builds. Peak memory of the same build varied by up to 90 MB from run to run, so each figure is a range or a pair.
+
+`EWD998` (tlaplus/Examples) with `N = 3` (`EWD998N3.cfg`, its `Liveness` property), 8 workers, whole runs, the same counts (11,238,019 generated, 1,520,618 distinct):
+
+| Build | Time | Liveness check | Peak memory |
+| --- | --- | --- | --- |
+| 302b85b | 29.0 to 30.2 s | 6 s | 1.33 to 1.39 GB |
+| eca07b7 (the check's memory) | 28.3 to 29.1 s | 5 s | 692 to 780 MB |
+| 4930270 (20-byte steps) | 28.5 to 28.6 s | 5 s | 717 MB |
+| TLC 2026.02.28, its default heap | 49.5 s | 17 s | 6.05 GB |
+| TLC, `-Xmx300m` | | | out of memory in the liveness check |
+| TLC, `-Xmx600m` | 51.7 s | | 810 MB |
+
+heaptrack (a build without mimalloc) put the peak at 1.27 GB before: the search's graph alive through the check (267 MB), the check's arrays grown by doubling with 8-byte targets (268 MB), the lasso search's per-node vectors and a vector for each of millions of one-node components (268 MB), a component's steps (134 MB), the map from fingerprints to places (69 MB). After eca07b7, 525 MB, at the check's start: the search's steps, the map and the arrays made at their size.
+
+Bulkhead's S12 `Liveness` (`RemoteLinks.tla`, `-deadlock`), 8 workers, 2,010,268 distinct states:
+
+| Build | Time | Liveness check | Peak memory |
+| --- | --- | --- | --- |
+| 302b85b | 222.6 to 227.4 s | 116 s | 1.32 to 1.35 GB |
+| eca07b7 | 214.6 to 214.8 s | 108 to 109 s | 905 to 954 MB |
+
+`EWD998` with `N = 4` (`EWD998.cfg`, `Liveness` only), 8 workers, stopped at two minutes (about 4.4 million distinct states, 2.2 million on the queue): 2.12 GB with 24-byte steps (eca07b7), 1.92 GB with 20 (4930270), about 45 bytes a state less.
+
+`MCInnerSerial` (tlaplus/Examples, SpecifyingSystems), one worker, TLC's counts (6,181 generated, 195 distinct, depth 5): 1,037.9 s with the profile-guided build of 5bb4f9a (2026-11-27), 4.2 s with 302b85b, whose action's loop over `opOrder'`'s values keeps `totalOpOrder'` (a filter of 512 subsets) for the state; TLC 614.3 s. With `Val = {v1}` (1,270 generated): 257.9 s (a12), 194.6 s (acea10a), 0.97 s (302b85b); TLC 131.4 s.
+

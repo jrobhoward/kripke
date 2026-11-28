@@ -2,7 +2,7 @@
 //! connected components (Tarjan's), and within them the cycle a case's
 //! conditions want and the way to it: the lasso of a counterexample.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use crate::tableau::Tableau;
 
@@ -20,7 +20,7 @@ pub(super) type Edge<'b> = (usize, &'b [u64], &'b [u64]);
 pub(super) struct Edges<'b> {
     /// Where each state's steps start in `to`, one more than the states.
     starts: Vec<usize>,
-    to: Vec<usize>,
+    to: Vec<u32>,
     bits: Vec<u32>,
     /// The target's own state conditions, or [`NONE`] for those of its
     /// first step (`own`).
@@ -33,20 +33,29 @@ pub(super) struct Edges<'b> {
 
 impl<'b> Edges<'b> {
     /// No steps yet, over the graph's table of conditions.
+    #[cfg(test)]
     pub(super) fn new(table: &'b [Box<[u64]>]) -> Self {
+        Self::with_capacity(table, 0, 0)
+    }
+
+    /// No steps yet, room for `states` and `steps` made at once (grown by
+    /// doubling, the arrays held up to twice what they need).
+    pub(super) fn with_capacity(table: &'b [Box<[u64]>], states: usize, steps: usize) -> Self {
+        let mut starts = Vec::with_capacity(states + 1);
+        starts.push(0);
         Self {
-            starts: vec![0],
-            to: Vec::new(),
-            bits: Vec::new(),
-            target: Vec::new(),
-            own: Vec::new(),
+            starts,
+            to: Vec::with_capacity(steps),
+            bits: Vec::with_capacity(steps),
+            target: Vec::with_capacity(steps),
+            own: Vec::with_capacity(states),
             table,
         }
     }
 
     /// The next state's steps, each its target, its conditions' index and
     /// its target's own (or [`NONE`]); `own` its own conditions' index.
-    pub(super) fn push(&mut self, own: u32, steps: impl Iterator<Item = (usize, u32, u32)>) {
+    pub(super) fn push(&mut self, own: u32, steps: impl Iterator<Item = (u32, u32, u32)>) {
         for (w, bits, target) in steps {
             self.to.push(w);
             self.bits.push(bits);
@@ -71,7 +80,7 @@ impl<'b> Edges<'b> {
     fn get_ids(&self, s: usize) -> Option<impl Iterator<Item = (usize, u32, &'b [u64])> + '_> {
         let (start, end) = (*self.starts.get(s)?, *self.starts.get(s + 1)?);
         Some((start..end).map(move |i| {
-            let w = self.to[i];
+            let w = self.to[i] as usize;
             let target = match self.target[i] {
                 NONE => self.own.get(w).map_or(&[][..], |&o| self.row(o)),
                 t => self.row(t),
@@ -84,7 +93,7 @@ impl<'b> Edges<'b> {
     pub(super) fn get(&self, s: usize) -> Option<impl Iterator<Item = Edge<'b>> + '_> {
         let (start, end) = (*self.starts.get(s)?, *self.starts.get(s + 1)?);
         Some((start..end).map(move |i| {
-            let w = self.to[i];
+            let w = self.to[i] as usize;
             let target = match self.target[i] {
                 NONE => self.own.get(w).map_or(&[][..], |&o| self.row(o)),
                 t => self.row(t),
@@ -158,12 +167,14 @@ impl Product<'_, '_> {
 }
 
 /// A strongly connected component's own steps, by each node's index in it,
-/// in arrays (a step a target and a table index, 12 bytes, where a vector
+/// in arrays (a step a target and a table index, 8 bytes, where a vector
 /// a node of 24-byte steps took a vector's header, its allocation and its
 /// slack besides): what [`cycle`] and [`way`] walk.
 pub(super) struct Inner<'g, 'b> {
     starts: Vec<usize>,
-    to: Vec<usize>,
+    /// Each step's target, by its index in the component: a component of
+    /// 2^32 nodes would not fit in memory.
+    to: Vec<u32>,
     bits: Vec<u32>,
     edges: &'g Edges<'b>,
 }
@@ -194,7 +205,7 @@ impl<'g, 'b> Inner<'g, 'b> {
         inner.starts.push(0);
         for &v in nodes {
             for (w, bits) in product.succ_ids(v, ok) {
-                if let Some(i) = local(w) {
+                if let Some(i) = local(w).and_then(|i| u32::try_from(i).ok()) {
                     inner.to.push(i);
                     inner.bits.push(bits);
                 }
@@ -220,7 +231,7 @@ impl<'g, 'b> Inner<'g, 'b> {
             self.starts.get(v).copied().unwrap_or(0),
             self.starts.get(v + 1).copied().unwrap_or(0),
         );
-        (start..end).map(move |i| (self.to[i], self.edges.row(self.bits[i])))
+        (start..end).map(move |i| (self.to[i] as usize, self.edges.row(self.bits[i])))
     }
 }
 
@@ -233,24 +244,26 @@ pub(super) fn within(
     reach: &Reach,
     cycle_ok: &dyn Fn(&[u64]) -> bool,
 ) -> Vec<Vec<usize>> {
-    let local: HashMap<usize, usize> = comp.iter().enumerate().map(|(i, &v)| (v, i)).collect();
-    let found = tarjan(comp.len(), |i| {
-        product
-            .succ(comp[i], cycle_ok)
-            .into_iter()
-            .filter_map(|(w, _)| local.get(&w).copied())
-            .collect()
-    });
-    let mut members: Vec<Vec<usize>> = Vec::new();
-    for (i, &c) in found.iter().enumerate() {
-        if c != NO_NODE {
-            if members.len() <= c {
-                members.resize_with(c + 1, Vec::new);
-            }
-            members[c].push(comp[i]);
-        }
-    }
-    members.retain(|nodes| !nodes.is_empty());
+    // Each node's index, by a binary search of the nodes sorted (a hash
+    // map took about 40 bytes a node).
+    let mut sorted: Vec<(usize, usize)> = comp.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+    sorted.sort_unstable();
+    let local = |w: usize| {
+        sorted
+            .binary_search_by_key(&w, |&(v, _)| v)
+            .ok()
+            .map(|k| sorted[k].1)
+    };
+    let succ = |i: usize, out: &mut Vec<usize>| {
+        out.extend(
+            product
+                .succ(comp[i], cycle_ok)
+                .into_iter()
+                .filter_map(|(w, _)| local(w)),
+        );
+    };
+    let (found, loops) = tarjan_loops(comp.len(), succ);
+    let mut members = members(&found, &loops, |i| comp[i]);
     for nodes in &mut members {
         nodes.sort_by_key(|&v| reach.order[v]);
     }
@@ -276,31 +289,54 @@ pub(super) fn components(
     reach: &Reach,
     cycle_ok: &dyn Fn(&[u64]) -> bool,
 ) -> Vec<Vec<usize>> {
-    let comp = tarjan(product.len(), |v| {
-        if !reach.seen[v] {
-            return Vec::new();
+    let succ = |v: usize, out: &mut Vec<usize>| {
+        if reach.seen[v] {
+            out.extend(
+                product
+                    .succ(v, cycle_ok)
+                    .into_iter()
+                    .filter(|(w, _)| reach.seen[*w])
+                    .map(|(w, _)| w),
+            );
         }
-        product
-            .succ(v, cycle_ok)
-            .into_iter()
-            .filter(|(w, _)| reach.seen[*w])
-            .map(|(w, _)| w)
-            .collect()
-    });
-    let mut members: Vec<Vec<usize>> = Vec::new();
-    for (v, &c) in comp.iter().enumerate() {
-        if c != NO_NODE && reach.seen[v] {
-            if members.len() <= c {
-                members.resize_with(c + 1, Vec::new);
-            }
-            members[c].push(v);
+    };
+    let (mut comp, loops) = tarjan_loops(product.len(), succ);
+    for (v, c) in comp.iter_mut().enumerate() {
+        if !reach.seen[v] {
+            *c = NO_NODE;
         }
     }
-    members.retain(|nodes| !nodes.is_empty());
+    let mut members = members(&comp, &loops, |v| v);
     for nodes in &mut members {
         nodes.sort_by_key(|&v| reach.order[v]);
     }
     members.sort_by_key(|nodes| nodes.first().map_or(usize::MAX, |&v| reach.order[v]));
+    members
+}
+
+/// The members of each component of `comp` (by node, its component or
+/// [`NO_NODE`]), each node as `node` names it, in the order the components
+/// completed: only those with a step inside, a component of one node
+/// without a step to itself being of no use to a cycle (a vector each, for
+/// the millions of such, took about 56 bytes a node).
+fn members(comp: &[usize], loops: &[u64], node: impl Fn(usize) -> usize) -> Vec<Vec<usize>> {
+    let to_itself = |i: usize| loops.get(i / 64).is_some_and(|w| w & (1 << (i % 64)) != 0);
+    let mut sizes: Vec<u32> = Vec::new();
+    for &c in comp {
+        if c != NO_NODE {
+            if sizes.len() <= c {
+                sizes.resize(c + 1, 0);
+            }
+            sizes[c] = sizes[c].saturating_add(1);
+        }
+    }
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); sizes.len()];
+    for (i, &c) in comp.iter().enumerate() {
+        if c != NO_NODE && (sizes[c] > 1 || to_itself(i)) {
+            members[c].push(node(i));
+        }
+    }
+    members.retain(|nodes| !nodes.is_empty());
     members
 }
 
@@ -393,7 +429,17 @@ pub(super) const NO_NODE: usize = usize::MAX;
 
 /// Each node's strongly connected component, numbered in the order they
 /// are completed; [`NO_NODE`] for none (not reached).
-pub(super) fn tarjan(n: usize, succ: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
+#[cfg(test)]
+pub(super) fn tarjan(n: usize, succ: impl Fn(usize, &mut Vec<usize>)) -> Vec<usize> {
+    tarjan_loops(n, succ).0
+}
+
+/// [`tarjan`], and which nodes have a step to themselves, a bit each.
+pub(super) fn tarjan_loops(
+    n: usize,
+    succ: impl Fn(usize, &mut Vec<usize>),
+) -> (Vec<usize>, Vec<u64>) {
+    let mut loops = vec![0u64; n.div_ceil(64)];
     let mut index = vec![usize::MAX; n];
     let mut low = vec![0usize; n];
     let mut on_stack = vec![false; n];
@@ -401,35 +447,47 @@ pub(super) fn tarjan(n: usize, succ: impl Fn(usize) -> Vec<usize>) -> Vec<usize>
     let mut comp = vec![NO_NODE; n];
     let mut next_index = 0;
     let mut next_comp = 0;
+    // The successors of the nodes on the work stack, one after another in
+    // a single vector (a vector each took an allocation a frame): a frame
+    // is its node, where its successors start and how many it has visited;
+    // the top frame's are the vector's last, from its start on, those of
+    // the frames above it having been taken off with them.
+    let mut succs: Vec<usize> = Vec::new();
+    let mut work: Vec<(usize, usize, usize)> = Vec::new();
     for root in 0..n {
         if index[root] != usize::MAX {
             continue;
         }
-        let mut work: Vec<(usize, Vec<usize>, usize)> = vec![(root, succ(root), 0)];
+        succ(root, &mut succs);
+        work.push((root, 0, 0));
         index[root] = next_index;
         low[root] = next_index;
         next_index += 1;
         stack.push(root);
         on_stack[root] = true;
-        while let Some((v, ws, i)) = work.last_mut() {
-            let v = *v;
-            if let Some(&w) = ws.get(*i) {
-                *i += 1;
+        while let Some(frame) = work.last_mut() {
+            let (v, start) = (frame.0, frame.1);
+            if let Some(&w) = succs.get(start + frame.2) {
+                frame.2 += 1;
+                if w == v {
+                    loops[v / 64] |= 1 << (v % 64);
+                }
                 if index[w] == usize::MAX {
                     index[w] = next_index;
                     low[w] = next_index;
                     next_index += 1;
                     stack.push(w);
                     on_stack[w] = true;
-                    let s = succ(w);
-                    work.push((w, s, 0));
+                    let at = succs.len();
+                    succ(w, &mut succs);
+                    work.push((w, at, 0));
                 } else if on_stack[w] {
                     low[v] = low[v].min(index[w]);
                 }
             } else {
                 work.pop();
-                if let Some((u, _, _)) = work.last() {
-                    let u = *u;
+                succs.truncate(start);
+                if let Some(&(u, _, _)) = work.last() {
                     low[u] = low[u].min(low[v]);
                 }
                 if low[v] == index[v] {
@@ -445,5 +503,5 @@ pub(super) fn tarjan(n: usize, succ: impl Fn(usize) -> Vec<usize>) -> Vec<usize>
             }
         }
     }
-    comp
+    (comp, loops)
 }

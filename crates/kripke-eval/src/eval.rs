@@ -106,6 +106,31 @@ pub(crate) struct Frames<'a, 'v> {
     /// evaluated stays the same ([`Model::memoizable`]): set for each subset
     /// a large `SUBSET`'s quantifier, filter or `CHOOSE` tests.
     memo: Option<&'v dyn Memo<'v>>,
+    /// The values of definitions without parameters kept while an
+    /// action's walk goes through a variable's next values (`x' \in S`),
+    /// innermost loop's last ([`Frames::begin_loop`]).
+    loop_kept: RefCell<BumpVec<'v, ((DefId, bool), Value<'v>)>>,
+    /// The innermost such loop, `None` outside one.
+    in_loop: Cell<Option<Loop<'v>>>,
+}
+
+/// An action's loop over a variable's next values, for
+/// [`Frames::loop_kept`]: the state walked from and the next values being
+/// given (by address: an evaluation of another state keeps nothing), and
+/// which of them were given when it began.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Loop<'v> {
+    cur: usize,
+    next: usize,
+    given: &'v [bool],
+}
+
+/// Where [`Frames::end_loop`] goes back to.
+#[derive(Debug, Clone, Copy)]
+#[must_use]
+pub(crate) struct LoopMark<'v> {
+    kept: usize,
+    outer: Option<Loop<'v>>,
 }
 
 /// Values of definitions kept across evaluations of one state, by
@@ -153,7 +178,35 @@ impl<'a, 'v> Frames<'a, 'v> {
             frames: RefCell::new(BumpVec::with_capacity_in(64, arena)),
             slots: RefCell::new(BumpVec::new_in(arena)),
             memo: None,
+            loop_kept: RefCell::new(BumpVec::new_in(arena)),
+            in_loop: Cell::new(None),
         }
+    }
+
+    /// Begins an action's loop over a variable's next values from state
+    /// `cur`, `next` holding those given so far: until
+    /// [`Frames::end_loop`], a definition without parameters or effects
+    /// keeps its value where it reads only the state and the next values
+    /// given before the loop.
+    pub(crate) fn begin_loop(&self, cur: &[Value<'v>], next: &[Option<Value<'v>>]) -> LoopMark<'v> {
+        let given = self
+            .arena
+            .alloc_slice_fill_iter(next.iter().map(Option::is_some));
+        let outer = self.in_loop.replace(Some(Loop {
+            cur: cur.as_ptr().addr(),
+            next: next.as_ptr().addr(),
+            given,
+        }));
+        LoopMark {
+            kept: self.loop_kept.borrow().len(),
+            outer,
+        }
+    }
+
+    /// Ends the loop `mark` began: what it kept goes.
+    pub(crate) fn end_loop(&self, mark: LoopMark<'v>) {
+        self.loop_kept.borrow_mut().truncate(mark.kept);
+        self.in_loop.set(mark.outer);
     }
 
     /// No frames, values made in `arena`, definitions' values kept in
@@ -1270,6 +1323,20 @@ impl Model {
         {
             return Ok(v);
         }
+        let in_loop = memo.is_none()
+            && args.is_empty()
+            && self.memoizable[d.index()]
+            && self.loop_keeps(d, env.frames, ctx);
+        if in_loop
+            && let Some(v) = env
+                .frames
+                .loop_kept
+                .borrow()
+                .iter()
+                .find_map(|(k, v)| (*k == key).then_some(*v))
+        {
+            return Ok(v);
+        }
         let _depth = if def.params.is_empty() {
             None
         } else {
@@ -1291,7 +1358,34 @@ impl Model {
         {
             m.put(key, &value);
         }
+        if in_loop && !value.holds_filter() {
+            env.frames.loop_kept.borrow_mut().push((key, value));
+        }
         Ok(value)
+    }
+
+    /// Whether definition `d` (memoizable) keeps its value in the action's
+    /// loop over a variable's next values `frames` is in: evaluated from
+    /// the loop's state and next values, reading only the state (unprimed,
+    /// no prime inside) or next values given before the loop.
+    fn loop_keeps(&self, d: DefId, frames: &Frames<'_, '_>, ctx: Ctx<'_, '_>) -> bool {
+        let Some(l) = frames.in_loop.get() else {
+            return false;
+        };
+        let (Vars::Full(cur), Vars::Partial(next)) = (ctx.cur, ctx.next) else {
+            return false;
+        };
+        if cur.as_ptr().addr() != l.cur
+            || next.as_ptr().addr() != l.next
+            || crate::tlc::in_enabled()
+        {
+            return false;
+        }
+        let Some(reads) = &self.reads[d.index()] else {
+            return false;
+        };
+        (!ctx.primed && !self.primes[d.index()])
+            || reads.iter().all(|&s| l.given.get(s) == Some(&true))
     }
 
     /// A definition's body; a function definition `f[x \in S] == e` binds

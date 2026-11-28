@@ -13,7 +13,7 @@
 use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
-use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef};
+use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef, ParamId};
 use kripke_value::{Bump, Value, elements, elements_in_tlc_order, for_each_combination, tlc_eq};
 
 use crate::error::{EvalError, Fail, Raised};
@@ -655,10 +655,26 @@ impl Model {
                         let set = self.eval(set, env, Self::ctx(mode, part))?;
                         let items = elements_in_tlc_order(&set, env.arena())
                             .map_err(|err| EvalError::value(&err, loc))?;
+                        // What is evaluated for each value and does not
+                        // read it is evaluated once (`Serializable'` of
+                        // `opOrder' \in SUBSET ...` in MCInnerSerial).
+                        let mark = match mode {
+                            Mode::Next(cur) if items.len() > 1 => {
+                                Some(env.frames.begin_loop(cur, part))
+                            }
+                            _ => None,
+                        };
+                        let mut walked = Ok(());
                         for &v in items {
-                            self.assign(slot, v, part, k)?;
+                            walked = self.assign(slot, v, part, k);
+                            if walked.is_err() {
+                                break;
+                            }
                         }
-                        return Ok(());
+                        if let Some(mark) = mark {
+                            env.frames.end_loop(mark);
+                        }
+                        return walked;
                     }
                 }
                 (OpRef::BuiltIn(BuiltIn::Unchanged), [Arg::Expr(vars)]) => {
@@ -793,9 +809,19 @@ impl Model {
         if base.len() <= SUBSETS_WALKED || base.len() >= 64 {
             return Ok(None);
         }
+        let Some((fixed, free)) = self.narrowed(base, *p, body, env, Self::ctx(mode, part)) else {
+            // No subset meets the bounds: nothing to walk.
+            return Ok(Some(()));
+        };
         let mut failed = None;
-        let _ = for_each_combination(base.len(), &mut |idx| {
-            let subset = Value::Set(arena.alloc_slice_fill_iter(idx.iter().map(|&i| base[i])));
+        let mut chosen: Vec<usize> = Vec::with_capacity(base.len());
+        let _ = for_each_combination(free.len(), &mut |idx| {
+            // The fixed elements and the chosen free ones, in the base's order.
+            chosen.clear();
+            chosen.extend(fixed.iter().copied());
+            chosen.extend(idx.iter().map(|&i| free[i]));
+            chosen.sort_unstable();
+            let subset = Value::Set(arena.alloc_slice_fill_iter(chosen.iter().map(|&i| base[i])));
             let mark = env.mark();
             let walked = self.action(body, env.bind(*p, Binding::Value(subset)), mode, part, k);
             env.end(mark);
@@ -810,6 +836,129 @@ impl Model {
         match failed {
             Some(e) => Err(e),
             None => Ok(Some(())),
+        }
+    }
+
+    /// The elements of `base` (those of `SUBSET S` in `\E p \in SUBSET S :
+    /// body`) every subset to walk has, and those it may have, by place in
+    /// `base`, from `body`'s leading conjuncts `p \subseteq E` (an element
+    /// not in `E` is never chosen) and `L \subseteq p` (an element of `L`
+    /// always is), `E` and `L` naming neither `p` nor anything that prints,
+    /// reads the run or draws at random. The subsets those conjuncts leave
+    /// are exactly these, gone through in the same order: by size, then by
+    /// their elements' places, which the smallest place two of them differ
+    /// in decides, always a free one (bosco's `Receive`). `None` when no
+    /// subset is left. A bound that cannot be evaluated here, or an element
+    /// that cannot be looked for, ends the narrowing where it is, so that
+    /// the walk meets what it would have.
+    #[allow(clippy::type_complexity)]
+    fn narrowed<'a, 'v>(
+        &'a self,
+        base: &'v [Value<'v>],
+        p: ParamId,
+        body: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Option<(Vec<usize>, Vec<usize>)> {
+        let mut fixed: Vec<usize> = Vec::new();
+        let mut free: Vec<usize> = (0..base.len()).collect();
+        let conjuncts: Vec<&Expr> = match body.as_apply() {
+            Some((OpRef::BuiltIn(BuiltIn::And | BuiltIn::ConjList), args, _)) => args
+                .iter()
+                .map_while(|a| match a {
+                    Arg::Expr(x) => Some(x),
+                    Arg::Op { .. } => None,
+                })
+                .collect(),
+            _ => vec![body],
+        };
+        let arena = env.arena();
+        let is_p = |e: &Expr| matches!(e.as_apply(), Some((OpRef::Param(q), [], [])) if q == p);
+        for c in conjuncts {
+            let Some((OpRef::BuiltIn(BuiltIn::SubsetEq), [Arg::Expr(lhs), Arg::Expr(rhs)], _)) =
+                c.as_apply()
+            else {
+                break;
+            };
+            if is_p(lhs) && self.closed_pure(rhs, p) {
+                // An upper bound: the elements outside it go.
+                let Ok(upper) = self.eval(rhs, env, ctx) else {
+                    break;
+                };
+                let inside = |i: usize| kripke_value::contains(&upper, &base[i], arena);
+                if fixed.iter().any(|&i| !matches!(inside(i), Ok(true))) {
+                    if fixed.iter().any(|&i| inside(i).is_err()) {
+                        break;
+                    }
+                    return None;
+                }
+                let mut kept = Vec::with_capacity(free.len());
+                for &i in &free {
+                    match inside(i) {
+                        Ok(true) => kept.push(i),
+                        Ok(false) => {}
+                        Err(_) => return Some((fixed, free)),
+                    }
+                }
+                free = kept;
+            } else if is_p(rhs) && self.closed_pure(lhs, p) {
+                // A lower bound: its elements are always chosen.
+                let Ok(lower) = self.eval(lhs, env, ctx) else {
+                    break;
+                };
+                let Ok(needed) = elements(&lower, arena) else {
+                    break;
+                };
+                for l in needed {
+                    let mut at = None;
+                    for (i, b) in base.iter().enumerate() {
+                        match tlc_eq(b, l, arena) {
+                            Ok(true) => {
+                                at = Some(i);
+                                break;
+                            }
+                            Ok(false) => {}
+                            Err(_) => return Some((fixed, free)),
+                        }
+                    }
+                    let i = at?;
+                    if let Some(k) = free.iter().position(|&f| f == i) {
+                        free.remove(k);
+                        fixed.push(i);
+                    } else if !fixed.contains(&i) {
+                        return None;
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        Some((fixed, free))
+    }
+
+    /// Whether `e` names neither parameter `p` nor anything impure
+    /// ([`Model::impure`]), nor a `LET` or an operator argument (not looked
+    /// into).
+    fn closed_pure(&self, e: &Expr, p: ParamId) -> bool {
+        let arg = |a: &Arg| match a {
+            Arg::Expr(x) => self.closed_pure(x, p),
+            Arg::Op { .. } => false,
+        };
+        match &e.kind {
+            ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => true,
+            ExprKind::Apply { op, args, bounds } => {
+                let own = match op {
+                    OpRef::Param(q) => *q != p,
+                    OpRef::Def(d) => !self.impure.get(d.index()).copied().unwrap_or(true),
+                    OpRef::Decl(_) | OpRef::BuiltIn(_) => true,
+                };
+                own && args.iter().all(arg)
+                    && bounds
+                        .iter()
+                        .all(|b| b.domain.as_ref().is_none_or(|d| self.closed_pure(d, p)))
+            }
+            ExprKind::Label { body, .. } => self.closed_pure(body, p),
+            ExprKind::Let { .. } | ExprKind::At { .. } | ExprKind::SubstIn { .. } => false,
         }
     }
 

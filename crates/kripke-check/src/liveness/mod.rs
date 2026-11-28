@@ -164,16 +164,17 @@ pub(crate) struct Steps {
 type Step = (Option<Fingerprint>, Box<[u64]>, Option<Box<[u64]>>);
 
 /// A step as the graph keeps it: its target's fingerprint, and its
-/// conditions and its target's own by index in [`Graph::table`], `NONE`
-/// for none. The fingerprint is kept as two words, so that a step takes 24
-/// bytes, where an `Option<u128>` and its alignment made it 48 (on
+/// conditions by index in [`Graph::table`]. The fingerprint is kept as
+/// four 4-byte words, so that a step takes 20 bytes, where an
+/// `Option<u128>` and its alignment made it 48 and two 8-byte words 24 (on
 /// `EWD998`, about 6.9 steps a state, most of the behavior graph); a
-/// stuttering step has [`STUTTER`] set in its conditions' index.
+/// stuttering step has [`STUTTER`] set in its conditions' index. Its
+/// target's own state conditions, kept only under `SYMMETRY` or `VIEW`,
+/// are apart ([`Graph::targets`]).
 #[derive(Debug, Clone, Copy)]
 struct Recorded {
-    to: [u64; 2],
+    to: [u32; 4],
     bits: u32,
-    target: u32,
 }
 
 const NONE: u32 = u32::MAX;
@@ -184,21 +185,23 @@ const NONE: u32 = u32::MAX;
 const STUTTER: u32 = 1 << 31;
 
 impl Recorded {
-    fn new(to: Option<Fingerprint>, bits: u32, target: u32) -> Self {
+    fn new(to: Option<Fingerprint>, bits: u32) -> Self {
         let fp = to.unwrap_or(0);
+        let word = |i: u32| u32::try_from((fp >> (32 * i)) & u128::from(u32::MAX)).unwrap_or(0);
         Self {
-            to: [
-                u64::try_from(fp & u128::from(u64::MAX)).unwrap_or(0),
-                u64::try_from(fp >> 64).unwrap_or(0),
-            ],
+            to: [word(0), word(1), word(2), word(3)],
             bits: if to.is_none() { bits | STUTTER } else { bits },
-            target,
         }
     }
 
     /// Its target's fingerprint; `None` for a stuttering step.
     fn to(&self) -> Option<Fingerprint> {
-        (self.bits & STUTTER == 0).then(|| u128::from(self.to[0]) | (u128::from(self.to[1]) << 64))
+        (self.bits & STUTTER == 0).then(|| {
+            self.to
+                .iter()
+                .enumerate()
+                .fold(0u128, |fp, (i, &w)| fp | (u128::from(w) << (32 * i)))
+        })
     }
 
     /// Its conditions' index in [`Graph::table`].

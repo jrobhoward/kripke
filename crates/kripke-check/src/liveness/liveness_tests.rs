@@ -2,16 +2,16 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::components::tarjan;
+use super::components::{tarjan, tarjan_loops};
 
 #[test]
 fn tarjan____cycle_and_tail____are_apart() {
     // 0 -> 1 -> 2 -> 1, 2 -> 3.
-    let succ = |v: usize| match v {
-        0 => vec![1],
-        1 => vec![2],
-        2 => vec![1, 3],
-        _ => vec![],
+    let succ = |v: usize, out: &mut Vec<usize>| match v {
+        0 => out.push(1),
+        1 => out.push(2),
+        2 => out.extend([1, 3]),
+        _ => {}
     };
 
     let got = tarjan(4, succ);
@@ -23,28 +23,80 @@ fn tarjan____cycle_and_tail____are_apart() {
 }
 
 #[test]
+fn tarjan____two_cycles_through_one_node____one_component() {
+    // 0 -> 1 -> 0, 0 -> 2 -> 0, 2 -> 3, 3 alone; a frame's successors
+    // after a deeper frame's are taken off.
+    let succ = |v: usize, out: &mut Vec<usize>| match v {
+        0 => out.extend([1, 2]),
+        1 => out.push(0),
+        2 => out.extend([3, 0]),
+        _ => {}
+    };
+
+    let got = tarjan(4, succ);
+
+    assert_eq!(got[0], got[1]);
+    assert_eq!(got[0], got[2]);
+    assert_ne!(got[3], got[0]);
+}
+
+#[test]
+fn tarjan_loops____step_to_itself____marked() {
+    // 0 -> 0, 0 -> 1, 1 -> 2, 2 -> 2; nodes 65 and 70 of a wider graph.
+    let succ = |v: usize, out: &mut Vec<usize>| match v {
+        0 => out.extend([0, 1]),
+        1 => out.push(2),
+        2 | 65 => out.push(v),
+        _ => {}
+    };
+
+    let (_, loops) = tarjan_loops(80, succ);
+
+    let marked = |v: usize| loops[v / 64] & (1 << (v % 64)) != 0;
+    assert!(marked(0) && marked(2) && marked(65));
+    assert!(!marked(1) && !marked(70));
+}
+
+#[test]
 fn tarjan____long_chain____does_not_recurse() {
     let n = 200_000;
 
-    let got = tarjan(n, |v| if v + 1 < n { vec![v + 1] } else { vec![] });
+    let got = tarjan(n, |v, out: &mut Vec<usize>| {
+        if v + 1 < n {
+            out.push(v + 1);
+        }
+    });
 
     assert!(got.iter().all(|&c| c != super::NO_NODE));
     assert_ne!(got[0], got[n - 1]);
 }
 
 #[test]
-fn recorded____a_step____takes_24_bytes_and_keeps_its_target_and_conditions() {
-    let fp: crate::fingerprint::Fingerprint = (7 << 64) | 9;
+fn recorded____a_step____takes_20_bytes_and_keeps_its_target_and_conditions() {
+    let fp: crate::fingerprint::Fingerprint = (7 << 96) | (5 << 64) | (3 << 32) | 9;
 
-    let step = super::Recorded::new(Some(fp), 3, super::NONE);
-    let stutter = super::Recorded::new(None, 5, 2);
+    let step = super::Recorded::new(Some(fp), 3);
+    let stutter = super::Recorded::new(None, 5);
+    let top = super::Recorded::new(Some(u128::MAX), 0);
 
-    assert_eq!(std::mem::size_of::<super::Recorded>(), 24);
-    assert_eq!(
-        (step.to(), step.bits(), step.target),
-        (Some(fp), 3, super::NONE)
-    );
-    assert_eq!((stutter.to(), stutter.bits(), stutter.target), (None, 5, 2));
+    assert_eq!(std::mem::size_of::<super::Recorded>(), 20);
+    assert_eq!((step.to(), step.bits()), (Some(fp), 3));
+    assert_eq!((stutter.to(), stutter.bits()), (None, 5));
+    assert_eq!(top.to(), Some(u128::MAX));
+}
+
+#[test]
+fn graph____targets____kept_only_for_states_with_one() {
+    let mut g = super::Graph::default();
+    let step = super::Recorded::new(Some(1), 0);
+
+    g.put_steps(0, vec![step].into_boxed_slice(), &[super::NONE]);
+    g.put_steps(3, vec![step, step].into_boxed_slice(), &[super::NONE, 7]);
+
+    assert!(g.targets.first().is_none_or(Option::is_none));
+    assert_eq!(super::graph::target_of(&g.targets, 3, 1), 7);
+    assert_eq!(super::graph::target_of(&g.targets, 3, 0), super::NONE);
+    assert_eq!(super::graph::target_of(&g.targets, 0, 0), super::NONE);
 }
 
 /// A tableau of one node stepping to itself whose condition, bit 0, every
