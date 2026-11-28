@@ -31,7 +31,7 @@ Kripke is named after the [Kripke structure](https://en.wikipedia.org/wiki/Kripk
 Version 0.1.0, begun 2026-11-22, not released. What has been compared with TLC:
 
 - **Bulkhead's models:** on 36 configurations of [bulkhead](https://github.com/jrobhoward/bulkhead)'s specifications, the project kripke was first written for, the output is TLC's.
-- **tlaplus/Examples:** 161 of the 191 exhaustive models give the results their manifests record within 3 minutes on 8 workers (2026-11-25); the rest take TLC 3 minutes or more, or use an operator kripke refuses.
+- **tlaplus/Examples:** 166 of the 191 exhaustive models give the results their manifests record within 5 minutes on 8 workers (2026-11-28); 7 more differ only in a depth that TLC 2026.02.28 gives too (the manifests' are older), and one assumes a single worker; 9 take longer, and 8 have no recorded result.
 - **Long runs:** the longest so far is 5.79 billion distinct states, killed and recovered midway, with TLC's counts ([BASELINE.md, "Phase 2's exit run"](docs/BASELINE.md)).
 - **Refused, not skipped:** an option, operator or temporal formula kripke does not support is an error that names it. [ROADMAP.md](docs/ROADMAP.md) has what is left.
 
