@@ -540,6 +540,12 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An operator's argument, and a function applied through a parameter, no
+  longer look for a function over a set that cannot be listed before
+  evaluating: such a function is a value since `FcnLambdaValue`, so the
+  special paths, which evaluated a listable domain twice, are gone.
+  tlaplus/Examples' `TLCSailfish2` at one worker generates about 5% more
+  states a minute (415,000 to 419,000 against 396,000 to 398,000).
 - A variable whose table grows with the states found (half or more of
   65,536 lookups adding a value) keeps its new values in the queue's rows,
   with their fingerprint hashes, rather than in its table for the rest of

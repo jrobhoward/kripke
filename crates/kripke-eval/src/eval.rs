@@ -657,17 +657,6 @@ impl Model {
                     _ => Binding::Op(OpRef::Param(*q)),
                 },
                 Arg::Op { op, .. } => Binding::Op(*op),
-                // A function over a set that cannot be listed, written here
-                // or reached through parameters passed on, stays a thunk:
-                // it is applied without being made (`FcnApply`). A thunk of
-                // the parameter, not its body, so that its value, once made,
-                // is the frame's where it was bound.
-                Arg::Expr(e)
-                    if e.level == Some(Level::Constant)
-                        && self.lazy_function(e, env, ctx)?.is_some() =>
-                {
-                    thunk(e, env)
-                }
                 // Evaluated now, and kept as a thunk when that fails: TLC
                 // passes arguments by name, so an error in one the body
                 // never uses is no error (`Pick(1, 1 \div 0)`).
@@ -2481,39 +2470,6 @@ impl Model {
         )
     }
 
-    /// The function constructor over a set that cannot be listed that `e`
-    /// is, or that a parameter `e` names stands for through the thunks of
-    /// parameters passed on, with the environment it is written in.
-    fn lazy_function<'a, 'f, 'v>(
-        &'a self,
-        e: &'a Expr,
-        env: Env<'f, 'a, 'v>,
-        ctx: Ctx<'_, 'v>,
-    ) -> Result<Option<(&'a Expr, Env<'f, 'a, 'v>)>, Fail> {
-        let (mut e, mut at) = (e, env);
-        while let Some((OpRef::Param(p), [], [])) = e.as_apply() {
-            match at.lookup_binding(p) {
-                Some(Binding::Thunk(body, captured)) => {
-                    e = body;
-                    at = at.at(captured);
-                }
-                _ => return Ok(None),
-            }
-        }
-        let Some((OpRef::BuiltIn(BuiltIn::FcnConstructor), _, bounds)) = e.as_apply() else {
-            return Ok(None);
-        };
-        for bound in bounds {
-            let Some(domain) = &bound.domain else {
-                return Ok(None);
-            };
-            if cardinality(&self.eval(domain, at, ctx)?).is_err() {
-                return Ok(Some((e, at)));
-            }
-        }
-        Ok(None)
-    }
-
     /// `[x \in S |-> e][a]` with `S` one that cannot be listed: applied
     /// without making the function, as a definition is
     /// ([`Model::apply_fcn_def`]).
@@ -3126,12 +3082,6 @@ impl Model {
                 }
                 if let Some(v) =
                     self.apply_fcn_constructor(arg_expr(f)?, argument, env, ctx, loc)?
-                {
-                    return Ok(v);
-                }
-                // An operator's argument that is such a function.
-                if let Some((body, at)) = self.lazy_function(arg_expr(f)?, env, ctx)?
-                    && let Some(v) = self.apply_fcn_constructor(body, argument, at, ctx, loc)?
                 {
                     return Ok(v);
                 }
