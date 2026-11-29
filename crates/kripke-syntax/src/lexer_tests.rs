@@ -333,10 +333,6 @@ fn lex____unicode_operators____read_as_their_ascii_forms() {
     let mut differ = Vec::new();
 
     for (unicode, ascii) in super::UNICODE_OPERATORS {
-        // `!!` is no operator the parser reads, in either spelling.
-        if *ascii == "!!" {
-            continue;
-        }
         if kinds(&format!("a {unicode} b")) != kinds(&format!("a {ascii} b")) {
             differ.push(*unicode);
         }
@@ -365,10 +361,10 @@ fn lex____blackboard_letters____are_names_as_in_sany() {
 
 #[test]
 fn lex____unicode_with_no_operator____is_refused_where_it_is() {
-    let got = lex("---- MODULE M ----\nx == a ‼ b\n====\n");
+    let got = lex("---- MODULE M ----\nx == a ☃ b\n====\n");
 
     assert!(
-        matches!(&got, Err(LexError::Unexpected { text, line: 2, col: 8 }) if text == "‼"),
+        matches!(&got, Err(LexError::Unexpected { text, line: 2, col: 8 }) if text == "☃"),
         "{got:?}"
     );
 }

@@ -1147,6 +1147,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `\exists` and `\forall` are read, as `\E` and `\A`, and so is the infix
+  operator `!!`; the parser refused all three (TLC's test models `test7`
+  and `test44`).
 - A function whose bound is a tuple pattern of one name, `[<<y>> \in S |->
   e]`, is a function on `S`, whose elements are tuples of one, as in TLC;
   kripke made it one on their components, so that `f[2]` had a value and

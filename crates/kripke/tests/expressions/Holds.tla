@@ -3,6 +3,7 @@
 EXTENDS Integers, Sequences, FiniteSets, TLC, Bags
 
 Inc(x) == x + 1
+a !! b == <<a, b>>
 Twice(F(_), x) == F(F(x))
 Fact[n \in Nat] == IF n = 0 THEN 1 ELSE n * Fact[n - 1]
 RECURSIVE Sum(_)
@@ -111,6 +112,11 @@ ASSUME (CHOOSE x \in {1, 2, 3} : x > 2) = 3
 ASSUME Twice(Inc, 1) = 3
 ASSUME Twice(LAMBDA y : y * 2, 3) = 12
 ASSUME Sum({1, 2, 3}) = 6
+\* `\exists` and `\forall`, as SANY reads them, and the infix `!!`.
+ASSUME \exists i \in {1, 2, 3} : i = 2
+ASSUME \forall i \in {1, 2, 3} : \exists j \in {i} : j > 0
+ASSUME ~ \exists i \in {1, 2, 3} : i = 5
+ASSUME 1 !! 2 = <<1, 2>>
 \* A function whose bound is a tuple pattern is on the set's elements, the
 \* tuples, also for a pattern of one name and beside other bounds.
 ASSUME [<<y>> \in {<<1>>, <<2>>} |-> y + 1][<<2>>] = 3
