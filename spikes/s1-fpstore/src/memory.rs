@@ -2,7 +2,7 @@
 //!
 //! The stream: for j in 0..n, insert fp(j), and for odd j also fp(j / 2),
 //! an earlier fingerprint again: n distinct of 1.5 n inserts, about the
-//! ratio of TLC's generated to distinct states on bulkhead's models.
+//! ratio of TLC's generated to distinct states on kripke's first models.
 //! Threads take blocks of the stream in turn, as workers take states.
 
 use std::collections::HashSet;

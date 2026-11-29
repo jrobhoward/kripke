@@ -39,6 +39,6 @@ Distinct values a variable in those 10⁶ states: `view` 1,554, `q` 127, `confAg
 
 ```bash
 cd spikes && cargo build --release
-java -cp ~/tla/tla2tools.jar tla2sany.xml.XMLExporter -o -t DrFailover.tla > DrFailover.xml   # in bulkhead's docs/tla
-./target/release/s2-states DrFailover.xml .../bulkhead/docs/tla/DrF_Vac_Leased.cfg 1000000
+java -cp ~/tla/tla2tools.jar tla2sany.xml.XMLExporter -o -t DrFailover.tla > DrFailover.xml   # beside the model, another project's
+./target/release/s2-states DrFailover.xml .../DrF_Vac_Leased.cfg 1000000
 ```

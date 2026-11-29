@@ -644,6 +644,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- README's measurements are of tlaplus/Examples' models (`MCBoulanger`,
+  `ElevatorSafetyMedium`, `MultiPaxos_MC`, `EWD998`), which anyone can run
+  again, where they were of another project's; that project keeps one
+  link in README and one in DESIGN.md, and BASELINE.md says of its rows
+  whose models they are.
 - The tests and the corpus manifest that read a checkout of another
   project's models are gone (`KRIPKE_CORPUS_BULKHEAD`,
   `corpus/bulkhead.toml`, three `tests/bulkhead.rs`): kripke's tests need

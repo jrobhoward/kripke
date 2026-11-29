@@ -4,15 +4,17 @@
 
 TLC's numbers on the models kripke is first measured against, so that every kripke measurement has a TLC run on the same machine to compare with. Rows are added, never edited; a rerun is a new row with its date.
 
+Many rows name models of the project kripke was written for, bulkhead: `L1_*`, `L2_*`, `DrF_*`, `DrR_*` and its spikes S12, S16 and S20. Those models are that project's and are not in this repository; the rows stay as what was measured. The rows on tlaplus/Examples' models (`MCBoulanger`, `ElevatorSafetyMedium`, `MultiPaxos_MC`, `SlushLarge`, `EWD998` and others) can be repeated from a checkout of it.
+
 ## Machine
 
 The 16-core machine: AMD Ryzen Threadripper 1950X (16 cores as the kernel counts them), 62 GB of memory, NVMe disk, Linux 6.8. TLC 2026.02.28 (rev b9e4b69) on Temurin OpenJDK 21, `-XX:+UseParallelGC`.
 
-None of the rows below was taken on an idle machine: the bulkhead runs were made for their results, often several at once. They are the baseline as it stands, not a benchmark; ROADMAP K1's exit takes TLC and kripke on the same idle machine.
+None of the rows below was taken on an idle machine: the runs were made for their results, often several at once. They are the baseline as it stands, not a benchmark; ROADMAP K1's exit takes TLC and kripke on the same idle machine.
 
 ## Exhaustive runs
 
-From bulkhead's `docs/tla/VERIFICATION.md` and the run logs in `~/tla-runs` (bulkhead's models; configurations as committed there on each date).
+From that project's record of what it verified and its run logs (configurations as committed there on each date).
 
 | Date | Spec / config | Workers | Distinct states | Generated | Depth | Time | Collision estimate | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

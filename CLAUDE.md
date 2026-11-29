@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Kripke is a TLA+ model checker in Rust for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC, takes TLC's command line, and aims to give TLC's answers (verdict, violated name, distinct states, depth, shortest counterexample) faster and in less memory on runs of billions of states. Its first corpus is the models it was written for, bulkhead's (`docs/tla`, spikes S12, S16, S20).
+Kripke is a TLA+ model checker in Rust for model checking on one machine. It reads the same `.tla` and `.cfg` files as TLC, takes TLC's command line, and aims to give TLC's answers (verdict, violated name, distinct states, depth, shortest counterexample) faster and in less memory on runs of billions of states. Its test suites are `tests/specs` and tlaplus/Examples; BASELINE.md's first measurements are on the models of the project it was written for, which are not in this repository.
 
 Read these before changing anything structural:
 
