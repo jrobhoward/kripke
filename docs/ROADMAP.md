@@ -20,6 +20,7 @@ The single plan for remaining work: what is left, in what order, and which part 
 | --- | --- | --- |
 | `specs` | `tests/specs/` in this repository: small models written for one feature each (`Counter`, `Shapes`); `scripts/sany-fixtures.sh` writes their SANY exports for kripke-sany's tests; `corpus/specs.toml` is its manifest for `kripke-oracle` (75 models), run against TLC's newest build each night | the tests, `scripts/specs-tlc.sh` |
 | `examples` | a checkout of [tlaplus/Examples](https://github.com/tlaplus/Examples) (MIT), named by `KRIPKE_CORPUS_EXAMPLES`: 83 specifications its CI checks, each with a `manifest.json` giving each model's `mode`, `result`, `distinctStates`, `totalStates`, `stateDepth` and `runtime` as TLC found them | X1 |
+| `tlc-tests` | TLC's own test models: `tlatools/org.lamport.tlatools/test-model` of a [tlaplus/tlaplus](https://github.com/tlaplus/tlaplus) checkout (MIT), named by `KRIPKE_CORPUS_TLC_TESTS`, at the commit TLC's jar was built from; 423 configurations with a module of their name, many made to fail in a particular way; `corpus/tlc-tests.txt` lists the 109 on which kripke differs from TLC 2026.11.28, each under its cause | `scripts/tlc-tests.sh` |
 
 ## Release candidate: 0.9.0
 
@@ -38,7 +39,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 
 ### Evidence that the answers are TLC's
 
-- **RC9 Specifications from outside the test suites** (M, with machine time). Kripke was fixed against its test suites model by model, so their pass rates say little about the next specification. A third set, not looked at before the tree is frozen for it: public specifications with configurations from outside tlaplus/Examples (a list to make; each project's license read before its files are kept anywhere), run with TLC through `kripke-oracle`, then with kripke. Exit: no panic, and no result that differs from TLC's without a cause in DESIGN.md's "Differences from TLC"; the refusals counted by cause and ranked into E2; README's "Status" gives the counts.
 
 ## From 0.9 to 1.0
 
@@ -78,6 +78,7 @@ What `examples` uses that kripke refuses, in the order X2's counts give; each re
 Exit: every `examples` model in exhaustive mode without liveness properties gives TLC's result, except those using a feature this phase records as not planned, with the reason.
 
 - **E2 Language** (L). What is left, in about the order X2 meets them:
+  - What TLC's own test models find (`corpus/tlc-tests.txt`, 2026-11-29), by how many of them each stops: `_POSSIBLE` in a configuration and the `_Possible` module, new in TLC 2026.11 (18); temporal formulas where TLC 2026.11 takes them (7); sets TLC decides without listing or sorting, an empty part, `kSubset` out of range, values of several kinds (8), and sets kripke lists whole where TLC does not, `RandomSubset` of an interval of 2^31 among them (5); `TLCGet` of a register another thread or phase set (4); TLCExt's `AssertError`, `TLCModelValue` and `TLCFP`; a function whose value at an argument refers to itself there, and an action that is a function's value, which TLC evaluates lazily or walks; a specification that is an operator applied to arguments (`IM(y)!Spec`), and an `INSTANCE` in a `LET` whose constant a `LET` definition stands for; TLC's error for a temporal formula that is a tautology.
   - `TLCGet("spec")`; `TLCGet("action")` (in a breadth-first search's `ALIAS` TLC gives a placeholder, under `-simulate` the action that made the state; only tlaplus/Examples' `EWD687a_anim` uses it); `TLCGet("all")` (each worker's registers in TLC, so a result that depends on the number of workers); `TLCGet("stats")` during a simulation.
   - Operator arguments of constant level passed by name as TLC passes them: kripke evaluates them when the operator is applied, keeping one whose evaluation fails as a thunk, so an unused argument's `Print` or endless recursion still differs.
   - Functions over sets that cannot be listed: `DOMAIN` of one of several variables gives the product of their sets where TLC fails, and comparing one keeps kripke's words.
@@ -99,7 +100,7 @@ Exit: every `examples` model in exhaustive mode without liveness properties give
   - A record's fields in an error message after a field selection (`TLCGet("stats")`): TLC prints them in the order of its interned names, neither as built nor sorted.
   - Sets TLC fails to print, an infinite one or one whose elements it cannot compare (`{1} \cup SUBSET {2}`), which kripke prints.
   - Three of TLC's quirks in the liveness check's errors: an error of its evaluator at an initial state is reported with `While working on the initial state:` and exit status 0 (kripke keeps 75); past the initial states TLC's behavior ends one state earlier than kripke's, after an empty nested-positions block; and TLC counts the state being checked as left on the queue.
-- **P1 The front end, the rest** (S). `kripke-syntax` gives SANY's semantic tree for every module of its test suites and is the command's front end. What is left: declarations' and parameters' locations in `kripke-ir` (the syntax tree has them); proofs parsed rather than skipped; the rest of SANY's semantic checks (of levels, of an operator argument's own arguments, its `argLevelConstraints`); SANY's parse errors, whose words are JavaCC's with the grammar's productions as a residual stack, and its layout of a precedence conflict; whether the SANY path stays for anything but tests.
+- **P1 The front end, the rest** (S). `kripke-syntax` gives SANY's semantic tree for every module of its test suites and is the command's front end. What is left: what TLC's test models use that it does not read (2026-11-29: an infix operator applied as a prefix, `+(4, 6)`; an operator symbol as an argument, `Op(-.)`; a record field named by a keyword, `r.NEW`; proof steps and facts in some forms; in a configuration, an operator symbol replaced, `++ <- PlusPlus`), and the nine modules SANY refuses that it reads; declarations' and parameters' locations in `kripke-ir` (the syntax tree has them); proofs parsed rather than skipped; the rest of SANY's semantic checks (of levels, of an operator argument's own arguments, its `argLevelConstraints`); SANY's parse errors, whose words are JavaCC's with the grammar's productions as a residual stack, and its layout of a precedence conflict; whether the SANY path stays for anything but tests.
 
 ## Code health
 

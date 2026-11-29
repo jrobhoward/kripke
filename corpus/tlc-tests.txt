@@ -1,0 +1,175 @@
+# TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
+# at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
+# commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
+# module of their name, 307 give TLC's verdict, violated name, distinct states and depth
+# (2026-11-29, one worker, 30 s each, CommunityModules on both paths), 7 are not compared
+# because TLC or kripke passes the 30 s, and the 109 below differ. The script fails on a
+# model that differs and is not listed here, and on one listed here that no longer differs.
+
+# TLC 2026.11.28's `_POSSIBLE` configuration entry and its `_Possible` module, a feature newer than
+# TLC 2026.02.28, which kripke follows: refused by name (`not supported: _POSSIBLE in the
+# configuration`, `cannot find module _Possible`).
+DieHardTLA DIFFERENT
+Github725 DIFFERENT
+MinimalSetOfNextStates DIFFERENT
+PossibleCountsTest DIFFERENT
+PossibleTest DIFFERENT
+PostConditionsTest DIFFERENT
+SubseteqNextState DIFFERENT
+TLCSetInit DIFFERENT
+pcal.Bakery DIFFERENT
+pcal.Dijkstra1 DIFFERENT
+pcal.Euclid DIFFERENT
+pcal.EvenOdd DIFFERENT
+pcal.FairSeq DIFFERENT
+pcal.FastMutex DIFFERENT
+pcal.Fischer DIFFERENT
+pcal.MergeSort DIFFERENT
+pcal.Peterson DIFFERENT
+pcal.SemaphoreMutex DIFFERENT
+
+# Temporal formulas where TLC 2026.11.28 takes them and 2026.02.28 does not (tlaplus issue 1389):
+# kripke reports TLC 2026.02.28's error, or its own recursion error where TLC overflows its stack.
+Github1389 DIFFERENT
+Github1389Counting DIFFERENT
+Github1389Loops DIFFERENT
+Github1389StateGuard DIFFERENT
+Github1389Violated DIFFERENT
+Github1389ViolatedB DIFFERENT
+Github1389ViolatedC DIFFERENT
+
+# What TLC 2026.11.28 decides of sets without listing them (tlaplus issue 1407 and after): a set
+# of functions, records or tuples that an empty part makes empty, `kSubset(k, S)` with `k` out of
+# range as the empty set, a set enumeration of values of several kinds (`{1, "a"}`) never sorted.
+# kripke lists the set or sorts it, and fails where TLC 2026.02.28 fails too.
+EmptySetEqAssume DIFFERENT
+KSubsetAssume DIFFERENT
+NormalizationAssume DIFFERENT
+NormalizationLiveness DIFFERENT
+NormalizationTLCSet DIFFERENT
+RandomSubsetEmpty DIFFERENT
+SubsetEq DIFFERENT
+suite.test7 DIFFERENT
+
+# A set kripke lists whole and TLC does not: more elements than kripke's limit, or than memory
+# (`RandomSubset(1, 1..2147483647)`, `SUBSET SUBSET (1..36)`).
+FingerprintExceptionInit DIFFERENT
+ModuleSemanticsAssume DIFFERENT
+RandomSubsetNextTuples DIFFERENT
+RandomSubsetSetOfFcns DIFFERENT
+suite.testfoo DIFFERENT
+
+# An infinite set or a function over one as a variable's value (tlaplus issue 1487): kripke
+# keeps such a function for one evaluation only.
+Github1487Infinite DIFFERENT
+
+# TLC's answer is not the specification's, and the test pins it: `EXCEPT` on a function of a
+# set of sets (tlaplus issue 1515: TLC passes a model whose invariant does not hold), the
+# fingerprint of a string beyond Latin-1 (TLC finds one state where there are two), a temporal
+# formula past TLC's limit on its normal form, action composition, which TLC 2026.11.28 refuses and
+# kripke evaluates, a counterexample TLC fails to print. kripke gives the specification's answer.
+Github1515Enabled DIFFERENT
+Github1515Initial DIFFERENT
+Github1515Liveness DIFFERENT
+Github1515Nested DIFFERENT
+Github1515Successor DIFFERENT
+Github742 DIFFERENT
+PrintTraceException DIFFERENT
+UnicodeFunctionFingerprint DIFFERENT
+UnicodeRecordFingerprint DIFFERENT
+UnicodeStringFingerprint DIFFERENT
+cdot.CdotWithContextA DIFFERENT
+cdot.CdotWithContextD DIFFERENT
+
+# `RandomElement` and `RandomSubset`: TLC's draw is its own generator's, kripke's a function of
+# the set and `-seed` (DESIGN.md, "Differences from TLC"), so the states reached differ.
+Github648 DIFFERENT
+RandomElement DIFFERENT
+RandomElementXandY DIFFERENT
+RandomSubset DIFFERENT
+
+# A liveness violation TLC finds in a check during the search, which kripke makes at the
+# search's end: the same verdict with the whole state space's counts, or, where a deadlock lies
+# further on than TLC searched, the deadlock first.
+CodePlexBug08.AgentRingMC DIFFERENT
+CodePlexBug08.EWD840MC4 DIFFERENT
+examples.acp.ACP_SB_TLC DIFFERENT
+examples.nbacg_guer01.nbacg_guer01 DIFFERENT
+
+# Refused by name, where TLC checks: TLCExt's `AssertError`, `TLCModelValue` and `TLCFP`,
+# `TLCGet("spec")`, a `TLCSet` of a named register, IOUtils' `IODeserialize`, an unbounded `\A`,
+# `[]F` in a specification for `F` not `[A]_v`, `UNCHANGED` of an expression, a subexpression name
+# with a selector, a specification that is an operator applied to arguments, an `INSTANCE` in a
+# `LET` whose constant a `LET` definition stands for.
+EWD998.EWD998Chan DIFFERENT
+Github525 DIFFERENT
+Github696 DIFFERENT
+Github696b DIFFERENT
+Github702 DIFFERENT
+StringDeserialize DIFFERENT
+TLCSet DIFFERENT
+ValueSemanticsAssume DIFFERENT
+VoteProof.MC DIFFERENT
+simulation.Example1 DIFFERENT
+simulation.Example2 DIFFERENT
+suite.test216 DIFFERENT
+suite.test219a DIFFERENT
+suite.test59 DIFFERENT
+suite.test61 DIFFERENT
+
+# `TLCGet` of a register another thread or phase set with `TLCSet`: kripke's registers are each
+# worker's, and the check's thread has its own (ROADMAP E2, `TLCGet("all")`).
+ConstantContextTLCCache DIFFERENT
+TLCGetNonDeterminism DIFFERENT
+Test2 DIFFERENT
+simulation.NQSpec.MC DIFFERENT
+
+# TLA+ the front end does not read: steps and facts of proofs in forms it does not skip, an
+# infix operator applied as a prefix (`+(4, 6)`), an operator symbol as an argument (`Op(-.)`), a
+# record field named by a keyword (`r.NEW`); and, in a configuration, an operator symbol replaced
+# (`++ <- PlusPlus`).
+suite.test203 DIFFERENT
+suite.test204 DIFFERENT
+suite.test205 DIFFERENT
+suite.test206 DIFFERENT
+suite.test208 DIFFERENT
+suite.test209 DIFFERENT
+suite.test219 DIFFERENT
+suite.test30 DIFFERENT
+suite.test52 DIFFERENT
+suite.test999 DIFFERENT
+
+# A module SANY refuses and kripke's front end reads (ROADMAP P1, "the rest of SANY's semantic
+# checks"), or a configuration TLC refuses before the search by evaluating a constant's
+# replacement: kripke goes on to another result.
+InitialLivenessEvaluationError DIFFERENT
+PlusCalOptions DIFFERENT
+TLCGetNamedUndefined DIFFERENT
+suite.test212 DIFFERENT
+suite.test213 DIFFERENT
+suite.test214 DIFFERENT
+suite.test217 DIFFERENT
+suite.test30-true DIFFERENT
+suite.test49b DIFFERENT
+
+# Both fail, in other classes: a recursion kripke reports as an evaluation error and TLC as
+# its stack's overflow (exit 255), an error reported with other counts at the stop, a temporal
+# formula TLC calls a tautology and kripke checks.
+CyclicRedefineVars DIFFERENT
+EmptyOrderOfSolutions DIFFERENT
+FingerprintExceptionHang DIFFERENT
+Github607 DIFFERENT
+
+# Evaluation TLC does lazily or by walking, which kripke does not: a recursive function
+# whose value at an argument refers to itself at that argument, an action that is a function's
+# value (`\E i \in S : N[i]`), a primed instance variable reached through a definition under
+# `ENABLED`, an operator passed through two parametrized operators of an instance, a Java
+# override of a user's module.
+Github1161 DIFFERENT
+Github725c DIFFERENT
+Github725d DIFFERENT
+Github725e DIFFERENT
+Github790 DIFFERENT
+UserModuleOverride DIFFERENT
+coverage.I DIFFERENT
+suite.test45 DIFFERENT
