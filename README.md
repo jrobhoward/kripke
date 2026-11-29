@@ -33,7 +33,7 @@ Version 0.1.0, begun 2026-11-22, not released. What has been compared with TLC:
 - **Bulkhead's models:** on 36 configurations of [bulkhead](https://github.com/jrobhoward/bulkhead)'s specifications, the project kripke was first written for, the output is TLC's.
 - **tlaplus/Examples:** 166 of the 191 exhaustive models give the results their manifests record within 5 minutes on 8 workers (2026-11-28); 7 more differ only in a depth that TLC 2026.02.28 gives too (the manifests' are older), and one assumes a single worker; 9 take longer, and 8 have no recorded result.
 - **Long runs:** the longest so far is 5.79 billion distinct states, killed and recovered midway, with TLC's counts ([BASELINE.md, "Phase 2's exit run"](docs/BASELINE.md)).
-- **Refused, not skipped:** an option, operator or temporal formula kripke does not support is an error that names it. [ROADMAP.md](docs/ROADMAP.md) has what is left.
+- **Refused, not skipped:** an option, operator or temporal formula kripke does not support is an error that names it. [SUPPORT.md](docs/SUPPORT.md) lists what is supported and what is refused.
 
 ## Kripke, TLC and manyan
 
@@ -320,6 +320,7 @@ If kripke gets used and there is real interest in a larger feature (e.g. distrib
 | File | Holds |
 | --- | --- |
 | [docs/DESIGN.md](docs/DESIGN.md) | Goals, architecture, decisions, improvements over TLC, differences from TLC, risks |
+| [docs/SUPPORT.md](docs/SUPPORT.md) | What kripke checks, what it refuses, and where its output is not TLC's |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | The plan: open work by priority, test suites, open decisions |
 | [docs/REFERENCES.md](docs/REFERENCES.md) | Other model checkers read as references or run as oracles, and the rules for each |
 | [docs/BASELINE.md](docs/BASELINE.md) | Measured runs of TLC, kripke and manyan on the 16-core machine |

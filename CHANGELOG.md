@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `docs/SUPPORT.md`: the configuration entries, options, language and
+  CommunityModules operators kripke supports and refuses, and where its
+  output is not TLC's, on one page.
 - A nightly CI job with Java (`.github/workflows/tlc.yml`): TLC's newest
   build run on the models of `tests/specs` and kripke compared with it
   (`scripts/specs-tlc.sh`, `corpus/specs.toml`: 75 models, all TLC's

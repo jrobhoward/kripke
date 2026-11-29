@@ -11,6 +11,7 @@ Read these before changing anything structural:
 - `docs/DESIGN.md`: goals, architecture, decisions, the planned improvements over TLC, differences from TLC, risks.
 - `docs/ROADMAP.md`: open work only, in sections by priority, with each item's crates and exit criteria. Keep a change inside its item; record anything outside it in the roadmap instead of widening the change.
 - `docs/REFERENCES.md`: which other checkers may be read and which only run, and how adapted code is credited.
+- `docs/SUPPORT.md`: what kripke checks and what it refuses, for a user; a change to either changes it.
 - `docs/BASELINE.md`: TLC's measured runs; kripke's go beside them.
 
 ## Local machines
@@ -185,6 +186,7 @@ Each file has one job; keep changes in the right one rather than restating acros
 | `docs/DESIGN.md` | Goals, architecture, decisions, improvements over TLC, differences from TLC, risks | Update when a decision changes; not a development log |
 | `docs/ROADMAP.md` | The single plan: open work in sections by priority, test suites, open decisions, doc debt | Remove items as they land (CHANGELOG records them); add new work here, never in a second plan file |
 | `docs/REFERENCES.md` | Other checkers as references and oracles, the rules, oracle versions in use, adapted code | Update when an oracle is added or its version changes, and with every adaptation |
+| `docs/SUPPORT.md` | What is supported, refused and different from TLC, for a person choosing a checker | Tables and short lists; the reasons stay in DESIGN.md |
 | `docs/BASELINE.md` | Measured runs, TLC's and kripke's, with machine and date | Rows are added, never edited |
 | `docs/tutorials/*.md` | One example each, built step by step, with its measurements | Imperatives for the steps; otherwise the style below |
 | `spikes/*/README.md` | What one spike measured, how to rerun it, what it changed | Written once; corrected, not extended |

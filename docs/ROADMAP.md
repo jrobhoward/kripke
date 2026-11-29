@@ -42,10 +42,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 - **RC3 Version 0.9.0 and its changelog** (S). The workspace's version, README's "Status", and the first line as README and DESIGN.md quote it (`kripke 0.1.0`). CHANGELOG.md's `Unreleased`, about 1,500 lines of six days' changes one by one, is cut for 0.9.0 to what a person choosing a checker reads (what is checked, the options, the differences from TLC, the limits); the changes one by one are in the history (decided 2026-11-28).
 - **RC4 Installing from source** (S). A release is its source (decided 2026-11-28): no binaries, so no release workflow and no notices to ship with one. README's "Building" gains `cargo install --git` at the tag beside the build in a checkout, and says what `scripts/pgo.sh` adds for long runs and what it needs (RC16). crates.io stays out for 0.9 (`publish = false`; nine crates would be published for one command), decided again before 1.0, as are binaries if reports ask for them.
 
-### Documents
-
-- **RC7 What is supported, on one page** (S). For a person deciding whether kripke checks their specification: TLC's options as taken, accepted without effect, refused and not planned; the operators of the standard modules and of CommunityModules that are refused; the differences from TLC that change a number in the output. Today that is spread over `-help`, DESIGN.md's "Differences from TLC" and this file's items.
-
 ### Evidence that the answers are TLC's
 
 - **RC9 Specifications from outside both test suites** (M, with machine time). Kripke was fixed against both test suites model by model, so their pass rates say little about the next specification. A third set, not looked at before the tree is frozen for it: public specifications with configurations from outside tlaplus/Examples (a list to make; each project's license read before its files are kept anywhere), run with TLC through `kripke-oracle`, then with kripke. Exit: no panic, and no result that differs from TLC's without a cause in DESIGN.md's "Differences from TLC"; the refusals counted by cause and ranked into E2; README's "Status" gives the counts.
