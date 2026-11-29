@@ -35,7 +35,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 ### The release
 
 - **RC3 Version 0.9.0 and its changelog** (S). The workspace's version, README's "Status", and the first line as README and DESIGN.md quote it (`kripke 0.1.0`). CHANGELOG.md's `Unreleased`, about 1,500 lines of six days' changes one by one, is cut for 0.9.0 to what a person choosing a checker reads (what is checked, the options, the differences from TLC, the limits); the changes one by one are in the history (decided 2026-11-28).
-- **RC4 Installing from source** (S). A release is its source (decided 2026-11-28): no binaries, so no release workflow and no notices to ship with one. README's "Building" gains `cargo install --git` at the tag beside the build in a checkout, and says what `scripts/pgo.sh` adds for long runs and what it needs (RC16). crates.io stays out for 0.9 (`publish = false`; nine crates would be published for one command), decided again before 1.0, as are binaries if reports ask for them.
 
 ### Evidence that the answers are TLC's
 

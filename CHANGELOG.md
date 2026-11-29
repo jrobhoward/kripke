@@ -8,6 +8,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- README says how to install: `cargo install --locked --git ... --tag`,
+  a release being its source (checked from the tree with `cargo install
+  --locked --path crates/kripke`).
 - `scripts/tlc-tests.sh`: kripke against TLC on TLC's own test models
   (tlaplus/tlaplus's `test-model`, 423 configurations with a module of
   their name), a set kripke was not written against. With TLC 2026.11.28
