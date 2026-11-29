@@ -122,6 +122,9 @@ ASSUME Sum({1, 2, 3}) = 6
 ASSUME Apply1(-., 3) = -3 /\ Apply2(+, 1, 2) = 3 /\ Apply1(^+, 4) = 5
 ASSUME Apply1(SUBSET, {1}) = {{}, {1}} /\ Apply1(UNION, {{1}, {2}}) = {1, 2}
 ASSUME Apply1(DOMAIN, <<7>>) = {1}
+\* A record's field named by a reserved word, after a `.`.
+ASSUME [x \in {"NEW", "THEN"} |-> 1].NEW = 1
+ASSUME [[x \in {"NEW", "IF"} |-> 1] EXCEPT !.IF = 5].IF = 5
 \* TLCExt's operators that are their definitions.
 ASSUME TLCNoOp(3) = 3 /\ TLCCache(1 + 2, {1}) = 3 /\ AssertEq(1 + 1, 2)
 \* Functions over sets that cannot be listed, applied without being made,

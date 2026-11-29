@@ -372,6 +372,22 @@ impl Parser {
         }
     }
 
+    /// Whether token `k` can name a record's field: a name, or a reserved
+    /// word, which SANY takes after a `.` (`r.NEW`, `!.THEN`).
+    fn field_at(&self, k: usize) -> bool {
+        matches!(self.tok(k), Some(Tok::Ident(_) | Tok::Keyword(_)))
+    }
+
+    /// A record's field after a `.`: a name or a reserved word.
+    fn field(&mut self) -> R<String> {
+        if let Some(Tok::Keyword(word)) = self.tok(0) {
+            let word = (*word).to_owned();
+            self.pos += 1;
+            return Ok(word);
+        }
+        self.ident()
+    }
+
     /// An expression of `kind` from token `start` to the last token read.
     fn wrap(&self, start: usize, kind: ExprKind) -> Expr {
         Expr {
@@ -807,9 +823,9 @@ impl Parser {
                 left = self.wrap(start, ExprKind::Apply(Box::new(left), args));
                 continue;
             }
-            if op == "." && self.ident_at(1) {
+            if op == "." && self.field_at(1) {
                 self.pos += 1;
-                let field = self.ident()?;
+                let field = self.field()?;
                 left = self.wrap(start, ExprKind::Field(Box::new(left), field));
                 continue;
             }
@@ -1334,7 +1350,7 @@ impl Parser {
                 if self.eat_op("[") {
                     path.push(PathStep::Index(self.list("]")?));
                 } else if self.eat_op(".") {
-                    path.push(PathStep::Field(self.ident()?));
+                    path.push(PathStep::Field(self.field()?));
                 } else {
                     break;
                 }

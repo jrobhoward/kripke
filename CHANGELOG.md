@@ -11,8 +11,8 @@ All notable changes are recorded here. The format follows
 - `scripts/tlc-tests.sh`: kripke against TLC on TLC's own test models
   (tlaplus/tlaplus's `test-model`, 423 configurations with a module of
   their name), a set kripke was not written against. With TLC 2026.11.28
-  on 2026-11-29: 308 the same, 7 not finished by one of the two in 30 s,
-  and 108 that differ, each under its cause in `corpus/tlc-tests.txt`.
+  on 2026-11-29: 309 the same, 7 not finished by one of the two in 30 s,
+  and 107 that differ, each under its cause in `corpus/tlc-tests.txt`.
   The first comparison had 244 the same; the entries under "Fixed" that
   name one of TLC's test models are what it found.
 - TLCExt's `TLCNoOp`, `TLCCache` (each its first argument) and `AssertEq`
@@ -1157,6 +1157,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A record's field named by a reserved word is read after a `.` (`r.NEW`,
+  `[r EXCEPT !.THEN = 0]`), as SANY reads it (TLC's test model `test208`).
 - An operator passed as an argument by its symbol is read when it is the
   prefix minus (`F(-.)`), a postfix operator (`F(^+)`, `F(')`) or a prefix
   operator that is a word (`F(SUBSET)`, `F(DOMAIN)`, `F(ENABLED)`), as the
