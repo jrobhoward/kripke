@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `scripts/workers-compare.sh`: kripke at one worker against several on
+  the quick models of tlaplus/Examples, the whole output of each compared
+  (verdict, counts, depth, every state of a counterexample), the times and
+  the number of workers aside. At 8 workers on 2026-11-28: 137 of 138 the
+  same; the other, `MCDieHardest`, assumes in its text that it has one
+  worker (`corpus/workers-differ.txt`).
 - `docs/SUPPORT.md`: the configuration entries, options, language and
   CommunityModules operators kripke supports and refuses, and where its
   output is not TLC's, on one page.

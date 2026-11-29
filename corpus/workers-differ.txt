@@ -1,0 +1,8 @@
+# The quick models of tlaplus/Examples whose output at several workers is
+# not their output at one (scripts/workers-compare.sh), each after its
+# cause. The script fails on a line not listed here and on a line listed
+# here and not found.
+
+# It assumes one worker (`ASSUME TLCGet("config").worker = 1`), so at
+# several its assumption is false, as TLC's would be.
+DieHard.MCDieHardest DIFFERENT

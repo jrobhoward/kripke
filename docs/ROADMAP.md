@@ -45,7 +45,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 ### Evidence that the answers are TLC's
 
 - **RC9 Specifications from outside both test suites** (M, with machine time). Kripke was fixed against both test suites model by model, so their pass rates say little about the next specification. A third set, not looked at before the tree is frozen for it: public specifications with configurations from outside tlaplus/Examples (a list to make; each project's license read before its files are kept anywhere), run with TLC through `kripke-oracle`, then with kripke. Exit: no panic, and no result that differs from TLC's without a cause in DESIGN.md's "Differences from TLC"; the refusals counted by cause and ranked into E2; README's "Status" gives the counts.
-- **RC10 One worker and many, on a public suite** (S, machine time). That a result does not depend on the number of workers is one of README's claims. `check____workers_and_batches____give_one_workers_results` tests it on small models, and the examples are compared with their manifests at 8 workers; to do: the quick models of tlaplus/Examples at 1 and at 8 workers against each other, counts, depth and the counterexample's states.
 
 ## From 0.9 to 1.0
 
