@@ -210,13 +210,19 @@ pub(super) struct Plan<'a> {
     pub(super) goals_left: AtomicU64,
 }
 
-pub(super) fn body<'a>(model: &'a Model, name: &kripke_cfg::Name) -> Result<&'a Expr, CheckError> {
+/// The body of the definition `name` names in the configuration as a
+/// `kind` (TLC's word for the entry: "invariant", "view function").
+pub(super) fn body<'a>(
+    model: &'a Model,
+    name: &kripke_cfg::Name,
+    kind: &'static str,
+) -> Result<&'a Expr, CheckError> {
     model
         .def(&name.text)
         .map(|d| &model.spec().def(d).body)
         .ok_or_else(|| {
             CheckError::Config(ConfigError::NoDefinition {
-                line: name.pos.line,
+                kind,
                 name: name.text.clone(),
             })
         })
@@ -243,7 +249,7 @@ fn levels(model: &Model, config: &Config) -> Result<Vec<String>, CheckError> {
         }
     };
     for name in &config.invariants {
-        let e = body(model, name)?;
+        let e = body(model, name, "invariant")?;
         if let Some(level @ (ExprLevel::Action | ExprLevel::Temporal)) = e.level {
             return Err(CheckError::NotStatePredicate {
                 name: name.text.clone(),
@@ -272,7 +278,7 @@ fn levels(model: &Model, config: &Config) -> Result<Vec<String>, CheckError> {
     // A property of state level is checked at the initial states only, as
     // TLC warns; one of action level TLC refuses.
     for name in &config.properties {
-        let e = body(model, name)?;
+        let e = body(model, name, "property")?;
         match e.level {
             Some(ExprLevel::Action) => {
                 return Err(ConfigError::ActionProperty {
@@ -303,7 +309,7 @@ fn levels(model: &Model, config: &Config) -> Result<Vec<String>, CheckError> {
         ("action constraint", &config.action_constraints),
     ] {
         for name in names {
-            if value(name, body(model, name)?) == Some(false) {
+            if value(name, body(model, name, what)?) == Some(false) {
                 return Err(ConfigError::ConstantFalse {
                     what,
                     name: name.text.clone(),
@@ -342,7 +348,12 @@ pub(super) fn plan<'a>(
     let mut liveness = Vec::new();
     for name in &config.properties {
         let mut parts = Vec::new();
-        property_parts(model, &name.text, body(model, name)?, &mut parts);
+        property_parts(
+            model,
+            &name.text,
+            body(model, name, "property")?,
+            &mut parts,
+        );
         let mut temporal = Vec::new();
         let mut lives = Vec::new();
         for part in parts {
@@ -397,7 +408,7 @@ pub(super) fn plan<'a>(
     let mut perms = Vec::new();
     if let Some(name) = &config.symmetry {
         let arena = Bump::new();
-        let set = model.constant(body(model, name)?, &arena)?;
+        let set = model.constant(body(model, name, "symmetry function")?, &arena)?;
         let refuse = |why| ConfigError::Symmetry {
             name: name.text.clone(),
             why,
@@ -429,7 +440,7 @@ pub(super) fn plan<'a>(
         invariants: config
             .invariants
             .iter()
-            .map(|n| Ok((n.text.clone(), Check::Expr(body(model, n)?))))
+            .map(|n| Ok((n.text.clone(), Check::Expr(body(model, n, "invariant")?))))
             .chain(implied_invariants.into_iter().map(Ok))
             .collect::<Result<_, CheckError>>()?,
         implied_inits,
@@ -437,15 +448,23 @@ pub(super) fn plan<'a>(
         constraints: config
             .constraints
             .iter()
-            .map(|n| body(model, n))
+            .map(|n| body(model, n, "constraint"))
             .collect::<Result<_, _>>()?,
         action_constraints: config
             .action_constraints
             .iter()
-            .map(|n| body(model, n))
+            .map(|n| body(model, n, "action constraint"))
             .collect::<Result<_, _>>()?,
-        alias: config.alias.as_ref().map(|n| body(model, n)).transpose()?,
-        view: config.view.as_ref().map(|n| body(model, n)).transpose()?,
+        alias: config
+            .alias
+            .as_ref()
+            .map(|n| body(model, n, "alias"))
+            .transpose()?,
+        view: config
+            .view
+            .as_ref()
+            .map(|n| body(model, n, "view function"))
+            .transpose()?,
         unfair: match (&live, &config.specification) {
             (Some(_), None) => Some(
                 "Temporal properties (PROPERTY or PROPERTIES) are being verified without a \
@@ -500,7 +519,7 @@ pub(super) fn plan<'a>(
         postconditions: config
             .postconditions
             .iter()
-            .map(|n| Ok((n.text.clone(), body(model, n)?)))
+            .map(|n| Ok((n.text.clone(), body(model, n, "post condition")?)))
             .collect::<Result<_, CheckError>>()?,
         goals_left: AtomicU64::new(match options.goals.len() {
             64 => u64::MAX,

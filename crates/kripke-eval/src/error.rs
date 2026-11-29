@@ -256,11 +256,16 @@ pub enum BindError {
         /// Why it is no value.
         why: ValueError,
     },
-    /// A name in the configuration's behavior with no definition.
-    #[error("line {line}: no definition {name}")]
+    /// A name in the configuration's behavior with no definition, in
+    /// TLC's words.
+    #[error(
+        "The {kind} {name} specified in the configuration file\nis not defined in the \
+         specification."
+    )]
     NoDefinition {
-        /// The configuration's line.
-        line: u32,
+        /// TLC's word for what the configuration names there: "name" for a
+        /// `SPECIFICATION`, "initial predicate", "next state action".
+        kind: &'static str,
         /// The name.
         name: String,
     },

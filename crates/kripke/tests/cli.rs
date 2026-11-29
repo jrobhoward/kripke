@@ -1991,6 +1991,94 @@ fn kripke____invariants_and_constraints____are_checked_before_the_search_as_tlc_
     }
 }
 
+/// Runs kripke on `C.tla` in `dir` with `C.cfg` holding `cfg`.
+fn kripke_with_cfg(dir: &Path, cfg: &str) -> Output {
+    std::fs::write(dir.join("C.cfg"), cfg).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join("C.cfg"))
+        .arg(dir.join("C.tla"))
+        .arg("-metadir")
+        .arg(dir.join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap()
+}
+
+const SMALL: &str = "---- MODULE C ----\nVARIABLE x\nInit == x = 0\nNext == x' = x\n\
+                     Spec == Init /\\ [][Next]_x\n====\n";
+
+#[test]
+fn kripke____configuration_names_no_definition____is_tlcs_message_and_status_for_its_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("C.tla"), SMALL).unwrap();
+    // Each: the configuration, and TLC 2026.02.28's word for the entry
+    // (`ALIAS` it ignores and `POSTCONDITION` fails in Java: kripke's).
+    let cases = [
+        ("SPECIFICATION Nope", "name"),
+        ("INIT Nope\nNEXT Next", "initial predicate"),
+        ("INIT Init\nNEXT Nope", "next state action"),
+        ("SPECIFICATION Spec\nINVARIANT Nope", "invariant"),
+        ("SPECIFICATION Spec\nPROPERTY Nope", "property"),
+        ("SPECIFICATION Spec\nCONSTRAINT Nope", "constraint"),
+        (
+            "SPECIFICATION Spec\nACTION_CONSTRAINT Nope",
+            "action constraint",
+        ),
+        ("SPECIFICATION Spec\nSYMMETRY Nope", "symmetry function"),
+        ("SPECIFICATION Spec\nVIEW Nope", "view function"),
+        ("SPECIFICATION Spec\nALIAS Nope", "alias"),
+        ("SPECIFICATION Spec\nPOSTCONDITION Nope", "post condition"),
+    ];
+
+    for (cfg, kind) in cases {
+        let got = kripke_with_cfg(dir.path(), cfg);
+
+        let text = stdout(&got);
+        let want = format!(
+            "Error: The {kind} Nope specified in the configuration file\nis not defined in the \
+             specification.\n"
+        );
+        assert_eq!(got.status.code(), Some(151), "{cfg}\n{text}");
+        assert!(text.contains(&want), "{cfg}\n{text}");
+    }
+}
+
+#[test]
+fn kripke____configuration_that_does_not_parse____names_the_file_with_tlcs_status() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("C.tla"), SMALL).unwrap();
+
+    let got = kripke_with_cfg(dir.path(), "SPECIFICATION Spec\nBOGUS x\n");
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("C.cfg: line 2, column 1: expected a keyword, found BOGUS"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____no_configuration_file____names_it_with_tlcs_status() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("C.tla"), SMALL).unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg(dir.path().join("C.tla"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .output()
+        .unwrap();
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(text.contains("Error: cannot read "), "{text}");
+    assert!(text.contains("C.cfg"), "{text}");
+}
+
 #[test]
 fn kripke____warnings____have_tlcs_hint_after_the_first_and_none_with_nowarning() {
     let dir = tempfile::tempdir().unwrap();

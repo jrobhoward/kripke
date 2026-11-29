@@ -117,10 +117,11 @@ fn display____typed_refusals____are_the_messages_they_were_as_text() {
     let cases = [
         (
             CheckError::from(ConfigError::NoDefinition {
-                line: 3,
+                kind: "invariant",
                 name: "Inv".to_owned(),
             }),
-            "line 3: no definition Inv",
+            "The invariant Inv specified in the configuration file\nis not defined in the \
+             specification.",
         ),
         (
             ConfigError::Symmetry {

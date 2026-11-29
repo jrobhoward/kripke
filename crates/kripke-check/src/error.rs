@@ -54,11 +54,16 @@ pub enum SymmetryError {
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum ConfigError {
-    /// A name in the configuration with no definition in the specification.
-    #[error("line {line}: no definition {name}")]
+    /// A name in the configuration with no definition in the
+    /// specification, in TLC's words.
+    #[error(
+        "The {kind} {name} specified in the configuration file\nis not defined in the \
+         specification."
+    )]
     NoDefinition {
-        /// The configuration's line.
-        line: u32,
+        /// TLC's word for what the configuration names there: "invariant",
+        /// "view function".
+        kind: &'static str,
         /// The name.
         name: String,
     },

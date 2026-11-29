@@ -31,7 +31,8 @@ use no_view::View;
 
 /// TLC's exit status for a specification that does not parse.
 const EXIT_SPEC_PARSE: u8 = 150;
-/// TLC's exit status for a configuration that does not parse.
+/// TLC's exit status for a configuration that names what the
+/// specification lacks, or no initial predicate.
 const EXIT_CONFIG: u8 = 151;
 /// TLC's exit status for an evaluation error.
 const EXIT_EVAL: u8 = 75;
@@ -563,9 +564,16 @@ fn load(
 ) -> Result<(Config, String, kripke_ir::Spec), u8> {
     let mut config = match kripke_cfg::read(cfg) {
         Ok(c) => c,
-        Err(e) => {
+        // TLC's status for a configuration it cannot read or parse (a
+        // `ConfigFileException`, 255); 151 is for one that names what the
+        // specification lacks.
+        Err(e @ kripke_cfg::CfgError::Io { .. }) => {
             println!("Error: {e}");
-            return Err(EXIT_CONFIG);
+            return Err(EXIT_SYSTEM);
+        }
+        Err(e) => {
+            println!("Error: {}: {e}", cfg.display());
+            return Err(EXIT_SYSTEM);
         }
     };
     let additions = Additions::of(args);

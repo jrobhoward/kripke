@@ -55,7 +55,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 ### Failures and tests
 
 - **RC14 The coverage figure** (S; R6). 88.2% of lines, 86.4% of functions, 83.2% of regions (2026-11-28, `scripts/check.sh coverage`). The figure counts too little: `action.rs`'s walk of subsets under a bound (`narrowed`, `closed_pure`) is listed as never run by the whole workspace's report and as run when its two tests in `tests/cli.rs` are measured alone, so some runs of the binary from the tests are not counted. The cause first, then the files that are still lowest (by the report: `community.rs` 73%, `action.rs` 76%, `eval.rs` 83%, `checkpoint.rs` 84%), then R6's threshold in CI.
-- **RC15 The first mistakes' messages** (S; `kripke`). Tried on 2026-11-28: a configuration's error gives its line and not its file (`Error: line 2: no definition Nope`); a specification that does not exist is reported as its missing `.cfg`. Each of a newcomer's likely mistakes (no such file, no `.cfg`, a name the configuration misspells, an unbounded model) compared with what TLC prints for it.
 
 ## From 0.9 to 1.0
 

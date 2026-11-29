@@ -697,12 +697,12 @@ impl Model {
     /// [`EvalError::Unsupported`] for a temporal formula in the
     /// specification that is not `[][A]_v` or fairness.
     pub fn behavior(&self, config: &Config) -> Result<Behavior<'_>, EvalError> {
-        let body = |name: &Name| {
+        let body = |name: &Name, kind: &'static str| {
             self.def(&name.text)
                 .map(|d| &self.spec.def(d).body)
                 .ok_or_else(|| {
                     EvalError::Config(BindError::NoDefinition {
-                        line: name.pos.line,
+                        kind,
                         name: name.text.clone(),
                     })
                 })
@@ -715,13 +715,16 @@ impl Model {
                 vars: None,
                 fairness: Vec::new(),
             };
-            self.split_spec(body(spec)?, &[], &mut behavior)?;
+            self.split_spec(body(spec, "name")?, &[], &mut behavior)?;
             return Ok(behavior);
         }
         match (&config.init, &config.next) {
             (Some(init), next) => Ok(Behavior {
-                init: vec![body(init)?],
-                next: next.as_ref().map(body).transpose()?,
+                init: vec![body(init, "initial predicate")?],
+                next: next
+                    .as_ref()
+                    .map(|n| body(n, "next state action"))
+                    .transpose()?,
                 next_name: next.as_ref().map(|n| n.text.clone()),
                 vars: None,
                 fairness: Vec::new(),
