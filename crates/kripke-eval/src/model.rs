@@ -716,6 +716,29 @@ impl Model {
                 fairness: Vec::new(),
             };
             self.split_spec(body(spec, "name")?, &[], &mut behavior)?;
+            // No initial predicate among the specification's conjuncts
+            // (`Spec == [][Next]_v`): TLC's error. One that is an operator
+            // applied to arguments (`IM(y)!Spec` of a parametrized
+            // instance) is not taken apart, and is refused by name rather
+            // than checked as a model without states.
+            if behavior.init.is_empty() && !self.variables.is_empty() {
+                let applied = behavior.fairness.iter().find(|f| {
+                    matches!(
+                        &f.kind,
+                        ExprKind::Apply { op: OpRef::Def(_), args, .. } if !args.is_empty()
+                    )
+                });
+                return Err(match applied {
+                    Some(f) => *EvalError::unsupported(
+                        format!(
+                            "a specification that is an operator applied to arguments ({})",
+                            self.spec.show(f)
+                        ),
+                        f.loc.as_ref(),
+                    ),
+                    None => EvalError::Config(BindError::NoInit),
+                });
+            }
             return Ok(behavior);
         }
         match (&config.init, &config.next) {

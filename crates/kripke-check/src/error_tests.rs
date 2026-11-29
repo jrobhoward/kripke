@@ -144,8 +144,8 @@ fn display____typed_refusals____are_the_messages_they_were_as_text() {
             "not supported: _PERIODIC in the configuration",
         ),
         (
-            Unsupported::NoNext.into(),
-            "not supported: a specification without a next-state action",
+            CheckError::NoNext,
+            "No next state actions defined to generate successor states from.",
         ),
         (
             Unsupported::Temporal(TemporalError::TooManyCases(65_536)).into(),

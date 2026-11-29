@@ -111,6 +111,13 @@ ASSUME (CHOOSE x \in {1, 2, 3} : x > 2) = 3
 ASSUME Twice(Inc, 1) = 3
 ASSUME Twice(LAMBDA y : y * 2, 3) = 12
 ASSUME Sum({1, 2, 3}) = 6
+\* A function whose bound is a tuple pattern is on the set's elements, the
+\* tuples, also for a pattern of one name and beside other bounds.
+ASSUME [<<y>> \in {<<1>>, <<2>>} |-> y + 1][<<2>>] = 3
+ASSUME DOMAIN [<<y>> \in {<<1>>, <<2>>} |-> y] = {<<1>>, <<2>>}
+ASSUME [<<a, b>> \in {<<1, 2>>}, c \in {7} |-> a + b + c][<<1, 2>>, 7] = 10
+ASSUME DOMAIN [<<a, b>> \in {<<1, 2>>}, c \in {7} |-> 0] = {<<<<1, 2>>, 7>>}
+ASSUME DOMAIN [<<a>> \in {<<1>>}, <<b>> \in {<<9>>} |-> a + b] = {<<<<1>>, <<9>>>>}
 \* Bags: IsABag as TLC's Java override decides it, FALSE where the module's
 \* definition fails.
 ASSUME IsABag(SetToBag({1, 2}))

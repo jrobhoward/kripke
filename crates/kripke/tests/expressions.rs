@@ -63,6 +63,11 @@ const FAILS: &[(&str, &str)] = &[
         "The second argument of < should be an integer, but instead it is:\n\"a\"",
     ),
     ("1..TRUE = {}", "expected an integer, found a boolean"),
+    // A function on tuples of one is not one on their components.
+    (
+        "[<<y>> \\in {<<1>>, <<2>>} |-> y][2] = 2",
+        "attempted to compare tuple with integer",
+    ),
     ("2147483647 + 1 = 0", "Overflow when computing 2147483647+1"),
     (
         "(-2147483647) - 2 = 0",

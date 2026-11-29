@@ -2433,11 +2433,34 @@ impl Model {
     ) -> Result<Value<'v>, Fail> {
         let arena = env.arena();
         let mut pairs = Pairs::new_in(arena);
+        // An argument is the element of each bound's set, one for a tuple
+        // pattern whatever its length (`[<<y>> \in S |-> e]` is a function
+        // on `S`, whose elements are tuples of one, not on their
+        // components), and a tuple of them when there are several.
+        let patterned = bounds.iter().any(|b| b.tuple);
         let _: ControlFlow<()> =
             self.for_each_binding(bounds, env, ctx, false, &mut |inner, values| {
-                let key = match values {
-                    [one] => *one,
-                    _ => Value::Tuple(arena.alloc_slice_copy(values)),
+                let key = if patterned {
+                    let mut parts = Vec::with_capacity(bounds.len());
+                    let mut rest = values;
+                    for b in bounds {
+                        let (own, after) = rest.split_at(b.params.len().min(rest.len()));
+                        if b.tuple {
+                            parts.push(Value::Tuple(arena.alloc_slice_copy(own)));
+                        } else {
+                            parts.extend_from_slice(own);
+                        }
+                        rest = after;
+                    }
+                    match parts.as_slice() {
+                        [one] => *one,
+                        _ => Value::Tuple(arena.alloc_slice_copy(&parts)),
+                    }
+                } else {
+                    match values {
+                        [one] => *one,
+                        _ => Value::Tuple(arena.alloc_slice_copy(values)),
+                    }
                 };
                 pairs.push((key, self.eval(body, inner, ctx)?));
                 Ok(ControlFlow::Continue(()))

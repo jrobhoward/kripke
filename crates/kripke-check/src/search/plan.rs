@@ -340,7 +340,7 @@ pub(super) fn plan<'a>(
     let behavior = model.behavior(config)?;
     // No initial predicate either: a model of assumptions alone.
     if behavior.next.is_none() && !behavior.init.is_empty() {
-        return Err(Unsupported::NoNext.into());
+        return Err(CheckError::NoNext);
     }
     let mut properties = Vec::new();
     let mut implied_inits = Vec::new();

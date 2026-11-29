@@ -1147,6 +1147,22 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A function whose bound is a tuple pattern of one name, `[<<y>> \in S |->
+  e]`, is a function on `S`, whose elements are tuples of one, as in TLC;
+  kripke made it one on their components, so that `f[2]` had a value and
+  `f[<<2>>]` failed. With a pattern beside other bounds (`[<<a, b>> \in S,
+  c \in T |-> e]`) an argument is the pair of the tuple and `c`, where
+  kripke made the triple. Found on TLC's test model `etest15`; eight forms
+  compared with TLC 2026.02.28.
+- A `SPECIFICATION` with no initial predicate among its conjuncts (`Spec ==
+  [][Next]_v`, or fairness alone) is TLC's error (`The configuration file
+  did not specify the initial state predicate.`, status 151), where kripke
+  found no states and reported `No error has been found`. One that is an
+  operator applied to arguments (`IM(y)!Spec` of a parametrized instance),
+  which fell in the same hole, is refused by name; TLC checks it. A
+  specification without an action is TLC's `No next state actions defined
+  to generate successor states from.` with its status 75. Found on TLC's
+  test model `test61`.
 - `ENABLED` of an instantiated module's action whose variables the
   instance gives one variable (`x <- z, y <- z`): each primed variable of
   the module is its own under `ENABLED`, as in TLC, so `x' = 0 /\ y' = 1`

@@ -114,9 +114,6 @@ pub enum Unsupported {
     /// (`_PERIODIC`, `_RL_REWARD`, `_POSSIBLE`).
     #[error("{0} in the configuration")]
     Section(&'static str),
-    /// Initial states without a next-state action.
-    #[error("a specification without a next-state action")]
-    NoNext,
     /// A temporal property kripke does not check.
     #[error("{0}")]
     Temporal(TemporalError),
@@ -165,6 +162,9 @@ pub enum CheckError {
         /// Whether of action level (primes) rather than temporal.
         primed: bool,
     },
+    /// Initial states without a next-state action, in TLC's words.
+    #[error("No next state actions defined to generate successor states from.")]
+    NoNext,
     /// An error before the search started (binding constants, finding
     /// the next-state action, the symmetry set).
     #[error("{0}")]

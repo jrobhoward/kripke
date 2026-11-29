@@ -2095,6 +2095,50 @@ fn kripke____configuration_names_no_definition____is_tlcs_message_and_status_for
 }
 
 #[test]
+fn kripke____specification_without_initial_predicate_or_action____is_tlcs_error_not_a_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("C.tla"),
+        "---- MODULE C ----\nVARIABLE x\nStep == [][x' = x]_x\nFair == WF_x(x' = x)\n\
+         Only == x = 0\n====\n",
+    )
+    .unwrap();
+    // Each: the configuration, TLC 2026.02.28's status and its message.
+    let no_init = "Error: The configuration file did not specify the initial state predicate.";
+    let no_next = "Error: No next state actions defined to generate successor states from.";
+    let cases = [
+        ("SPECIFICATION Step", 151, no_init),
+        ("SPECIFICATION Fair", 151, no_init),
+        ("SPECIFICATION Only", 75, no_next),
+        ("INIT Only", 75, no_next),
+    ];
+
+    for (cfg, status, want) in cases {
+        let got = kripke_with_cfg(dir.path(), cfg);
+
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(status), "{cfg}\n{text}");
+        assert!(text.contains(want), "{cfg}\n{text}");
+        assert!(!text.contains("No error has been found"), "{cfg}\n{text}");
+    }
+}
+
+#[test]
+fn kripke____specification_of_a_parametrized_instance____is_refused_by_name() {
+    let out = kripke_in("refused", "Parametrized");
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains(
+            "not supported: a specification that is an operator applied to arguments \
+             (IM!Spec(y))"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____configuration_that_does_not_parse____names_the_file_with_tlcs_status() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("C.tla"), SMALL).unwrap();
