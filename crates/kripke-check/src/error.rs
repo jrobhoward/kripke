@@ -251,6 +251,17 @@ pub enum StoreError {
         /// The most states the log holds.
         limit: u64,
     },
+    /// More distinct values of one variable than its table can number.
+    #[error(
+        "the variable {variable} has taken more than {limit} distinct values, the limit of \
+         the queue's table of a variable's values"
+    )]
+    TableFull {
+        /// The variable.
+        variable: String,
+        /// The most values a table holds.
+        limit: u64,
+    },
     /// A trace log that outgrew memory with no directory to go to.
     #[error("the trace log has no directory")]
     NoDirectory,

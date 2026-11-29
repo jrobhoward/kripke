@@ -617,6 +617,10 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- An expression may nest 1,024 deep, where 128 was the limit: a chain of
+  300 `ELSE IF`, which TLC reads, was refused. TLC 2026.02.28 overflows its
+  own stack at 1,000. The limits are the command's, for its 64 MB threads
+  (`kripke_syntax::Limits`, `parse_with`); a debug build keeps 128.
 - `-recover` goes on from a checkpoint another version of kripke wrote,
   where it refused any version but its own: the checkpoint's format
   number decides whether it is read, and a second number in the manifest,
@@ -1083,6 +1087,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A debug build refuses an expression more than 1,000 operators high
+  (`1 + 1 + ...`), where it overflowed its stack on one of 2,500; a release
+  build checks one of 10,000, as before.
+- A variable that takes more than 2^32 - 2 distinct values, the most its
+  table in the queue numbers, ends the run with an error naming it, where
+  the numbering would have wrapped and given a state another's value (read
+  in the code, never met: the values would take about 200 GB first).
 - A recursion that never ends is an evaluation error (exit 75) where a
   release build overflowed its stack and aborted (exit 134): the stack an
   evaluation has used is checked at each application beside the count of

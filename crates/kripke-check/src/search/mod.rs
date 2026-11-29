@@ -27,8 +27,8 @@ use crate::fingerprint::{Fingerprint, Fingerprinter};
 use crate::fpstore::FpStore;
 use crate::fpstore::{FPMEM, table_bits};
 use crate::liveness::{Graph, Liveness};
-use crate::queue::QUEUE_MEM;
 use crate::queue::{Block, Frontier, Level, OnDisk, Tables};
+use crate::queue::{QUEUE_MEM, TABLE_LIMIT};
 use crate::tracelog::{LOG_MEM, Place, ROOT, TraceLog};
 
 mod expand;
@@ -689,6 +689,7 @@ impl Search<'_, '_, '_> {
             Some(at) => at,
             None => {
                 self.initial(events)?;
+                self.tables_full()?;
                 if self.goals_done() {
                     self.out.left = self.next.len() as u64;
                     return Ok(End::GoalsReached);
@@ -895,7 +896,25 @@ impl Search<'_, '_, '_> {
         }
     }
 
+    /// Fails the run when a variable's table has no index left for a new
+    /// value: the rows written since hold another value's.
+    fn tables_full(&self) -> Result<(), Stop> {
+        let Some(var) = self.tables.full() else {
+            return Ok(());
+        };
+        let variable = self
+            .model
+            .variables()
+            .get(var)
+            .map_or_else(String::new, |&v| self.model.spec().decl(v).name.clone());
+        Err(Self::failed(StoreError::TableFull {
+            variable,
+            limit: u64::from(TABLE_LIMIT),
+        }))
+    }
+
     fn between_batches(&mut self) -> Result<(), Stop> {
+        self.tables_full()?;
         if let Some(e) = self.next.take_error() {
             return Err(Self::failed(e));
         }

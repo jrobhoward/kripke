@@ -30,4 +30,4 @@ pub use error::{LexError, LowerError, OrderError, ParseError, SemanticError, san
 pub use lexer::{Tok, Token, lex};
 pub use lower::{lower, lower_warned};
 pub use order::{standard_module, tlc_string_order};
-pub use parser::{canonical, parse, parse_all};
+pub use parser::{Limits, canonical, parse, parse_all, parse_all_with, parse_with};

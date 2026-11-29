@@ -4,7 +4,9 @@
 
 use kripke_value::{Bump, Herd, Value, tlc_eq};
 
-use super::{BadRow, Block, Level, OnDisk, Tables};
+use std::sync::atomic::Ordering;
+
+use super::{BadRow, Block, Level, OnDisk, TABLE_LIMIT, Tables};
 use crate::error::StoreError;
 
 thread_local! {
@@ -73,6 +75,23 @@ fn encode____unchanged_variable____takes_the_parents_index() {
     assert_eq!(child_ids[0], ids[0]);
     assert_ne!(child_ids[1], ids[1]);
     assert!(same_values(got, &child));
+}
+
+#[test]
+fn encode____table_with_no_index_left____is_marked_full_and_does_not_wrap() {
+    let herd = Herd::new();
+    let tables = Tables::new(2, &herd);
+    let mut row = Vec::new();
+    tables.encode(&state(&[1, 2]), None, &[], &mut row);
+    // As if the second variable had taken every value its table numbers.
+    tables.vars[1].count.store(TABLE_LIMIT, Ordering::Release);
+    let before = tables.full();
+
+    tables.encode(&state(&[1, 3]), None, &[], &mut row);
+
+    assert_eq!(before, None);
+    assert_eq!(tables.full(), Some(1));
+    assert_eq!(tables.vars[1].count.load(Ordering::Acquire), TABLE_LIMIT);
 }
 
 #[test]

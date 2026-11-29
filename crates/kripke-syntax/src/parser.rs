@@ -18,38 +18,69 @@ use crate::lexer::{Tok, Token, lex};
 
 type R<T> = Result<T, ParseError>;
 
-/// The first module in `src`, the modules inside it included.
+/// How deep and how high an expression the parser reads. Every pass after
+/// it (the lowering, the levels, the evaluator) recurses as the tree
+/// nests, on the caller's stack, so the caller says what its stack holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The most expressions (and modules) one inside another: brackets,
+    /// `IF` in an `ELSE`, a quantifier's body. The parser recurses once for
+    /// each, about 11 KB of stack in a debug build.
+    pub nest: usize,
+    /// The highest tree: the nesting, and the operators applied one after
+    /// another to a left operand (`1 + 1 + 1`), which the parser reads
+    /// without recursing and the passes after it do not.
+    pub height: usize,
+}
+
+impl Default for Limits {
+    /// What a thread of 2 MB, Rust's default, reads without overflowing:
+    /// [`parse`]'s limits.
+    fn default() -> Self {
+        Self {
+            nest: 128,
+            height: 10_000,
+        }
+    }
+}
+
+/// The first module in `src`, the modules inside it included, within the
+/// default [`Limits`].
 ///
 /// # Errors
 ///
 /// [`ParseError`] for text that is not a TLA+ module.
 pub fn parse(src: &str) -> R<Module> {
-    let tokens = lex(src)?;
-    let mut p = Parser {
-        tokens,
-        pos: 0,
-        fences: Vec::new(),
-        nest: 0,
-        height: 0,
-    };
-    p.module()
+    parse_with(src, Limits::default())
+}
+
+/// As [`parse`], within `limits`.
+///
+/// # Errors
+///
+/// [`ParseError`] for text that is not a TLA+ module.
+pub fn parse_with(src: &str, limits: Limits) -> R<Module> {
+    Parser::new(lex(src)?, limits).module()
 }
 
 /// Every module in `src`: the first, then those after it in the same
-/// file, which SANY reads as modules of their own.
+/// file, which SANY reads as modules of their own; within the default
+/// [`Limits`].
 ///
 /// # Errors
 ///
 /// [`ParseError`] for text that is not TLA+ modules.
 pub fn parse_all(src: &str) -> R<Vec<Module>> {
-    let tokens = lex(src)?;
-    let mut p = Parser {
-        tokens,
-        pos: 0,
-        fences: Vec::new(),
-        nest: 0,
-        height: 0,
-    };
+    parse_all_with(src, Limits::default())
+}
+
+/// As [`parse_all`], within `limits`.
+///
+/// # Errors
+///
+/// [`ParseError`] for text that is not TLA+ modules.
+pub fn parse_all_with(src: &str, limits: Limits) -> R<Vec<Module>> {
+    let mut p = Parser::new(lex(src)?, limits);
     let mut out = Vec::new();
     while p.pos < p.tokens.len() {
         out.push(p.module()?);
@@ -209,16 +240,22 @@ struct Parser {
     /// applied to a left operand in each, which a drop of the tree
     /// recurses through.
     height: usize,
+    /// The most of each.
+    limits: Limits,
 }
 
-/// The most calls of [`Parser::expr_above`] open at once: about 11 KB of
-/// stack each in a debug build, so that 128 fit in a test thread's 2 MB.
-const MAX_NEST: usize = 128;
-
-/// The highest tree read, for dropping it with small frames.
-const MAX_HEIGHT: usize = 10_000;
-
 impl Parser {
+    fn new(tokens: Vec<Token>, limits: Limits) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            fences: Vec::new(),
+            nest: 0,
+            height: 0,
+            limits,
+        }
+    }
+
     /// The token `k` ahead, unless the innermost list's column hides it.
     fn tok(&self, k: usize) -> Option<&Tok> {
         let t = self.tokens.get(self.pos + k)?;
@@ -432,8 +469,11 @@ impl Parser {
                 // A module inside: the parser recurses, as for an
                 // expression.
                 self.nest += 1;
-                if self.nest > MAX_NEST {
-                    return self.err(format!("modules nested more than {MAX_NEST} deep"));
+                if self.nest > self.limits.nest {
+                    return self.err(format!(
+                        "modules nested more than {} deep",
+                        self.limits.nest
+                    ));
                 }
                 let inner = self.module();
                 self.nest -= 1;
@@ -741,8 +781,11 @@ impl Parser {
 
     fn expr_nested(&mut self, min: u8) -> R<Expr> {
         self.nest += 1;
-        if self.nest > MAX_NEST {
-            return self.err(format!("expressions nested more than {MAX_NEST} deep"));
+        if self.nest > self.limits.nest {
+            return self.err(format!(
+                "expressions nested more than {} deep",
+                self.limits.nest
+            ));
         }
         self.higher()?;
         let start = self.pos;
@@ -807,9 +850,10 @@ impl Parser {
     /// One level higher, unless that is too high.
     fn higher(&mut self) -> R<()> {
         self.height += 1;
-        if self.height > MAX_HEIGHT {
+        if self.height > self.limits.height {
             return self.err(format!(
-                "an expression more than {MAX_HEIGHT} operators high"
+                "an expression more than {} operators high",
+                self.limits.height
             ));
         }
         Ok(())

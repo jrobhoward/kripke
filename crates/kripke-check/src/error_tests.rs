@@ -38,6 +38,14 @@ fn display____each_kind____is_the_message_it_always_was() {
             },
             "more than 1099511627775 distinct states, the trace log's limit",
         ),
+        (
+            StoreError::TableFull {
+                variable: "log".to_owned(),
+                limit: 4_294_967_294,
+            },
+            "the variable log has taken more than 4294967294 distinct values, the limit of the \
+             queue's table of a variable's values",
+        ),
         (StoreError::NoDirectory, "the trace log has no directory"),
     ];
 

@@ -16,6 +16,7 @@ use kripke_check::{
 };
 use kripke_eval::{EvalError, Model, output};
 use kripke_sany::Sany;
+use kripke_syntax::Limits;
 use serde::Serialize;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
@@ -39,6 +40,24 @@ const EXIT_EVAL: u8 = 75;
 const EXIT_SAFETY_EVAL: u8 = 76;
 /// TLC's exit status for anything else.
 const EXIT_SYSTEM: u8 = 255;
+/// How deep and how high an expression the command reads. Every pass over
+/// one recurses as it nests, on the check's thread or a worker's, 64 MB
+/// each. Measured 2026-11-28 with expressions of one operator after
+/// another: a release build checks one 9,900 high, under 7 KB of stack a
+/// level; a debug build checks one 1,000 high and overflows at 2,500. TLC
+/// 2026.02.28 reads a chain of 300 `ELSE IF` and overflows its own stack
+/// at 1,000.
+pub(crate) const LIMITS: Limits = if cfg!(debug_assertions) {
+    Limits {
+        nest: 128,
+        height: 1_000,
+    }
+} else {
+    Limits {
+        nest: 1_024,
+        height: 10_000,
+    }
+};
 /// TLC's default time between checkpoints, in minutes.
 const CHECKPOINT_MINUTES: u32 = 30;
 /// The file in the run's directory where a `-tui` run's output goes.
@@ -924,7 +943,7 @@ fn library() -> Vec<PathBuf> {
 /// read, for the inputs' digest.
 fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_ir::Spec), String> {
     let source = std::fs::read_to_string(spec).map_err(|e| format!("{}: {e}", spec.display()))?;
-    let mut modules = kripke_syntax::parse_all(&source)
+    let mut modules = kripke_syntax::parse_all_with(&source, LIMITS)
         .map_err(|e| format!("{}: {e}", spec.display()))?
         .into_iter();
     let root = modules
@@ -945,7 +964,7 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
             return beside.iter().find(|m| m.name == name).cloned();
         };
         texts.push_str(&text);
-        kripke_syntax::parse(&text).ok()
+        kripke_syntax::parse_with(&text, LIMITS).ok()
     };
     let added = additions.applied(&root)?;
     let lowered = kripke_syntax::lower_warned(&added, &mut load);

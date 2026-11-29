@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::parse;
+use super::{Limits, R, parse, parse_with};
 use crate::ast::{Expr, ExprKind, Module, Span, Unit};
 use crate::error::{LexError, ParseError};
 
@@ -247,6 +247,31 @@ fn parse____nesting_past_the_limit____is_refused_not_overflowed() {
         matches!(modules, Err(ParseError::Syntax { .. })),
         "{modules:?}"
     );
+}
+
+#[test]
+fn parse_with____limits_given____decide_what_is_read() {
+    let limits = Limits {
+        nest: 10,
+        height: 20,
+    };
+    let module = |body: &str| format!("---- MODULE M ----\nx == {body}\n====\n");
+    let nested = |n: usize| module(&format!("{}1{}", "(".repeat(n), ")".repeat(n)));
+    let summed = |n: usize| module(&format!("1{}", " + 1".repeat(n)));
+
+    let within = (
+        parse_with(&nested(8), limits),
+        parse_with(&summed(15), limits),
+    );
+    let past = (
+        parse_with(&nested(12), limits),
+        parse_with(&summed(25), limits),
+    );
+
+    assert!(within.0.is_ok() && within.1.is_ok(), "{within:?}");
+    let message = |r: R<Module>| r.unwrap_err().to_string();
+    assert!(message(past.0).contains("expressions nested more than 10 deep"));
+    assert!(message(past.1).contains("an expression more than 20 operators high"));
 }
 
 #[test]

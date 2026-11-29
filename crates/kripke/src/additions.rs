@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use kripke_cfg::Config;
 
 use crate::cli::CheckArgs;
+use crate::run::LIMITS;
 
 /// The start of TLC's message for an `-inv` expression it cannot read, as
 /// TLC prints it (twice, without a space).
@@ -105,7 +106,7 @@ impl Additions {
                 "{BREAKPOINT_FAILED}Syntax error while parsing breakpoint expression \"{expr}\""
             )
         };
-        let module = kripke_syntax::parse(&text).map_err(|_| failed())?;
+        let module = kripke_syntax::parse_with(&text, LIMITS).map_err(|_| failed())?;
         match module.units.into_iter().next() {
             Some(unit @ kripke_syntax::Unit::Definition(_)) => Ok(unit),
             _ => Err(failed()),

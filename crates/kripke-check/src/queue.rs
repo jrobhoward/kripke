@@ -258,7 +258,14 @@ pub(crate) struct Tables<'h> {
     /// ([`Tables::whole_states`]); without them no variable's values go in
     /// the rows.
     symbols: Option<&'h Symbols>,
+    /// The first variable whose table had no index left for a value, plus
+    /// one; 0 while every value has had one ([`Tables::full`]).
+    full: AtomicUsize,
 }
+
+/// The most values a variable's table numbers: an index plus one is kept
+/// in 32 bits, in a row and in the table's own slots.
+pub(crate) const TABLE_LIMIT: u32 = u32::MAX - 1;
 
 thread_local! {
     /// A thread's buffer for a value's snapshot bytes.
@@ -288,7 +295,16 @@ impl<'h> Tables<'h> {
                 .collect(),
             whole: None,
             symbols: None,
+            full: AtomicUsize::new(0),
         }
+    }
+
+    /// The variable, by its place among the model's, whose table had no
+    /// index left for a new value ([`TABLE_LIMIT`]), if one has. Rows
+    /// written since hold another value's index in its place, so the
+    /// search asks at each batch's end and stops there.
+    pub(crate) fn full(&self) -> Option<usize> {
+        self.full.load(Ordering::Acquire).checked_sub(1)
     }
 
     /// For a specification of one variable, rows that hold the variable's
@@ -359,6 +375,16 @@ impl<'h> Tables<'h> {
         // meanwhile leaves this copy unused in the arena.
         let kept = value.copied(&self.herd.get(), like);
         table.ids.get_or_insert(key, &key_of, || {
+            // Under the table's lock, so the count is read and raised by
+            // one thread at a time. No index left: the value takes the
+            // last one's place in the row, which is never read, since the
+            // search ends at this batch ([`Tables::full`]).
+            if table.count.load(Ordering::Acquire) >= TABLE_LIMIT {
+                let _ = self
+                    .full
+                    .compare_exchange(0, var + 1, Ordering::AcqRel, Ordering::Acquire);
+                return TABLE_LIMIT - 1;
+            }
             table.added.fetch_add(1, Ordering::Relaxed);
             let next = table.count.fetch_add(1, Ordering::AcqRel);
             table.values.set(next, (kept, hash, key));

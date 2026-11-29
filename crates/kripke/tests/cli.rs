@@ -2534,6 +2534,40 @@ fn kripke____recursive_definition_without_parameters____is_an_error_not_an_abort
     assert!(text.contains("operators applied more than "), "{text}");
 }
 
+/// A release build's limits on an expression's depth and height are those
+/// its 64 MB threads hold; a debug build's frames are several times larger,
+/// so its limits are lower, and it refuses what a release build checks.
+#[test]
+fn kripke____expression_nested_300_deep____is_read_as_tlc_reads_it_or_refused_in_a_debug_build() {
+    let out = kripke_in("nested", "ElseIf");
+
+    let text = stdout(&out);
+    if cfg!(debug_assertions) {
+        assert_eq!(out.status.code(), Some(150), "{text}");
+        assert!(
+            text.contains("expressions nested more than 128 deep"),
+            "{text}"
+        );
+    } else {
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        assert!(text.contains("301 distinct states found"), "{text}");
+    }
+}
+
+#[test]
+fn kripke____expression_nested_2500_high____is_checked_or_refused_in_a_debug_build() {
+    let out = kripke_in("nested", "Tall");
+
+    let text = stdout(&out);
+    if cfg!(debug_assertions) {
+        assert_eq!(out.status.code(), Some(150), "{text}");
+        assert!(text.contains("more than 1000 operators high"), "{text}");
+    } else {
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        assert!(text.contains("7 distinct states found"), "{text}");
+    }
+}
+
 /// TLC 2026.02.28 fails on this model (`the identifier x is either
 /// undefined or not an operator`, evaluating the inner `ENABLED` in the
 /// outer one's empty next state); kripke panicked on it. What is checked
