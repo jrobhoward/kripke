@@ -296,8 +296,23 @@ fn lex____any_sequence_of_pieces____never_panics_and_places_names_where_they_are
             assert!((t.line, t.col) > at, "tokens out of order in {src:?}");
             at = (t.line, t.col);
             if let Tok::Ident(name) = &t.kind {
+                // The character at the token's column, a tab counting to
+                // the next multiple of eight, as SANY counts it.
                 let line = &lines[t.line as usize - 1];
-                let from: String = line[t.col as usize - 1..].iter().collect();
+                let mut width = 0;
+                let index = line
+                    .iter()
+                    .position(|&c| {
+                        let here = width + 1 == t.col as usize;
+                        width = if c == '\t' {
+                            width + 8 - width % 8
+                        } else {
+                            width + 1
+                        };
+                        here
+                    })
+                    .unwrap_or(line.len());
+                let from: String = line[index..].iter().collect();
                 assert!(
                     from.starts_with(name.as_str()),
                     "{name} not at {}:{} of {src:?}",

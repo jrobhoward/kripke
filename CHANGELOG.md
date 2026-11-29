@@ -1149,6 +1149,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A tab counts to the next multiple of eight columns, as in SANY, where
+  kripke's reader counted one: a module indented with tabs, as the Toolbox
+  writes its `MC.tla`, had its `/\` and `\/` lists ended by a continuation
+  line and was refused (`expected an expression, found the end of an
+  item`), and its places were not SANY's. Four of TLC's test models; the
+  front end compared with SANY again on every module of the test suites.
 - A definition that is a variable, on the left of an equation that gives
   the variable its value (`a == x'` then `a = x + 1`; `c == x` then `c' =
   2` or, in the initial predicate, `c = 0`), is followed to the variable,

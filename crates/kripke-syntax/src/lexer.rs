@@ -107,6 +107,9 @@ const KEYWORDS: &[&str] = &[
     "WITNESS",
 ];
 
+/// The columns a tab advances to a multiple of, in SANY.
+const TAB: u32 = 8;
+
 /// The operators written `\word`.
 const BACKSLASH_WORDS: &[&str] = &[
     "\\A",
@@ -301,6 +304,12 @@ impl Lexer<'_> {
         if c == '\n' {
             self.line += 1;
             self.col = 1;
+        } else if c == '\t' {
+            // To the next multiple of eight, as SANY's reader counts a
+            // tab: the columns decide where a `/\` or `\/` list ends, and
+            // are the places SANY reports.
+            let width = self.col - 1;
+            self.col = width + TAB - width % TAB + 1;
         } else {
             self.col += 1;
         }

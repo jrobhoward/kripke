@@ -275,6 +275,26 @@ fn parse_with____limits_given____decide_what_is_read() {
 }
 
 #[test]
+fn parse____tabs_before_a_list_and_its_continuation____count_to_multiples_of_eight() {
+    // One tab puts the list's `/\\` at column 9; four tabs put the rest of
+    // its first item at column 33, inside the item, as SANY reads it. With
+    // a tab counted as one column the rest would be left of the list and
+    // end it.
+    let source = "---- MODULE M ----\nP ==\n\t/\\ 1 =\n\t\t\t\t1\n\t/\\ TRUE\n====\n";
+
+    let module = parse(source).unwrap();
+
+    let Unit::Definition(d) = &module.units[0] else {
+        panic!("expected a definition, got {:?}", module.units[0]);
+    };
+    let ExprKind::Junction(_, items) = &d.body.kind else {
+        panic!("expected a list, got {:?}", d.body.kind);
+    };
+    assert_eq!(items.len(), 2);
+    assert_eq!((d.body.span.col, items[1].span.col), (9, 12));
+}
+
+#[test]
 fn parse____nesting_within_the_limit____is_read() {
     let deep = format!("{}1{}", "(".repeat(120), ")".repeat(120));
     let long = format!("1{}", " + 1".repeat(5_000));
