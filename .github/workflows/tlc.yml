@@ -1,0 +1,86 @@
+name: TLC
+
+# Nightly, plus on demand: kripke against TLC itself, where every other job
+# compares with results written down when a test was made. TLC's newest
+# build is downloaded each time, so a change of TLC's shows here first
+# (docs/REFERENCES.md says which build the recorded results are from).
+# Scheduled, so it never blocks a pull request; a failure is a difference
+# to explain.
+on:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+# The jobs only read the repository; the token can do nothing else.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tlc:
+    name: kripke against TLC
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The checkout the examples job uses: every module of it is read by
+      # kripke's front end and by SANY, and the two compared.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: tlaplus/Examples
+          ref: 334c3983a2f44ac78fce89d1d20aa79ceb3e6987
+          path: corpus-examples
+
+      # TLC's newest build, CommunityModules with its Java overrides, and
+      # the TLAPS library, from where tlaplus/Examples' own CI takes them
+      # (.github/scripts/linux-setup.sh there).
+      - name: TLC, CommunityModules and the TLAPS library
+        run: |
+          mkdir -p deps/community
+          wget -nv https://github.com/tlaplus/tlaplus/releases/download/rolling/tla2tools.jar -O deps/tla2tools.jar
+          wget -nv https://github.com/tlaplus/CommunityModules/releases/latest/download/CommunityModules-deps.jar -O deps/modules.jar
+          unzip -q deps/modules.jar '*.tla' -d deps/community
+          wget -nv https://github.com/tlaplus/tlapm/archive/main.tar.gz -O deps/tlapm.tar.gz
+          tar -xzf deps/tlapm.tar.gz --directory deps
+          java -version
+          sha256sum deps/tla2tools.jar
+          java -cp deps/tla2tools.jar tlc2.TLC -h 2>&1 | head -2 || true
+
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: tlc-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: tlc-cargo-
+
+      - name: Build kripke and kripke-oracle
+        run: cargo build --release --locked -p kripke -p kripke-oracle
+
+      # Verdict, violated name, counts and depth of each model of
+      # tests/specs, TLC's against kripke's.
+      - name: The models of tests/specs against TLC
+        env:
+          KRIPKE_TLC_JAR: ${{ github.workspace }}/deps/tla2tools.jar
+          KRIPKE_TLC_CLASS_PATH: ${{ github.workspace }}/deps/modules.jar
+        run: scripts/specs-tlc.sh
+
+      # The tests that skip without the jar: kripke's front end against
+      # SANY's export of every module of tests/specs and of the examples,
+      # and the modules SANY finds in a library.
+      - name: The front end against SANY
+        env:
+          KRIPKE_TLC_JAR: ${{ github.workspace }}/deps/tla2tools.jar
+          KRIPKE_CORPUS_EXAMPLES: ${{ github.workspace }}/corpus-examples
+          KRIPKE_TLA_LIBRARY: ${{ github.workspace }}/deps/community:${{ github.workspace }}/deps/tlapm-main/library
+        run: cargo test --locked -p kripke-syntax -p kripke-sany

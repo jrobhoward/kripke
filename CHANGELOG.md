@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A nightly CI job with Java (`.github/workflows/tlc.yml`): TLC's newest
+  build run on the models of `tests/specs` and kripke compared with it
+  (`scripts/specs-tlc.sh`, `corpus/specs.toml`: 75 models, all TLC's
+  verdict, counts and depth with TLC 2026.02.28 on 2026-11-28), and the
+  tests that compare kripke's front end with SANY, which skip where there
+  is no jar. Until now no CI job ran TLC or SANY.
 - `SECURITY.md` (what a specification can do when checked: read and write
   the files its Json operators name, read the environment, never run a
   process; what counts as a vulnerability and where it is reported),

@@ -1,0 +1,289 @@
+# The models of tests/specs as a corpus for kripke-oracle: TLC run on them,
+# and kripke compared with it (scripts/specs-tlc.sh, the nightly CI job).
+# Each configuration with the options crates/kripke/tests/cli.rs gives it
+# (`-deadlock`, `-continue`); the configurations it runs only with options
+# of kripke's own, or of one test's making, are left out, and so is
+# `Configured`, which reads a Java property TLC has to be started with.
+# KRIPKE_CORPUS_SPECS names the directory, or `--root`, as an absolute
+# path: the checkers run in each specification's directory.
+
+name = "specs"
+root_env = "KRIPKE_CORPUS_SPECS"
+
+[[group]]
+dir = "."
+spec = "ActionArgs.tla"
+configs = ["ActionArgs"]
+
+[[group]]
+dir = "."
+spec = "Aliased.tla"
+configs = ["Aliased"]
+
+[[group]]
+dir = "."
+spec = "Applied.tla"
+configs = ["Applied"]
+
+[[group]]
+dir = "."
+spec = "Asserted.tla"
+configs = ["Asserted"]
+
+[[group]]
+dir = "."
+spec = "Assumptions.tla"
+configs = ["Assumptions"]
+
+[[group]]
+dir = "."
+spec = "Bagged.tla"
+configs = ["Bagged"]
+
+[[group]]
+dir = "."
+spec = "Branches.tla"
+configs = ["Branches"]
+
+[[group]]
+dir = "."
+spec = "ByConstant.tla"
+configs = ["ByConstant"]
+
+[[group]]
+dir = "."
+spec = "Continued.tla"
+configs = ["Continued"]
+options = ["-continue"]
+
+[[group]]
+dir = "."
+spec = "Counter.tla"
+configs = ["Counter", "CounterNoInit", "CounterSmall"]
+
+[[group]]
+dir = "."
+spec = "Deep.tla"
+configs = ["Deep"]
+
+[[group]]
+dir = "."
+spec = "Detect.tla"
+configs = ["Detect"]
+
+[[group]]
+dir = "."
+spec = "Enabled.tla"
+configs = ["Enabled"]
+
+[[group]]
+dir = "."
+spec = "Environ.tla"
+configs = ["Environ"]
+
+[[group]]
+dir = "."
+spec = "Exits.tla"
+configs = ["Exits"]
+
+[[group]]
+dir = "."
+spec = "FairNext.tla"
+configs = ["FairNext", "FairNextFails"]
+
+[[group]]
+dir = "."
+spec = "FilterBuilt.tla"
+configs = ["FilterBuilt"]
+
+[[group]]
+dir = "."
+spec = "Filters.tla"
+configs = ["Filters"]
+
+[[group]]
+dir = "."
+spec = "Forms.tla"
+configs = ["Forms"]
+options = ["-deadlock"]
+
+[[group]]
+dir = "."
+spec = "Graphed.tla"
+configs = ["Graphed"]
+
+[[group]]
+dir = "."
+spec = "Hypothesis.tla"
+configs = ["Hypothesis", "HypothesisRecurs"]
+
+[[group]]
+dir = "."
+spec = "InitTail.tla"
+configs = ["InitTail"]
+
+[[group]]
+dir = "."
+spec = "Instance.tla"
+configs = ["Instance"]
+
+[[group]]
+dir = "."
+spec = "Lemmas.tla"
+configs = ["Lemmas"]
+
+[[group]]
+dir = "."
+spec = "Leveled.tla"
+configs = ["Leveled"]
+
+[[group]]
+dir = "."
+spec = "Live.tla"
+configs = ["LiveBelow", "LiveCycle", "LiveFlips", "LiveLeads", "LiveLeadsUnfair", "LiveStart", "LiveStays", "LiveStrongSettle", "LiveUnfair", "LiveWeak", "LiveWraps"]
+
+[[group]]
+dir = "."
+spec = "LiveSym.tla"
+configs = ["LiveSym"]
+
+[[group]]
+dir = "."
+spec = "MadeStrings.tla"
+configs = ["MadeStrings"]
+
+[[group]]
+dir = "."
+spec = "Odometer.tla"
+configs = ["Odometer"]
+
+[[group]]
+dir = "."
+spec = "OpArgs.tla"
+configs = ["OpArgs"]
+
+[[group]]
+dir = "."
+spec = "Overrides.tla"
+configs = ["Overrides", "OverridesPicked"]
+
+[[group]]
+dir = "."
+spec = "Passed.tla"
+configs = ["Passed"]
+
+[[group]]
+dir = "."
+spec = "Pointwise.tla"
+configs = ["Pointwise", "PointwiseMissing"]
+
+[[group]]
+dir = "."
+spec = "Positional.tla"
+configs = ["Positional"]
+
+[[group]]
+dir = "."
+spec = "Postcondition.tla"
+configs = ["Postcondition", "PostconditionFalse"]
+
+[[group]]
+dir = "."
+spec = "Randomized.tla"
+configs = ["Randomized"]
+
+[[group]]
+dir = "."
+spec = "Rebuild.tla"
+configs = ["Rebuild", "RebuildDeadlock"]
+
+[[group]]
+dir = "."
+spec = "Recursive.tla"
+configs = ["Recursive"]
+
+[[group]]
+dir = "."
+spec = "Refine.tla"
+configs = ["Refine", "RefineWrapped"]
+
+[[group]]
+dir = "."
+spec = "Reinit.tla"
+configs = ["Reinit"]
+
+[[group]]
+dir = "."
+spec = "Replaced.tla"
+configs = ["Replaced"]
+
+[[group]]
+dir = "."
+spec = "Revision.tla"
+configs = ["Revision"]
+options = ["-deadlock"]
+
+[[group]]
+dir = "."
+spec = "Scoped.tla"
+configs = ["Scoped"]
+
+[[group]]
+dir = "."
+spec = "Shapes.tla"
+configs = ["Shapes"]
+
+[[group]]
+dir = "."
+spec = "Shown.tla"
+configs = ["ShownAlias"]
+
+[[group]]
+dir = "."
+spec = "SimInitial.tla"
+configs = ["SimInitial"]
+
+[[group]]
+dir = "."
+spec = "SimLive.tla"
+configs = ["SimLiveHolds"]
+
+[[group]]
+dir = "."
+spec = "SpecInstance.tla"
+configs = ["SpecInstance"]
+
+[[group]]
+dir = "."
+spec = "Strings.tla"
+configs = ["Strings"]
+
+[[group]]
+dir = "."
+spec = "Symmetric.tla"
+configs = ["Symmetric"]
+
+[[group]]
+dir = "."
+spec = "SymmetryUnion.tla"
+configs = ["SymmetryUnion"]
+
+[[group]]
+dir = "."
+spec = "Unions.tla"
+configs = ["Unions", "UnionsMixed"]
+
+[[group]]
+dir = "."
+spec = "Viewed.tla"
+configs = ["Viewed"]
+
+[[group]]
+dir = "."
+spec = "Wrap.tla"
+configs = ["Wrap"]
+
+[[group]]
+dir = "."
+spec = "Wrapped.tla"
+configs = ["Wrapped"]

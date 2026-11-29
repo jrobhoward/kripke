@@ -18,7 +18,7 @@ The single plan for remaining work: what is left, in what order, and which part 
 
 | Name | Where | Used from |
 | --- | --- | --- |
-| `specs` | `tests/specs/` in this repository: small models written for one feature each (`Counter`, `Shapes`); `scripts/sany-fixtures.sh` writes their SANY exports for kripke-sany's tests | F1 |
+| `specs` | `tests/specs/` in this repository: small models written for one feature each (`Counter`, `Shapes`); `scripts/sany-fixtures.sh` writes their SANY exports for kripke-sany's tests; `corpus/specs.toml` is its manifest for `kripke-oracle` (75 models), run against TLC's newest build each night | the tests, `scripts/specs-tlc.sh` |
 | `bulkhead` | a bulkhead checkout's `docs/tla/` and `spikes/s12`, `s16`, `s20`, named by `KRIPKE_CORPUS_BULKHEAD` (not copied); tests that read it skip, saying so, when it is unset; `corpus/bulkhead.toml` is its manifest for `kripke-oracle` (129 models) | C1, O1b |
 | `examples` | a checkout of [tlaplus/Examples](https://github.com/tlaplus/Examples) (MIT), named by `KRIPKE_CORPUS_EXAMPLES`: 83 specifications its CI checks, each with a `manifest.json` giving each model's `mode`, `result`, `distinctStates`, `totalStates`, `stateDepth` and `runtime` as TLC found them | X1 |
 
@@ -50,7 +50,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 
 - **RC9 Specifications from outside both test suites** (M, with machine time). Kripke was fixed against both test suites model by model, so their pass rates say little about the next specification. A third set, not looked at before the tree is frozen for it: public specifications with configurations from outside tlaplus/Examples (a list to make; each project's license read before its files are kept anywhere), run with TLC through `kripke-oracle`, then with kripke. Exit: no panic, and no result that differs from TLC's without a cause in DESIGN.md's "Differences from TLC"; the refusals counted by cause and ranked into E2; README's "Status" gives the counts.
 - **RC10 One worker and many, on a public suite** (S, machine time). That a result does not depend on the number of workers is one of README's claims. `check____workers_and_batches____give_one_workers_results` tests it on small models, and the examples are compared with their manifests at 8 workers; to do: the quick models of tlaplus/Examples at 1 and at 8 workers against each other, counts, depth and the counterexample's states.
-- **RC11 TLC in CI** (S). No CI job has Java, so the tests that compare with SANY and with TLC (`kripke-syntax/tests/sany.rs`, the oracle on `tests/specs`) run only where `KRIPKE_TLC_JAR` is set, on one machine. A nightly job that downloads TLC's release jar and runs them; then the same with TLC's newest release, every comparison so far being with 2026.02.28.
 
 ## From 0.9 to 1.0
 
@@ -60,7 +59,7 @@ Exit: each item below done, or moved to a later section with its reason; `script
 - **No open wrong answer.** No report open of a verdict, count, depth or counterexample that differs from TLC's without a recorded cause, and none of a crash.
 - **The nightly jobs** (the examples, the fuzz targets, TLC in CI) pass, each failure in the period explained.
 - **An upgrade.** A run checkpointed by one 0.9 release and recovered by the next (DESIGN.md, "What a release keeps").
-- **TLC's newest release** compared on both test suites.
+- **TLC's newest release** compared on the test suites: the nightly TLC job does it for `tests/specs` and for the front end; the examples' recorded results are those of the TLC their manifests were made with.
 - **Decisions closed.** crates.io and binaries ("Open decisions"), and whether the SANY path stays for anything but tests (P1).
 
 Work in the period, in this order: reports; what RC9's set and reports find refused, by count (E2); the comparisons at longer limits (X1, X2); then code health (R4, R5, R7), which changes no behavior and is easier to review once reports have slowed. A feature enters only when a report asks for it and the decision that left it out is reopened: `-tool`, through which the VS Code extension drives TLC, is the likeliest (not planned, 2026-11-27).
