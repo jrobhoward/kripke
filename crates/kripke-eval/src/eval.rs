@@ -2831,15 +2831,23 @@ impl Model {
     ) -> Result<Option<Value<'v>>, Fail> {
         // Each variable with its domain: `f[n \in Nat, v \in S]` is applied
         // to a pair, each part in its own domain.
-        let mut vars: Vec<(ParamId, &Expr)> = Vec::new();
+        // A tuple pattern (`<<k, l>> \in S`) takes one part, an element
+        // of its set, whose components its names are.
+        let mut vars: Vec<(&[ParamId], bool, &Expr)> = Vec::new();
         for bound in bounds {
             let Some(domain) = &bound.domain else {
                 return Ok(None);
             };
             if bound.tuple {
-                return Ok(None);
+                vars.push((&bound.params, true, domain));
+            } else {
+                vars.extend(
+                    bound
+                        .params
+                        .iter()
+                        .map(|p| (std::slice::from_ref(p), false, domain)),
+                );
             }
-            vars.extend(bound.params.iter().map(|&p| (p, domain)));
         }
         let parts: Vec<Value<'v>> = match (vars.len(), arg) {
             (0, _) => return Ok(None),
@@ -2854,19 +2862,30 @@ impl Model {
             None => env,
         };
         let value = (|| {
-            for (&(p, domain), &part) in vars.iter().zip(&parts) {
+            for (&(names, pattern, domain), &part) in vars.iter().zip(&parts) {
                 let set = self.eval(domain, inner, ctx)?;
-                if !contains(&set, &part, env.arena()).map_err(|e| EvalError::value(&e, loc))? {
-                    return Err(EvalError::raised(
+                let outside = || {
+                    EvalError::raised(
                         format!(
                             "attempted to apply {label} to {}, which is not in its domain",
                             arg.show(&self.symbols)
                         ),
                         loc,
                         Raised::Evaluator,
-                    ));
+                    )
+                };
+                if !contains(&set, &part, env.arena()).map_err(|e| EvalError::value(&e, loc))? {
+                    return Err(outside());
                 }
-                inner = inner.bind(p, Binding::Value(part));
+                match (pattern, part, names) {
+                    (true, Value::Tuple(items), _) if items.len() == names.len() => {
+                        for (&p, &item) in names.iter().zip(items) {
+                            inner = inner.bind(p, Binding::Value(item));
+                        }
+                    }
+                    (false, _, &[p]) => inner = inner.bind(p, Binding::Value(part)),
+                    _ => return Err(outside()),
+                }
             }
             self.eval(arg_expr(body_arg)?, inner, ctx)
         })();

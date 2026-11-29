@@ -1147,6 +1147,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A function over a set that cannot be listed whose bounds include a tuple
+  pattern (`f[i \in Int, <<k, l>> \in Int \X Int] == ...`) is applied,
+  where kripke ended with `internal: a function's bounds changed` (TLC's
+  test model `test10`).
 - `\exists` and `\forall` are read, as `\E` and `\A`, and so is the infix
   operator `!!`; the parser refused all three (TLC's test models `test7`
   and `test44`).

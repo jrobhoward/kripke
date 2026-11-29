@@ -4,6 +4,8 @@ EXTENDS Integers, Sequences, FiniteSets, TLC, Bags
 
 Inc(x) == x + 1
 a !! b == <<a, b>>
+Lazy3[i, j \in Int, <<k, l>> \in Int \X Int, m \in {5, 7, 8}] == i + j + k + l + m
+LazyPair[<<k, l>> \in Nat \X Nat] == k * l
 Twice(F(_), x) == F(F(x))
 Fact[n \in Nat] == IF n = 0 THEN 1 ELSE n * Fact[n - 1]
 RECURSIVE Sum(_)
@@ -112,6 +114,10 @@ ASSUME (CHOOSE x \in {1, 2, 3} : x > 2) = 3
 ASSUME Twice(Inc, 1) = 3
 ASSUME Twice(LAMBDA y : y * 2, 3) = 12
 ASSUME Sum({1, 2, 3}) = 6
+\* Functions over sets that cannot be listed, applied without being made,
+\* with tuple patterns among their bounds.
+ASSUME Lazy3[1, 2, <<3, 4>>, 5] = 15 /\ Lazy3[<<1, 2, <<3, 4>>, 5>>] = 15
+ASSUME LazyPair[<<3, 4>>] = 12
 \* `\exists` and `\forall`, as SANY reads them, and the infix `!!`.
 ASSUME \exists i \in {1, 2, 3} : i = 2
 ASSUME \forall i \in {1, 2, 3} : \exists j \in {i} : j > 0
