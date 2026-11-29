@@ -2776,6 +2776,23 @@ fn kripke____enabled_of_an_instance_whose_variables_are_one____each_is_its_own_a
     );
 }
 
+#[test]
+fn kripke____definition_that_is_a_variable_on_the_left_of_an_equation____is_assigned_as_tlc() {
+    let out = kripke_in("assigned", "Named");
+
+    // TLC 2026.02.28 (2026-11-29).
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("13 states generated, 6 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+    assert!(
+        text.contains("The depth of the complete state graph search is 4."),
+        "{text}"
+    );
+}
+
 /// A release build's limits on an expression's depth and height are those
 /// its 64 MB threads hold; a debug build's frames are several times larger,
 /// so its limits are lower, and it refuses what a release build checks.

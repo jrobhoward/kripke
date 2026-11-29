@@ -1149,6 +1149,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A definition that is a variable, on the left of an equation that gives
+  the variable its value (`a == x'` then `a = x + 1`; `c == x` then `c' =
+  2` or, in the initial predicate, `c = 0`), is followed to the variable,
+  as TLC follows it; kripke reported the variable read before it had a
+  value. TLC's test models `coverage.C` and `CoverageStatistics` give
+  TLC's counts.
 - A configuration that replaces a declared constant by a definition which
   reads a variable (`CONSTANT K <- Now`, `Now == x`) is refused in TLC's
   words (`The configuration file substitutes constant K with non-constant

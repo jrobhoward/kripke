@@ -446,6 +446,11 @@ impl Model {
         {
             return self.target_expr(e, mode, env.at(captured));
         }
+        // A definition that is a variable, primed or not (`a == x'`, then
+        // `a = x + 1`), as TLC's `getPrimedVar` follows it.
+        if let Some(body) = self.named_body(lhs) {
+            return self.target_expr(body, mode, env);
+        }
         let var = match mode {
             Mode::Init => lhs,
             Mode::Next(_) => match lhs.as_apply()? {
@@ -456,10 +461,27 @@ impl Model {
         self.variable_slot(var, env)
     }
 
+    /// The body of the definition `e` names, when `e` is a user's
+    /// definition without parameters that the configuration does not
+    /// replace and no `RECURSIVE` statement names.
+    fn named_body<'a>(&'a self, e: &'a Expr) -> Option<&'a Expr> {
+        match e.as_apply()? {
+            (OpRef::Def(d), [], _) if self.plain_def(d) => {
+                let def = self.spec.def(d);
+                (def.params.is_empty() && !def.recursive).then_some(&def.body)
+            }
+            _ => None,
+        }
+    }
+
     /// The state variable `var` is, following substitutions: a variable of
     /// the root module, or an instantiated module's variable substituted
     /// by one.
     fn variable_slot<'a>(&'a self, var: &'a Expr, env: Env<'_, 'a, '_>) -> Option<usize> {
+        // A definition that is a variable (`c == x`, then `c' = TRUE`).
+        if let Some(body) = self.named_body(var) {
+            return self.variable_slot(body, env);
+        }
         match var.as_apply()? {
             (OpRef::Decl(d), [], _) => match self.substitution(d, env) {
                 // An instance's variable that is substituted: in an
