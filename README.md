@@ -16,7 +16,7 @@ kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
 ## What it does
 
 - **Checks TLA+ specifications as TLC does.** Invariants, `[][A]_v` properties, deadlock, constraints, `SYMMETRY`, `VIEW`, `ALIAS`, `ASSUME`, `POSTCONDITION`, and temporal properties (`[]`, `<>`, `~>`, `WF`, `SF`) under the specification's fairness, exhaustively or by random simulation (`-simulate`). Its verdicts, counts, depths and counterexamples are TLC's on the models compared so far, with a short list of differences kept on purpose ([DESIGN.md, "Differences from TLC"](docs/DESIGN.md#differences-from-tlc)).
-- **Runs as fast as TLC or faster.** Level with TLC on some models, about twice its pace on the longest run measured, in a fraction of its memory ([measured](#measured)).
+- **Runs faster than TLC on several workers.** 1.5 to 1.7 times TLC's pace on tlaplus/Examples' models at 8 and 16 workers, in a fraction of its memory, and 2.2 to 3.8 times on the runs of hundreds of millions and billions of states measured; level with TLC at one worker ([measured](#measured)).
 - **Survives long runs.** The set of seen states and the trace log go to disk once memory is spent, checkpoints cost a fraction of a second, and `-recover` resumes a run with its uninterrupted results. Fingerprints are wide enough that a run of billions of states shouldn't need to be repeated with another seed.
 - **Shows search progress.** `-tui` draws the pace, the queue, each level's states and the time it took, memory, disk and CPU, then the result and its counterexample. The shape of the levels is a visualization/estimation of progress during the breadth-first search:
   - the state space may still be widening as new states are discovered
@@ -45,7 +45,7 @@ Three checkers for the same specifications. TLC is the reference implementation,
 
 - **TLC** when correctness matters most. It is the reference, and people have relied on it for over 25 years; its answer defines a correct one. Also when a specification uses a part of TLA+ or an option the others refuse, when the check is spread over several machines, or when the Toolbox or the VS Code extension drives it. A result from kripke or manyan that matters is worth confirming with TLC where TLC can finish the run.
 - **Manyan** when speed matters most and the state space fits in memory. It was the fastest of the three on every model all three were timed on, about 1.2 to 1.4 times kripke's pace.
-- **Kripke** for the runs between: hundreds of millions to billions of states that outgrow memory and last hours, at up to about twice TLC's pace, with cheap checkpoints, a collision estimate small enough to trust one run, and the same counts and counterexample at any number of workers. It is the youngest of the three and has been compared with TLC on its own test models, tlaplus/Examples and the models it was written for only.
+- **Kripke** for the runs between: hundreds of millions to billions of states that outgrow memory and last hours, at 2.2 to 3.8 times TLC's pace on the two such runs measured, with cheap checkpoints, a collision estimate small enough to trust one run, and the same counts and counterexample at any number of workers. It is the youngest of the three and has been compared with TLC on its own test models, tlaplus/Examples and the models it was written for only.
 
 | | TLC | manyan | kripke |
 | --- | --- | --- | --- |
@@ -66,17 +66,19 @@ Manyan's column is from its README, manual and `docs/optimizations.md` as read o
 
 All on one machine: AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe. [BASELINE.md](docs/BASELINE.md) has every row with its date and load. The models are [tlaplus/Examples](https://github.com/tlaplus/Examples)'; both checkers gave the same verdict and counts on each.
 
-| Model | Workers | TLC | kripke |
-| --- | --- | --- | --- |
-| `MCBoulanger` | 1 | 320.5 s, 9.11 GB | 310.8 s, 0.50 GB |
-| `ElevatorSafetyMedium`, 18 million distinct states | 1 | 977.1 s, 4.85 GB | 966.9 s, 0.90 GB |
-| `ElevatorSafetyMedium` | 16 | 87.8 s, 10.20 GB | 75.2 s, 1.02 GB |
-| `MultiPaxos_MC`, 37 million distinct states under `SYMMETRY` | 16 | 7 min 36 s, 10.87 GB | 4 min 26 s, 4.4 GB |
-| `EWD998` with three nodes, a liveness property | 8 | 49.5 s, 6.05 GB | 28.5 s, 0.72 GB |
+| Model | Workers | TLC | kripke | TLC's time over kripke's |
+| --- | --- | --- | --- | --- |
+| `MultiPaxos_MC`, 37 million distinct states under `SYMMETRY` | 16 | 7 min 36 s, 10.87 GB | 4 min 26 s, 4.4 GB | 1.7 |
+| `EWD998` with three nodes, a liveness property | 8 | 49.5 s, 6.05 GB | 28.5 s, 0.72 GB | 1.7 |
+| `ElevatorSafetyMedium`, 18 million distinct states | 16 | 87.8 s, 10.20 GB | 57.5 s, 0.99 GB | 1.5 |
+| `ElevatorSafetyMedium` | 1 | 977.1 s, 4.85 GB | 966.9 s, 0.90 GB | 1.0 |
+| `MCBoulanger` | 1 | 320.5 s, 9.11 GB | 310.8 s, 0.50 GB | 1.0 |
 
-The first four rows are from the idle machine on 2026-11-26 and 27, kripke's builds profile-guided; the last from a shared machine on 2026-11-28. Kripke is level with TLC where a run is all evaluation on one worker, ahead where workers, symmetry or the liveness check count, and takes a fraction of the memory throughout.
+TLC's runs, and kripke's of `MultiPaxos_MC` and at one worker, are from the idle machine on 2026-11-26 and 27; kripke's of `ElevatorSafetyMedium` at 16 workers from the idle machine on 2026-11-28; both runs of `EWD998` from a shared machine on 2026-11-28. Kripke's builds are profile-guided. Kripke is level with TLC where a run is all evaluation on one worker, and ahead where workers, symmetry or the liveness check count. TLC's memory is mostly the heap the JVM is given: `EWD998` also ran in 810 MB under `-Xmx600m`.
 
-The longest run so far is of a model from outside this repository: 5.79 billion distinct states, 16 h 02 min for TLC on 12 workers and 7 h 05 min for kripke on 16, a kill and a recovery included. Kripke found 2.2 times as many distinct states a minute as TLC at the same point of the search; TLC's estimate of a fingerprint collision was 1.3 and kripke's 4.3 × 10⁻⁷; kripke's disk use peaked at 182 GB, most of it the trace log at 21 bytes a state (BASELINE.md, "Phase 2's exit run"). The three checkers were timed together on that project's models (BASELINE.md, "Three checkers"): manyan fastest, kripke at 1.2 to 1.4 times its time, TLC at 2.3 times and more.
+The longer runs so far are of models from outside this repository, those of the project kripke was written for. On one of 289 million distinct states, at 16 workers each, TLC took 31 min 23 s and kripke 8 min 20 s, 3.8 times faster, in 19.80 GB against TLC's 15.43 GB (BASELINE.md, "Three checkers"). On one of 5.79 billion, TLC took 16 h 02 min on 12 workers and kripke 7 h 05 min on 16, a kill and a recovery included; kripke found 2.2 times as many distinct states a minute as TLC at the same point of the search; TLC's estimate of a fingerprint collision was 1.3 and kripke's 4.3 × 10⁻⁷; kripke's disk use peaked at 182 GB, most of it the trace log at 21 bytes a state (BASELINE.md, "Phase 2's exit run"). The three checkers were timed together on that project's models: manyan fastest, kripke at 1.2 to 1.4 times its time, TLC at 2.3 times and more.
+
+The gain is largest where most successors are new states and each changes few of many variables. That project's models have 20 to 30 variables, an action changes one or two, and each distinct state is generated about 1.5 times. Kripke reuses the parent's hash of every unchanged variable and queues a row of indices, so the search's own work, where kripke is fastest, is a larger share of the run. `MCBoulanger` and `ElevatorSafetyMedium` generate each distinct state 7 to 8 times and spend most of their time evaluating actions and invariants, where kripke's interpreter is level with TLC's. Past memory, TLC's seen set and queue go to disk and each checkpoint pauses its search for about a minute; the tlaplus/Examples runs above are too small to reach that.
 
 Not every state space favors kripke. On a deep, narrow one such as the Towers of Hanoi, where each level holds a few hundred states, TLC's workers do not wait for each other at the end of a level and finish sooner (14 disks: 11 s against kripke's 15, 2026-11-25); they also find a longer solution than the shortest, which kripke's level-by-level search always gives ([Hanoi tutorial](docs/tutorials/hanoi.md#what-the-level-by-level-search-buys)).
 
