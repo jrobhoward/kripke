@@ -2183,6 +2183,27 @@ fn kripke____enabled_among_a_specifications_initial_conjuncts____is_of_the_state
 }
 
 #[test]
+fn kripke____file_named_otherwise_than_its_module____is_refused_in_sanys_words() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("C.tla"),
+        "---- MODULE Other ----\nVARIABLE x\nInit == x = 0\nNext == x' = x\n====\n",
+    )
+    .unwrap();
+
+    let got = kripke_with_cfg(dir.path(), "INIT Init\nNEXT Next\n");
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(150), "{text}");
+    assert!(
+        text.contains(
+            "File name 'C' does not match the name 'Other' of the top level module it contains."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____configuration_that_does_not_parse____names_the_file_with_tlcs_status() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("C.tla"), SMALL).unwrap();

@@ -965,6 +965,15 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
     let root = modules
         .next()
         .ok_or_else(|| format!("{}: no module", spec.display()))?;
+    // SANY's rule, in its words: a file holds the module of its name.
+    if let Some(stem) = spec.file_stem().and_then(|s| s.to_str())
+        && stem != root.name
+    {
+        return Err(format!(
+            "File name '{stem}' does not match the name '{}' of the top level module it contains.",
+            root.name
+        ));
+    }
     let beside: Vec<kripke_syntax::Module> = modules.collect();
     let mut places = vec![spec.parent().map(Path::to_owned).unwrap_or_default()];
     places.extend(library());
