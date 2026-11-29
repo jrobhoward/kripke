@@ -2670,6 +2670,33 @@ fn kripke____recursive_definition_without_parameters____is_an_error_not_an_abort
     assert!(text.contains("operators applied more than "), "{text}");
 }
 
+#[test]
+fn kripke____recursion_through_a_replacement_of_the_configuration____is_an_error_not_an_abort() {
+    let dir = repo().join("crates/kripke/tests/recursion");
+    // An action replaced, which the walk of the initial predicate expands,
+    // and a definition replaced that is evaluated to a value.
+    for cfg in ["Cyclic.cfg", "CyclicValue.cfg"] {
+        let meta = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.join(cfg))
+            .arg("-metadir")
+            .arg(meta.path())
+            .arg(dir.join("Cyclic.tla"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap();
+
+        let text = stdout(&out);
+        assert_eq!(out.status.code(), Some(75), "{cfg}\n{text}");
+        assert!(
+            text.contains("a recursion that would overflow the stack"),
+            "{cfg}\n{text}"
+        );
+    }
+}
+
 /// A release build's limits on an expression's depth and height are those
 /// its 64 MB threads hold; a debug build's frames are several times larger,
 /// so its limits are lower, and it refuses what a release build checks.

@@ -18,7 +18,7 @@ use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef, ParamId};
 use kripke_value::{Bump, Value, elements, elements_in_tlc_order, for_each_combination, tlc_eq};
 
 use crate::error::{EvalError, Fail, Raised};
-use crate::eval::{Binding, Ctx, Env, Frames, Vars};
+use crate::eval::{Binding, Ctx, Depth, Env, Frames, Vars};
 use crate::model::Model;
 use crate::split::Action;
 
@@ -698,6 +698,7 @@ impl Model {
                     // action, say): walked as the definition is.
                     if let Some(x) = self.declared_op(*d, env) {
                         let def = self.spec.def(x);
+                        let _depth = Depth::enter(loc)?;
                         let mark = env.mark();
                         let walked = self
                             .bind_args(&def.params, args, env, Self::ctx(mode, part), loc)
@@ -713,6 +714,11 @@ impl Model {
                         &self.overrides[d.index()] =>
                 {
                     let def = self.spec.def(*other);
+                    // Counted as an application is: a replacement that names
+                    // what it replaces (`Init <- MCInit`, `MCInit` using
+                    // `Init`) and a recursive action recurse here, and the
+                    // continuation runs on this frame's stack.
+                    let _depth = Depth::enter(loc)?;
                     let mark = env.mark();
                     let walked = self
                         .bind_args(&def.params, args, env, Self::ctx(mode, part), loc)
@@ -722,6 +728,11 @@ impl Model {
                 }
                 (OpRef::Def(d), _) if self.expands(*d, args) => {
                     let def = self.spec.def(*d);
+                    // Counted as an application is: a replacement that names
+                    // what it replaces (`Init <- MCInit`, `MCInit` using
+                    // `Init`) and a recursive action recurse here, and the
+                    // continuation runs on this frame's stack.
+                    let _depth = Depth::enter(loc)?;
                     let mark = env.mark();
                     let walked = self
                         .bind_args(&def.params, args, env, Self::ctx(mode, part), loc)

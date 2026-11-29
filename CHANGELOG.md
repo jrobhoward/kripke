@@ -1136,6 +1136,15 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A configuration whose replacement names what it replaces (`Init <-
+  MCInit` with `MCInit == Init /\ ...`, `vars <- MoreVars`) is an
+  evaluation error naming the recursion, where kripke overflowed its
+  stack and aborted; TLC reports its own stack's overflow. Found on TLC's
+  test model `CyclicRedefineVars`.
+- Bags' `IsABag` is TLC's Java override's: TRUE of a function whose values
+  are all positive integers, FALSE of anything else, where evaluating the
+  module's definition failed on a value that is no bag (11 probes against
+  TLC 2026.02.28 and 2026.11.28; TLC's test model `BagsTest`).
 - A debug build refuses an expression more than 1,000 operators high
   (`1 + 1 + ...`), where it overflowed its stack on one of 2,500; a release
   build checks one of 10,000, as before.

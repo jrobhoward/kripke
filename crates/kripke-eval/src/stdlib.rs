@@ -35,6 +35,8 @@ pub(crate) enum StdOp {
     SelectSeq,
     IsFiniteSet,
     Cardinality,
+    /// Bags' `IsABag(B)`, as TLC's Java override decides it.
+    IsABag,
     SingletonFn,
     Merge,
     Print,
@@ -97,6 +99,7 @@ impl StdOp {
             ("SelectSeq", 2) => Self::SelectSeq,
             ("IsFiniteSet", 1) => Self::IsFiniteSet,
             ("Cardinality", 1) => Self::Cardinality,
+            ("IsABag", 1) => Self::IsABag,
             (":>", 2) => Self::SingletonFn,
             ("@@", 2) => Self::Merge,
             ("Print", 2) => Self::Print,
@@ -284,6 +287,13 @@ pub(crate) fn apply<'v>(
             }
         }
         StdOp::IsFiniteSet => Value::Bool(cardinality(a(0)?).is_ok_and(|n| n.is_some())),
+        // TLC's override (probed on 2026.02.28 and 2026.11.28): a function
+        // whose values are all positive integers, and FALSE for anything
+        // else, where the module's definition (`B \in [DOMAIN B -> ...]`)
+        // fails on a value that is no function or holds no numbers.
+        StdOp::IsABag => Value::Bool(a(0)?.pairs().is_some_and(|mut pairs| {
+            pairs.all(|(_, count)| matches!(count, Value::Int(n) if n > 0))
+        })),
         StdOp::Cardinality => {
             // Of a value that is no set, or a set that cannot be counted:
             // TLC's one message.

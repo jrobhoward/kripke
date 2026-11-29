@@ -1,6 +1,6 @@
 ---- MODULE Holds ----
 \* Each assumption is true in TLC 2026.02.28 too (crates/kripke/tests/expressions.rs).
-EXTENDS Integers, Sequences, FiniteSets, TLC
+EXTENDS Integers, Sequences, FiniteSets, TLC, Bags
 
 Inc(x) == x + 1
 Twice(F(_), x) == F(F(x))
@@ -111,4 +111,11 @@ ASSUME (CHOOSE x \in {1, 2, 3} : x > 2) = 3
 ASSUME Twice(Inc, 1) = 3
 ASSUME Twice(LAMBDA y : y * 2, 3) = 12
 ASSUME Sum({1, 2, 3}) = 6
+\* Bags: IsABag as TLC's Java override decides it, FALSE where the module's
+\* definition fails.
+ASSUME IsABag(SetToBag({1, 2}))
+ASSUME IsABag(<<1, 2>>) /\ IsABag(<<>>) /\ IsABag([a |-> 1, b |-> 2])
+ASSUME IsABag([i \in {5, 7} |-> i])
+ASSUME ~IsABag(<<0>>) /\ ~IsABag([a |-> "x"])
+ASSUME ~IsABag(TRUE) /\ ~IsABag(3) /\ ~IsABag({1}) /\ ~IsABag("s")
 ====

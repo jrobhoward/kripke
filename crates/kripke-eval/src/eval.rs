@@ -534,11 +534,11 @@ pub fn set_thread_stack(bytes: usize) {
 }
 
 /// One level of [`MAX_DEPTH`], left when dropped.
-struct Depth;
+pub(crate) struct Depth;
 
 impl Depth {
     #[inline]
-    fn enter(loc: Option<&Loc>) -> Result<Self, Fail> {
+    pub(crate) fn enter(loc: Option<&Loc>) -> Result<Self, Fail> {
         let here = stack_place();
         let n = DEPTH.get() + 1;
         let mut stack = STACK.get();
@@ -1173,7 +1173,10 @@ impl Model {
                 }
                 match &self.constants[d.index()] {
                     Some(ConstBinding::Value(v)) if args.is_empty() => Ok(*v),
-                    Some(ConstBinding::Def(other)) => self.apply_def(*other, args, env, ctx, loc),
+                    Some(ConstBinding::Def(other)) => {
+                        let _depth = Depth::enter(loc)?;
+                        self.apply_def(*other, args, env, ctx, loc)
+                    }
                     Some(ConstBinding::Table(t)) => self.apply_table(t, args, env, ctx, loc),
                     Some(ConstBinding::Value(_)) => Err(EvalError::eval(
                         format!("constant {} takes no arguments", decl.name),
@@ -1355,7 +1358,13 @@ impl Model {
                     loc,
                 )),
                 Override::Table(t) => self.apply_table(t, args, env, ctx, loc),
-                Override::Def(other) => self.apply_def(*other, args, env, ctx, loc),
+                // Counted: a replacement may name what it replaces
+                // (`vars <- MCVars`, `MCVars == <<vars, z>>`), which no
+                // `RECURSIVE` statement declares.
+                Override::Def(other) => {
+                    let _depth = Depth::enter(loc)?;
+                    self.apply_def(*other, args, env, ctx, loc)
+                }
             };
         }
         if let Some(op) = self.std_ops[d.index()] {
