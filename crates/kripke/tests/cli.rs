@@ -2697,6 +2697,19 @@ fn kripke____recursion_through_a_replacement_of_the_configuration____is_an_error
     }
 }
 
+#[test]
+fn kripke____enabled_of_an_instance_whose_variables_are_one____each_is_its_own_as_tlc() {
+    let out = kripke_in("enabled", "Shared");
+
+    // TLC 2026.02.28 and 2026.11.28: the invariant holds.
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("3 states generated, 2 distinct states found"),
+        "{text}"
+    );
+}
+
 /// A release build's limits on an expression's depth and height are those
 /// its 64 MB threads hold; a debug build's frames are several times larger,
 /// so its limits are lower, and it refuses what a release build checks.

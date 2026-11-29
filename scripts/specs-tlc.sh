@@ -2,8 +2,11 @@
 # TLC run on the models of tests/specs (corpus/specs.toml), and kripke's
 # verdict, violated name, counts and depth compared with what it finds: the
 # comparison with TLC itself, where the tests compare with results written
-# down when they were made. Exits 1 when a model differs. With TLC's newest
-# build, this is how a change of TLC's shows.
+# down when they were made. With TLC's newest build, this is how a change
+# of TLC's shows: each model that differs is compared with
+# corpus/specs-tlc.txt, the differences from the newest build with a known
+# cause, and the script exits 1 on one not listed there, or listed and not
+# found.
 #
 # Usage: scripts/specs-tlc.sh [--help] [KRIPKE]
 #   KRIPKE   the kripke binary (default target/release/kripke)
@@ -37,7 +40,14 @@ if ! grep -q '^kripke against tlc:' "$scratch/log"; then
     exit 1
 fi
 tail -n 1 "$scratch/log"
-if grep -v -e ' same: ' -e '^kripke against tlc:' -e '^corpus ' "$scratch/log" | grep .; then
-    echo "specs-tlc: kripke's results are not TLC's on the models above" >&2
+# Each line not the same, by its model's name and what it is, against the
+# list of those with a known cause.
+key() { sed -E -e 's/^([^ ]+) +(DIFFERENT|NOT COMPARED|MISSING).*/\1 \2/' | LC_ALL=C sort; }
+{ grep -v -e ' same: ' -e '^kripke against tlc:' -e '^corpus ' "$scratch/log" || true; } > "$scratch/got"
+key < "$scratch/got" > "$scratch/got.keys"
+{ tr -d '\r' < corpus/specs-tlc.txt | grep -v -e '^#' -e '^$' || true; } | key > "$scratch/want.keys"
+if ! diff -u "$scratch/want.keys" "$scratch/got.keys"; then
+    echo "specs-tlc: results differ from corpus/specs-tlc.txt (- listed, + found); the lines found:" >&2
+    cat "$scratch/got" >&2
     exit 1
 fi

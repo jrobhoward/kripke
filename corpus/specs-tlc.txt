@@ -1,0 +1,13 @@
+# The models of tests/specs on which kripke's result is not that of TLC's
+# newest build (scripts/specs-tlc.sh), each line as kripke-oracle prints
+# it, after its cause. kripke follows TLC 2026.02.28 (docs/REFERENCES.md),
+# with which all are the same. The script fails on a line not listed here
+# and on a line listed here and not found, so run it with the newest
+# build; with 2026.02.28 these two lines are not found.
+
+# TLC 2026.11.28 prints the subsets of `kSubset(2, 1..4)` sorted, where
+# 2026.02.28 prints them in the order its Java override makes them
+# (`{{1, 2}, {1, 3}, {2, 3}, {1, 4}, ...}`), which the model's assumption
+# of line 37 quotes: with the newest build the assumption is false.
+Overrides DIFFERENT
+OverridesPicked DIFFERENT

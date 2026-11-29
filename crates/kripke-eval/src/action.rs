@@ -462,11 +462,14 @@ impl Model {
     fn variable_slot<'a>(&'a self, var: &'a Expr, env: Env<'_, 'a, '_>) -> Option<usize> {
         match var.as_apply()? {
             (OpRef::Decl(d), [], _) => match self.substitution(d, env) {
-                // Substituted by an expression that is no variable: in an
-                // `ENABLED` walk, the variable's own slot, as TLC.
+                // An instance's variable that is substituted: in an
+                // `ENABLED` walk its own slot, whatever stands for it, as
+                // TLC's `getPrimedVar` stops at the instance (`x' = 0 /\ y'
+                // = 1` is enabled under `x <- z, y <- z`); elsewhere the
+                // variable that stands for it.
                 Some((_, Binding::Thunk(e, captured))) => self
-                    .variable_slot(e, env.at(captured))
-                    .or_else(|| self.ghost(d)),
+                    .ghost(d)
+                    .or_else(|| self.variable_slot(e, env.at(captured))),
                 Some(_) => self.ghost(d),
                 None => self.slots[d.index()],
             },
