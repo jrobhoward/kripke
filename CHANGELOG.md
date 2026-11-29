@@ -617,6 +617,15 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `-recover` goes on from a checkpoint another version of kripke wrote,
+  where it refused any version but its own: the checkpoint's format
+  number decides whether it is read, and a second number in the manifest,
+  the revision of what a run finds, raised by a change that may give a
+  run other counts, order or fingerprints, decides whether it is
+  continued. Each refusal names the version that wrote the checkpoint. A
+  checkpoint written before this has no revision and is refused.
+  DESIGN.md's "What a release keeps" says what else stays the same from
+  one release to the next.
 - An action's `\E r \in SUBSET S` (of more than 2^6 subsets) whose
   leading conjuncts are `r \subseteq E`, `E` not naming `r` and pure, goes
   through the subsets of the elements of `S` in `E` only, in TLC's order, `E`

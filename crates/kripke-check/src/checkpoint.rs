@@ -49,6 +49,14 @@ use crate::tracelog::{LOG, TraceLog};
 /// file, where both were 32 (K3d). 6: a row's entry for a variable is its
 /// index plus one, or 0 and the value itself (D5).
 const FORMAT: u32 = 6;
+/// The revision of what a run finds: raised by a change after which a run
+/// may find other counts, another verdict, the states in another order or
+/// other fingerprints than before (a fix of the evaluator's, of the
+/// search's order, of the hash), so that such a run is not continued from
+/// a checkpoint written before it. A release that raises neither this nor
+/// [`FORMAT`] recovers the checkpoints of the one before; kripke's version
+/// is in the manifest to be named, not compared.
+const RESULTS: u32 = 1;
 const MANIFEST: &str = "checkpoint.json";
 const STATES_MAGIC: &[u8; 8] = b"KRIPKEST";
 const GRAPH_MAGIC: &[u8; 8] = b"KRIPKELG";
@@ -102,6 +110,11 @@ pub(crate) struct At {
 #[derive(Debug, Serialize, Deserialize)]
 struct Manifest {
     format: u32,
+    /// [`RESULTS`] when it was written; 0 in a manifest from before there
+    /// was one.
+    #[serde(default)]
+    results: u32,
+    /// The version of kripke that wrote it.
     kripke: String,
     /// Seconds since 1970 when it was written.
     written: u64,
@@ -366,6 +379,7 @@ impl Writer {
         // The manifest, in one rename.
         let manifest = Manifest {
             format: FORMAT,
+            results: RESULTS,
             kripke: env!("CARGO_PKG_VERSION").to_owned(),
             written: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -471,14 +485,19 @@ pub(crate) fn recover<'h>(
     })?;
     if m.format != FORMAT {
         return Err(StoreError::Mismatch(format!(
-            "the checkpoint is of format {}; this kripke reads format {FORMAT}",
-            m.format
+            "the checkpoint, written by kripke {}, is of format {}; this kripke ({}) reads \
+             format {FORMAT}",
+            m.kripke,
+            m.format,
+            env!("CARGO_PKG_VERSION")
         )));
     }
-    if m.kripke != env!("CARGO_PKG_VERSION") {
+    if m.results != RESULTS {
         return Err(StoreError::Mismatch(format!(
-            "the checkpoint was written by kripke {}; this is kripke {}",
+            "the checkpoint was written by kripke {}, and a change since may give a run other \
+             results (revision {} then, {RESULTS} in this kripke, {}): the run has to start again",
             m.kripke,
+            m.results,
             env!("CARGO_PKG_VERSION")
         )));
     }

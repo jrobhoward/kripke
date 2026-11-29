@@ -41,7 +41,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 
 - **RC3 Version 0.9.0 and its changelog** (S). The workspace's version, README's "Status", and the first line as README and DESIGN.md quote it (`kripke 0.1.0`). CHANGELOG.md's `Unreleased`, about 1,500 lines of six days' changes one by one, is cut for 0.9.0 to what a person choosing a checker reads (what is checked, the options, the differences from TLC, the limits); the changes one by one are in the history (decided 2026-11-28).
 - **RC4 Installing from source** (S). A release is its source (decided 2026-11-28): no binaries, so no release workflow and no notices to ship with one. README's "Building" gains `cargo install --git` at the tag beside the build in a checkout, and says what `scripts/pgo.sh` adds for long runs and what it needs (RC16). crates.io stays out for 0.9 (`publish = false`; nine crates would be published for one command), decided again before 1.0, as are binaries if reports ask for them.
-- **RC5 What a release keeps** (S; `kripke-check`, and a decision for DESIGN.md). What stays the same from one release to the next: TLC's options, messages and exit statuses; the fields of the `-result` JSON, which names kripke's version and no version of its own form; the checkpoint. `-recover` refuses a checkpoint written by any other version of kripke (`checkpoint.rs`, after the format number), so a run of days cannot go on after a bug-fix release. Decided 2026-11-28: the format number alone decides whether a checkpoint is read, and a second number in the manifest, raised when a fix changes what a run finds, decides whether its results may be continued. To do: that number and its refusal, the version's refusal removed, a test of each refusal (neither has one), and the rule for raising each written where the numbers are. The library crates are the command's parts and promise nothing. When `rust-version` is raised, and how that is announced.
 
 ### Documents
 
@@ -70,7 +69,7 @@ Exit: each item below done, or moved to a later section with its reason; `script
 - **Time.** Six months or more since `v0.9.0`.
 - **No open wrong answer.** No report open of a verdict, count, depth or counterexample that differs from TLC's without a recorded cause, and none of a crash.
 - **The nightly jobs** (the examples, the fuzz targets, TLC in CI) pass, each failure in the period explained.
-- **An upgrade.** A run checkpointed by one 0.9 release and recovered by the next, as RC5 decides.
+- **An upgrade.** A run checkpointed by one 0.9 release and recovered by the next (DESIGN.md, "What a release keeps").
 - **TLC's newest release** compared on both test suites.
 - **Decisions closed.** crates.io and binaries ("Open decisions"), and whether the SANY path stays for anything but tests (P1).
 
@@ -153,7 +152,7 @@ What needs the machine to itself, grouped so that one window can do them all; ea
   - The three that passed 40 GB on 2026-11-26 and have not been run whole since: `EnvironmentController` (near 400 MB at one worker since; 2 hours of TLC), `TLCSailfish2` (a DAG that grows with each state, about 5 KB a state, at about 0.8 of TLC's pace) and `TestMCReachability` (a model checker written in TLA+, about 270 bytes a state and 340 with its liveness properties; its values share structure with their parents', so D5's rows gain little).
   - `x' \in SUBSET S` is listed whole, where a quantifier, a filter and `CHOOSE` over a large `SUBSET` go through the subsets one at a time; its subsets are the successors' values, so they stay in any case.
 - **O2 Manyan's speed** beside TLC's and kripke's, on `examples` and bulkhead.
-- **E4 A profile of the model being checked.** First measured: a build trained on the corpus against one trained on `DrF_Vac_Leased`, each timed on `DrF_Vac_Leased` and `DrR_Vac_Failback`. Only if the model's own profile is clearly faster: a run that starts instrumented, writes its first checkpoint, rebuilds with that run's profile and continues with `-recover` (RC5 decides which checkpoints a rebuild recovers). Costs to weigh: LLVM's counters are not atomic, so the instrumented phase is slow on many workers; a rebuild takes minutes and needs `llvm-tools` beside cargo; a binary that runs cargo has more ways to fail.
+- **E4 A profile of the model being checked.** First measured: a build trained on the corpus against one trained on `DrF_Vac_Leased`, each timed on `DrF_Vac_Leased` and `DrR_Vac_Failback`. Only if the model's own profile is clearly faster: a run that starts instrumented, writes its first checkpoint, rebuilds with that run's profile and continues with `-recover` (a rebuild of the same source recovers: DESIGN.md, "What a release keeps"). Costs to weigh: LLVM's counters are not atomic, so the instrumented phase is slow on many workers; a rebuild takes minutes and needs `llvm-tools` beside cargo; a binary that runs cargo has more ways to fail.
 
 ## Performance
 

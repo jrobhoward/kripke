@@ -578,6 +578,64 @@ fn recover____changed_input____is_refused_naming_it() {
     );
 }
 
+/// Replaces `"field":old` by `"field":new` in the checkpoint's manifest.
+fn rewrite_manifest(dir: &Path, field: &str, new: &str) {
+    let path = dir.join("checkpoint.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    manifest[field] = serde_json::from_str(new).unwrap();
+    fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
+}
+
+#[test]
+fn recover____another_format____is_refused_naming_both() {
+    let (_tmp, dir) = dir();
+    stopped_run(&dir);
+    rewrite_manifest(&dir, "format", "5");
+
+    let got = recover_error(&dir, 7);
+
+    let StoreError::Mismatch(why) = got else {
+        panic!("expected a mismatch, got {got:?}");
+    };
+    assert!(why.contains("is of format 5"), "{why}");
+    assert!(why.contains("reads format 6"), "{why}");
+}
+
+#[test]
+fn recover____another_revision_of_results____is_refused() {
+    let (_tmp, dir) = dir();
+    stopped_run(&dir);
+    rewrite_manifest(&dir, "results", "0");
+
+    let got = recover_error(&dir, 7);
+
+    let StoreError::Mismatch(why) = got else {
+        panic!("expected a mismatch, got {got:?}");
+    };
+    assert!(why.contains("the run has to start again"), "{why}");
+}
+
+#[test]
+fn recover____another_version_of_kripke_alone____goes_on() {
+    let (model, config) = model("Walk", "Walk");
+    let plain = Options {
+        check_deadlock: false,
+        ..Options::default()
+    };
+    let expected = summary(
+        &model,
+        &check(&model, &config, &plain, &mut |_| {}).unwrap(),
+    );
+    let (_tmp, dir) = dir();
+    run(&model, &config, false, &dir, false, Some(2)).unwrap();
+    rewrite_manifest(&dir, "kripke", "\"0.0.1\"");
+
+    let got = run(&model, &config, false, &dir, true, None).unwrap();
+
+    assert_eq!(summary(&model, &got), expected);
+}
+
 #[test]
 fn recover____damaged_states_file____is_refused() {
     let (_tmp, dir) = dir();
