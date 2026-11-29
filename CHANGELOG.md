@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `SECURITY.md` (what a specification can do when checked: read and write
+  the files its Json operators name, read the environment, never run a
+  process; what counts as a vulnerability and where it is reported),
+  `CONTRIBUTING.md`, and issue forms for a disagreement with TLC and for a
+  crash. The workflows' actions are pinned by commit.
 - Tests that run the walk of subsets under a bound (`\E r \in SUBSET S`
   with `r \subseteq E` or `L \subseteq r` first): the two models written
   for it have their quantifier at the top of the action, where it is split

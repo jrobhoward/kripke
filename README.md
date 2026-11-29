@@ -326,6 +326,8 @@ If kripke gets used and there is real interest in a larger feature (e.g. distrib
 | [docs/tutorials/](docs/tutorials/) | Puzzles built step by step: Sudoku, a cube, the Towers of Hanoi |
 | [examples/](examples/README.md) | The tutorials' specifications and their front end, `kripke-puzzle` |
 | [CHANGELOG.md](CHANGELOG.md) | What changed |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | What a report or a change needs |
+| [SECURITY.md](SECURITY.md) | What a specification can do, and where a vulnerability is reported |
 | [CLAUDE.md](CLAUDE.md) | Repository layout, conventions and the Definition of Done |
 
 ## License

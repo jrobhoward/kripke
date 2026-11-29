@@ -1,0 +1,33 @@
+name: A crash or a wrong result
+description: kripke panicked, aborted, hung, or gave a result that cannot be right.
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+      description: The first line of kripke's output, and the operating system.
+      placeholder: kripke 0.9.0, Linux x86-64
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command line
+      placeholder: kripke -workers 4 -config M.cfg M.tla
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What kripke printed
+      description: All of it, the lines after a panic included. `RUST_BACKTRACE=1` adds where the fault was reached.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Specification and configuration
+      description: The `.tla` and `.cfg` files, a link to them, or a smaller model that shows the same thing, if they can be shared.
+      render: tla

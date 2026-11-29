@@ -1,0 +1,45 @@
+name: TLC and kripke disagree
+description: Another verdict, count, depth or counterexample than TLC's, or a specification TLC checks that kripke refuses.
+labels: ["tlc-difference"]
+body:
+  - type: markdown
+    attributes:
+      value: A disagreement with TLC is treated as a bug in kripke until its cause is found.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The first line of kripke's output, and of TLC's (`TLC2 Version ...`).
+      placeholder: kripke 0.9.0; TLC2 Version 2026.02.28
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command line
+      description: The options given to both, the number of workers included.
+      placeholder: kripke -workers 4 -deadlock -config M.cfg M.tla
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Specification and configuration
+      description: The `.tla` and `.cfg` files, or a link to them, or a smaller model that shows the same thing. Modules they extend too, unless they are TLC's standard modules or CommunityModules'.
+      render: tla
+    validations:
+      required: true
+  - type: textarea
+    id: tlc
+    attributes:
+      label: TLC's output
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: kripke
+    attributes:
+      label: kripke's output
+      render: text
+    validations:
+      required: true

@@ -186,6 +186,7 @@ Each file has one job; keep changes in the right one rather than restating acros
 | `docs/tutorials/*.md` | One example each, built step by step, with its measurements | Imperatives for the steps; otherwise the style below |
 | `spikes/*/README.md` | What one spike measured, how to rerun it, what it changed | Written once; corrected, not extended |
 | `CHANGELOG.md` | What changed: `Unreleased`, then a section per tagged version | Keep a Changelog format; one line per change |
+| `CONTRIBUTING.md`, `SECURITY.md` | What a report or a change needs; what a specification can do, what counts as a vulnerability and where it is reported | Short; point at CLAUDE.md and DESIGN.md rather than repeat them |
 | `CLAUDE.md` | Conventions and constraints a contributor needs before editing | Rules, not narrative |
 
 ## Writing style for `README.md`, `docs/**/*.md` and rustdoc
