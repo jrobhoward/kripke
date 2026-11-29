@@ -50,7 +50,7 @@ Three checkers for the same specifications. TLC is the reference implementation,
 | Language, runtime | Java, needs a JVM | C11, no runtime | Rust, no runtime |
 | Standing | the reference | independent, tested against TLC 1.8.0 | independent, tested against TLC 2026.02.28 |
 | TLA+ covered | all that TLC defines | most; reals, `\AA` and `\EE` give TLC's errors | what the two test suites use; the rest refused by name |
-| Fingerprints | 64 bits | 64 bits | 128 bits in memory, 85 kept on disk at 2³⁰ table slots |
+| Fingerprints | 64 bits | 64 bits | 128 bits until the set of seen states becomes a table, then 85 at 2³⁰ table slots |
 | Past memory | queue, trace and fingerprints on disk | states kept in memory | fingerprints, trace log and queue on disk; a queued state takes about 40 bytes |
 | Checkpoints | yes; the search pauses about a minute for each on a long run | no | yes; 0.17 s at 1.7 million states |
 | Several machines | yes | no | no |
@@ -98,7 +98,7 @@ flowchart LR
 - **Small queued states.** A queued state is a row of indices into each variable's table of values, about 40 bytes.
 - **Checkpoints at batch boundaries.** The trace log is synced and the queue written, without stopping the search for a minute ([DESIGN.md, "Checkpoints at batch boundaries"](docs/DESIGN.md#checkpoints-at-batch-boundaries)).
 
-The queue itself stays in memory; a queue on disk is planned (ROADMAP K3b) for state spaces wide enough to need it.
+What stays in memory: each variable's table of the distinct values it has taken, and the behavior graph of a run with temporal properties (ROADMAP K3).
 
 ## Why it exists
 
@@ -148,7 +148,7 @@ cargo build --release
 target/release/kripke -help
 ```
 
-For long runs, `scripts/pgo.sh` builds a profile-guided binary, 10 to 12% faster on bulkhead's models ([BASELINE.md, "Profile-guided optimization"](docs/BASELINE.md)). It needs checkouts of tlaplus/Examples and bulkhead to profile, and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
+For long runs, `scripts/pgo.sh` builds a profile-guided binary, 10 to 12% faster on bulkhead's models ([BASELINE.md, "Profile-guided optimization"](docs/BASELINE.md)). It needs checkouts of tlaplus/Examples and bulkhead to profile, TLC's jar and Java, and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
 
 ### Platforms
 
@@ -156,7 +156,8 @@ For long runs, `scripts/pgo.sh` builds a profile-guided binary, 10 to 12% faster
 | --- | --- |
 | Linux, x86-64 | developed and measured here; CI |
 | Linux, aarch64 | CI |
-| macOS, Windows | expected to work; CI jobs written, not yet run (ROADMAP B1) |
+| macOS on Apple Silicon | CI (ROADMAP B1) |
+| Windows, x86-64 | CI, and by hand on Windows 11 (ROADMAP B1) |
 | FreeBSD, Linux on a Raspberry Pi | by hand, `scripts/remote-check.sh` (ROADMAP B2) |
 
 ## Usage
@@ -178,13 +179,18 @@ The output is plain text: no colors, no cursor movement, a progress line a minut
 | Exit status | Meaning |
 | --- | --- |
 | 0 | no error found, or every `-reach` goal reached |
+| 1 | `-userFile`'s file cannot be made |
+| 2 | a command line kripke cannot run |
 | 10 | an `ASSUME` or `POSTCONDITION` is false, or could not be evaluated |
 | 11 | deadlock |
-| 12 | an invariant is violated |
+| 12 | an invariant is violated, or a temporal property by a behavior the search itself finds, before the check at its end |
 | 13 | an action or temporal property is violated |
-| 14 | an `Assert` is false (in an `ASSUME`: 10, as TLC) |
+| 14 | an `Assert` is false (in an `ASSUME`: 10; in an invariant past the initial states: 76; as TLC) |
 | 75 | an evaluation error in the specification |
-| 255 | the run was stopped or failed |
+| 76 | an invariant cannot be evaluated past the initial states |
+| 150 | the specification cannot be read or does not parse |
+| 151 | the configuration cannot be read, does not parse, or names what the specification lacks |
+| 255 | the run was stopped or failed, or an action property or the liveness check cannot be evaluated |
 
 `-result FILE` writes the result as JSON as well, so the verdict, counts and counterexample need no parsing of the log:
 
@@ -281,7 +287,7 @@ kripke -reach Elected,~Quorum -config X.cfg X.tla
 ```
 
 - **Stopping a long run:** Ctrl-C, or SIGINT or SIGTERM from a script (`timeout --signal=INT`), stops a run that writes checkpoints at its next batch boundary, with a checkpoint there and exit status 255. A second signal ends it at once. With `-checkpoint 0` the signal kills the run, as it does TLC.
-- **Checkpoints** are kripke's own format: TLC cannot recover one, nor kripke TLC's. `-recover` refuses a checkpoint whose specification, configuration or `-fp` changed; the number of workers may change.
+- **Checkpoints** are kripke's own format: TLC cannot recover one, nor kripke TLC's. `-recover` refuses a checkpoint whose specification, configuration, `-fp` or `-deadlock` changed; the number of workers may change.
 - **`-simulate num=N`** runs N traces in all, rather than N on each worker as TLC does, so the counts and counterexample are the same at any worker count.
 - **`-reach P,~Q`** reports the shortest behavior to each of several state predicates in one search.
 - **`-fpmem F`** is the share of physical memory the set of seen states takes before it goes to `-metadir` (0.25 by default, as TLC's).
@@ -289,7 +295,7 @@ kripke -reach Elected,~Quorum -config X.cfg X.tla
 
 ### Reading specifications
 
-Kripke reads modules with its own front end; Java is not needed. It refuses by name the little it does not read yet: subexpression names with arguments or selectors other than a number, `:` or a label (`A(x)!1`, `Op!<<`).
+Kripke reads modules with its own front end; Java is not needed. It refuses by name the little it does not read yet: subexpression names with arguments or selectors other than a number, `:` or a label (`A(x)!1`, `Op!<<`), and an unnamed `INSTANCE` in a `LET`.
 
 - **`KRIPKE_TLA_LIBRARY`** names directories of further modules, separated as in `PATH`, as TLC's `TLA-Library` does: the TLAPS library, or CommunityModules' `.tla` files unpacked.
 - **`KRIPKE_SANY_JAR`** names `tla2tools.jar`, to read modules through SANY instead, which needs Java (`KRIPKE_JAVA` names another `java`).

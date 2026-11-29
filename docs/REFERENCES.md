@@ -1,6 +1,6 @@
 # Kripke: References and Oracles
 
-2026-11-22 · Companion to [DESIGN.md](DESIGN.md)
+2026-11-22, revised 2026-11-28 · Companion to [DESIGN.md](DESIGN.md)
 
 Other model checkers serve kripke in two ways. A **reference** is read: its source and notes show how TLC behaves at an edge case, or how a faster checker gets its speed. An **oracle** is run: it checks the same model and configuration, and its result is compared with kripke's. TLC is the semantic reference for both; the others give second opinions, most useful where TLC's behavior looks accidental (tlx's `docs/compat.md` lists such cases).
 
