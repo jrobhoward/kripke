@@ -1,6 +1,6 @@
 # Kripke: Roadmap
 
-2026-11-28 · Companion to [DESIGN.md](DESIGN.md)
+2026-11-29 · Companion to [DESIGN.md](DESIGN.md)
 
 The single plan for remaining work: what is left, in what order, and which part of the code each piece touches. Finished work is not tracked here: [CHANGELOG.md](../CHANGELOG.md) records what landed and DESIGN.md why.
 
@@ -28,16 +28,9 @@ Decided 2026-11-28: the next milestone is a public release candidate, version 0.
 
 Exit: each item below done, or moved to a later section with its reason; `scripts/check.sh`, the nightly examples job and the fuzz job pass on the tagged commit; the repository public and `v0.9.0` tagged.
 
-### The repository, public
+What is left is the maintainer's:
 
 - **RC17 On GitHub, by hand** (S; the maintainer's, at the release). Private vulnerability reporting turned on, which `SECURITY.md` points at; the labels the issue forms give (`tlc-difference`, `bug`); branch protection on `main` with CI required; the repository made public; the tag `v0.9.0`.
-
-### The release
-
-- **RC3 Version 0.9.0 and its changelog** (S). The workspace's version, README's "Status", and the first line as README and DESIGN.md quote it (`kripke 0.1.0`). CHANGELOG.md's `Unreleased`, about 1,500 lines of six days' changes one by one, is cut for 0.9.0 to what a person choosing a checker reads (what is checked, the options, the differences from TLC, the limits); the changes one by one are in the history (decided 2026-11-28).
-
-### Evidence that the answers are TLC's
-
 
 ## From 0.9 to 1.0
 
@@ -160,6 +153,4 @@ Performance work stops at diminishing returns: kripke takes 1.35 times manyan's 
 
 ## Doc debt
 
-Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done"). README, DESIGN.md, CLAUDE.md and REFERENCES.md were read against the tree and corrected on 2026-11-28. What is left waits for the item that changes it:
-
-- **The version** (RC3). README's "Status" ("Version 0.1.0 ... not released"), the first line as README and DESIGN.md quote it, and CHANGELOG.md, which is one `Unreleased` section without a version or a tag.
+Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done"). README, DESIGN.md, CLAUDE.md and REFERENCES.md were read against the tree and corrected on 2026-11-28. Nothing is left (2026-11-29).

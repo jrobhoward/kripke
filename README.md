@@ -28,7 +28,7 @@ Kripke is named after the [Kripke structure](https://en.wikipedia.org/wiki/Kripk
 
 ### Status
 
-Version 0.1.0, begun 2026-11-22, not released. What has been compared with TLC:
+Version 0.9.0 (2026-11-29), the first release and the candidate for 1.0. From this version on, [CHANGELOG.md](CHANGELOG.md) names any change to what a script or a long run depends on ([DESIGN.md, "What a release keeps"](docs/DESIGN.md#what-a-release-keeps)); [ROADMAP.md](docs/ROADMAP.md) says what 1.0 waits for. What has been compared with TLC:
 
 - **Its own test models:** 78 small models, an area of the language each. 77 give TLC 2026.02.28's verdict, counts and depth, and the other is a property that holds and that build reports as violated; 76 give those of TLC 2026.11.28, which sorts a set the other two print (2026-11-29). A nightly job runs TLC's newest build on them again.
 - **tlaplus/Examples:** 166 of the 191 exhaustive models give the results their manifests record within 5 minutes on 8 workers (2026-11-28); 7 more differ only in a depth that TLC 2026.02.28 gives too (the manifests' are older), and one assumes a single worker; 9 take longer, and 8 have no recorded result.
@@ -188,7 +188,7 @@ echo $?
 grep -E 'is violated|No error has been found|distinct states found' X.out
 ```
 
-The output is plain text: no colors, no cursor movement, a progress line a minute. A counterexample is printed as TLC prints it. The first line is `kripke 0.1.0`, and there are no `Parsing file` lines.
+The output is plain text: no colors, no cursor movement, a progress line a minute. A counterexample is printed as TLC prints it. The first line is `kripke 0.9.0`, and there are no `Parsing file` lines.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -217,7 +217,7 @@ kripke -workers auto -result X.json -config X.cfg X.tla > X.out
 
 ```json
 {
-  "kripke": "0.1.0",
+  "kripke": "0.9.0",
   "spec": "X.tla",
   "config": "X.cfg",
   "verdict": "invariant_violated",

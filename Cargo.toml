@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 # The current stable rustc: dependencies resolve to their newest releases
 # (resolver 3 picks versions that build on rust-version).

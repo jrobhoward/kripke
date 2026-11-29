@@ -1,6 +1,6 @@
 # Kripke: What is supported
 
-2026-11-28 · Companion to [DESIGN.md](DESIGN.md) and [ROADMAP.md](ROADMAP.md)
+2026-11-29 · Companion to [DESIGN.md](DESIGN.md) and [ROADMAP.md](ROADMAP.md)
 
 For deciding whether kripke checks a specification: what it takes, what it refuses, and where its output is not TLC's. The rule throughout is that kripke refuses by name what it does not do, rather than check less; nothing below is skipped in silence. The reference is TLC 2026.02.28 ([REFERENCES.md](REFERENCES.md)).
 
