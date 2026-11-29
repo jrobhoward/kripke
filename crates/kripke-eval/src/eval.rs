@@ -3850,8 +3850,29 @@ impl Model {
                 let a = args
                     .first()
                     .ok_or_else(|| EvalError::eval("internal: missing operand", loc))?;
-                let Vars::Full(cur) = ctx.cur else {
-                    return Err(EvalError::eval("ENABLED outside a complete state", loc));
+                // The state it is of: the current one, or, in an initial
+                // predicate, the one being made once every variable has
+                // its value (`Init /\ ENABLED Next` as a specification).
+                let cur: &[Value<'v>] = match ctx.cur {
+                    Vars::Full(cur) => cur,
+                    Vars::Partial(values) => {
+                        let all: Option<Vec<Value<'v>>> =
+                            values.iter().take(self.variables.len()).copied().collect();
+                        match all {
+                            Some(all) if all.len() == self.variables.len() => {
+                                arena.alloc_slice_copy(&all)
+                            }
+                            _ => {
+                                return Err(EvalError::eval(
+                                    "ENABLED outside a complete state",
+                                    loc,
+                                ));
+                            }
+                        }
+                    }
+                    Vars::Absent => {
+                        return Err(EvalError::eval("ENABLED outside a complete state", loc));
+                    }
                 };
                 Value::Bool(self.enabled(arg_expr(a)?, env, cur)?)
             }

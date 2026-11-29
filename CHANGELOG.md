@@ -1150,6 +1150,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `ENABLED` among the initial conjuncts of a specification (`Init /\
+  ENABLED Next /\ [][Next]_v`) is evaluated of the initial state being
+  made, once every variable has its value, where kripke ended with
+  `ENABLED outside a complete state` (TLC's test model `EWD840.MC02`).
 - A tab counts to the next multiple of eight columns, as in SANY, where
   kripke's reader counted one: a module indented with tabs, as the Toolbox
   writes its `MC.tla`, had its `/\` and `\/` lists ended by a continuation

@@ -2161,6 +2161,28 @@ fn kripke____constant_replaced_by_a_definition_that_reads_a_variable____is_refus
 }
 
 #[test]
+fn kripke____enabled_among_a_specifications_initial_conjuncts____is_of_the_state_made() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("C.tla"),
+        "---- MODULE C ----\nEXTENDS Naturals\nVARIABLE x\nInit == x \\in 0..3\n\
+         Next == x < 2 /\\ x' = x + 1\nSpec == Init /\\ ENABLED Next /\\ [][Next]_x\n====\n",
+    )
+    .unwrap();
+
+    let got = kripke_with_cfg(dir.path(), "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n");
+
+    // TLC 2026.02.28: the two initial states in which Next is enabled.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("2 distinct states generated"), "{text}");
+    assert!(
+        text.contains("4 states generated, 3 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____configuration_that_does_not_parse____names_the_file_with_tlcs_status() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("C.tla"), SMALL).unwrap();
