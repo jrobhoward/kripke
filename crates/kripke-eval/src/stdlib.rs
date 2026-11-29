@@ -108,7 +108,10 @@ impl StdOp {
             ("Assert", 2) => Self::Assert,
             ("Permutations", 1) => Self::Permutations,
             ("SortSeq", 2) => Self::SortSeq,
-            ("TLCEval", 1) => Self::TlcEval,
+            // TLCExt's `TLCNoOp(val)` and `TLCCache(expression, closure)`
+            // are their first argument, as `TLCEval(v)` is `v`: TLC's
+            // overrides differ only in what they keep.
+            ("TLCEval" | "TLCNoOp", 1) | ("TLCCache", 2) => Self::TlcEval,
             ("TLCGet", 1) => Self::TlcGet,
             ("TLCSet", 2) => Self::TlcSet,
             ("RandomElement", 1) => Self::RandomElement,

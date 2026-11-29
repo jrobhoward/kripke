@@ -224,6 +224,16 @@ pub enum BindError {
         /// The name it is replaced with.
         with: String,
     },
+    /// A declared constant replaced by a definition that is no constant
+    /// (it reads a variable), in TLC's words; TLC adds what failed when it
+    /// evaluated the definition.
+    #[error("The configuration file substitutes constant {name} with non-constant {with}")]
+    NotConstant {
+        /// The constant replaced.
+        name: String,
+        /// The definition it is replaced with.
+        with: String,
+    },
     /// A name the specification has neither as a constant nor as a
     /// definition, in TLC's words.
     #[error(

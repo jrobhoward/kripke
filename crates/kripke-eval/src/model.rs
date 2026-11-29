@@ -231,7 +231,12 @@ impl Model {
                 }
                 spec.standard_module(id).and_then(|module| {
                     let op = StdOp::from_name(&def.name, def.params.len());
-                    (!(module == "Bags" && matches!(op, StdOp::Unsupported))).then_some(op)
+                    // Evaluated from their definitions, which say all they
+                    // are: Bags' operators but `IsABag`, and TLCExt's
+                    // `AssertEq`.
+                    let defined =
+                        module == "Bags" || (module == "TLCExt" && def.name == "AssertEq");
+                    (!(defined && matches!(op, StdOp::Unsupported))).then_some(op)
                 })
             })
             .collect();
@@ -486,6 +491,19 @@ impl Model {
                         by_constant.push((constant, definition, source, name, with));
                         continue;
                     };
+                    // A declared constant stands for a constant: TLC
+                    // evaluates its replacement once, before any state,
+                    // and refuses one that reads a variable.
+                    let replacement = self.spec.def(d);
+                    if constant.is_some()
+                        && replacement.params.is_empty()
+                        && replacement.level.is_some_and(|l| l > Level::Constant)
+                    {
+                        return Err(EvalError::Config(BindError::NotConstant {
+                            name: name.text.clone(),
+                            with: with.text.clone(),
+                        }));
+                    }
                     ConstBinding::Def(d)
                 }
             };

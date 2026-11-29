@@ -1,6 +1,6 @@
 ---- MODULE Holds ----
 \* Each assumption is true in TLC 2026.02.28 too (crates/kripke/tests/expressions.rs).
-EXTENDS Integers, Sequences, FiniteSets, TLC, Bags
+EXTENDS Integers, Sequences, FiniteSets, TLC, Bags, TLCExt
 
 Inc(x) == x + 1
 a !! b == <<a, b>>
@@ -114,6 +114,8 @@ ASSUME (CHOOSE x \in {1, 2, 3} : x > 2) = 3
 ASSUME Twice(Inc, 1) = 3
 ASSUME Twice(LAMBDA y : y * 2, 3) = 12
 ASSUME Sum({1, 2, 3}) = 6
+\* TLCExt's operators that are their definitions.
+ASSUME TLCNoOp(3) = 3 /\ TLCCache(1 + 2, {1}) = 3 /\ AssertEq(1 + 1, 2)
 \* Functions over sets that cannot be listed, applied without being made,
 \* with tuple patterns among their bounds.
 ASSUME Lazy3[1, 2, <<3, 4>>, 5] = 15 /\ Lazy3[<<1, 2, <<3, 4>>, 5>>] = 15

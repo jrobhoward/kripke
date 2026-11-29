@@ -2139,6 +2139,28 @@ fn kripke____specification_of_a_parametrized_instance____is_refused_by_name() {
 }
 
 #[test]
+fn kripke____constant_replaced_by_a_definition_that_reads_a_variable____is_refused_as_tlc() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("C.tla"),
+        "---- MODULE C ----\nCONSTANT K\nVARIABLE x\nNow == x\nInit == x = 0\n\
+         Next == x' = K\n====\n",
+    )
+    .unwrap();
+
+    let got = kripke_with_cfg(dir.path(), "CONSTANT K <- Now\nINIT Init\nNEXT Next\n");
+
+    // TLC 2026.02.28: this sentence, then what failed when it evaluated
+    // the definition; status 151.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(151), "{text}");
+    assert!(
+        text.contains("Error: The configuration file substitutes constant K with non-constant Now"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____configuration_that_does_not_parse____names_the_file_with_tlcs_status() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("C.tla"), SMALL).unwrap();

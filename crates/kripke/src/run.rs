@@ -14,7 +14,7 @@ use kripke_check::{
     CheckError, Checkpointing, Event, FPMEM, Options, Outcome, Progress, QUEUE_MEM, Shown,
     Simulate, Verdict, check, checkpoint, report, table_bits,
 };
-use kripke_eval::{EvalError, Model, output};
+use kripke_eval::{BindError, EvalError, Model, output};
 use kripke_sany::Sany;
 use kripke_syntax::Limits;
 use serde::Serialize;
@@ -402,7 +402,13 @@ pub(crate) fn run(args: &CheckArgs) -> u8 {
     let model = match Model::new_ordered(ir, &config, &order) {
         Ok(m) => m,
         Err(e) => {
-            println!("Error: {e}");
+            match &e {
+                // TLC's own sentence, as TLC prints it.
+                EvalError::Config(tlcs @ BindError::NotConstant { .. }) => {
+                    println!("Error: {tlcs}");
+                }
+                _ => println!("Error: {e}"),
+            }
             return match e {
                 EvalError::Config(_) => EXIT_CONFIG,
                 EvalError::Unsupported { .. } => EXIT_SYSTEM,

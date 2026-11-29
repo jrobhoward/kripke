@@ -8,6 +8,8 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- TLCExt's `TLCNoOp`, `TLCCache` (each its first argument) and `AssertEq`
+  (from its definition), which were refused by name.
 - `scripts/workers-compare.sh`: kripke at one worker against several on
   the quick models of tlaplus/Examples, the whole output of each compared
   (verdict, counts, depth, every state of a counterexample), the times and
@@ -1147,6 +1149,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A configuration that replaces a declared constant by a definition which
+  reads a variable (`CONSTANT K <- Now`, `Now == x`) is refused in TLC's
+  words (`The configuration file substitutes constant K with non-constant
+  Now`, status 151); kripke took the variable's value in each state (TLC's
+  test model `etest7`).
 - A function over a set that cannot be listed whose bounds include a tuple
   pattern (`f[i \in Int, <<k, l>> \in Int \X Int] == ...`) is applied,
   where kripke ended with `internal: a function's bounds changed` (TLC's
