@@ -5,25 +5,25 @@
 //! a specification and options:
 //!
 //! ```toml
-//! name = "bulkhead"
-//! root_env = "KRIPKE_CORPUS_BULKHEAD"
+//! name = "mine"
+//! root_env = "KRIPKE_CORPUS_MINE"
 //!
 //! [[group]]
-//! dir = "docs/tla"
-//! spec = "FailoverL1.tla"
-//! configs = ["L1_*"]
-//! exclude = ["L1_Crashes", "L1_Links"]
+//! dir = "models"
+//! spec = "Lock.tla"
+//! configs = ["Lock_*"]
+//! exclude = ["Lock_Crashes", "Lock_Links"]
 //!
 //! [[group]]
-//! dir = "docs/tla"
-//! spec = "FailoverL1.tla"
-//! configs = ["L1_Crashes", "L1_Links"]
+//! dir = "models"
+//! spec = "Lock.tla"
+//! configs = ["Lock_Crashes", "Lock_Links"]
 //! options = ["-deadlock"]
 //! ```
 //!
 //! Patterns match a configuration file's name without `.cfg`. The model's
 //! name is that, after the group's `prefix` if it has one (`prefix =
-//! "s12."` for configurations whose names another directory also uses);
+//! "old."` for configurations whose names another directory also uses);
 //! a model name may appear once in a corpus.
 //!
 //! A manifest with `format = "tlaplus-examples"` and no groups takes its

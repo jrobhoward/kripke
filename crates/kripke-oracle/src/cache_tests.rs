@@ -8,8 +8,8 @@ use crate::outcome::{Outcome, Verdict};
 fn record(verdict: Verdict) -> Record {
     Record {
         format: RECORD_FORMAT,
-        corpus: "bulkhead".to_owned(),
-        model: "L1_Safe".to_owned(),
+        corpus: "specs".to_owned(),
+        model: "Counter".to_owned(),
         oracle: "tlc".to_owned(),
         oracle_identity: "abc".to_owned(),
         options: vec![],
@@ -54,10 +54,10 @@ fn store____then_load____gives_the_record_back() {
     let original = record(Verdict::Pass);
 
     cache.store(&original).unwrap();
-    let got = cache.load("bulkhead", "L1_Safe", "tlc", "k1").unwrap();
+    let got = cache.load("specs", "Counter", "tlc", "k1").unwrap();
 
     assert_eq!(got, Some(original));
-    assert!(dir.path().join("bulkhead/L1_Safe/tlc-k1.json").is_file());
+    assert!(dir.path().join("specs/Counter/tlc-k1.json").is_file());
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn load____missing_record____gives_none() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::new(dir.path().to_owned());
 
-    let got = cache.load("bulkhead", "L1_Safe", "tlc", "nope").unwrap();
+    let got = cache.load("specs", "Counter", "tlc", "nope").unwrap();
 
     assert_eq!(got, None);
 }
@@ -78,7 +78,7 @@ fn load____other_format____gives_none() {
     old.format = RECORD_FORMAT + 1;
     cache.store(&old).unwrap();
 
-    let got = cache.load("bulkhead", "L1_Safe", "tlc", "k1").unwrap();
+    let got = cache.load("specs", "Counter", "tlc", "k1").unwrap();
 
     assert_eq!(got, None);
 }

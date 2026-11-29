@@ -2720,6 +2720,23 @@ fn kripke____unchanged_entered_again_while_listing_its_variables____does_not_pan
 }
 
 #[test]
+fn kripke____implication_argument_and_assigned_unchanged_as_actions____tlcs_counts() {
+    let out = kripke("ActionForms", "ActionForms", &[]);
+
+    // TLC 2026.02.28 (2026-11-28).
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("9 states generated, 4 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+    assert!(
+        text.contains("The depth of the complete state graph search is 4."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____constant_replaced_by_a_constant____takes_its_value_as_tlc() {
     let out = kripke("ByConstant", "ByConstant", &[]);
 

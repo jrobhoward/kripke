@@ -57,7 +57,7 @@ fn screen(app: &App, now: Duration, width: u16, height: u16) -> String {
 
 fn running_app() -> App {
     let mut app = App::new(
-        "DrFailover.tla, DrF_Off1.cfg, 16 workers".to_owned(),
+        "Spec.tla, Wide.cfg, 16 workers".to_owned(),
         "states/24-11-24".to_owned(),
         Palette::new(true),
     );
@@ -98,10 +98,7 @@ fn draw____running_search____shows_counts_levels_and_memory() {
 
     let got = screen(&app, Duration::from_secs(80), 110, 36);
 
-    assert!(
-        got.contains("DrFailover.tla, DrF_Off1.cfg, 16 workers"),
-        "{got}"
-    );
+    assert!(got.contains("Spec.tla, Wide.cfg, 16 workers"), "{got}");
     assert!(got.contains("searching level 4"), "{got}");
     assert!(got.contains("running 1m 20s"), "{got}");
     assert!(got.contains("60,000"), "{got}");

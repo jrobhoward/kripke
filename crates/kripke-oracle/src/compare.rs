@@ -5,7 +5,7 @@
 //! worker; after a violation with several workers TLC's own counts and
 //! depth are racy (tlx's `docs/compat.md`, D-3), so a difference there is a
 //! note. Depth must be equal with one worker only: TLC's with several is
-//! not exact even for a complete search (bulkhead's `L1_Links`, 2026-11-26:
+//! not exact even for a complete search (a model of 95 states, 2026-11-26:
 //! 11 with one worker, 12 with twelve), so there a difference is a note. The counterexample's length must be equal for a safety violation
 //! found with one worker, where breadth-first search makes it a shortest
 //! one. Generated states are always a note: checkers count re-evaluated

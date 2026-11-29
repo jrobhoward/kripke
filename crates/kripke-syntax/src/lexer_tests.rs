@@ -159,10 +159,13 @@ fn modules(dir: &Path, out: &mut Vec<PathBuf>) {
 fn lex____every_module_of_the_corpora____lexes() {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let mut dirs = vec![root.join("tests/specs")];
-    for var in ["KRIPKE_CORPUS_EXAMPLES", "KRIPKE_CORPUS_BULKHEAD"] {
-        if let Ok(d) = std::env::var(var) {
-            dirs.push(PathBuf::from(d));
-        }
+    // The examples' checkout, and directories of the reader's own
+    // specifications, separated as in `PATH`.
+    if let Ok(d) = std::env::var("KRIPKE_CORPUS_EXAMPLES") {
+        dirs.push(PathBuf::from(d));
+    }
+    if let Some(other) = std::env::var_os("KRIPKE_CORPUS_OTHER") {
+        dirs.extend(std::env::split_paths(&other));
     }
     let mut files = Vec::new();
     for d in &dirs {

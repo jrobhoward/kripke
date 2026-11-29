@@ -109,17 +109,17 @@ fn parse____reach____splits_its_goals_at_commas() {
 
 #[test]
 fn parse____dr_run_exhaustive_line____reads_every_option() {
-    let line = "-workers 12 -deadlock -noGenerateSpecTE -checkpoint 30 -metadir runs/DrF_Off1 \
-                -config DrF_Off1.cfg DrFailover.tla";
+    let line = "-workers 12 -deadlock -noGenerateSpecTE -checkpoint 30 -metadir runs/Wide \
+                -config Wide.cfg Spec.tla";
 
     let got = check(line);
 
     assert_eq!(got.workers, Workers::Count(NonZeroUsize::new(12).unwrap()));
     assert!(!got.check_deadlock);
     assert_eq!(got.checkpoint_minutes, Some(30));
-    assert_eq!(got.metadir, Some(PathBuf::from("runs/DrF_Off1")));
-    assert_eq!(got.config, Some(PathBuf::from("DrF_Off1.cfg")));
-    assert_eq!(got.spec, PathBuf::from("DrFailover.tla"));
+    assert_eq!(got.metadir, Some(PathBuf::from("runs/Wide")));
+    assert_eq!(got.config, Some(PathBuf::from("Wide.cfg")));
+    assert_eq!(got.spec, PathBuf::from("Spec.tla"));
     assert_eq!(got.mode, Mode::Exhaustive);
 }
 
@@ -176,7 +176,7 @@ fn parse____workers_auto____gives_auto() {
 
 #[test]
 fn parse____simulate_with_num____reads_trace_count() {
-    let line = "-simulate num=3000000 -depth 80 -deadlock -config QuicFixed.cfg RemoteLinks.tla";
+    let line = "-simulate num=3000000 -depth 80 -deadlock -config Fixed.cfg Links.tla";
 
     let got = check(line);
 
@@ -187,7 +187,7 @@ fn parse____simulate_with_num____reads_trace_count() {
         }
     );
     assert_eq!(got.depth, Some(NonZeroU32::new(80).unwrap()));
-    assert_eq!(got.spec, PathBuf::from("RemoteLinks.tla"));
+    assert_eq!(got.spec, PathBuf::from("Links.tla"));
 }
 
 #[test]

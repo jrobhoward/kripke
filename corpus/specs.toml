@@ -17,6 +17,11 @@ configs = ["ActionArgs"]
 
 [[group]]
 dir = "."
+spec = "ActionForms.tla"
+configs = ["ActionForms"]
+
+[[group]]
+dir = "."
 spec = "Aliased.tla"
 configs = ["Aliased"]
 

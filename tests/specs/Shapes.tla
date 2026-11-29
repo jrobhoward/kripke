@@ -1,5 +1,5 @@
 ------------------------------- MODULE Shapes --------------------------------
-(* One of each construct the bulkhead models use: records, functions,      *)
+(* One of each construct kripke's first models use: records, functions,    *)
 (* EXCEPT with @, LET, CASE with OTHER, CHOOSE, set constructors, bounded  *)
 (* quantifiers over tuples, a recursive function, sequences and sets.      *)
 EXTENDS Integers, Sequences, FiniteSets, TLC

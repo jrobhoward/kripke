@@ -6,12 +6,12 @@ use super::matches;
 
 #[test]
 fn matches____literal____matches_only_itself() {
-    let pattern = "L1_Safe";
+    let pattern = "Lock_Safe";
 
     let got = (
-        matches(pattern, "L1_Safe"),
-        matches(pattern, "L1_Safer"),
-        matches(pattern, "L1_Saf"),
+        matches(pattern, "Lock_Safe"),
+        matches(pattern, "Lock_Safer"),
+        matches(pattern, "Lock_Saf"),
     );
 
     assert_eq!(got, (true, false, false));
@@ -19,12 +19,12 @@ fn matches____literal____matches_only_itself() {
 
 #[test]
 fn matches____trailing_star____matches_any_suffix() {
-    let pattern = "L2_*";
+    let pattern = "Queue_*";
 
     let got = (
-        matches(pattern, "L2_"),
-        matches(pattern, "L2_Crashes_Fixed1"),
-        matches(pattern, "L1_Safe"),
+        matches(pattern, "Queue_"),
+        matches(pattern, "Queue_Crashes_Fixed1"),
+        matches(pattern, "Lock_Safe"),
     );
 
     assert_eq!(got, (true, true, false));
@@ -32,12 +32,12 @@ fn matches____trailing_star____matches_any_suffix() {
 
 #[test]
 fn matches____inner_stars____backtrack() {
-    let pattern = "DrF_*_Site*1";
+    let pattern = "Raft_*_Site*1";
 
     let got = (
-        matches(pattern, "DrF_Apart_Site1"),
-        matches(pattern, "DrF_Apart_Site_holds1"),
-        matches(pattern, "DrF_Apart_Site1_Link"),
+        matches(pattern, "Raft_Apart_Site1"),
+        matches(pattern, "Raft_Apart_Site_holds1"),
+        matches(pattern, "Raft_Apart_Site1_Link"),
     );
 
     assert_eq!(got, (true, true, false));

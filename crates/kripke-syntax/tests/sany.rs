@@ -123,8 +123,9 @@ fn modules(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every module of the corpora `KRIPKE_CORPUS_EXAMPLES` and
-/// `KRIPKE_CORPUS_BULKHEAD` name, as a root, against SANY's export of it
+/// Every module under the root `KRIPKE_CORPUS_EXAMPLES` names and under
+/// the directories `KRIPKE_CORPUS_OTHER` names (the reader's own
+/// specifications, separated as in `PATH`), against SANY's export of it
 /// (`KRIPKE_TLC_JAR`, modules also from `KRIPKE_TLA_LIBRARY`). Skipped
 /// without the jar; a module SANY refuses is not compared.
 #[test]
@@ -141,9 +142,12 @@ fn parse____modules_of_the_corpora____have_sanys_declarations_and_definitions() 
         .map(|l| std::env::split_paths(&l).collect())
         .unwrap_or_default();
     let mut files = Vec::new();
-    for var in ["KRIPKE_CORPUS_EXAMPLES", "KRIPKE_CORPUS_BULKHEAD"] {
-        if let Ok(d) = std::env::var(var) {
-            modules(Path::new(&d), &mut files);
+    if let Ok(d) = std::env::var("KRIPKE_CORPUS_EXAMPLES") {
+        modules(Path::new(&d), &mut files);
+    }
+    if let Some(other) = std::env::var_os("KRIPKE_CORPUS_OTHER") {
+        for d in std::env::split_paths(&other) {
+            modules(&d, &mut files);
         }
     }
     files.sort();

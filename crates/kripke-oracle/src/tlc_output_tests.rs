@@ -5,7 +5,7 @@
 use super::read;
 use crate::outcome::Verdict;
 
-/// The end of a passing exhaustive run (DrF_Apart_Site1_Link, 2026-11-22).
+/// The end of a passing exhaustive run (a run of 5.79 billion distinct states, 2026-11-22).
 const PASS: &str = "\
 TLC2 Version 2026.02.28.011556 (rev: b9e4b69)
 Running breadth-first search Model-Checking with fp 16 and seed -2635014448847830059 with 12 workers on 16 cores
@@ -32,7 +32,7 @@ Error: The behavior up to this point is:
 State 1: <Initial predicate>
 /\\ writes = 0
 
-State 2: <GoAloneUnanswered(A) line 399, col 5 to line 404, col 40 of module PairReplication>
+State 2: <GoAloneUnanswered(A) line 399, col 5 to line 404, col 40 of module Pair>
 /\\ writes = 0
 
 190 states generated, 159 distinct states found, 126 states left on queue.

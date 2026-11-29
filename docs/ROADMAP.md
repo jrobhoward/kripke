@@ -19,7 +19,6 @@ The single plan for remaining work: what is left, in what order, and which part 
 | Name | Where | Used from |
 | --- | --- | --- |
 | `specs` | `tests/specs/` in this repository: small models written for one feature each (`Counter`, `Shapes`); `scripts/sany-fixtures.sh` writes their SANY exports for kripke-sany's tests; `corpus/specs.toml` is its manifest for `kripke-oracle` (75 models), run against TLC's newest build each night | the tests, `scripts/specs-tlc.sh` |
-| `bulkhead` | a bulkhead checkout's `docs/tla/` and `spikes/s12`, `s16`, `s20`, named by `KRIPKE_CORPUS_BULKHEAD` (not copied); tests that read it skip, saying so, when it is unset; `corpus/bulkhead.toml` is its manifest for `kripke-oracle` (129 models) | C1, O1b |
 | `examples` | a checkout of [tlaplus/Examples](https://github.com/tlaplus/Examples) (MIT), named by `KRIPKE_CORPUS_EXAMPLES`: 83 specifications its CI checks, each with a `manifest.json` giving each model's `mode`, `result`, `distinctStates`, `totalStates`, `stateDepth` and `runtime` as TLC found them | X1 |
 
 ## Release candidate: 0.9.0
@@ -30,8 +29,7 @@ Exit: each item below done, or moved to a later section with its reason; `script
 
 ### The repository, public
 
-- **RC16 Bulkhead apart** (M). Decided 2026-11-28: kripke and bulkhead are two projects that do not depend on each other. A link or two stay (README's "Why it exists", DESIGN.md's first goal); bulkhead's specifications were never copied here and are not to be. What ties the two today, each to be replaced or removed:
-  - The `bulkhead` test suite: `corpus/bulkhead.toml`, `KRIPKE_CORPUS_BULKHEAD`, the tests that read a checkout (`kripke-cfg`, `kripke-eval` and `kripke-sany`'s `tests/bulkhead.rs`, part of `kripke-syntax/tests/sany.rs`), and "Phase 1" and O1b below, whose exits are its results. What those tests cover that `tests/specs` and tlaplus/Examples do not is found first (`Shapes.tla` was written as one of each construct those models use), and a model added to `tests/specs` for each gap. The comparison with bulkhead's models goes on outside this repository, as any user's would.
+- **RC16 Bulkhead apart** (M). Decided 2026-11-28: kripke and bulkhead are two projects that do not depend on each other. A link or two stay (README's "Why it exists", DESIGN.md's first goal); bulkhead's specifications were never copied here and are not to be. The tests that read a bulkhead checkout and its corpus manifest are gone (2026-11-28): a model in `tests/specs` runs the 15 lines only they ran (`ActionForms`), and the tests that read a directory of specifications take any (`KRIPKE_CORPUS_OTHER`), so the comparison with bulkhead's models goes on outside this repository, as any user's would. What still ties the two, each to be replaced or removed:
   - `scripts/pgo.sh` trains on both test suites: on tlaplus/Examples alone, its gain measured again (10 to 12% on bulkhead's models with both).
   - README's "Status" and "Measured" and DESIGN.md's examples give bulkhead's models by name (`DrF_Vac_Leased`, `L2_Crashes_Fixed1`): the tables made again from public models, of which BASELINE.md already has `SlushLarge` and `MultiPaxos_MC` of tlaplus/Examples against TLC on the same machine; one sentence says where kripke began. BASELINE.md's rows are measurements and stay as they are, under a note that those models are another project's; its opening names `~/tla-runs`, a directory of the machine's, which goes.
   - The names in comments and tests (`queue.rs`, `eval.rs`, `search/`, the oracle's and the view's tests) and in CLAUDE.md, CHANGELOG.md (RC3 cuts it) and the spikes' READMEs: a model's name where it is a measurement's, a description where it is an example.
@@ -44,7 +42,7 @@ Exit: each item below done, or moved to a later section with its reason; `script
 
 ### Evidence that the answers are TLC's
 
-- **RC9 Specifications from outside both test suites** (M, with machine time). Kripke was fixed against both test suites model by model, so their pass rates say little about the next specification. A third set, not looked at before the tree is frozen for it: public specifications with configurations from outside tlaplus/Examples (a list to make; each project's license read before its files are kept anywhere), run with TLC through `kripke-oracle`, then with kripke. Exit: no panic, and no result that differs from TLC's without a cause in DESIGN.md's "Differences from TLC"; the refusals counted by cause and ranked into E2; README's "Status" gives the counts.
+- **RC9 Specifications from outside the test suites** (M, with machine time). Kripke was fixed against its test suites model by model, so their pass rates say little about the next specification. A third set, not looked at before the tree is frozen for it: public specifications with configurations from outside tlaplus/Examples (a list to make; each project's license read before its files are kept anywhere), run with TLC through `kripke-oracle`, then with kripke. Exit: no panic, and no result that differs from TLC's without a cause in DESIGN.md's "Differences from TLC"; the refusals counted by cause and ranked into E2; README's "Status" gives the counts.
 
 ## From 0.9 to 1.0
 
@@ -61,17 +59,11 @@ Work in the period, in this order: reports; what RC9's set and reports find refu
 
 ## Correctness against TLC
 
-What stands between kripke and TLC's answers on both test suites. Nothing from here on is needed for the release candidate, except where one of its items names an item below. Where the comparisons stand is in README's "Status" and BASELINE.md's "Corpus results".
-
-### Phase 1: safety on SANY's tree
-
-Exit: every safety configuration in `bulkhead` that TLC finishes in under 10 minutes gives TLC's verdict, violated name, distinct states and depth, at 1 and at 12 workers. RC16 takes this comparison out of the repository.
-
-- **O1b TLC's records for the bulkhead corpus** (S, machine time). At one worker and 600 s TLC finishes 61 of the 129 configurations, and kripke gives TLC's result on each (2026-11-27; `s20.NoKeepSuffix`, which TLC violates after 574.5 s, at 16 workers). What is left: the 68 others at a longer limit; the records at 12 workers (`kripke-oracle run --corpus corpus/bulkhead.toml --workers 12 --timeout 600`) and their comparison, any difference explained.
+What stands between kripke and TLC's answers on the test suites. Nothing from here on is needed for the release candidate, except where one of its items names an item below. Where the comparisons stand is in README's "Status" and BASELINE.md's "Corpus results".
 
 ### Phase 2: the examples corpus
 
-TLC's own examples as a second corpus: a check that kripke is right on specifications it was not written against, a ranked list of what the language phase must add, and more datapoints for speed against TLC and manyan.
+TLC's own examples as a corpus: a check that kripke is right on specifications it was not written against, a ranked list of what the language phase must add, and more datapoints for speed against TLC and manyan.
 
 Exit: every `examples` model in exhaustive mode either gives the manifest's result and counts or is refused naming what it lacks, with the refusals counted by cause.
 
@@ -85,7 +77,7 @@ Exit: every `examples` model in exhaustive mode either gives the manifest's resu
 
 ### Phase 4: the rest of the language
 
-What `examples` and `bulkhead` use that kripke refuses, in the order X2's counts give; each refused now with a message naming it. Full compliance where practical: what TLC itself refuses (unbounded quantifiers over infinite sets, real numbers, action composition) is refused as TLC does.
+What `examples` uses that kripke refuses, in the order X2's counts give; each refused now with a message naming it. Full compliance where practical: what TLC itself refuses (unbounded quantifiers over infinite sets, real numbers, action composition) is refused as TLC does.
 
 Exit: every `examples` model in exhaustive mode without liveness properties gives TLC's result, except those using a feature this phase records as not planned, with the reason.
 
@@ -111,7 +103,7 @@ Exit: every `examples` model in exhaustive mode without liveness properties give
   - A record's fields in an error message after a field selection (`TLCGet("stats")`): TLC prints them in the order of its interned names, neither as built nor sorted.
   - Sets TLC fails to print, an infinite one or one whose elements it cannot compare (`{1} \cup SUBSET {2}`), which kripke prints.
   - Three of TLC's quirks in the liveness check's errors: an error of its evaluator at an initial state is reported with `While working on the initial state:` and exit status 0 (kripke keeps 75); past the initial states TLC's behavior ends one state earlier than kripke's, after an empty nested-positions block; and TLC counts the state being checked as left on the queue.
-- **P1 The front end, the rest** (S). `kripke-syntax` gives SANY's semantic tree for every module of both test suites and is the command's front end. What is left: declarations' and parameters' locations in `kripke-ir` (the syntax tree has them); proofs parsed rather than skipped; the rest of SANY's semantic checks (of levels, of an operator argument's own arguments, its `argLevelConstraints`); SANY's parse errors, whose words are JavaCC's with the grammar's productions as a residual stack, and its layout of a precedence conflict; whether the SANY path stays for anything but tests.
+- **P1 The front end, the rest** (S). `kripke-syntax` gives SANY's semantic tree for every module of its test suites and is the command's front end. What is left: declarations' and parameters' locations in `kripke-ir` (the syntax tree has them); proofs parsed rather than skipped; the rest of SANY's semantic checks (of levels, of an operator argument's own arguments, its `argLevelConstraints`); SANY's parse errors, whose words are JavaCC's with the grammar's productions as a residual stack, and its layout of a precedence conflict; whether the SANY path stays for anything but tests.
 
 ## Code health
 
@@ -135,7 +127,7 @@ What needs the machine to itself, grouped so that one window can do them all; ea
   - `EWD998` again: a 32 GB limit stopped it after 13 minutes at 47 million distinct states (2026-11-26), when its two liveness properties' behavior graph took about 490 bytes a state; it takes about 160 since (BASELINE.md, "The behavior graph's steps"). With the graph on disk (K3) if it still does not fit.
   - The three that passed 40 GB on 2026-11-26 and have not been run whole since: `EnvironmentController` (near 400 MB at one worker since; 2 hours of TLC), `TLCSailfish2` (a DAG that grows with each state, about 5 KB a state, at about 0.8 of TLC's pace) and `TestMCReachability` (a model checker written in TLA+, about 270 bytes a state and 340 with its liveness properties; its values share structure with their parents', so D5's rows gain little).
   - `x' \in SUBSET S` is listed whole, where a quantifier, a filter and `CHOOSE` over a large `SUBSET` go through the subsets one at a time; its subsets are the successors' values, so they stay in any case.
-- **O2 Manyan's speed** beside TLC's and kripke's, on `examples` and bulkhead.
+- **O2 Manyan's speed** beside TLC's and kripke's, on `examples`.
 - **E4 A profile of the model being checked.** First measured: a build trained on the corpus against one trained on `DrF_Vac_Leased`, each timed on `DrF_Vac_Leased` and `DrR_Vac_Failback`. Only if the model's own profile is clearly faster: a run that starts instrumented, writes its first checkpoint, rebuilds with that run's profile and continues with `-recover` (a rebuild of the same source recovers: DESIGN.md, "What a release keeps"). Costs to weigh: LLVM's counters are not atomic, so the instrumented phase is slow on many workers; a rebuild takes minutes and needs `llvm-tools` beside cargo; a binary that runs cargo has more ways to fail.
 
 ## Performance
@@ -175,4 +167,4 @@ Performance work stops at diminishing returns: kripke takes 1.35 times manyan's 
 Narrative docs a change left wrong, to be corrected (CLAUDE.md, "Docs are part of done"). README, DESIGN.md, CLAUDE.md and REFERENCES.md were read against the tree and corrected on 2026-11-28. What is left waits for the item that changes it:
 
 - **The version** (RC3). README's "Status" ("Version 0.1.0 ... not released"), the first line as README and DESIGN.md quote it, and CHANGELOG.md, which is one `Unreleased` section without a version or a tag.
-- **Bulkhead's names** (RC16). README's "Status" and "Measured", DESIGN.md's goals and examples, CLAUDE.md's commands and layout, and `corpus/bulkhead.toml`, which says "the user's models".
+- **Bulkhead's names** (RC16). README's "Status" and "Measured", DESIGN.md's goals and examples, CLAUDE.md's first paragraph, and the measurements' model names in a few comments.

@@ -101,7 +101,7 @@ missing_errors_doc = "warn"
 undocumented_unsafe_blocks = "deny"
 
 # Line tables only: backtraces keep file and line, but a debugger sees no
-# variables (bulkhead measured the saving, 2026-10-11). For a debugging
+# variables (the saving was measured in another project, 2026-10-11). For a debugging
 # session: CARGO_PROFILE_DEV_DEBUG=true. The test profile inherits it.
 [profile.dev]
 debug = "line-tables-only"

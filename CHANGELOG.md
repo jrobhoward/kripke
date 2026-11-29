@@ -644,6 +644,15 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The tests and the corpus manifest that read a checkout of another
+  project's models are gone (`KRIPKE_CORPUS_BULKHEAD`,
+  `corpus/bulkhead.toml`, three `tests/bulkhead.rs`): kripke's tests need
+  only this repository and, where they say so, tlaplus/Examples.
+  `KRIPKE_CORPUS_OTHER` names further directories of specifications, as
+  `PATH` does, for the tests that read every module or configuration under
+  a directory; `tests/specs/ActionForms` runs what only those models ran
+  (`P => A` as an action, an action as an argument, `UNCHANGED` of an
+  assigned variable), with TLC's counts.
 - A configuration that names no definition is refused in TLC's words for
   the entry (`The invariant Nope specified in the configuration file is
   not defined in the specification.`, and so for the initial predicate,
