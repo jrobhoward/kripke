@@ -2816,6 +2816,19 @@ fn kripke____definition_that_is_a_variable_on_the_left_of_an_equation____is_assi
     );
 }
 
+#[test]
+fn kripke____instance_entered_inside_an_enabled____its_variables_are_what_stands_for_them() {
+    let out = kripke_in("enabled", "Entered");
+
+    // TLC 2026.02.28 and 2026.11.28: the invariant `ENABLED Next` holds.
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("3 states generated, 2 distinct states found"),
+        "{text}"
+    );
+}
+
 /// A release build's limits on an expression's depth and height are those
 /// its 64 MB threads hold; a debug build's frames are several times larger,
 /// so its limits are lower, and it refuses what a release build checks.

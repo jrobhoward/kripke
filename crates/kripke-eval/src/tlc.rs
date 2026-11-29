@@ -15,6 +15,7 @@ thread_local! {
     static LEVEL: Cell<u64> = const { Cell::new(0) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static ARGUMENT: Cell<bool> = const { Cell::new(false) };
+    static ENABLED_MARK: Cell<u32> = const { Cell::new(0) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
     static REGISTERS: RefCell<HashMap<i32, Value<'static>>> = RefCell::new(HashMap::new());
     static MIDDLES: Cell<u64> = const { Cell::new(0) };
@@ -87,6 +88,19 @@ pub(crate) fn set_enabled(on: bool) -> bool {
 /// Whether this thread is walking an action for `ENABLED`.
 pub(crate) fn in_enabled() -> bool {
     ENABLED.with(Cell::get)
+}
+
+/// How many frames the evaluation had where this thread's `ENABLED` walk
+/// began, and sets it; the previous setting. A substitution in an older
+/// frame was in effect around the `ENABLED`; one in a newer frame was
+/// entered inside it.
+pub(crate) fn set_enabled_mark(mark: u32) -> u32 {
+    ENABLED_MARK.with(|m| m.replace(mark))
+}
+
+/// The frames the evaluation had where this thread's `ENABLED` walk began.
+pub(crate) fn enabled_mark() -> u32 {
+    ENABLED_MARK.with(Cell::get)
 }
 
 /// Whether the action this thread is walking came as an operator's

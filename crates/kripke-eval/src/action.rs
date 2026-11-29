@@ -242,9 +242,11 @@ impl Model {
         let before = crate::tlc::set_enabled(true);
         let argument = crate::tlc::set_argument(false);
         let mark = env.mark();
+        let entered = crate::tlc::set_enabled_mark(mark);
         let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |_| {
             Err(EvalError::found())
         });
+        crate::tlc::set_enabled_mark(entered);
         crate::tlc::set_argument(argument);
         crate::tlc::set_enabled(before);
         env.end(mark);
@@ -276,6 +278,7 @@ impl Model {
         let before = crate::tlc::set_enabled(true);
         let argument = crate::tlc::set_argument(false);
         let mark = env.mark();
+        let entered = crate::tlc::set_enabled_mark(mark);
         let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |p| {
             let ctx = Ctx {
                 cur: Vars::Full(cur),
@@ -289,6 +292,7 @@ impl Model {
                 Err(e) => Err(e),
             }
         });
+        crate::tlc::set_enabled_mark(entered);
         crate::tlc::set_argument(argument);
         crate::tlc::set_enabled(before);
         env.end(mark);
@@ -488,14 +492,16 @@ impl Model {
         }
         match var.as_apply()? {
             (OpRef::Decl(d), [], _) => match self.substitution(d, env) {
-                // An instance's variable that is substituted: in an
-                // `ENABLED` walk its own slot, whatever stands for it, as
+                // An instance's variable that is substituted. Under an
+                // `ENABLED` written inside the instance it is its own, as
                 // TLC's `getPrimedVar` stops at the instance (`x' = 0 /\ y'
-                // = 1` is enabled under `x <- z, y <- z`); elsewhere the
-                // variable that stands for it.
-                Some((_, Binding::Thunk(e, captured))) => self
-                    .ghost(d)
-                    .or_else(|| self.variable_slot(e, env.at(captured))),
+                // = 1` is enabled under `x <- z, y <- z`). Otherwise it is
+                // the variable that stands for it, or, standing for an
+                // expression that is no variable, its own under `ENABLED`.
+                Some((frame, Binding::Thunk(e, captured))) => self
+                    .ghost_around(d, frame)
+                    .or_else(|| self.variable_slot(e, env.at(captured)))
+                    .or_else(|| self.ghost(d)),
                 Some(_) => self.ghost(d),
                 None => self.slots[d.index()],
             },
@@ -511,14 +517,27 @@ impl Model {
 
     /// The slot of substituted instance variable `d` in an `ENABLED` walk.
     pub(crate) fn ghost(&self, d: kripke_ir::DeclId) -> Option<usize> {
-        // Not for an action that came as an operator's argument: TLC
-        // follows such a variable to what stands for it (`B(d) == ENABLED
-        // d` applied to an action of `u'` and `v'`, both `x'` under `u <-
-        // x, v <- x`), and gives it a slot of its own only where the
-        // action is written under the `ENABLED` (probed on TLC's test
-        // models `test55` and `test57`, 2026.02.28 and 2026.11.28).
-        if crate::tlc::in_enabled() && !crate::tlc::in_argument() {
+        if crate::tlc::in_enabled() {
             self.ghosts.get(d.index()).copied().flatten()
+        } else {
+            None
+        }
+    }
+
+    /// [`Model::ghost`] for a variable whose substitution, in frame
+    /// `frame`, was in effect where the `ENABLED` walk began: the
+    /// `ENABLED` is written inside the instance, and TLC gives the
+    /// instance's primed variables slots of their own whatever stands for
+    /// them. Not for an instance entered inside the `ENABLED` (`ENABLED
+    /// Next`, `Next` using `I!Deliver`), whose variables are those that
+    /// stand for them, nor for an action that came as an operator's
+    /// argument (`B(d) == ENABLED d`), which TLC evaluates where it was
+    /// written. Probed on TLC's test models `test55` and `test57` and on
+    /// tlaplus/Examples' `EnvironmentController`.
+    fn ghost_around(&self, d: kripke_ir::DeclId, frame: usize) -> Option<usize> {
+        let around = u32::try_from(frame).is_ok_and(|f| f < crate::tlc::enabled_mark());
+        if around && !crate::tlc::in_argument() {
+            self.ghost(d)
         } else {
             None
         }
