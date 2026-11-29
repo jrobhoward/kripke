@@ -1,9 +1,9 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 307 give TLC's verdict, violated name, distinct states and depth
+# module of their name, 308 give TLC's verdict, violated name, distinct states and depth
 # (2026-11-29, one worker, 30 s each, CommunityModules on both paths), 7 are not compared
-# because TLC or kripke passes the 30 s, and the 109 below differ. The script fails on a
+# because TLC or kripke passes the 30 s, and the 108 below differ. The script fails on a
 # model that differs and is not listed here, and on one listed here that no longer differs.
 
 # TLC 2026.11.28's `_POSSIBLE` configuration entry and its `_Possible` module, a feature newer than
@@ -125,8 +125,7 @@ Test2 DIFFERENT
 simulation.NQSpec.MC DIFFERENT
 
 # TLA+ the front end does not read: steps and facts of proofs in forms it does not skip, an
-# infix operator applied as a prefix (`+(4, 6)`), an operator symbol as an argument (`Op(-.)`), a
-# record field named by a keyword (`r.NEW`); and, in a configuration, an operator symbol replaced
+# infix operator applied as a prefix (`+(4, 6)`), a record field named by a keyword (`r.NEW`); and, in a configuration, an operator symbol replaced
 # (`++ <- PlusPlus`).
 suite.test203 DIFFERENT
 suite.test204 DIFFERENT
@@ -136,7 +135,6 @@ suite.test208 DIFFERENT
 suite.test209 DIFFERENT
 suite.test219 DIFFERENT
 suite.test30 DIFFERENT
-suite.test52 DIFFERENT
 suite.test999 DIFFERENT
 
 # A module SANY refuses and kripke's front end reads (ROADMAP P1, "the rest of SANY's semantic

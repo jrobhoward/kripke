@@ -303,6 +303,12 @@ fn prefix_builtin(op: &str) -> Option<BuiltIn> {
     })
 }
 
+/// SANY's built-in for a postfix operator passed as an argument: the
+/// prime (`F(')`).
+fn postfix_builtin(op: &str) -> Option<BuiltIn> {
+    (op == "'").then_some(BuiltIn::Prime)
+}
+
 /// SANY's built-in constants.
 fn constant_builtin(name: &str) -> Option<BuiltIn> {
     Some(match name {
@@ -1154,7 +1160,7 @@ impl Lowering {
         if infix_builtin(sym).is_some() {
             return Some(2);
         }
-        if prefix_builtin(sym).is_some() {
+        if prefix_builtin(sym).is_some() || postfix_builtin(sym).is_some() {
             return Some(1);
         }
         self.lookup(canonical(sym)).map(|(_, a)| a)
@@ -1493,7 +1499,10 @@ impl Lowering {
                 })
             }
             ExprKind::OpArg(sym) => {
-                let op = match infix_builtin(sym).or_else(|| prefix_builtin(sym)) {
+                let op = match infix_builtin(sym)
+                    .or_else(|| prefix_builtin(sym))
+                    .or_else(|| postfix_builtin(sym))
+                {
                     Some(b) => OpRef::BuiltIn(b),
                     None => self.operator(sym)?,
                 };

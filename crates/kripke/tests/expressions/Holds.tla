@@ -4,6 +4,9 @@ EXTENDS Integers, Sequences, FiniteSets, TLC, Bags, TLCExt
 
 Inc(x) == x + 1
 a !! b == <<a, b>>
+Apply1(Op(_), x) == Op(x)
+Apply2(Op(_, _), x, y) == Op(x, y)
+s ^+ == s + 1
 Lazy3[i, j \in Int, <<k, l>> \in Int \X Int, m \in {5, 7, 8}] == i + j + k + l + m
 LazyPair[<<k, l>> \in Nat \X Nat] == k * l
 Twice(F(_), x) == F(F(x))
@@ -114,6 +117,11 @@ ASSUME (CHOOSE x \in {1, 2, 3} : x > 2) = 3
 ASSUME Twice(Inc, 1) = 3
 ASSUME Twice(LAMBDA y : y * 2, 3) = 12
 ASSUME Sum({1, 2, 3}) = 6
+\* Operators passed as arguments by their symbols: the prefix minus, a
+\* postfix operator, and the prefix operators that are words.
+ASSUME Apply1(-., 3) = -3 /\ Apply2(+, 1, 2) = 3 /\ Apply1(^+, 4) = 5
+ASSUME Apply1(SUBSET, {1}) = {{}, {1}} /\ Apply1(UNION, {{1}, {2}}) = {1, 2}
+ASSUME Apply1(DOMAIN, <<7>>) = {1}
 \* TLCExt's operators that are their definitions.
 ASSUME TLCNoOp(3) = 3 /\ TLCCache(1 + 2, {1}) = 3 /\ AssertEq(1 + 1, 2)
 \* Functions over sets that cannot be listed, applied without being made,

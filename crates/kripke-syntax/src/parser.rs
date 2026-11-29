@@ -1091,8 +1091,18 @@ impl Parser {
     fn argument(&mut self) -> R<Expr> {
         if let Some(Tok::Op(o)) = self.tok(0).cloned()
             && (infix(o).is_some()
-                || matches!(o, "\\X" | "\\times")
+                // `-.` names the prefix minus; the postfix operators.
+                || matches!(o, "\\X" | "\\times" | "-." | "^+" | "^*" | "^#" | "'")
                 || prefix(&Tok::Op(o)).is_some())
+            && (self.op(1, ",") || self.op(1, ")"))
+        {
+            let start = self.pos;
+            self.pos += 1;
+            return Ok(self.wrap(start, ExprKind::OpArg(o)));
+        }
+        // A prefix operator that is a word: `F(SUBSET)`, `F(DOMAIN)`.
+        if let Some(word @ Tok::Keyword(_)) = self.tok(0).cloned()
+            && let Some((o, _)) = prefix(&word)
             && (self.op(1, ",") || self.op(1, ")"))
         {
             let start = self.pos;
