@@ -1610,6 +1610,54 @@ fn kripke____subsets_bounded_above_and_below____tlcs_states_and_trace() {
     );
 }
 
+/// The quantifier of `Narrowed` and `NarrowedBoth` is at the top of the
+/// action, where it is split into an action for each subset and never
+/// walked. Under a conjunct it is walked, by the subsets its bounds leave.
+#[test]
+fn kripke____subsets_bounded_under_a_conjunct____tlcs_states_and_trace() {
+    let got = kripke_in("narrowed", "NarrowedUnder");
+
+    // TLC 2026.02.28 (2026-11-28): its counts and its trace's states.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("25 states generated, 24 distinct states found, 21 states left on queue"),
+        "{text}"
+    );
+    let states: Vec<&str> = text.lines().filter(|l| l.starts_with("/\\ ")).collect();
+    assert_eq!(
+        states,
+        [
+            "/\\ s = {1, 3}",
+            "/\\ x = {}",
+            "/\\ s = {1, 3, 4}",
+            "/\\ x = {}",
+            "/\\ s = {1, 3, 4, 8}",
+            "/\\ x = {1, 3, 4, 7}",
+        ],
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____subsets_bounded_above_and_below_under_a_conjunct____tlcs_states_and_trace() {
+    let got = kripke_in("narrowed", "NarrowedUnderBoth");
+
+    // TLC 2026.02.28 (2026-11-28): its counts and its trace's last state.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("77 states generated, 50 distinct states found, 35 states left on queue"),
+        "{text}"
+    );
+    let states: Vec<&str> = text.lines().filter(|l| l.starts_with("/\\ ")).collect();
+    assert_eq!(
+        states[states.len().saturating_sub(2)..],
+        ["/\\ s = {1, 3, 4, 6, 9}", "/\\ x = {1, 3, 4, 6, 7}"],
+        "{text}"
+    );
+}
+
 #[test]
 fn kripke____definitions_that_print____evaluated_once_or_at_each_use_as_tlc() {
     let dir = repo().join("crates/kripke/tests/printed");

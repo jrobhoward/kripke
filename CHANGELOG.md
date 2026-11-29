@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Tests that run the walk of subsets under a bound (`\E r \in SUBSET S`
+  with `r \subseteq E` or `L \subseteq r` first): the two models written
+  for it have their quantifier at the top of the action, where it is split
+  into an action a subset and never walked, so no test ran the narrowing.
+  Two more have it under a conjunct, with TLC 2026.02.28's counts and
+  traces; `action.rs` goes from 76% of its lines run to 83%, the whole from
+  88.2% to 88.5% (`scripts/check.sh coverage`).
 - A panic is followed by what to do about it: that the fault is kripke's
   and not the specification's, where to report it and with what, and that
   the run's last checkpoint is still there for `-recover`; when an arena
