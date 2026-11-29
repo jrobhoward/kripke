@@ -676,9 +676,10 @@ All notable changes are recorded here. The format follows
   not defined in the specification.`, and so for the initial predicate,
   the next state action, a property, a constraint, an action constraint,
   the symmetry function, the view function and a `SPECIFICATION`'s name),
-  where kripke said `line 2: no definition Nope`. A configuration that
-  cannot be read or does not parse exits with TLC's 255, where kripke gave
-  151, and its error names the file. Each compared with TLC 2026.02.28.
+  where kripke said `line 2: no definition Nope`. The error of a
+  configuration that does not parse names the file; its status stays 151,
+  TLC 2026.11.28's (2026.02.28 gave 255). Each message compared with TLC
+  2026.02.28.
 - An expression may nest 1,024 deep, where 128 was the limit: a chain of
   300 `ELSE IF`, which TLC reads, was refused. TLC 2026.02.28 overflows its
   own stack at 1,000. The limits are the command's, for its 64 MB threads

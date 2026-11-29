@@ -193,8 +193,8 @@ The output is plain text: no colors, no cursor movement, a progress line a minut
 | 75 | an evaluation error in the specification |
 | 76 | an invariant cannot be evaluated past the initial states |
 | 150 | the specification cannot be read or does not parse |
-| 151 | the configuration names a definition the specification lacks, or no initial predicate |
-| 255 | the run was stopped or failed, the configuration cannot be read or does not parse, or an action property or the liveness check cannot be evaluated |
+| 151 | the configuration cannot be read, does not parse, names a definition the specification lacks, or no initial predicate |
+| 255 | the run was stopped or failed, or an action property or the liveness check cannot be evaluated |
 
 `-result FILE` writes the result as JSON as well, so the verdict, counts and counterexample need no parsing of the log:
 

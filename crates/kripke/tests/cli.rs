@@ -2167,8 +2167,9 @@ fn kripke____configuration_that_does_not_parse____names_the_file_with_tlcs_statu
 
     let got = kripke_with_cfg(dir.path(), "SPECIFICATION Spec\nBOGUS x\n");
 
+    // TLC 2026.11.28's status; 2026.02.28 gives 255.
     let text = stdout(&got);
-    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert_eq!(got.status.code(), Some(151), "{text}");
     assert!(
         text.contains("C.cfg: line 2, column 1: expected a keyword, found BOGUS"),
         "{text}"
@@ -2188,7 +2189,7 @@ fn kripke____no_configuration_file____names_it_with_tlcs_status() {
         .unwrap();
 
     let text = stdout(&got);
-    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert_eq!(got.status.code(), Some(151), "{text}");
     assert!(text.contains("Error: cannot read "), "{text}");
     assert!(text.contains("C.cfg"), "{text}");
 }
