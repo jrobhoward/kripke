@@ -240,10 +240,12 @@ impl Model {
     ) -> Result<bool, Fail> {
         let mut part = self.enabled_partial(env.arena());
         let before = crate::tlc::set_enabled(true);
+        let argument = crate::tlc::set_argument(false);
         let mark = env.mark();
         let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |_| {
             Err(EvalError::found())
         });
+        crate::tlc::set_argument(argument);
         crate::tlc::set_enabled(before);
         env.end(mark);
         match walked {
@@ -272,6 +274,7 @@ impl Model {
     ) -> Result<bool, Fail> {
         let mut part = self.enabled_partial(env.arena());
         let before = crate::tlc::set_enabled(true);
+        let argument = crate::tlc::set_argument(false);
         let mark = env.mark();
         let walked = self.action(e, env, Mode::Next(cur), &mut part, &mut |p| {
             let ctx = Ctx {
@@ -286,6 +289,7 @@ impl Model {
                 Err(e) => Err(e),
             }
         });
+        crate::tlc::set_argument(argument);
         crate::tlc::set_enabled(before);
         env.end(mark);
         match walked {
@@ -507,7 +511,13 @@ impl Model {
 
     /// The slot of substituted instance variable `d` in an `ENABLED` walk.
     pub(crate) fn ghost(&self, d: kripke_ir::DeclId) -> Option<usize> {
-        if crate::tlc::in_enabled() {
+        // Not for an action that came as an operator's argument: TLC
+        // follows such a variable to what stands for it (`B(d) == ENABLED
+        // d` applied to an action of `u'` and `v'`, both `x'` under `u <-
+        // x, v <- x`), and gives it a slot of its own only where the
+        // action is written under the `ENABLED` (probed on TLC's test
+        // models `test55` and `test57`, 2026.02.28 and 2026.11.28).
+        if crate::tlc::in_enabled() && !crate::tlc::in_argument() {
             self.ghosts.get(d.index()).copied().flatten()
         } else {
             None
@@ -767,7 +777,17 @@ impl Model {
                 }
                 (OpRef::Param(p), []) => {
                     if let Some(Binding::Thunk(body, captured)) = env.lookup_binding(*p) {
-                        return self.action(body, env.at(captured), mode, part, k);
+                        // The argument's walk is marked (`Model::ghost`),
+                        // what follows it in the action is not.
+                        let outer = crate::tlc::set_argument(true);
+                        let walked = self.action(body, env.at(captured), mode, part, &mut |p| {
+                            let inner = crate::tlc::set_argument(outer);
+                            let rest = k(p);
+                            crate::tlc::set_argument(inner);
+                            rest
+                        });
+                        crate::tlc::set_argument(outer);
+                        return walked;
                     }
                 }
                 _ => {}

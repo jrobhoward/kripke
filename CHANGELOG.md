@@ -1193,7 +1193,11 @@ All notable changes are recorded here. The format follows
   instance gives one variable (`x <- z, y <- z`): each primed variable of
   the module is its own under `ENABLED`, as in TLC, so `x' = 0 /\ y' = 1`
   is enabled; kripke took both for `z'` and found it disabled, and so an
-  invariant violated that TLC holds. Found on TLC's test model `test55`.
+  invariant violated that TLC holds. Not so for an action that reaches
+  the `ENABLED` as an operator's argument (`Can(d) == ENABLED d`), where
+  TLC follows each variable to what stands for it, and kripke does the
+  same. Each invariant of TLC's test models `test55` and `test57` is as
+  TLC 2026.02.28 and 2026.11.28 find it.
 - A configuration whose replacement names what it replaces (`Init <-
   MCInit` with `MCInit == Init /\ ...`, `vars <- MoreVars`) is an
   evaluation error naming the recursion, where kripke overflowed its

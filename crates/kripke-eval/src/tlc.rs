@@ -14,6 +14,7 @@ use kripke_value::Value;
 thread_local! {
     static LEVEL: Cell<u64> = const { Cell::new(0) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
+    static ARGUMENT: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<bool> = const { Cell::new(false) };
     static REGISTERS: RefCell<HashMap<i32, Value<'static>>> = RefCell::new(HashMap::new());
     static MIDDLES: Cell<u64> = const { Cell::new(0) };
@@ -86,6 +87,18 @@ pub(crate) fn set_enabled(on: bool) -> bool {
 /// Whether this thread is walking an action for `ENABLED`.
 pub(crate) fn in_enabled() -> bool {
     ENABLED.with(Cell::get)
+}
+
+/// Whether the action this thread is walking came as an operator's
+/// argument, and sets it; the previous setting.
+pub(crate) fn set_argument(on: bool) -> bool {
+    ARGUMENT.with(|a| a.replace(on))
+}
+
+/// Whether the action this thread is walking came as an operator's
+/// argument (`B(d) == ENABLED d`, walking `d`).
+pub(crate) fn in_argument() -> bool {
+    ARGUMENT.with(Cell::get)
 }
 
 /// How the run checks, as `TLCGet("config")` reports it.
