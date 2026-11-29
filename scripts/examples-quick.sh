@@ -45,7 +45,8 @@ tail -n 1 "$scratch/log"
 # Each line not the same, its columns as one space, without the time.
 normal() { sed -e 's/ in [0-9.]* s$//' -e 's/  */ /g'; }
 { grep -v -e ' same: ' -e '^kripke against' "$scratch/log" || true; } | normal | sort > "$scratch/got"
-{ grep -v -e '^#' -e '^$' corpus/examples-quick.txt || true; } | normal | sort > "$scratch/want"
+# Without the `\r` a CRLF checkout (Git for Windows' default) leaves.
+{ tr -d '\r' < corpus/examples-quick.txt | grep -v -e '^#' -e '^$' || true; } | normal | sort > "$scratch/want"
 if ! diff -u "$scratch/want" "$scratch/got"; then
     echo "examples-quick: results differ from corpus/examples-quick.txt (- listed, + found)" >&2
     exit 1

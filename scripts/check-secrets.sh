@@ -41,6 +41,9 @@ esac
 skip=(':!*Cargo.lock')
 if [ -f scripts/secret-scan-skip ]; then
     while IFS= read -r line; do
+        # A checkout with CRLF line endings (Git for Windows' default
+        # `core.autocrlf=true`) leaves a `\r` that no path ends with.
+        line=${line%$'\r'}
         line=${line%%#*}; line=${line// /}
         [ -n "$line" ] && skip+=(":!$line")
     done < scripts/secret-scan-skip

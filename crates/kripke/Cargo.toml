@@ -21,6 +21,9 @@ mimalloc = { workspace = true }
 sysinfo = { workspace = true }
 ratatui = { workspace = true, optional = true }
 serde = { workspace = true }
+# SIGINT and SIGTERM for a run without the view, on Windows too (Ctrl-C
+# there is SIGINT to the C runtime); the view's own signals are Unix's.
+signal-hook = { workspace = true, optional = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 xxhash-rust = { workspace = true }
@@ -30,7 +33,6 @@ sysinfo = { workspace = true, features = ["disk"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, optional = true }
-signal-hook = { workspace = true, optional = true }
 
 [features]
 default = ["tui"]

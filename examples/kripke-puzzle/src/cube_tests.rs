@@ -244,9 +244,13 @@ fn is_solved____faces_of_one_colour_each____whatever_the_colours() {
 #[test]
 fn spec____each_size____is_the_module_kept_in_the_repository() {
     // `kripke-puzzle cube --print-spec N > examples/cube/CubeN.tla`
-    // after a change to the generator.
-    assert_eq!(spec(2), include_str!("../../cube/Cube2.tla"));
-    assert_eq!(spec(3), include_str!("../../cube/Cube3.tla"));
+    // after a change to the generator. The kept files compared with their
+    // line endings as LF, as a CRLF checkout (Git for Windows' default)
+    // has them otherwise.
+    let kept = |text: &str| text.replace("\r\n", "\n");
+
+    assert_eq!(spec(2), kept(include_str!("../../cube/Cube2.tla")));
+    assert_eq!(spec(3), kept(include_str!("../../cube/Cube3.tla")));
 }
 
 #[test]

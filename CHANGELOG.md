@@ -1069,6 +1069,16 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- On Windows, Ctrl-C stops a run without the view as it does on Unix: a
+  search that writes checkpoints stops at its next batch boundary with a
+  checkpoint there (exit status 255), and a simulation ends with TLC's
+  summary, where the process was killed. Checked 2026-11-28 on Windows 11
+  with the Towers of Hanoi at 15 disks: stopped, recovered, and the
+  uninterrupted run's counts, reachable-set digest and trace.
+- `scripts/check-secrets.sh`, `scripts/examples-quick.sh` and the cube's
+  test of its kept specifications read files checked out with CRLF line
+  endings (Git for Windows' default) as with LF: the skip list's paths
+  matched nothing there, and the cube's test failed on the Windows CI job.
 - `Print`, `PrintT` and `ToString` of a set TLC cannot list or count are
   errors, as in TLC: a filter, `\cup`, `\cap`, `\` or `UNION` over an
   infinite set, a `SUBSET`, `kSubset` or set of functions, records or

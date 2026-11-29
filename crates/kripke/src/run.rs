@@ -1026,10 +1026,11 @@ fn clock_seed() -> u64 {
 }
 
 /// A flag the first SIGINT or SIGTERM sets; a second ends the process at
-/// once. `None` where signals are not handled (without the `tui` feature,
-/// or off Unix).
+/// once. On Windows, Ctrl-C in the console is SIGINT to the C runtime,
+/// whose handler signal-hook installs again after each signal. `None`
+/// without the `tui` feature, which brings the signal handling.
 fn interrupt_flag() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
-    #[cfg(all(unix, feature = "tui"))]
+    #[cfg(feature = "tui")]
     {
         use signal_hook::consts::{SIGINT, SIGTERM};
         use signal_hook::flag;
@@ -1040,7 +1041,7 @@ fn interrupt_flag() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         }
         Some(stop)
     }
-    #[cfg(not(all(unix, feature = "tui")))]
+    #[cfg(not(feature = "tui"))]
     {
         None
     }
