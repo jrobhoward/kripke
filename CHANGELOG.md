@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- A panic is followed by what to do about it: that the fault is kripke's
+  and not the specification's, where to report it and with what, and that
+  the run's last checkpoint is still there for `-recover`; when an arena
+  ran out of memory, that instead, and its usual cause (a set or function
+  listed whole). The view's terminal is restored before either is printed.
 - A fuzz target, `lower`: text through `kripke-syntax` to the semantic tree,
   SANY's semantic and level errors included, run nightly with the others
   (255,192 runs in 15 minutes locally, 2026-11-27, nothing found).

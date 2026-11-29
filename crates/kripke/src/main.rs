@@ -5,6 +5,7 @@
 mod additions;
 mod cli;
 mod error;
+mod fault;
 mod json;
 mod run;
 mod transcript;
@@ -35,6 +36,7 @@ const CHECK_STACK: usize = 64 << 20;
 const EXIT_UNFINISHED: u8 = 255;
 
 fn main() -> ExitCode {
+    fault::install();
     match cli::parse(env::args_os().skip(1)) {
         Ok(Command::Help) => {
             print!("{}", cli::USAGE);
