@@ -77,6 +77,7 @@ The verdict, the violated name, the distinct states, the depth and a safety coun
 | Several workers | counts, depth and counterexample after a violation depend on timing | one worker's, at any number of workers |
 | States generated | counts each witness of a `\/` or `\E` inside a function applied before it is made, and the states between the halves of `A \cdot B` | counts each successor once; fewer generated, the same distinct states |
 | A liveness counterexample | a lasso | a lasso, which may be another; the verdict and the property are TLC's |
+| A temporal property whose violation needs both a finite behavior and a cycle (`<>P => <>[]Q`, or `[](P => []P)` under fairness) | 2026.02.28 reports the finite behavior during the search, also when the property holds; later builds do not | as the later builds: decided at the end, by a lasso |
 | `-simulate num=N` | N traces on each worker, from its own random generator | N traces in all, from kripke's; other traces, the same messages |
 | The collision estimate | of 64-bit fingerprints | of 128-bit ones, and says so |
 | An evaluation error | the nested expressions it was evaluating, by position | the error's own place, in its message |

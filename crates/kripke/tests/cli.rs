@@ -502,11 +502,11 @@ fn kripke____leads_to_violated____prints_a_lasso() {
 }
 
 #[test]
-fn kripke____settled_violation____is_reported_during_the_search_as_tlc_does() {
-    let got = kripke("Live", "LiveStays", &[]);
+fn kripke____settled_violation_with_nothing_else_to_meet____is_reported_during_the_search() {
+    let got = kripke("Live", "LiveStaysUnfair", &[]);
 
-    // TLC 2026.02.28: exit 12, 10 generated, 6 distinct, 2 left, and the
-    // same four states, the last without a lasso's end.
+    // TLC 2026.02.28 and 2026.11.28: exit 12, 10 generated, 6 distinct,
+    // 2 left, and the same four states, the last without a lasso's end.
     let text = stdout(&got);
     assert_eq!(got.status.code(), Some(12), "{text}");
     assert!(
@@ -523,6 +523,40 @@ fn kripke____settled_violation____is_reported_during_the_search_as_tlc_does() {
     );
     assert!(!text.contains("Back to state"), "{text}");
     assert!(!text.contains("Stuttering"), "{text}");
+}
+
+#[test]
+fn kripke____settled_violation_under_fairness____is_a_lasso_found_at_the_end() {
+    let got = kripke("Live", "LiveStays", &[]);
+
+    // TLC 2026.11.28: exit 13, the whole graph (15 generated, 6 distinct,
+    // none left) and a lasso, another than kripke's. 2026.02.28 reported
+    // the finite behavior during the search, whatever fairness asked.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(13), "{text}");
+    assert!(
+        text.contains("15 states generated, 6 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+    assert!(text.contains("Back to state 4: <Wrap line 11"), "{text}");
+}
+
+#[test]
+fn kripke____property_that_holds_whose_negation_settles____is_not_reported() {
+    let got = kripke("Live", "LiveHolds", &[]);
+
+    // TLC 2026.11.28: no error, 15 generated, 6 distinct. 2026.02.28
+    // reported the finite behavior to x = 2 as a violation.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("Model checking completed. No error has been found."),
+        "{text}"
+    );
+    assert!(
+        text.contains("15 states generated, 6 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
 }
 
 #[test]

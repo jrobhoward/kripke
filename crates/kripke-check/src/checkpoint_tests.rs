@@ -34,7 +34,7 @@ fn model(spec: &str, cfg: &str) -> (Model, Config) {
 }
 
 /// The `tests/specs` configurations, with deadlock checking as each needs.
-const CONFIGS: [(&str, &str, bool); 11] = [
+const CONFIGS: [(&str, &str, bool); 12] = [
     ("Counter", "Counter", true),
     ("Counter", "CounterSmall", true),
     ("Shapes", "Shapes", false),
@@ -47,6 +47,7 @@ const CONFIGS: [(&str, &str, bool); 11] = [
     ("Live", "LiveCycle", false),
     ("Live", "LiveFair", false),
     ("Live", "LiveStays", false),
+    ("Live", "LiveStaysUnfair", false),
     ("Live", "LiveLeadsUnfair", false),
 ];
 

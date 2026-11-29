@@ -29,4 +29,8 @@ WrapsAt2 == [](x = 2 => <><<Wrap>>_vars)
 \* TLC's implied invariants and inits: checked as safety, not liveness.
 Below   == (x \in 0..2) /\ [](x < 2)
 StartAt == x = 1
+
+\* True of every behavior. The finite behavior to x = 2 settles the <> of
+\* its negation, <>(x = 2) /\ []<>(x \notin 0..2), and is no counterexample.
+Holds  == <>(x = 2) => <>[](x \in 0..2)
 ======================================================================

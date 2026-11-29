@@ -30,10 +30,10 @@ Kripke is named after the [Kripke structure](https://en.wikipedia.org/wiki/Kripk
 
 Version 0.1.0, begun 2026-11-22, not released. What has been compared with TLC:
 
-- **Its own test models:** 76 small models, an area of the language each, give TLC's verdict, counts and depth; a nightly job runs TLC's newest build on them again.
+- **Its own test models:** 78 small models, an area of the language each. 77 give TLC 2026.02.28's verdict, counts and depth, and the other is a property that holds and that build reports as violated; 76 give those of TLC 2026.11.28, which sorts a set the other two print (2026-11-29). A nightly job runs TLC's newest build on them again.
 - **tlaplus/Examples:** 166 of the 191 exhaustive models give the results their manifests record within 5 minutes on 8 workers (2026-11-28); 7 more differ only in a depth that TLC 2026.02.28 gives too (the manifests' are older), and one assumes a single worker; 9 take longer, and 8 have no recorded result.
 - **Long runs:** the longest so far is 5.79 billion distinct states, killed and recovered midway, with TLC's counts ([BASELINE.md, "Phase 2's exit run"](docs/BASELINE.md)).
-- **TLC's own test models:** of the 423 configurations of TLC's test suite that have a module of their name, 311 give TLC 2026.11.28's result (2026-11-29); the 105 that differ are listed, each under its cause, in [corpus/tlc-tests.txt](corpus/tlc-tests.txt): TLC features newer than the build kripke follows, cases the tests pin where TLC's answer is not the specification's, and what kripke refuses or does not do. The faults they found in kripke, over a dozen, are fixed.
+- **TLC's own test models:** of the 423 configurations of TLC's test suite that have a module of their name, 314 give TLC 2026.11.28's result (2026-11-29); the 102 that differ are listed, each under its cause, in [corpus/tlc-tests.txt](corpus/tlc-tests.txt): TLC features newer than the build kripke follows, cases the tests pin where TLC's answer is not the specification's, and what kripke refuses or does not do. The faults they found in kripke, over a dozen, are fixed.
 - **Any number of workers:** 137 of the 138 examples TLC checks in under 10 seconds print the same output at one worker and at eight, a counterexample's states included (2026-11-28); the other asserts that it has one worker.
 - **Refused, not skipped:** an option, operator or temporal formula kripke does not support is an error that names it. [SUPPORT.md](docs/SUPPORT.md) lists what is supported and what is refused.
 

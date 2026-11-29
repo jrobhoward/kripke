@@ -145,7 +145,7 @@ configs = ["Leveled"]
 [[group]]
 dir = "."
 spec = "Live.tla"
-configs = ["LiveBelow", "LiveCycle", "LiveFlips", "LiveLeads", "LiveLeadsUnfair", "LiveStart", "LiveStays", "LiveStrongSettle", "LiveUnfair", "LiveWeak", "LiveWraps"]
+configs = ["LiveBelow", "LiveCycle", "LiveFlips", "LiveHolds", "LiveLeads", "LiveLeadsUnfair", "LiveStart", "LiveStays", "LiveStaysUnfair", "LiveStrongSettle", "LiveUnfair", "LiveWeak", "LiveWraps"]
 
 [[group]]
 dir = "."

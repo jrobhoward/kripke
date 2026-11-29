@@ -86,7 +86,19 @@ impl Graph {
                 // Only a tableau with an accepting node can settle a case
                 // (`~(P ~> Q)`'s, whose `[]~Q` never settles, has none).
                 let settles = d.tableau.nodes.iter().any(|n| n.accepting);
-                if !d.tableau.trivial && d.always.is_empty() && settles && !shared {
+                // And only a case with nothing else to meet: a finite
+                // behavior that settles the tableau is a counterexample
+                // only if every continuation is one. Under the
+                // specification's fairness, or with an always-eventually
+                // or eventually-always condition of the property's own
+                // (`<>P => <>[]Q`), the check at the end decides, by a
+                // lasso. TLC's builds after 2026.02.28 ask the same of a
+                // group's cases (`OrderOfSolution.hasEmptyPEM`, its issue
+                // 790); 2026.02.28 reported the finite behavior whatever
+                // was left to meet, a violation of properties that hold.
+                let unconditional = d.ae.is_empty() && d.ea.is_empty() && d.strong.is_empty();
+                if !d.tableau.trivial && d.always.is_empty() && unconditional && settles && !shared
+                {
                     early.push(Early {
                         property,
                         disjunct,

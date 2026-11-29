@@ -1,9 +1,15 @@
 # The models of tests/specs on which kripke's result is not that of TLC's
 # newest build (scripts/specs-tlc.sh), each line as kripke-oracle prints
-# it, after its cause. kripke follows TLC 2026.02.28 (docs/REFERENCES.md),
-# with which all are the same. The script fails on a line not listed here
-# and on a line listed here and not found, so run it with the newest
-# build; with 2026.02.28 these two lines are not found.
+# it, after its cause. kripke follows TLC 2026.02.28 (docs/REFERENCES.md)
+# but in the early liveness check, where it follows the later builds
+# (docs/DESIGN.md, "The early check of a case with conditions left"). The
+# script fails on a line not listed here and on a line listed here and not
+# found, so run it with the newest build. With 2026.02.28 the two lines
+# below are not found and LiveHolds differs instead: that build reports a
+# finite behavior during the search where the property's own `[]<>` or
+# fairness is still to be met, so it fails LiveHolds, which holds (and
+# gives LiveStays a finite behavior with exit 12, a difference in what
+# this comparison does not read).
 
 # TLC 2026.11.28 prints the subsets of `kSubset(2, 1..4)` sorted, where
 # 2026.02.28 prints them in the order its Java override makes them

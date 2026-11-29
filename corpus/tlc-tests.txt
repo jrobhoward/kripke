@@ -1,9 +1,9 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 311 give TLC's verdict, violated name, distinct states and depth
+# module of their name, 314 give TLC's verdict, violated name, distinct states and depth
 # (2026-11-29, one worker, 30 s each, CommunityModules on both paths), 7 are not compared
-# because TLC or kripke passes the 30 s, and the 105 below differ. The script fails on a
+# because TLC or kripke passes the 30 s, and the 102 below differ. The script fails on a
 # model that differs and is not listed here, and on one listed here that no longer differs.
 
 # TLC 2026.11.28's `_POSSIBLE` configuration entry and its `_Possible` module, a feature newer than
@@ -90,8 +90,6 @@ RandomSubset DIFFERENT
 # A liveness violation TLC finds in a check during the search, which kripke makes at the
 # search's end: the same verdict with the whole state space's counts, or, where a deadlock lies
 # further on than TLC searched, the deadlock first.
-CodePlexBug08.AgentRingMC DIFFERENT
-CodePlexBug08.EWD840MC4 DIFFERENT
 examples.acp.ACP_SB_TLC DIFFERENT
 examples.nbacg_guer01.nbacg_guer01 DIFFERENT
 
@@ -164,7 +162,6 @@ Github1161 DIFFERENT
 Github725c DIFFERENT
 Github725d DIFFERENT
 Github725e DIFFERENT
-Github790 DIFFERENT
 UserModuleOverride DIFFERENT
 coverage.I DIFFERENT
 suite.test45 DIFFERENT
