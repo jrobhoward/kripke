@@ -4,6 +4,10 @@
 # their profiles merged with llvm-profdata, then a release build that uses
 # them. The training set is models of tlaplus/Examples, and leaves out
 # those BASELINE.md times, so that a measured gain is not a model's own.
+# One model runs with the set of seen states and the queue kept small, so
+# that the code a long run spends its time on past memory is trained too:
+# fingerprint runs written, merged and looked up, queue blocks on disk.
+# The trace log stays in memory (it goes to disk past 4 million states).
 #
 # Usage: scripts/pgo.sh [--help]
 # Needs: KRIPKE_CORPUS_EXAMPLES (a tlaplus/Examples checkout), and
@@ -67,6 +71,11 @@ train "$examples/SimplifiedFastPaxos" FastPaxos.cfg FastPaxos.tla
 train "$examples/Paxos" MCPaxos.cfg MCPaxos.tla
 train "$examples/FlashProtocol" MCFlashWithMutex.cfg MCFlashWithMutex.tla
 train "$examples/braf" BufferedRandomAccessFile.cfg BufferedRandomAccessFile.tla
+# Past memory: 1.3 million distinct states, each generated about 13 times.
+# A table of 2^16 slots on 62 GB (2^14 on 16 GB) writes a fingerprint run
+# every 49,000 states and merges them four at a time; every queue block
+# goes to disk. Last, as it leaves its runs in the directory.
+train "$examples/transaction_commit" PaxosCommit.cfg PaxosCommit.tla -fpmem 0.00001 -queuemem 0
 rm -rf "$data/meta"
 
 echo "pgo: merging the profiles"
