@@ -552,6 +552,7 @@ impl Lowering {
                             function: None,
                             body: e.clone(),
                             local: false,
+                            recursive: false,
                             line: e.span.line,
                             span: e.span,
                         },
@@ -935,7 +936,7 @@ impl Lowering {
             params,
             body: body?,
             level: None,
-            recursive: false,
+            recursive: d.recursive,
             local: d.local,
             loc: self.loc(d.span),
         })

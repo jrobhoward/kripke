@@ -57,6 +57,8 @@ pub struct Definition {
     pub body: Expr,
     /// Declared `LOCAL`.
     pub local: bool,
+    /// Named by a `RECURSIVE` statement before it, in its module or `LET`.
+    pub recursive: bool,
     /// Where its name is.
     pub line: u32,
     /// Where it is written: from its name (or `LOCAL`) to the end of its

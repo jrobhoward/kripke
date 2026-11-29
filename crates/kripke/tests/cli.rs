@@ -2495,6 +2495,60 @@ fn kripke____recursion_too_deep____is_an_error_not_an_abort() {
     assert!(text.contains("operators applied more than "), "{text}");
 }
 
+/// Runs kripke, with its own front end, on `dir`'s `name.tla` and
+/// `name.cfg`, a directory of `crates/kripke/tests`.
+fn kripke_in(dir: &str, name: &str) -> Output {
+    let dir = repo().join("crates/kripke/tests").join(dir);
+    let meta = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.join(format!("{name}.cfg")))
+        .arg("-metadir")
+        .arg(meta.path())
+        .arg(dir.join(format!("{name}.tla")))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn kripke____recursion_through_set_constructors____is_an_error_not_an_abort() {
+    let out = kripke_in("recursion", "Perms");
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains("a recursion that would overflow the stack"),
+        "{text}"
+    );
+    assert!(text.contains("of module Perms"), "{text}");
+}
+
+#[test]
+fn kripke____recursive_definition_without_parameters____is_an_error_not_an_abort() {
+    let out = kripke_in("recursion", "Constant");
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(75), "{text}");
+    assert!(text.contains("operators applied more than "), "{text}");
+}
+
+/// TLC 2026.02.28 fails on this model (`the identifier x is either
+/// undefined or not an operator`, evaluating the inner `ENABLED` in the
+/// outer one's empty next state); kripke panicked on it. What is checked
+/// here is that the walk ends, with the one state the model has.
+#[test]
+fn kripke____unchanged_entered_again_while_listing_its_variables____does_not_panic() {
+    let out = kripke_in("reentered", "Outer");
+
+    let text = stdout(&out);
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(!errors.contains("already mutably borrowed"), "{errors}");
+    assert_eq!(out.status.code(), Some(0), "{text}{errors}");
+    assert!(text.contains("1 distinct states found"), "{text}");
+}
+
 #[test]
 fn kripke____constant_replaced_by_a_constant____takes_its_value_as_tlc() {
     let out = kripke("ByConstant", "ByConstant", &[]);

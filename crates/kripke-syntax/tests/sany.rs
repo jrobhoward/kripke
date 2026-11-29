@@ -284,6 +284,10 @@ fn shown(spec: &kripke_ir::Spec) -> Vec<(String, String)> {
                 .as_ref()
                 .map_or_else(|| "?".to_owned(), ToString::to_string);
             text.push_str(&format!(" @ {at}"));
+            // And whether a `RECURSIVE` statement names it.
+            if spec.def(id).recursive {
+                text.push_str(" RECURSIVE");
+            }
             (spec.def(id).name.clone(), text)
         })
         .collect()

@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{EvalError, Model, State, Stats, output, set_level, set_stats};
+use kripke_eval::{EvalError, Model, State, Stats, output, set_level, set_stats, set_thread_stack};
 use kripke_value::{Bump, Herd, Value};
 use rayon::prelude::*;
 
@@ -1171,6 +1171,8 @@ pub fn check(
         // recursive definitions; 2 MB, the default, ran out on deep ones.
         // Reserved, not used, until a worker needs it.
         .stack_size(WORKER_STACK)
+        // So that a recursion too deep for it is an error, not an overflow.
+        .start_handler(|_| set_thread_stack(WORKER_STACK))
         .build()
         .map_err(|e| CheckError::Workers {
             workers: options.workers,

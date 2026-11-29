@@ -1069,6 +1069,27 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A recursion that never ends is an evaluation error (exit 75) where a
+  release build overflowed its stack and aborted (exit 134): the stack an
+  evaluation has used is checked at each application beside the count of
+  applications, three quarters of the thread's 64 MB being the limit, so a
+  recursion through quantifiers and set constructors
+  (`Perms(S) == ... UNION {{<<e>> \o p : p \in Perms(S)} : e \in S}`,
+  about 5,600 levels) is refused before the count of 10,000 is reached. A
+  recursion 9,000 deep that ends is evaluated as before.
+- A definition without parameters that names itself (`RECURSIVE F`, then
+  `F == F + 1`) is counted too, where it overflowed the stack in any
+  build: kripke's own front end marks the definitions a `RECURSIVE`
+  statement names, as SANY's export does and as the evaluator asks (it
+  marked none), compared with SANY on every module of both test suites.
+  The quick models of tlaplus/Examples after it (2026-11-28, one worker):
+  132 of 138 as their manifests record, the other 6 those
+  `corpus/examples-quick.txt` lists.
+- `UNCHANGED v` under `ENABLED`, `v` an instance's variable standing for
+  an expression that holds another `ENABLED` of an `UNCHANGED`, no longer
+  panics (`RefCell already mutably borrowed`, exit 255). TLC 2026.02.28
+  fails on the model tried (`the identifier x is either undefined or not
+  an operator`); kripke gives its one state.
 - On Windows, Ctrl-C stops a run without the view as it does on Unix: a
   search that writes checkpoints stops at its next batch boundary with a
   checkpoint there (exit status 255), and a simulation ends with TLC's

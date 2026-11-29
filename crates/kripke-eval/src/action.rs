@@ -10,6 +10,7 @@
 //! conjunct is a guard, evaluated to a boolean. A state is complete when
 //! every variable has a value.
 
+use std::cell::RefCell;
 use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
@@ -1014,12 +1015,13 @@ impl Model {
     /// definition of either; in an `ENABLED` walk, a substituted instance
     /// variable's slot too, its current value into `ghosts` (TLC's
     /// `processUnchangedImplVar`, the variable found with its cutoff).
+    /// `out` is the frames' list, borrowed only while a slot is added.
     fn unchanged_slots<'a, 'v>(
         &'a self,
         e: &'a Expr,
         env: Env<'_, 'a, 'v>,
         cur: &[Value<'v>],
-        out: &mut BumpVec<'_, usize>,
+        out: &RefCell<BumpVec<'_, usize>>,
         ghosts: &mut Vec<(usize, Value<'v>)>,
     ) -> Result<(), Fail> {
         match e.as_apply() {
@@ -1033,8 +1035,11 @@ impl Model {
                     next: Vars::Absent,
                     primed: false,
                 };
+                // `out` is not borrowed here: what the variable stands for
+                // may hold an `ENABLED` whose walk enters `unchanged` again,
+                // which keeps its own slots above these and takes them off.
                 ghosts.push((g, self.eval(e, env, ctx)?));
-                out.push(g);
+                out.borrow_mut().push(g);
                 Ok(())
             }
             Some((OpRef::Decl(d), [], _)) if self.substitution(d, env).is_some() => {
@@ -1049,7 +1054,7 @@ impl Model {
                 }
             }
             Some((OpRef::Decl(d), [], _)) if self.slots[d.index()].is_some() => {
-                out.extend(self.slots[d.index()]);
+                out.borrow_mut().extend(self.slots[d.index()]);
                 Ok(())
             }
             Some((OpRef::BuiltIn(BuiltIn::Tuple), items, _)) => {
@@ -1098,7 +1103,7 @@ impl Model {
         let list = &env.frames.slots;
         let start = list.borrow().len();
         let mut ghosts = Vec::new();
-        let found = self.unchanged_slots(vars, env, cur, &mut list.borrow_mut(), &mut ghosts);
+        let found = self.unchanged_slots(vars, env, cur, list, &mut ghosts);
         // Not variables (`UNCHANGED dna` under `dna <- sumList(doubles)`):
         // its values in the two states compared, as TLC's
         // `verifyUnchanged`, when the next state gives what it reads.

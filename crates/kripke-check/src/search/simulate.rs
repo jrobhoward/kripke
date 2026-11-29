@@ -16,7 +16,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use kripke_eval::{EvalError, Model, State, exit_requested, set_level, take_exit};
+use kripke_eval::{
+    EvalError, Model, State, exit_requested, set_level, set_thread_stack, take_exit,
+};
 use kripke_ir::{ExprKind, OpRef};
 use kripke_value::{Bump, Value};
 
@@ -333,6 +335,7 @@ pub(super) fn simulate(
             let spawned = std::thread::Builder::new()
                 .stack_size(super::WORKER_STACK)
                 .spawn_scoped(scope, || {
+                    set_thread_stack(super::WORKER_STACK);
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
                         if k >= limit || k > lowest_violation.load(Ordering::Relaxed) {

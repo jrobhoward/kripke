@@ -402,6 +402,7 @@ impl Parser {
             }
         }
         let mut units = Vec::new();
+        let mut recursive = Vec::new();
         loop {
             match self.tok(0) {
                 Some(Tok::End) => {
@@ -413,7 +414,11 @@ impl Parser {
                     });
                 }
                 None => return self.err("the module is not closed by ===="),
-                Some(_) => units.push(self.unit()?),
+                Some(_) => {
+                    let mut unit = self.unit()?;
+                    mark_recursive(&mut unit, &mut recursive);
+                    units.push(unit);
+                }
             }
         }
     }
@@ -604,6 +609,8 @@ impl Parser {
             function,
             body,
             local,
+            // The module's or the `LET`'s units say (`mark_recursive`).
+            recursive: false,
             line,
             // From `LOCAL` for a local one, as SANY's location.
             span: self.span_from(from),
@@ -1364,16 +1371,30 @@ impl Parser {
     /// After `LET`.
     fn let_in(&mut self) -> R<ExprKind> {
         let mut defs = Vec::new();
+        let mut recursive = Vec::new();
         while !self.kw(0, "IN") {
             if self.eat_kw("RECURSIVE") {
-                self.declarations()?;
+                recursive.extend(self.declarations()?.into_iter().map(|(name, ..)| name));
                 continue;
             }
-            defs.push(self.definition_unit(false, self.pos)?);
+            let mut unit = self.definition_unit(false, self.pos)?;
+            mark_recursive(&mut unit, &mut recursive);
+            defs.push(unit);
         }
         self.expect_kw("IN")?;
         let body = self.expr()?;
         Ok(ExprKind::Let(defs, Box::new(body)))
+    }
+}
+
+/// Notes the names a `RECURSIVE` statement declares, in `declared`, and
+/// marks a definition of one of them: SANY's `recursive` of a definition,
+/// which those written after the statement under other names do not have.
+fn mark_recursive(unit: &mut Unit, declared: &mut Vec<String>) {
+    match unit {
+        Unit::Recursive(names) => declared.extend(names.iter().map(|(name, ..)| name.clone())),
+        Unit::Definition(d) => d.recursive = declared.contains(&d.name),
+        _ => {}
     }
 }
 

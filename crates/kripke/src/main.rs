@@ -15,6 +15,7 @@ use std::env;
 use std::process::ExitCode;
 
 use cli::Command;
+use kripke_eval::set_thread_stack;
 
 /// mimalloc rather than the system allocator: the search allocates
 /// successors on worker threads and frees them on others, and with glibc's
@@ -47,7 +48,12 @@ fn main() -> ExitCode {
             let check = std::thread::Builder::new()
                 .name("check".to_owned())
                 .stack_size(CHECK_STACK)
-                .spawn(move || run::run(&args));
+                .spawn(move || {
+                    // A recursion too deep for this stack is then an error
+                    // of the specification's, not an overflow.
+                    set_thread_stack(CHECK_STACK);
+                    run::run(&args)
+                });
             match check.map(std::thread::JoinHandle::join) {
                 Ok(Ok(code)) => ExitCode::from(code),
                 Ok(Err(_)) => ExitCode::from(EXIT_UNFINISHED),

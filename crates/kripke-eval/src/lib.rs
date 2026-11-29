@@ -26,6 +26,7 @@ mod tlc;
 mod vclock;
 
 pub use error::{BindError, EvalError, JAVA_EXCEPTION, Raised, partial_state};
+pub use eval::set_thread_stack;
 pub use model::{Behavior, Model, State, config_texts};
 pub use split::Action;
 pub use temporal::{Live, OfNext, Pred};

@@ -3,7 +3,8 @@ name: Weekly
 # Weekly, plus on demand: the tests too long for every push, which `cargo
 # test` ignores by default. Today the 2 x 2 x 2 cube's two searches of every
 # position (examples/kripke-puzzle/tests/cube.rs), with a release build of
-# kripke.
+# kripke, and the recursion limits, which a release build meets otherwise
+# than a debug one.
 on:
   schedule:
     - cron: "0 4 * * 0"
@@ -28,6 +29,15 @@ jobs:
 
       - name: Build kripke
         run: cargo build --release -p kripke
+
+      # A release build's frames are smaller than a debug build's and its
+      # limit on applications ten times higher, so a recursion that the
+      # tests of every push refuse by the count is refused here by the
+      # stack it has used.
+      - name: Recursion limits on a release build
+        run: |
+          cargo test --release -p kripke --test cli -- recursi
+          cargo test --release -p kripke-eval --lib depth____
 
       - name: The examples' ignored tests
         working-directory: examples

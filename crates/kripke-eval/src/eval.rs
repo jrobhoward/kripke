@@ -18,6 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::ControlFlow;
+use std::ptr;
 
 use bumpalo::collections::Vec as BumpVec;
 use kripke_ir::{
@@ -477,43 +478,103 @@ fn scalar_eq(a: &Value<'_>, b: &Value<'_>) -> bool {
 
 /// The most operators with parameters, and functions applied lazily, that
 /// one evaluation nests: past it the recursion is an error, as TLC's
-/// stack overflow is, before the thread's own stack (64 MB) overflows and
-/// aborts the run. A debug build's frames are several times larger.
+/// stack overflow is. A debug build's frames are several times larger.
+/// What is between two applications (quantifiers, set constructors, `IF`)
+/// takes stack the count does not see, so the stack used is checked too
+/// ([`StackShare`]).
 const MAX_DEPTH: u32 = if cfg!(debug_assertions) {
     1_000
 } else {
     10_000
 };
 
+/// The stack a thread is taken to have until [`set_thread_stack`] says:
+/// Rust's default for the threads it starts.
+const DEFAULT_STACK: usize = 2 << 20;
+
+/// How much of its thread's stack one evaluation may use: three quarters
+/// of it, the rest left for what runs between two applications and for
+/// what was on the stack before the evaluation.
+#[derive(Clone, Copy)]
+struct StackShare {
+    /// Where the stack was at the evaluation's outermost application. The
+    /// use is measured from there, not from the thread's start, so that
+    /// the same evaluation is refused at the same depth on any thread.
+    base: usize,
+    /// The bytes an evaluation may use from there.
+    budget: usize,
+}
+
 thread_local! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
+    static STACK: Cell<StackShare> = const {
+        Cell::new(StackShare {
+            base: 0,
+            budget: DEFAULT_STACK / 4 * 3,
+        })
+    };
+}
+
+/// Where the calling frame is on its thread's stack.
+#[inline(always)]
+fn stack_place() -> usize {
+    let here = 0_u8;
+    ptr::from_ref(&here).addr()
+}
+
+/// Says that the calling thread's stack is `bytes` long: an evaluation on
+/// it then refuses a recursion as an error once it has used three quarters
+/// of that, rather than overflowing the stack, which would end the
+/// process. A thread that never says is taken to have Rust's default,
+/// 2 MB.
+pub fn set_thread_stack(bytes: usize) {
+    let mut stack = STACK.get();
+    stack.budget = bytes / 4 * 3;
+    STACK.set(stack);
 }
 
 /// One level of [`MAX_DEPTH`], left when dropped.
 struct Depth;
 
 impl Depth {
+    #[inline]
     fn enter(loc: Option<&Loc>) -> Result<Self, Fail> {
-        DEPTH.with(|d| {
-            let n = d.get() + 1;
-            if n > MAX_DEPTH {
-                return Err(EvalError::eval(
-                    format!(
-                        "operators applied more than {MAX_DEPTH} deep, a recursion that would \
-                         overflow the stack (TLC overflows its own sooner)"
-                    ),
-                    loc,
-                ));
-            }
-            d.set(n);
-            Ok(Self)
-        })
+        let here = stack_place();
+        let n = DEPTH.get() + 1;
+        let mut stack = STACK.get();
+        if n == 1 {
+            stack.base = here;
+            STACK.set(stack);
+        }
+        if n > MAX_DEPTH || stack.base.abs_diff(here) > stack.budget {
+            return Err(Self::too_deep(n, loc));
+        }
+        DEPTH.set(n);
+        Ok(Self)
+    }
+
+    /// The error of a recursion `n` applications deep: past the count, or
+    /// past the evaluation's share of its thread's stack.
+    #[cold]
+    #[inline(never)]
+    fn too_deep(n: u32, loc: Option<&Loc>) -> Fail {
+        let what = if n > MAX_DEPTH {
+            format!("operators applied more than {MAX_DEPTH} deep")
+        } else {
+            "operators applied until most of the stack was used".to_owned()
+        };
+        EvalError::eval(
+            format!(
+                "{what}, a recursion that would overflow the stack (TLC overflows its own sooner)"
+            ),
+            loc,
+        )
     }
 }
 
 impl Drop for Depth {
     fn drop(&mut self) {
-        DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+        DEPTH.set(DEPTH.get().saturating_sub(1));
     }
 }
 
@@ -1337,7 +1398,10 @@ impl Model {
         {
             return Ok(v);
         }
-        let _depth = if def.params.is_empty() {
+        // A definition without parameters recurses only when declared
+        // `RECURSIVE` (`RECURSIVE F` then `F == F + 1`): any cycle of
+        // definitions passes through one that is, or one with parameters.
+        let _depth = if def.params.is_empty() && !def.recursive {
             None
         } else {
             Some(Depth::enter(loc)?)
@@ -4044,3 +4108,7 @@ fn a_kind(v: &Value<'_>) -> String {
     };
     format!("{article} {kind}")
 }
+
+#[cfg(test)]
+#[path = "eval_tests.rs"]
+mod eval_tests;
