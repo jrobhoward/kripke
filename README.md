@@ -95,7 +95,7 @@ flowchart LR
     level --> out["TLC's messages<br/>-result JSON, -tui"]
 ```
 
-- **Native code, profile-guided.** No JVM and no garbage collector. `scripts/pgo.sh` builds from profiles of kripke's own runs, 10 to 12% faster on bulkhead's models.
+- **Native code, profile-guided.** No JVM and no garbage collector. `scripts/pgo.sh` builds from profiles of kripke's own runs on tlaplus/Examples, about 15% faster than a plain release build.
 - **Values in arenas.** Each worker evaluates a state's successors in a [bump arena](https://docs.rs/bumpalo/latest/bumpalo/) reset after the state; only values new to the queue's tables outlive it, sharing structure with their parents ([DESIGN.md, "Values in arenas"](docs/DESIGN.md#values-in-arenas)).
 - **Fingerprints per variable.** XXH3-128 of each variable's canonical encoding, then of those hashes; a successor reuses its parent's hash of every variable it leaves unchanged, which with `EXCEPT` and `UNCHANGED` is most of them ([DESIGN.md, "Fingerprints"](docs/DESIGN.md#fingerprints-more-bits-for-the-same-bytes)).
 - **A compact seen set that spills to disk.** A table of kept bits in memory, written when three quarters full as sorted, Elias-Fano coded runs with a block index and a Bloom filter each, so that most lookups never touch the disk.
@@ -152,7 +152,7 @@ cargo build --release
 target/release/kripke -help
 ```
 
-For long runs, `scripts/pgo.sh` builds a profile-guided binary, 10 to 12% faster on bulkhead's models ([BASELINE.md, "Profile-guided optimization"](docs/BASELINE.md)). It needs checkouts of tlaplus/Examples and bulkhead to profile, TLC's jar and Java, and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
+For long runs, `scripts/pgo.sh` builds a profile-guided binary (`target/pgo/use/release/kripke`), about 15% faster than the plain build on the models measured ([BASELINE.md, "Profile-guided builds trained on tlaplus/Examples alone"](docs/BASELINE.md)). It needs a checkout of tlaplus/Examples to profile, and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
 
 ### Platforms
 

@@ -644,6 +644,11 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- `scripts/pgo.sh` trains on fourteen models of tlaplus/Examples and
+  needs nothing else: no other project's checkout, no TLC jar. The build
+  is within half a percent of the one trained on both, and 15 to 16%
+  faster than a plain release build (BASELINE.md, 2026-11-28, the machine
+  idle).
 - README's measurements are of tlaplus/Examples' models (`MCBoulanger`,
   `ElevatorSafetyMedium`, `MultiPaxos_MC`, `EWD998`), which anyone can run
   again, where they were of another project's; that project keeps one

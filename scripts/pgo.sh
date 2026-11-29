@@ -2,14 +2,12 @@
 # Build the kripke binary with profile-guided optimization (ROADMAP E4):
 # an instrumented release build, runs of it on a training set of models,
 # their profiles merged with llvm-profdata, then a release build that uses
-# them. The training set leaves out the models BASELINE.md times
-# (bulkhead's DrF_Vac_Leased and DrR_Vac_Failback among them), so that a
-# measured gain is not a model's own.
+# them. The training set is models of tlaplus/Examples, and leaves out
+# those BASELINE.md times, so that a measured gain is not a model's own.
 #
 # Usage: scripts/pgo.sh [--help]
-# Needs: KRIPKE_CORPUS_EXAMPLES (a tlaplus/Examples checkout),
-#        KRIPKE_CORPUS_BULKHEAD (a bulkhead checkout), KRIPKE_TLC_JAR, java,
-#        and llvm-profdata: rustup component add llvm-tools
+# Needs: KRIPKE_CORPUS_EXAMPLES (a tlaplus/Examples checkout), and
+#        llvm-profdata: rustup component add llvm-tools
 #        (KRIPKE_TLA_LIBRARY as for the kripke command, if a model needs it).
 # Writes: target/pgo/ (the build directories and profiles); the binary is
 #         target/pgo/use/release/kripke.
@@ -25,8 +23,6 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 
 examples=${KRIPKE_CORPUS_EXAMPLES:?set KRIPKE_CORPUS_EXAMPLES to a tlaplus/Examples checkout}/specifications
-bulkhead=${KRIPKE_CORPUS_BULKHEAD:?set KRIPKE_CORPUS_BULKHEAD to a bulkhead checkout}
-: "${KRIPKE_TLC_JAR:?set KRIPKE_TLC_JAR to tla2tools.jar}"
 
 sysroot=$(rustc --print sysroot)
 profdata=$(find "$sysroot" -name llvm-profdata -type f | head -1)
@@ -66,11 +62,11 @@ train "$examples/Paxos" MCVoting.cfg MCVoting.tla
 train "$examples/MultiCarElevator" ElevatorLivenessMedium.cfg Elevator.tla
 train "$examples/tcp" MCtcp.cfg MCtcp.tla
 train "$examples/glowingRaccoon" product.cfg product.tla
-train "$bulkhead/docs/tla" L1_Links.cfg FailoverL1.tla -deadlock
-train "$bulkhead/docs/tla" DrR_Vac_Loss.cfg DrReplication.tla
-train "$bulkhead/docs/tla" DrF_Vac_Run.cfg DrFailover.tla
-train "$bulkhead/spikes/s20" Vac_Report.cfg PairReplication.tla
-train "$bulkhead/spikes/s12" QueueFull.cfg RemoteLinks.tla
+train "$examples/GermanProtocol" MCGermanControl.cfg MCGermanControl.tla
+train "$examples/SimplifiedFastPaxos" FastPaxos.cfg FastPaxos.tla
+train "$examples/Paxos" MCPaxos.cfg MCPaxos.tla
+train "$examples/FlashProtocol" MCFlashWithMutex.cfg MCFlashWithMutex.tla
+train "$examples/braf" BufferedRandomAccessFile.cfg BufferedRandomAccessFile.tla
 rm -rf "$data/meta"
 
 echo "pgo: merging the profiles"

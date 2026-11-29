@@ -29,8 +29,6 @@ Exit: each item below done, or moved to a later section with its reason; `script
 
 ### The repository, public
 
-- **RC16 Bulkhead apart** (M). Decided 2026-11-28: kripke and bulkhead are two projects that do not depend on each other. A link each stays in README's "Why it exists" and DESIGN.md's first goal; bulkhead's specifications were never copied here and are not to be. README's tables are of tlaplus/Examples' models, and BASELINE.md's rows on bulkhead's stay as measurements, under a note (2026-11-28). The tests that read a bulkhead checkout and its corpus manifest are gone (2026-11-28): a model in `tests/specs` runs the 15 lines only they ran (`ActionForms`), and the tests that read a directory of specifications take any (`KRIPKE_CORPUS_OTHER`), so the comparison with bulkhead's models goes on outside this repository, as any user's would. What still ties the two, each to be replaced or removed:
-  - `scripts/pgo.sh` trains on both test suites: on tlaplus/Examples alone, its gain measured again (10 to 12% on bulkhead's models with both).
 - **RC17 On GitHub, by hand** (S; the maintainer's, at the release). Private vulnerability reporting turned on, which `SECURITY.md` points at; the labels the issue forms give (`tlc-difference`, `bug`); branch protection on `main` with CI required; the repository made public; the tag `v0.9.0`.
 
 ### The release
@@ -126,7 +124,7 @@ What needs the machine to itself, grouped so that one window can do them all; ea
   - The three that passed 40 GB on 2026-11-26 and have not been run whole since: `EnvironmentController` (near 400 MB at one worker since; 2 hours of TLC), `TLCSailfish2` (a DAG that grows with each state, about 5 KB a state, at about 0.8 of TLC's pace) and `TestMCReachability` (a model checker written in TLA+, about 270 bytes a state and 340 with its liveness properties; its values share structure with their parents', so D5's rows gain little).
   - `x' \in SUBSET S` is listed whole, where a quantifier, a filter and `CHOOSE` over a large `SUBSET` go through the subsets one at a time; its subsets are the successors' values, so they stay in any case.
 - **O2 Manyan's speed** beside TLC's and kripke's, on `examples`.
-- **E4 A profile of the model being checked.** First measured: a build trained on the corpus against one trained on `DrF_Vac_Leased`, each timed on `DrF_Vac_Leased` and `DrR_Vac_Failback`. Only if the model's own profile is clearly faster: a run that starts instrumented, writes its first checkpoint, rebuilds with that run's profile and continues with `-recover` (a rebuild of the same source recovers: DESIGN.md, "What a release keeps"). Costs to weigh: LLVM's counters are not atomic, so the instrumented phase is slow on many workers; a rebuild takes minutes and needs `llvm-tools` beside cargo; a binary that runs cargo has more ways to fail.
+- **E4 A profile of the model being checked.** First measured: a build trained on the corpus against one trained on the model timed, each timed on that model and on another. Only if the model's own profile is clearly faster: a run that starts instrumented, writes its first checkpoint, rebuilds with that run's profile and continues with `-recover` (a rebuild of the same source recovers: DESIGN.md, "What a release keeps"). Costs to weigh: LLVM's counters are not atomic, so the instrumented phase is slow on many workers; a rebuild takes minutes and needs `llvm-tools` beside cargo; a binary that runs cargo has more ways to fail.
 
 ## Performance
 
@@ -158,7 +156,7 @@ Performance work stops at diminishing returns: kripke takes 1.35 times manyan's 
 ## Open decisions
 
 - **Distribution across machines.** Not planned: one machine is the goal (confirmed 2026-11-25). Not ruled out either: DESIGN.md's "Room for a distributed search" lists what keeps it possible, and a change that would close it off says so.
-- **Publishing.** Decided 2026-11-28: the repository is made public with version 0.9.0, a release is its source, the author's address stays in the manifest and the commits, and bulkhead is linked, not depended on (RC16). Open until 1.0: crates.io, where no name is reserved and `publish = false`; binaries, if reports ask for them.
+- **Publishing.** Decided 2026-11-28: the repository is made public with version 0.9.0, a release is its source, the author's address stays in the manifest and the commits, and bulkhead is linked, not depended on: no test, script or corpus here reads it, and BASELINE.md's rows on its models stay as measurements. Open until 1.0: crates.io, where no name is reserved and `publish = false`; binaries, if reports ask for them.
 
 ## Doc debt
 

@@ -685,3 +685,17 @@ Bulkhead's S12 `Liveness` (`RemoteLinks.tla`, `-deadlock`), 8 workers, 2,010,268
 
 `MCInnerSerial` (tlaplus/Examples, SpecifyingSystems), one worker, TLC's counts (6,181 generated, 195 distinct, depth 5): 1,037.9 s with the profile-guided build of 5bb4f9a (2026-11-27), 4.2 s with 302b85b, whose action's loop over `opOrder'`'s values keeps `totalOpOrder'` (a filter of 512 subsets) for the state; TLC 614.3 s. With `Val = {v1}` (1,270 generated): 257.9 s (a12), 194.6 s (acea10a), 0.97 s (302b85b); TLC 131.4 s.
 
+### Profile-guided builds trained on tlaplus/Examples alone (RC16, 2026-11-28)
+
+The 16-core machine idle (load 1.9 at the start), 23:55 to 00:08, three builds of 96879e4 run in turn, `-checkpoint 0`: the plain release build; `scripts/pgo.sh`'s build as it was, trained on nine models of tlaplus/Examples and five of the project kripke was written for; and `scripts/pgo.sh`'s build since, trained on fourteen models of tlaplus/Examples (the nine, and `MCGermanControl`, `FastPaxos`, `MCPaxos`, `MCFlashWithMutex` and `BufferedRandomAccessFile`). The counts are the same in every run of a model.
+
+| Model | Workers | Plain | Trained on both | Trained on tlaplus/Examples |
+| --- | --- | --- | --- | --- |
+| `DrF_Vac_Leased`, three runs each | 1 | 45.06 to 45.21 s, 215 MB | 37.70 to 37.95 s, 214 MB | 37.84 to 38.23 s, 214 MB |
+| `DrF_Vac_Leased`, three runs each | 16 | 3.63 to 3.71 s, 323 MB | 3.21 to 3.23 s, 322 MB | 3.19 to 3.23 s, 307 MB |
+| `ElevatorSafetyMedium`, two runs each | 16 | 67.48 and 68.25 s, 0.99 GB | 57.51 and 57.34 s, 1.00 GB | 57.50 and 57.71 s, 0.99 GB |
+
+- **The training set:** a profile of tlaplus/Examples alone gives the build trained on both within half a percent, on a model of the other project too.
+- **The gain:** 15 to 16% of a plain build's time on these, where 10 to 12% was measured on 2026-11-25.
+- **Since 2026-11-27:** `DrF_Vac_Leased` at one worker took 37.29 s then with the profile-guided build and takes 37.8 s; the applications counted in the action's walk and the stack measured at each (2026-11-28) are what changed on its path.
+

@@ -87,6 +87,21 @@ fn compare____violated_name_differs____is_different() {
 }
 
 #[test]
+fn compare____temporal_violation_named_by_one_only____is_the_same() {
+    let temporal = |names: &[&str]| Verdict::TemporalViolated {
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+    };
+    let unnamed = outcome(temporal(&[]), 4, 3, None, 9);
+    let named = outcome(temporal(&["Live"]), 4, 3, None, 9);
+    let other = outcome(temporal(&["Safe"]), 4, 3, None, 9);
+
+    let got = (compare(&named, &unnamed, 1), compare(&named, &other, 1));
+
+    assert!(matches!(got.0, Comparison::Same { .. }), "{:?}", got.0);
+    assert!(matches!(got.1, Comparison::Different { .. }), "{:?}", got.1);
+}
+
+#[test]
 fn compare____complete_search_with_many_workers____compares_distinct_depth_a_note() {
     let reference = outcome(Verdict::Pass, 2728, 18, None, 9000);
     let candidate = outcome(Verdict::Pass, 2727, 17, None, 9000);

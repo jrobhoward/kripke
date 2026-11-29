@@ -107,7 +107,7 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
 
     let mut differences = Vec::new();
     let mut notes = Vec::new();
-    if reference.verdict != candidate.verdict {
+    if !same_verdict(&reference.verdict, &candidate.verdict) {
         differences.push(Difference {
             field: Field::Verdict,
             reference: reference.verdict.to_string(),
@@ -148,6 +148,19 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
         Comparison::Same { notes }
     } else {
         Comparison::Different { differences, notes }
+    }
+}
+
+/// Whether two verdicts are one. A violated temporal property is named by
+/// TLC since 2026 ("Temporal property P was violated.") and not before
+/// ("Temporal properties were violated."), nor by kripke, which follows
+/// TLC 2026.02.28: a verdict without names is that of any names.
+fn same_verdict(a: &Verdict, b: &Verdict) -> bool {
+    match (a, b) {
+        (Verdict::TemporalViolated { names: x }, Verdict::TemporalViolated { names: y }) => {
+            x.is_empty() || y.is_empty() || x == y
+        }
+        _ => a == b,
     }
 }
 
