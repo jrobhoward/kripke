@@ -935,6 +935,11 @@ impl Search<'_, '_, '_> {
             })
             .map_err(|e| Self::eval_error(e, None))?;
         set_level(1);
+        // What checking a state makes (its constraints, fingerprint and
+        // invariants) is not kept past it: without this arena, reset after
+        // each state, it stayed until the last initial state was checked,
+        // 9 GB on tlaplus/Examples' MCBakery (3.4 million initial states).
+        let mut scratch = Bump::new();
         for s in initial {
             // TLC's progress: the initial states generated so far, before
             // each one, when they are a power of two past 1.
@@ -943,7 +948,9 @@ impl Search<'_, '_, '_> {
                 events(Event::ComputedInitialStates(so_far));
             }
             self.out.generated += 1;
-            if let Err(stop) = self.admit_initial(s, &arena) {
+            let admitted = self.admit_initial(s, &scratch);
+            scratch.reset();
+            if let Err(stop) = admitted {
                 // TLC counts the state whose invariant failed to evaluate
                 // as queued; one that violates it, not.
                 let queued = matches!(stop.error_in.as_deref(), Some(ErrorIn::Invariant { .. }));

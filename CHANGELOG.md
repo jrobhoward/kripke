@@ -6,6 +6,14 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Checking the initial states keeps nothing of one state's constraints,
+  fingerprint and invariants past it: all of it stayed until the last
+  initial state was checked, 9 GB on tlaplus/Examples' `MCBakery` (3.4
+  million initial states), now 0.7 GB, which stopped the nightly examples
+  job on GitHub's runner.
+
 ## [0.9.0] - 2026-11-29
 
 The first release, and the candidate for 1.0
