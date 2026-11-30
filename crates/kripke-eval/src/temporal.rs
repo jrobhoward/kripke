@@ -46,6 +46,18 @@ impl Pred<'_> {
         }
     }
 
+    /// Whether evaluating it may read a count of the search through
+    /// `TLCGet` ([`Model::reads_counts`]).
+    #[must_use]
+    pub fn reads_counts(&self, model: &Model) -> bool {
+        match self.kind {
+            PredKind::Expr(e) => model.reads_counts(e),
+            PredKind::Angle { action, vars } | PredKind::Enabled { action, vars } => {
+                model.reads_counts(action) || model.reads_counts(vars)
+            }
+        }
+    }
+
     /// Whether it is `[A]_v`, which under `[]` is a property of each step.
     #[must_use]
     pub fn is_square(&self) -> bool {

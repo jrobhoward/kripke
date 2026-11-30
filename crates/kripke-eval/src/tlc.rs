@@ -19,6 +19,27 @@ thread_local! {
     static EXIT: Cell<bool> = const { Cell::new(false) };
     static REGISTERS: RefCell<HashMap<i32, Value<'static>>> = RefCell::new(HashMap::new());
     static MIDDLES: Cell<u64> = const { Cell::new(0) };
+    static COUNTS: Cell<Option<Counts>> = const { Cell::new(None) };
+}
+
+/// The search's counts as TLC has them where it evaluates something,
+/// which this thread's `TLCGet("generated")`, `"distinct"`, `"queue"` and
+/// `"stats"` read instead of the counts set between batches
+/// ([`set_counts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counts {
+    /// States generated.
+    pub generated: u64,
+    /// Distinct states found.
+    pub distinct: u64,
+    /// States on the queue.
+    pub queue: u64,
+}
+
+/// Sets the counts this thread's evaluations read until the next call;
+/// `None` returns them to those set between batches ([`set_stats`]).
+pub fn set_counts(counts: Option<Counts>) {
+    COUNTS.with(|c| c.set(counts));
 }
 
 /// Counts states made in the middle of `A \cdot B` (`A`'s successors), which
@@ -212,10 +233,12 @@ pub fn set_stats(s: Stats) {
     }
 }
 
-/// The search's counts.
-pub(crate) fn stats() -> Stats {
+/// The search's counts: those set between batches, or this thread's
+/// [`Counts`] where [`set_counts`] gave them.
+#[must_use]
+pub fn stats() -> Stats {
     let v = |i: usize| STATS[i].load(Ordering::Relaxed);
-    Stats {
+    let mut s = Stats {
         initial: v(0),
         generated: v(1),
         distinct: v(2),
@@ -224,7 +247,13 @@ pub(crate) fn stats() -> Stats {
         traces: v(5),
         level_mean: v(6),
         level_variance: v(7),
+    };
+    if let Some(c) = COUNTS.with(Cell::get) {
+        s.generated = c.generated;
+        s.distinct = c.distinct;
+        s.queue = c.queue;
     }
+    s
 }
 
 /// Seconds since the run started (`TLCGet("duration")`).

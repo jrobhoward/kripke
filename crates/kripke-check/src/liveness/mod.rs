@@ -576,6 +576,13 @@ impl<'a> Liveness<'a> {
         out.into_boxed_slice()
     }
 
+    /// Whether a predicate may read a count of the search through
+    /// `TLCGet`, whose value TLC has where it checks the state: the search
+    /// then gives those counts as TLC's ([`kripke_eval::set_counts`]).
+    pub(crate) fn reads_counts(&self, model: &Model) -> bool {
+        self.preds.iter().any(|p| p.reads_counts(model))
+    }
+
     /// The steps of `s` to `successors` (fingerprint and state), and the
     /// stuttering one, with the conditions' values on each; `all` is
     /// every successor by the next-state action, before constraints, when

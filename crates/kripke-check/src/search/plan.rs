@@ -178,6 +178,10 @@ pub(super) struct Plan<'a> {
     pub(super) view: Option<&'a Expr>,
     /// The liveness properties, if any.
     pub(super) live: Option<Liveness<'a>>,
+    /// A liveness predicate reads a count of the search (`TLCGet("queue")`),
+    /// which TLC reads where it adds a state to the behavior graph: the
+    /// search goes a state at a time to give it TLC's value there.
+    pub(super) counts_in_liveness: bool,
     /// TLC's warnings of constant-level invariants that hold, before
     /// anything else it prints.
     pub(super) level_warnings: Vec<String>,
@@ -405,6 +409,7 @@ pub(super) fn plan<'a>(
         }
         Some(live)
     };
+    let counts_in_liveness = live.as_ref().is_some_and(|l| l.reads_counts(model));
     let mut perms = Vec::new();
     if let Some(name) = &config.symmetry {
         let arena = Bump::new();
@@ -500,6 +505,7 @@ pub(super) fn plan<'a>(
             l.actual_targets = !perms.is_empty() || config.view.is_some();
             l
         }),
+        counts_in_liveness,
         fingerprints: Fingerprinter::new(options.fp_seed, perms),
         check_deadlock: options.check_deadlock && config.check_deadlock != Some(false),
         continue_after: options.continue_after,

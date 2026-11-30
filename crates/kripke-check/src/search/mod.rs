@@ -16,7 +16,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kripke_cfg::Config;
-use kripke_eval::{EvalError, Model, State, Stats, output, set_level, set_stats, set_thread_stack};
+use kripke_eval::{
+    Counts, EvalError, Model, State, Stats, output, set_counts, set_level, set_stats,
+    set_thread_stack,
+};
 use kripke_value::{Bump, Herd, Value};
 use rayon::prelude::*;
 
@@ -593,7 +596,18 @@ impl Search<'_, '_, '_> {
                 // TLC reports its evaluator's error here as at an initial
                 // state's constraint (and exits with 0, which kripke does
                 // not copy), a standard module's as the liveness check's.
-                let bits = live.initial(self.model, state, arena).map_err(|e| Stop {
+                // Queued, as TLC adds it to the behavior graph: the
+                // counts it reads there.
+                if self.plan.counts_in_liveness {
+                    set_counts(Some(Counts {
+                        generated: self.out.generated,
+                        distinct: self.out.distinct,
+                        queue: self.out.distinct,
+                    }));
+                }
+                let bits = live.initial(self.model, state, arena);
+                set_counts(None);
+                let bits = bits.map_err(|e| Stop {
                     error_in: Some(Box::new(if e.by_evaluator() {
                         ErrorIn::InitialConstraint
                     } else {
@@ -714,8 +728,15 @@ impl Search<'_, '_, '_> {
                 // file if they were written there (ROADMAP K3b).
                 frontier.load(b).map_err(Self::failed)?;
                 frontier.load(b + 1).map_err(Self::failed)?;
-                let (batch, following) =
-                    (frontier.block(b).unwrap_or(&none), frontier.block(b + 1));
+                // Without the next batch's phase 1 beside this one's phase
+                // 2 where liveness reads the counts: its lookups must see
+                // every state this one adds.
+                let (batch, following) = (
+                    frontier.block(b).unwrap_or(&none),
+                    frontier
+                        .block(b + 1)
+                        .filter(|_| !self.plan.counts_in_liveness),
+                );
                 let Self {
                     model,
                     plan,
@@ -961,6 +982,15 @@ impl Search<'_, '_, '_> {
         }
         self.out.initial = self.out.distinct;
         self.between_batches()?;
+        // The counts the first level's states read, as TLC has them once
+        // the initial states are queued.
+        set_stats(Stats {
+            initial: self.out.initial,
+            generated: self.out.generated,
+            distinct: self.out.distinct,
+            queue: self.next.len() as u64,
+            ..Stats::default()
+        });
         events(Event::InitialStates {
             generated: self.out.generated,
             distinct: self.out.initial,
@@ -1214,6 +1244,13 @@ pub fn check(
     let queue_disk = dir.clone().map(|dir| OnDisk::new(dir, options.queue_mem));
     // The queue's tables' values, for the whole search.
     let herd = Herd::new();
+    // A state a batch where liveness reads the search's counts, so that
+    // each state's are TLC's (`Plan::counts_in_liveness`).
+    let batch = if plan.counts_in_liveness {
+        1
+    } else {
+        options.batch
+    };
     let mut search = Search {
         model,
         plan: &plan,
@@ -1222,7 +1259,7 @@ pub fn check(
         log: TraceLog::new(dir.clone(), options.log_mem),
         tables: Tables::new(model.variables().len(), &herd).whole_states(model.symbols()),
         graph: plan.live.as_ref().map_or_else(Graph::default, Graph::new),
-        next: Level::on_disk(options.batch, queue_disk.clone()),
+        next: Level::on_disk(batch, queue_disk.clone()),
         out: empty,
         writer: None,
         goal_at: vec![None; options.goals.len()],
@@ -1251,7 +1288,7 @@ pub fn check(
             // The states to expand, a block at a time into the level being
             // expanded and the next, which keep what fits in memory and
             // write the rest to the queue's files again.
-            let mut rest = Level::on_disk(options.batch, queue_disk.clone());
+            let mut rest = Level::on_disk(batch, queue_disk.clone());
             let mut levels = [&mut rest, &mut search.next];
             let r = checkpoint::recover(
                 model,
@@ -1266,7 +1303,7 @@ pub fn check(
                     }
                     seen.insert(fp);
                     n += 1;
-                    if n.is_multiple_of(options.batch.max(1))
+                    if n.is_multiple_of(batch.max(1))
                         && store_error.is_none()
                         && let Err(e) = pool.install(|| seen.between_batches())
                     {

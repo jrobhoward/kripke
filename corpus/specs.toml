@@ -219,6 +219,11 @@ configs = ["Randomized"]
 
 [[group]]
 dir = "."
+spec = "QueueRead.tla"
+configs = ["QueueRead", "QueueReadBranch"]
+
+[[group]]
+dir = "."
 spec = "Rebuild.tla"
 configs = ["Rebuild", "RebuildDeadlock"]
 

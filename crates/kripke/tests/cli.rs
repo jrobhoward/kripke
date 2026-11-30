@@ -647,6 +647,36 @@ fn kripke____constant_definition_beside_an_instance____is_evaluated_once_as_in_t
 }
 
 #[test]
+fn kripke____tlc_get_queue_in_a_temporal_property____is_tlc_s_count_there() {
+    for workers in ["1", "4"] {
+        let got = kripke("QueueRead", "QueueRead", &["-workers", workers]);
+
+        // TLC 2026.02.28 and 2026.11.28: no error, 4 generated, 4
+        // distinct, depth 4.
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(0), "{text}");
+        assert!(
+            text.contains("4 states generated, 4 distinct states found, 0 states left on queue."),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn kripke____tlc_get_queue_with_two_successors____violates_as_in_tlc() {
+    let got = kripke("QueueRead", "QueueReadBranch", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: the property violated (exit 12), 4
+    // generated, 4 distinct, 2 left on the queue, depth 3.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("4 states generated, 4 distinct states found, 2 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____fold_bag____folds_as_tlc_s_override() {
     let got = kripke("BagFolds", "BagFolds", &[]);
 

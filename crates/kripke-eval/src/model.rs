@@ -910,6 +910,66 @@ impl Model {
     }
 }
 
+impl Model {
+    /// Whether evaluating `e` may read a count of the search through
+    /// `TLCGet` (`"queue"`, `"distinct"`, `"generated"`, `"stats"`, ...,
+    /// or a key not written out): any `TLCGet` it reaches through the
+    /// definitions it uses but `TLCGet("level")`, which is each state's.
+    #[must_use]
+    pub fn reads_counts(&self, e: &Expr) -> bool {
+        self.reads_counts_in(e, &mut BTreeSet::new())
+    }
+
+    fn reads_counts_in(&self, e: &Expr, seen: &mut BTreeSet<DefId>) -> bool {
+        let def = |d: DefId, seen: &mut BTreeSet<DefId>| {
+            seen.insert(d) && self.reads_counts_in(&self.spec.def(d).body, seen)
+        };
+        match &e.kind {
+            ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => false,
+            ExprKind::Apply { op, args, bounds } => {
+                if let OpRef::Def(d) = op {
+                    if matches!(self.std_ops.get(d.index()), Some(Some(StdOp::TlcGet))) {
+                        let level = matches!(args.first(), Some(Arg::Expr(Expr { kind: ExprKind::Str(s), .. }))
+                            if self.spec.string(*s) == "level");
+                        if !level {
+                            return true;
+                        }
+                    } else if def(*d, seen) {
+                        return true;
+                    }
+                }
+                args.iter().any(|a| match a {
+                    Arg::Expr(x) => self.reads_counts_in(x, seen),
+                    Arg::Op {
+                        op: OpRef::Def(d), ..
+                    } => def(*d, seen),
+                    Arg::Op { .. } => false,
+                }) || bounds.iter().any(|b| {
+                    b.domain
+                        .as_ref()
+                        .is_some_and(|x| self.reads_counts_in(x, seen))
+                })
+            }
+            ExprKind::Let { defs, body } => {
+                defs.iter().any(|&d| def(d, seen)) || self.reads_counts_in(body, seen)
+            }
+            ExprKind::Label { body, .. } => self.reads_counts_in(body, seen),
+            ExprKind::At { base, path } => {
+                self.reads_counts_in(base, seen) || self.reads_counts_in(path, seen)
+            }
+            ExprKind::SubstIn { substs, body } => {
+                substs.iter().any(|s| match &s.with {
+                    Arg::Expr(x) => self.reads_counts_in(x, seen),
+                    Arg::Op {
+                        op: OpRef::Def(d), ..
+                    } => def(*d, seen),
+                    Arg::Op { .. } => false,
+                }) || self.reads_counts_in(body, seen)
+            }
+        }
+    }
+}
+
 /// An instance's substitutions with the place of the expression that
 /// makes them: its `INSTANCE`.
 type Under<'a> = (&'a [kripke_ir::Subst], Option<&'a kripke_ir::Loc>);

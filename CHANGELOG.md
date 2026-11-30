@@ -19,6 +19,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `TLCGet("queue")`, `"distinct"` and `"generated"` in a temporal
+  property read TLC's counts where TLC adds each state to the behavior
+  graph, the search going a state at a time in such a run: etcd-io/raft's
+  trace validation reported its `TraceMatched` violated at the second
+  state, where TLC finds no error.
 - Checking the initial states keeps nothing of one state's constraints,
   fingerprint and invariants past it: all of it stayed until the last
   initial state was checked, 9 GB on tlaplus/Examples' `MCBakery` (3.4

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use kripke_eval::{EvalError, Model, State, set_level, take_exit};
+use kripke_eval::{Counts, EvalError, Model, State, set_counts, set_level, stats, take_exit};
 use kripke_value::{Bump, Value};
 
 use crate::error::StoreError;
@@ -568,7 +568,26 @@ where
                 .filter(|(s, _)| s.in_model && s.rare.is_none())
                 .map(|(s, &t)| (s.fp, t))
                 .collect();
-            match live.steps(model, state, &to, Some(&successors), arena) {
+            // TLC adds a state to the behavior graph once its successors
+            // are queued: the counts it reads there are those of the last
+            // batch boundary, which a batch of this one state makes exact,
+            // with its successors and those new in TLC's order added, and
+            // the state itself off the queue.
+            if plan.counts_in_liveness {
+                let base = stats();
+                let new = succs
+                    .iter()
+                    .filter(|s| s.row.is_some() && !s.elsewhere)
+                    .count() as u64;
+                set_counts(Some(Counts {
+                    generated: base.generated + succs.len() as u64,
+                    distinct: base.distinct + new,
+                    queue: (base.queue + new).saturating_sub(1),
+                }));
+            }
+            let steps = live.steps(model, state, &to, Some(&successors), arena);
+            set_counts(None);
+            match steps {
                 Ok(steps) => Some(Box::new(steps)),
                 Err(e) => return Expanded::LiveFailed(e, succs),
             }
