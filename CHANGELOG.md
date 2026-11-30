@@ -23,6 +23,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An `ASSUME` whose value is not a boolean is reported as TLC reports it,
+  an assumption it failed to evaluate (`TLC expected a boolean value`),
+  and not as a false one.
 - `IsFiniteSet` of a value that is no set is an error, as in TLC, and not
   FALSE: an invariant `IsFiniteSet(3)` failed to evaluate in TLC and was
   reported violated by kripke.

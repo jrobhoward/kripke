@@ -20,6 +20,7 @@ use kripke_eval::{
     Counts, EvalError, Model, State, Stats, output, set_counts, set_level, set_stats,
     set_thread_stack,
 };
+use kripke_ir::{Assume, ExprKind};
 use kripke_value::{Bump, Herd, Value};
 use rayon::prelude::*;
 
@@ -1180,13 +1181,8 @@ pub fn check(
                     .or(assume.loc.as_ref())
                     .map_or_else(|| "?".to_owned(), ToString::to_string)
             };
-            let verdict = match model.constant(&assume.body, &Bump::new()) {
-                Ok(Value::Bool(true)) => continue,
-                Ok(_) => Verdict::AssumptionFalse(at()),
-                // What kripke does not evaluate yet is a refusal, as
-                // anywhere else, not TLC's report of a failed assumption.
-                Err(e @ EvalError::Unsupported { .. }) => Verdict::Error(e),
-                Err(e) => Verdict::AssumptionFailed(at(), e.to_string()),
+            let Some(verdict) = assumption_verdict(model, assume, at) else {
+                continue;
             };
             return Ok(Outcome { verdict, ..empty });
         }
@@ -1451,6 +1447,32 @@ pub fn check(
         checkpoint::remove_run_files(dir);
     }
     Ok(out)
+}
+
+/// The verdict of an `ASSUME` that does not hold, `None` when it holds; `at`
+/// names its place.
+fn assumption_verdict(model: &Model, assume: &Assume, at: impl Fn() -> String) -> Option<Verdict> {
+    let verdict = match model.constant(&assume.body, &Bump::new()) {
+        Ok(Value::Bool(true)) => return None,
+        Ok(Value::Bool(false)) => Verdict::AssumptionFalse(at()),
+        // A value that is no boolean: TLC's error, naming the
+        // assumption by its semantic node, a numeral as itself.
+        Ok(_) => {
+            let node = match assume.body.kind {
+                ExprKind::Num(n) => n.to_string(),
+                _ => at(),
+            };
+            Verdict::AssumptionFailed(
+                node.clone(),
+                format!("TLC expected a boolean value, but did not find one. {node}"),
+            )
+        }
+        // What kripke does not evaluate yet is a refusal, as
+        // anywhere else, not TLC's report of a failed assumption.
+        Err(e @ EvalError::Unsupported { .. }) => Verdict::Error(e),
+        Err(e) => Verdict::AssumptionFailed(at(), e.to_string()),
+    };
+    Some(verdict)
 }
 
 /// The first `POSTCONDITION` that is false or fails, as its verdict;

@@ -177,6 +177,14 @@ const FAILS: &[(&str, &str)] = &[
     ("\"a\" \\in Nat \\cap {1, 2}", "attempted to compare"),
     ("{1} \\cup 3 = {}", "attempted to compare set with integer"),
     (
+        "-3",
+        "TLC expected a boolean value, but did not find one. line 3, col 8 to line 3, col 9 of module E",
+    ),
+    (
+        "{1}",
+        "TLC expected a boolean value, but did not find one. line 3, col 8 to line 3, col 10 of module E",
+    ),
+    (
         "IsFiniteSet(3)",
         "Attempted to check if the integer 3 is a finite set.",
     ),
