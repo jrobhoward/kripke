@@ -556,7 +556,10 @@ fn symlink(from: &Path, to: &Path) -> Result<(), OracleError> {
 }
 
 /// The corpus manifest of the variants written into `out`, its root the
-/// environment variable `root_env`.
+/// environment variable `root_env`. Each is checked with `-lncheck final`,
+/// liveness after the search only, as kripke checks it: TLC's check during
+/// the search runs when its timer says, so that where it stops a variant
+/// without fairness would depend on the machine's load.
 #[must_use]
 pub fn manifest(written: &[Written], root_env: &str) -> String {
     let mut text = format!(
@@ -567,7 +570,8 @@ pub fn manifest(written: &[Written], root_env: &str) -> String {
     for w in written {
         let props: Vec<String> = w.tlc_properties.iter().map(|p| format!("{p:?}")).collect();
         text.push_str(&format!(
-            "\n[[group]]\ndir = {dir:?}\nspec = \"{spec}.tla\"\nconfigs = [\"{name}\"]\nprefix = \"{dir}.\"\n",
+            "\n[[group]]\ndir = {dir:?}\nspec = \"{spec}.tla\"\nconfigs = [\"{name}\"]\nprefix = \"{dir}.\"\n\
+             options = [\"-lncheck\", \"final\"]\n",
             dir = w.dir,
             spec = w.spec,
             name = w.name

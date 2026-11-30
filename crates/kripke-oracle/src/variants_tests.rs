@@ -61,13 +61,15 @@ fn manifest____of_variants____groups_each_with_its_properties() {
     assert!(got.contains("root_env = \"ROOT\""), "{got}");
     assert!(
         got.contains(
-            "dir = \"a.MC\"\nspec = \"C2_MC.tla\"\nconfigs = [\"C2_MC\"]\nprefix = \"a.MC.\"\n\n"
+            "dir = \"a.MC\"\nspec = \"C2_MC.tla\"\nconfigs = [\"C2_MC\"]\nprefix = \"a.MC.\"\n\
+             options = [\"-lncheck\", \"final\"]\n\n"
         ),
         "{got}"
     );
     assert!(
         got.contains(
-            "spec = \"MC.tla\"\nconfigs = [\"C2D_MC\"]\nprefix = \"b.MC.\"\ntlc_properties = [\"-Dx=true\"]\n"
+            "spec = \"MC.tla\"\nconfigs = [\"C2D_MC\"]\nprefix = \"b.MC.\"\n\
+             options = [\"-lncheck\", \"final\"]\ntlc_properties = [\"-Dx=true\"]\n"
         ),
         "{got}"
     );
