@@ -302,6 +302,10 @@ pub enum ErrorIn {
         name: String,
         /// Whether at an initial state.
         initial: bool,
+        /// Whether TLC's replay of the error, the expanded state's later
+        /// successors, meets another error: TLC then exits with 75, not
+        /// 76.
+        replay_fails: bool,
     },
     /// Evaluating an action property: `Evaluating action property Name
     /// failed.`
@@ -633,7 +637,7 @@ impl Search<'_, '_, '_> {
         };
         let found = invariants(self.model, self.plan, arena, state)
             .map(|f| {
-                let at = invariant_error_in(&f, true);
+                let at = invariant_error_in(&f, true, false);
                 f.map(Verdict::InvariantViolatedInitial)
                     .map_err(|(_, e)| (at, e))
             })

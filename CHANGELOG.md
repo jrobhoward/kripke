@@ -51,6 +51,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An invariant failing to evaluate past the initial states counts what
+  TLC's replay of the error does: the expanded state's later successors,
+  new ones added and queued until one violates or fails to evaluate an
+  invariant or action property, a second error exiting with 75, not 76.
 - A successor violating an invariant ends its counterexample as the
   search found it, as TLC prints it, the states before it rebuilt from
   their fingerprints: under a `VIEW` another state can have its

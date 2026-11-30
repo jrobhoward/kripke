@@ -4321,3 +4321,63 @@ fn kripke____state_violating_an_invariant_under_a_view____is_printed_as_found() 
         "{text}"
     );
 }
+
+/// Runs kripke on a model of a sequence growing to two elements and a
+/// boolean, whose invariant `inv` reads `s`, and returns its exit status
+/// and output.
+fn replayed(inv: &str) -> (Option<i32>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("R.tla"),
+        format!(
+            "---- MODULE R ----\nEXTENDS Naturals, Sequences\nVARIABLES s, b\n\
+             Init == s = <<>> /\\ b = FALSE\n\
+             Next == Len(s) < 2 /\\ s' = Append(s, 0) /\\ b' \\in BOOLEAN\nInv == {inv}\n====\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("R.cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("R.cfg"))
+        .arg(dir.path().join("R.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+    (got.status.code(), stdout(&got))
+}
+
+#[test]
+fn kripke____invariant_failing_again_in_the_replay____exits_with_75() {
+    let (code, text) = replayed("Len(s) < 1 \\/ (s \\/ TRUE)");
+
+    // TLC 2026.02.28: the replay of the error adds the sibling `b = TRUE`,
+    // whose invariant fails too.
+    assert_eq!(code, Some(75), "{text}");
+    assert!(
+        text.contains("2 states generated, 3 distinct states found, 0 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____invariant_holding_in_the_replay____queues_the_sibling() {
+    let (code, text) = replayed("Len(s) < 1 \\/ b \\/ (s \\/ TRUE)");
+
+    // TLC 2026.02.28: the replay adds and queues the sibling `b = TRUE`,
+    // whose invariant holds, and the run keeps its 76.
+    assert_eq!(code, Some(76), "{text}");
+    assert!(
+        text.contains("2 states generated, 3 distinct states found, 1 states left on queue."),
+        "{text}"
+    );
+}

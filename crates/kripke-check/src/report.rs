@@ -20,8 +20,22 @@ pub fn exit_status(outcome: &Outcome) -> u8 {
         // evaluate past the initial states (a false `Assert` too), and for
         // an action property 255 where a standard module's operator fails,
         // a false `Assert` keeping its 14 and an error of TLC's evaluator
-        // its 75 (TLC 2026.02.28, probed).
-        (Verdict::Error(_), Some(ErrorIn::Invariant { initial: false, .. })) => 76,
+        // its 75 (TLC 2026.02.28, probed). TLC replays an invariant's
+        // error; when the replay meets another, it exits with 75.
+        (
+            Verdict::Error(_),
+            Some(ErrorIn::Invariant {
+                initial: false,
+                replay_fails,
+                ..
+            }),
+        ) => {
+            if *replay_fails {
+                75
+            } else {
+                76
+            }
+        }
         (Verdict::Error(e), Some(ErrorIn::ActionProperty(_)))
             if !matches!(e, EvalError::AssertFailed { .. }) && !e.by_evaluator() =>
         {

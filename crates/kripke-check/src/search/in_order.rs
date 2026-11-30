@@ -257,6 +257,7 @@ impl InOrder<'_, '_> {
         // are counted; `skip`, violating an invariant, is not queued.
         let mut stop = None;
         let (mut counted, mut skip) = (kept.len(), None);
+        let mut replayed = Replay::default();
         for (k, item) in kept.iter().enumerate() {
             let parent = batch.parent(item.i);
             let s = succ(item);
@@ -270,10 +271,11 @@ impl InOrder<'_, '_> {
                 && let Some(found) = checked.and_then(Succ::invariant).cloned()
                 && !self.continued(&found, item, parent, state())
             {
+                replayed = replayed_after(found.is_err(), &kept[k..], &expanded);
                 stop = Some((
                     item.i,
                     Stop {
-                        error_in: invariant_error_in(&found, false),
+                        error_in: invariant_error_in(&found, false, replayed.fails),
                         verdict: match found {
                             Ok(name) => Verdict::InvariantViolated(name),
                             Err((_, e)) => Verdict::Error(e),
@@ -290,6 +292,7 @@ impl InOrder<'_, '_> {
                         then: state(),
                     },
                 ));
+
                 (counted, skip) = (k + 1, Some(k));
                 break;
             }
@@ -336,6 +339,7 @@ impl InOrder<'_, '_> {
             skip = None;
         }
         self.count(&kept[..counted], &expanded, skip, level);
+        self.out.distinct += replayed.states;
         self.dump_steps(batch, &kept[..counted], &expanded, level)?;
         if stop.is_none() {
             // The successor that failed to be admitted was generated, and
@@ -368,7 +372,8 @@ impl InOrder<'_, '_> {
         }
         match stop {
             Some((i, stop)) => {
-                self.out.left = (batch.len() - i - 1 + after + self.next.len()) as u64;
+                self.out.left =
+                    (batch.len() - i - 1 + after + self.next.len()) as u64 + replayed.queued;
                 Err(stop)
             }
             None => Ok(()),
@@ -441,6 +446,68 @@ impl InOrder<'_, '_> {
             }
         }
     }
+}
+
+/// What TLC's replay of an invariant's evaluation error (`ModelChecker`'s
+/// `doNext` again, for the error's positions) adds to the run's counts.
+#[derive(Debug, Clone, Copy, Default)]
+struct Replay {
+    /// The new states it adds to the set of states: distinct states, not
+    /// generated ones (the replay's worker has its own count).
+    states: u64,
+    /// Those of them it queues, every one that passes its checks.
+    queued: u64,
+    /// Whether it ends on an error, which TLC reports as the nested
+    /// positions of its evaluation, exiting with 75 instead of 76.
+    fails: bool,
+}
+
+/// TLC's replay of an invariant's evaluation error: the expanded state's
+/// successors after the failing one, each new one in the model, as long as
+/// no violation stops it. It checks each successor's action properties,
+/// seen or not, the failing one's first (whose invariants it skips, the
+/// state being seen), and the invariants of each new one and each one
+/// outside the model; a violation or an error of either ends it, after
+/// the state that has it. `from` starts at
+/// the failing successor; nothing where the invariant did not fail to
+/// evaluate (`failed`), which TLC does not replay.
+fn replayed_after(failed: bool, from: &[Kept], expanded: &[Expanded]) -> Replay {
+    let mut r = Replay::default();
+    let Some((first, later)) = from.split_first() else {
+        return r;
+    };
+    let property = |k: &Kept| {
+        expanded[k.i]
+            .get(k.j)
+            .and_then(|(s, _)| s.property())
+            .map(Result::is_err)
+    };
+    if !failed {
+        return r;
+    }
+    if let Some(fails) = property(first) {
+        return Replay { fails, ..r };
+    }
+    for item in later.iter().take_while(|k| k.i == first.i) {
+        let new = item.recorded.is_some();
+        r.states += u64::from(new);
+        if item.unseen {
+            let invariant = expanded[item.checked.0]
+                .get(item.checked.1)
+                .and_then(|(by, _)| by.invariant());
+            if let Some(found) = invariant {
+                return Replay {
+                    fails: found.is_err(),
+                    ..r
+                };
+            }
+        }
+        if let Some(fails) = property(item) {
+            return Replay { fails, ..r };
+        }
+        r.queued += u64::from(new);
+    }
+    r
 }
 
 /// State `i`'s successors and the error met after them, or why the search

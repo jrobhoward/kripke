@@ -34,11 +34,13 @@ pub(super) type Failed = (Option<String>, EvalError);
 pub(super) fn invariant_error_in(
     found: &Result<String, Failed>,
     initial: bool,
+    replay_fails: bool,
 ) -> Option<Box<ErrorIn>> {
     match found {
         Err((Some(name), _)) => Some(Box::new(ErrorIn::Invariant {
             name: name.clone(),
             initial,
+            replay_fails,
         })),
         _ => None,
     }
