@@ -215,7 +215,11 @@ const FAILS: &[(&str, &str)] = &[
     ("SUBSET 3 = {}", "attempted to compare set with integer"),
     (
         "\\A x \\in 3 : TRUE",
-        "attempted to compare set with integer",
+        "TLC encountered a non-enumerable quantifier bound\n3.\n3",
+    ),
+    (
+        "(CHOOSE x \\in Nat : x < 0) = 0",
+        "Attempted to compute the value of an expression of\nform CHOOSE x \\in S: P, but S was not enumerable.",
     ),
     (
         "ToString(1) = 1",

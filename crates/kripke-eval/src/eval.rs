@@ -1175,6 +1175,51 @@ impl Model {
     /// making the set: `elem \in S`, then `P` of `elem`. `set` is looked
     /// through labels, `LET`s and definitions (`<<s, t>> \in TC1(R)`);
     /// `None` when it is not such a filter.
+    /// A quantifier's bound's elements in TLC's order, with TLC's errors
+    /// for a bound (`domain`) whose value is no set, or is `Nat` or `Int`:
+    /// each with the value and the bound's semantic node (a numeral as
+    /// itself, anything else as its place).
+    fn bound_elements<'v>(
+        &self,
+        set: &Value<'v>,
+        domain: Option<&Expr>,
+        arena: &'v Bump,
+    ) -> Result<&'v [Value<'v>], Fail> {
+        let node = || match domain.map(|d| (&d.kind, d.loc.as_ref())) {
+            Some((ExprKind::Num(n), _)) => n.to_string(),
+            Some((_, Some(at))) => at.to_string(),
+            _ => String::new(),
+        };
+        let shown = || self.show_value(set);
+        let message = match set {
+            _ if !set.is_set() => format!(
+                "TLC encountered a non-enumerable quantifier bound\n{}.\n{}",
+                shown(),
+                node()
+            ),
+            Value::Lazy(LazySet::Nat | LazySet::Int) => {
+                let name = if matches!(set, Value::Lazy(LazySet::Nat)) {
+                    "Nat"
+                } else {
+                    "Int"
+                };
+                format!(
+                    "TLC encountered the non-enumerable quantifier bound\n{s}\n{n}\n\
+                     The set {name} contains infinitely many elements. As a result, TLC cannot evaluate expressions that\n\
+                     universally (\\A) or existentially (\\E) quantify over {s}, because this would require checking an\n\
+                     infinite number of cases. Note that TLC handles set membership like T \\subseteq {name} for any finite set T.",
+                    s = shown(),
+                    n = node()
+                )
+            }
+            _ => {
+                let loc = domain.and_then(|d| d.loc.as_ref());
+                return elements_in_tlc_order(set, arena).map_err(|e| EvalError::value(&e, loc));
+            }
+        };
+        Err(EvalError::raised(message, None, Raised::Evaluator))
+    }
+
     /// TLC's error for `elem \\in v` where `v` is no set, in the words of
     /// its value classes; kripke's tuples take a tuple's, functions on
     /// `1..n` among them, which TLC words as functions.
@@ -2407,10 +2452,7 @@ impl Model {
         }
         let mut lists = Vec::with_capacity(bounds.len());
         for (b, set) in bounds.iter().zip(&domains) {
-            let loc = b.domain.as_ref().and_then(|d| d.loc.as_ref());
-            lists.push(
-                elements_in_tlc_order(set, env.arena()).map_err(|e| EvalError::value(&e, loc))?,
-            );
+            lists.push(self.bound_elements(set, b.domain.as_ref(), env.arena())?);
         }
         let mut walk = Walk {
             keep,
@@ -3219,9 +3261,7 @@ impl Model {
             if let Some(found) = self.quantifier_over_subsets(*p, &set, body, env, ctx, exists)? {
                 return Ok(found);
             }
-            let loc = domain.loc.as_ref();
-            let items =
-                elements_in_tlc_order(&set, env.arena()).map_err(|e| EvalError::value(&e, loc))?;
+            let items = self.bound_elements(&set, Some(domain), env.arena())?;
             let mut walk = Walk {
                 keep: false,
                 values: Vec::new(),
@@ -4006,8 +4046,26 @@ impl Model {
                         Some(Some(v)) => return Ok(v),
                         Some(None) => ControlFlow::Continue(()),
                         None => {
-                            let items = elements_in_tlc_order(&set, arena)
-                                .map_err(|e| EvalError::value(&e, domain.loc.as_ref()))?;
+                            // A set TLC cannot list, or a value that is no
+                            // set, in its words for `CHOOSE`.
+                            let listed = if set.is_set() {
+                                match elements_in_tlc_order(&set, arena) {
+                                    Ok(items) => Some(items),
+                                    Err(ValueError::Infinite(_)) => None,
+                                    Err(e) => {
+                                        return Err(EvalError::value(&e, domain.loc.as_ref()));
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+                            let Some(items) = listed else {
+                                return Err(EvalError::raised(
+                                    "Attempted to compute the value of an expression of\nform CHOOSE x \\in S: P, but S was not enumerable.",
+                                    loc,
+                                    Raised::EvaluatorAt,
+                                ));
+                            };
                             let mut walk = Walk {
                                 keep: false,
                                 values: Vec::new(),

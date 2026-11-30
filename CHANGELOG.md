@@ -23,6 +23,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A quantifier over a value that is no set, or over `Nat` or `Int`, and a
+  `CHOOSE` over a set TLC cannot list, are reported in TLC's words.
 - An error of TLC's evaluator in an action property exits with TLC's 75,
   not 255 (255 stays for a standard module's operator), and `[A]_e` and
   `<A>_e` leave `e` unevaluated when `A` decides, as TLC does.
