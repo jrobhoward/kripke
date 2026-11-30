@@ -52,7 +52,7 @@ Refused by name, where TLC checks it:
 - **Expressions nested more than 1,024 deep** or more than 10,000 operators high. TLC overflows its own stack before the first.
 - **A set of more than 2^31 - 1 elements** made as a list. TLC's own limit is 10^6 (`-maxSetSize`) where it lists a set, and none where it goes through one element by element, which kripke does in fewer places.
 
-What TLC refuses, kripke refuses too: unbounded quantifiers and `CHOOSE`, a decimal number (the front end's refusal, where TLC says it cannot handle real numbers), `\EE` and `\AA`, an action in a temporal formula other than as `[]<>A` or `<>[]A`.
+What TLC refuses, kripke refuses too: unbounded quantifiers and `CHOOSE`, a decimal number (the front end's refusal, where TLC says it cannot handle real numbers), `\EE` and `\AA`, an action in a temporal formula other than as `[]<>A` or `<>[]A`, `[]S` in a specification for a state predicate `S` (in TLC's words, with its exit status), a `WF_v(A)` or `SF_v(A)` whose `A` leaves a variable of `v` without a value (TLC's error, where TLA+ would let the variable change).
 
 ## The standard modules and CommunityModules
 
