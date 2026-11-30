@@ -1291,6 +1291,23 @@ impl Model {
             tlc_eq_blaming(a, b, arena, &mut pair)
         };
         found.map_err(|e| {
+            // A set TLC lists to compare it and cannot: its words for that.
+            if matches!(e, ValueError::Incomparable { .. }) {
+                for v in [a, b] {
+                    if let Some(listing) = self.unlisted(v, loc) {
+                        return listing;
+                    }
+                    if let Value::Lazy(LazySet::Subset(Value::Int(n))) = v {
+                        return EvalError::raised(
+                            format!(
+                                "Attempted to compute the number of elements in the integer {n}."
+                            ),
+                            loc,
+                            Raised::Evaluator,
+                        );
+                    }
+                }
+            }
             let message = match (&e, pair) {
                 (ValueError::Incomparable { .. }, Some((x, y))) => self.inequality(&x, &y),
                 _ => None,

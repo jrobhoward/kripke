@@ -41,6 +41,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An equality with a union that cannot be listed (`{1} \cup 3 = {}`) or
+  `SUBSET` of an integer is reported in TLC's words for listing or
+  counting it.
 - Values TLC does not test for equality (`1 = "a"`, a record against a
   tuple, a listed set's element against the value sought, a function's
   domain against its argument) are reported in the words of the class of

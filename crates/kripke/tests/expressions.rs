@@ -196,7 +196,10 @@ const FAILS: &[(&str, &str)] = &[
         "\"a\" \\in Nat \\cap {1, 2}",
         "Attempted to check equality of integer 1 with non-integer:\n\"a\"",
     ),
-    ("{1} \\cup 3 = {}", "attempted to compare set with integer"),
+    (
+        "{1} \\cup 3 = {}",
+        "Attempted to enumerate S \\cup T when S:\n{1}\nand T:\n3\nare not both enumerable",
+    ),
     (
         "-3",
         "TLC expected a boolean value, but did not find one. line 3, col 8 to line 3, col 9 of module E",
@@ -261,7 +264,10 @@ const FAILS: &[(&str, &str)] = &[
         "Attempted to evaluate an expression of form P <=> Q when P or Q was not a boolean.",
     ),
     ("UNION 3 = {}", "attempted to compare set with integer"),
-    ("SUBSET 3 = {}", "attempted to compare set with integer"),
+    (
+        "SUBSET 3 = {}",
+        "Attempted to compute the number of elements in the integer 3.",
+    ),
     (
         "\\A x \\in 3 : TRUE",
         "TLC encountered a non-enumerable quantifier bound\n3.\n3",
