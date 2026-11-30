@@ -585,6 +585,32 @@ impl Drop for Depth {
     }
 }
 
+/// Whether `e` reads parameter `p`, `LET` definitions in it included.
+fn reads_param(e: &Expr, p: ParamId) -> bool {
+    let arg = |a: &Arg| match a {
+        Arg::Expr(x) => reads_param(x, p),
+        Arg::Op { op, .. } => *op == OpRef::Param(p),
+    };
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => false,
+        ExprKind::Apply { op, args, bounds } => {
+            *op == OpRef::Param(p)
+                || args.iter().any(arg)
+                || bounds
+                    .iter()
+                    .any(|b| b.domain.as_ref().is_some_and(|d| reads_param(d, p)))
+        }
+        // A `LET`'s definitions are looked at by the caller's spec only
+        // through their uses: any `LET` counts as reading `p`.
+        ExprKind::Let { .. } => true,
+        ExprKind::Label { body, .. } => reads_param(body, p),
+        ExprKind::At { base, path } => reads_param(base, p) || reads_param(path, p),
+        ExprKind::SubstIn { substs, body } => {
+            substs.iter().any(|s| arg(&s.with)) || reads_param(body, p)
+        }
+    }
+}
+
 /// A thunk of `e` in `env`, its value not yet computed.
 pub(crate) fn thunk<'a, 'v>(e: &'a Expr, env: Env<'_, 'a, 'v>) -> Binding<'a, 'v> {
     Binding::Thunk(e, env.top)
@@ -3628,6 +3654,58 @@ impl Model {
     /// arena emptied after it, in TLC's order, and only those that pass
     /// made in the arena, so that what testing the others makes does not
     /// stay. `None` for any other set or bound.
+    /// `{E \in SUBSET T : \A e \in E : Q}`, `Q` reading `E` only through
+    /// `e`: `SUBSET {e \in T : Q}`, the same set, its subsets in the same
+    /// order (by size, then by their elements' places in `T`), without going
+    /// through all of `SUBSET T` (tlaplus/Examples' `SpanTreeTest5Nodes`,
+    /// `SUBSET (SUBSET Nodes)`, 2^32 subsets of which 1,024 are kept).
+    fn subsets_of_kept<'a, 'v>(
+        &'a self,
+        bound: &'a Bound,
+        set: &Value<'v>,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<Option<Value<'v>>, Fail> {
+        let (Value::Lazy(LazySet::Subset(base)), false, [p], Arg::Expr(body)) =
+            (set, bound.tuple, bound.params.as_slice(), body)
+        else {
+            return Ok(None);
+        };
+        let Some((OpRef::BuiltIn(BuiltIn::BoundedForall), [Arg::Expr(q)], [inner])) =
+            body.as_apply()
+        else {
+            return Ok(None);
+        };
+        let (false, [_], Some(domain)) = (inner.tuple, inner.params.as_slice(), &inner.domain)
+        else {
+            return Ok(None);
+        };
+        if !matches!(domain.as_apply(), Some((OpRef::Param(d), [], _)) if d == *p)
+            || reads_param(q, *p)
+        {
+            return Ok(None);
+        }
+        let arena = env.arena();
+        let Ok(items) = elements(base, arena) else {
+            return Ok(None);
+        };
+        let mut kept = Values::new_in(arena);
+        for &item in items {
+            let mark = env.mark();
+            let held = self
+                .bind_pattern(inner, item, env)
+                .and_then(|inside| self.eval_bool(q, inside, ctx));
+            env.end(mark);
+            if held? {
+                kept.push(item);
+            }
+        }
+        // Its elements in `T`'s order, which is TLC's: a set as it is.
+        let kept = Value::Set(arena.alloc_slice_copy(&kept));
+        Ok(Some(Value::lazy(LazySet::Subset(kept), arena)))
+    }
+
     fn filter_subsets<'a, 'v>(
         &'a self,
         bound: &'a Bound,
@@ -4452,6 +4530,9 @@ impl Model {
                 // tested without listing it. Over one that can, listed now:
                 // a description would be listed again at each use, where
                 // TLC's keeps its elements once listed.
+                if let Some(subsets) = self.subsets_of_kept(bound, &set, body, env, ctx)? {
+                    return Ok(subsets);
+                }
                 // Over a value that is no set too: TLC fails only where the
                 // filter is listed or tested (`{} \subseteq {v \in TRUE : v}`
                 // holds).

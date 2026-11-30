@@ -51,6 +51,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `{E \in SUBSET T : \A e \in E : P(e)}`, `P` reading `E` only through
+  `e`, is `SUBSET {e \in T : P(e)}`, listed from the elements kept, in
+  TLC's order: tlaplus/Examples' `SpanTreeTest5Nodes` (`SUBSET (SUBSET
+  Nodes)`, 2^32 subsets) gives TLC's result, where kripke refused the set
+  as too large to list.
 - A function definition whose values are actions (`N[n \in S] == x' =
   n`, used as `\E i \in S : N[i]`) is walked as TLC walks it, the body
   with the argument bound, where kripke evaluated the function and failed

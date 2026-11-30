@@ -4232,3 +4232,46 @@ fn kripke____function_whose_values_are_actions____is_walked_as_tlc_walks_it() {
         "{text}"
     );
 }
+
+#[test]
+fn kripke____subsets_kept_by_a_condition_on_each_element____are_listed_from_the_kept_elements() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("S.tla"),
+        "---- MODULE S ----\nEXTENDS FiniteSets, Naturals\n\
+         ASSUME Cardinality({E \\in SUBSET (SUBSET (1..6)) : \\A e \\in E : Cardinality(e) = 2}) \
+         = 32768\nVARIABLE x\n\
+         Init == x \\in {E \\in SUBSET (SUBSET {1, 2, 3, 4}) : \\A e \\in E : Cardinality(e) = 2}\n\
+         Next == UNCHANGED x\nInv == Cardinality(x) < 4\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("S.cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("S.cfg"))
+        .arg(dir.path().join("S.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // The assumption: 2^15 sets of pairs of 1..6, where SUBSET (SUBSET
+    // (1..6)) has 2^64 elements. The initial states in TLC 2026.02.28's
+    // order: the first violating the invariant is TLC's.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains(
+            "Error: Invariant Inv is violated by the initial state:\nx = {{1, 2}, {1, 3}, {1, 4}, {2, 3}}"
+        ),
+        "{text}"
+    );
+}
