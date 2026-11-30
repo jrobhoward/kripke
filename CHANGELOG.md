@@ -35,6 +35,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- TLCExt's `TLCModelValue(str)` is evaluated, the model value of that
+  name, where kripke refused it.
+- `UNCHANGED` of a constant, as an instance's variable replaced by one
+  becomes, holds, where kripke refused it (TLC's test `Github702`).
 - An `EXCEPT` whose path is not in the value prints TLC's warning (`The
   EXCEPT was applied to non-existing fields of the value at` its place),
   once for each line as TLC prints it, none under `-nowarning`.

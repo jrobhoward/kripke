@@ -29,7 +29,7 @@ use std::fmt;
 use kripke_value::{
     BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Symbol, Value,
     ValueError, Values, cardinality, contains, elements, elements_in_tlc_order,
-    for_each_combination, tlc_cmp, tlc_eq, tlc_equals, try_sort,
+    for_each_combination, model_type, tlc_cmp, tlc_eq, tlc_equals, try_sort,
 };
 
 use crate::error::{EvalError, Fail, Raised};
@@ -1731,6 +1731,7 @@ impl Model {
             StdOp::TlcGet | StdOp::TlcSet | StdOp::Assert | StdOp::AssertError => {
                 self.std_tlc(op, args, env, ctx, loc)
             }
+            StdOp::ModelValue => self.model_value(args, env, ctx, loc),
             StdOp::RandomElement | StdOp::RandomSubset => self.std_random(op, args, env, ctx, loc),
             StdOp::IoEnv | StdOp::JsonDeserialize(_) => self.std_io(op, args, env, ctx, loc),
             StdOp::ReplaceSubSeq(all) => self.replace_subseq(all, d, args, env, ctx, loc),
@@ -2038,6 +2039,31 @@ impl Model {
             _ => Err(fail(format!(
                 "internal: {op:?} is not among std_tlc's operators"
             ))),
+        }
+    }
+
+    /// TLCExt's `TLCModelValue(str)`, as TLC's override makes it: the model
+    /// value named `str`, typed as a configuration's of that name. Of a
+    /// string made during evaluation, which has no symbol, refused.
+    fn model_value<'a, 'v>(
+        &'a self,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let [name] = args else {
+            return Err(EvalError::eval("TLCModelValue takes one argument", loc));
+        };
+        match self.arg_value(name, env, ctx)? {
+            Value::Str(s) => Ok(Value::Model {
+                name: s,
+                typ: model_type(self.symbols.text(s)),
+            }),
+            other => Err(EvalError::unsupported(
+                format!("TLCModelValue of {}", self.show_value(&other)),
+                loc,
+            )),
         }
     }
 

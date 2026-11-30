@@ -47,6 +47,8 @@ pub(crate) enum StdOp {
     /// TLCExt's `AssertError(err, exp)`: whether evaluating `exp` fails
     /// with the message `err` (TLC's override).
     AssertError,
+    /// TLCExt's `TLCModelValue(str)`: the model value of that name.
+    ModelValue,
     Permutations,
     SortSeq,
     TlcEval,
@@ -116,6 +118,7 @@ impl StdOp {
             ("ToString", 1) => Self::ToString,
             ("Assert", 2) => Self::Assert,
             ("AssertError", 2) => Self::AssertError,
+            ("TLCModelValue", 1) => Self::ModelValue,
             ("Permutations", 1) => Self::Permutations,
             ("SortSeq", 2) => Self::SortSeq,
             // TLCExt's `TLCNoOp(val)` and `TLCCache(expression, closure)`
@@ -379,6 +382,7 @@ pub(crate) fn apply<'v>(
         }
         StdOp::Assert
         | StdOp::AssertError
+        | StdOp::ModelValue
         | StdOp::SelectSeq
         | StdOp::SortSeq
         | StdOp::TlcGet

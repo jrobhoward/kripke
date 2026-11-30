@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
-use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, OpRef, ParamId};
+use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level, OpRef, ParamId};
 use kripke_value::{Bump, Value, elements, elements_in_tlc_order, for_each_combination, tlc_eq};
 
 use crate::error::{EvalError, Fail, Raised};
@@ -1198,6 +1198,9 @@ impl Model {
                     e.loc.as_ref(),
                 )),
             },
+            // A constant (an instance's variable replaced by one): no step
+            // changes it, as TLC finds comparing its values.
+            _ if e.level == Some(Level::Constant) => Ok(()),
             _ => Err(EvalError::unsupported(
                 "UNCHANGED of an expression that is not a variable or a tuple of variables",
                 e.loc.as_ref(),

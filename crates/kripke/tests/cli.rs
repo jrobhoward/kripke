@@ -3612,3 +3612,45 @@ fn kripke____except_outside_the_domain____warns_as_tlc_does() {
         stdout(&quiet)
     );
 }
+
+#[test]
+fn kripke____unchanged_of_a_constant_put_for_a_variable____holds() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("U.tla"),
+        "---- MODULE U ----\nEXTENDS Naturals\nVARIABLES y\nk == 1\nINSTANCE Inner WITH x <- k\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Inner.tla"),
+        "---- MODULE Inner ----\nEXTENDS Naturals\nVARIABLES x, y\nInit == x \\in {1, 2} /\\ y = 0\n\
+         Next == y < 3 /\\ y' = y + 1 /\\ UNCHANGED <<x>>\nSpec == Init /\\ [][Next]_<<x, y>>\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("U.cfg"),
+        "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("U.cfg"))
+        .arg(dir.path().join("U.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (its test Github702): `x` is the constant `k`, which no
+    // step changes: 4 generated, 4 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("4 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
