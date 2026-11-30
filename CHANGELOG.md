@@ -35,6 +35,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A specification's `[]F` for a temporal `F` other than `[A]_v`
+  (`[]<>P`) is taken with its fairness as the properties' hypothesis, as
+  TLC takes it, where kripke refused it; `[]S` for a state predicate `S`
+  is refused, as TLC refuses it.
 - TLCExt's `TLCModelValue(str)` is evaluated, the model value of that
   name, where kripke refused it.
 - `UNCHANGED` of a constant, as an instance's variable replaced by one

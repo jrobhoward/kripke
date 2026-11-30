@@ -868,10 +868,21 @@ impl Model {
                         e.loc.as_ref(),
                     )),
                 },
-                _ => Err(*EvalError::unsupported(
-                    "[]F in the specification for F not [A]_v",
-                    e.loc.as_ref(),
-                )),
+                // `[]S` for `S` of constant or state level, which TLC cannot
+                // handle in a specification either.
+                [Arg::Expr(s)] if s.level.is_some_and(|l| l <= Level::State) => {
+                    Err(*EvalError::unsupported(
+                        "[]S in the specification for S of constant or state level, which TLC \
+                         cannot handle",
+                        s.loc.as_ref(),
+                    ))
+                }
+                // Any other `[]F` (`[]<>P`): a temporal formula with the
+                // fairness, as below.
+                _ => {
+                    out.fairness.push(wrap(e));
+                    Ok(())
+                }
             },
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::WeakFair | BuiltIn::StrongFair | BuiltIn::BoundedForall),
