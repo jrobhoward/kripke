@@ -105,3 +105,18 @@ fn write____safety_models____have_no_options() {
     let manifest = std::fs::read_to_string(dir.path().join("random.toml")).unwrap();
     assert!(!manifest.contains("options"), "{manifest}");
 }
+
+#[test]
+fn specification____with_liveness____has_properties_through_definitions_with_parameters() {
+    let modules: Vec<String> = (1..=20)
+        .map(|seed| specification(&format!("RL{seed}"), seed, true).0)
+        .collect();
+
+    let through = modules.iter().filter(|m| m.contains("PropD")).count();
+    assert!(through > 0 && through < modules.len(), "{through}");
+    let m = modules.iter().find(|m| m.contains("PropD")).unwrap();
+    assert!(
+        m.contains("PropD0(p, q) == ") || m.contains("PropD1(p, q) == "),
+        "{m}"
+    );
+}

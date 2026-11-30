@@ -957,16 +957,27 @@ pub fn specification(name: &str, seed: u64, liveness: bool) -> (String, String) 
     if liveness {
         let k = 1 + g.rng.below(2);
         let mut names = Vec::new();
+        // Whether a property goes through a definition with parameters
+        // (`PropD0(p, q) == <>(p)`, checked as `PropD0(x > 1, ...)`), where
+        // a state predicate stands for a parameter: drawn apart, so that
+        // the models of the seeds before it stay as they were.
+        let mut through = Rng::new(seed ^ 0x7072_6f70_6465_6673);
         for i in 0..k {
             let (p, q) = (g.boolean(1), g.boolean(1));
-            let form = match g.rng.below(5) {
+            let shape = g.rng.below(5);
+            let form = |p: &str, q: &str| match shape {
                 0 => format!("<>({p})"),
                 1 => format!("[]<>({p})"),
                 2 => format!("<>[]({p})"),
                 3 => format!("({p}) ~> ({q})"),
                 _ => format!("[]({p} => <>({q}))"),
             };
-            let _ = writeln!(m, "Prop{i} == {form}");
+            if through.chance(0.4) {
+                let _ = writeln!(m, "PropD{i}(p, q) == {}", form("p", "q"));
+                let _ = writeln!(m, "Prop{i} == PropD{i}({p}, {q})");
+            } else {
+                let _ = writeln!(m, "Prop{i} == {}", form(&p, &q));
+            }
             names.push(format!("Prop{i}"));
         }
         let _ = writeln!(config, "PROPERTY {}", names.join(" "));

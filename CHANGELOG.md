@@ -17,7 +17,8 @@ All notable changes are recorded here. The format follows
   small specifications with and without liveness, with constraints,
   views and symmetry, and expressions with the CommunityModules'
   operators, their folds and the TLC module's `:>`, `@@`, `ToString` and
-  `SortSeq`), and `scripts/random.sh` compares them with TLC, each
+  `SortSeq`, and temporal properties through definitions with
+  parameters), and `scripts/random.sh` compares them with TLC, each
   difference against `corpus/random.txt`.
 - `kripke-oracle variants --kind deadlock`: passing models whose
   configuration turns deadlock checking off, checked with it on;
