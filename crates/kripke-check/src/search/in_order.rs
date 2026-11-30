@@ -278,12 +278,16 @@ impl InOrder<'_, '_> {
                             Ok(name) => Verdict::InvariantViolated(name),
                             Err((_, e)) => Verdict::Error(e),
                         },
-                        at: item.recorded.or(Some(parent)),
-                        then: if item.recorded.is_none() {
-                            state()
+                        // The state as the search found it, after the
+                        // behavior to its parent, as TLC prints the state
+                        // violating an invariant: under a `VIEW` another
+                        // state can have its fingerprint.
+                        at: if state().is_some() {
+                            Some(parent)
                         } else {
-                            None
+                            item.recorded.or(Some(parent))
                         },
+                        then: state(),
                     },
                 ));
                 (counted, skip) = (k + 1, Some(k));

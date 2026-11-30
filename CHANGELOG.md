@@ -51,6 +51,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A successor violating an invariant ends its counterexample as the
+  search found it, as TLC prints it, the states before it rebuilt from
+  their fingerprints: under a `VIEW` another state can have its
+  fingerprint, and kripke printed that one (one outside the constraints).
 - `{E \in SUBSET T : \A e \in E : P(e)}`, `P` reading `E` only through
   `e`, is `SUBSET {e \in T : P(e)}`, listed from the elements kept, in
   TLC's order: tlaplus/Examples' `SpanTreeTest5Nodes` (`SUBSET (SUBSET

@@ -4275,3 +4275,49 @@ fn kripke____subsets_kept_by_a_condition_on_each_element____are_listed_from_the_
         "{text}"
     );
 }
+
+#[test]
+fn kripke____state_violating_an_invariant_under_a_view____is_printed_as_found() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("V.tla"),
+        "---- MODULE V ----\nEXTENDS Naturals\nVARIABLES x, n\nInit == x \\in {0, 2} /\\ n = 0\n\
+         Next == n < 3 /\\ n' = n + 1 /\\ UNCHANGED x\nInv == n < 2\nCon == x = 2\nView == n\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("V.cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT Inv\nCONSTRAINT Con\nVIEW View\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("V.cfg"))
+        .arg(dir.path().join("V.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28: the states before the violating one rebuilt by their
+    // view's fingerprint (`x = 0`, the first with it), the violating one as
+    // the search found it (`x = 2`, which the constraint keeps).
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains(
+            "State 2: <Next line 5, col 9 to line 5, col 42 of module V>\n/\\ n = 1\n/\\ x = 0\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "State 3: <Next line 5, col 9 to line 5, col 42 of module V>\n/\\ n = 2\n/\\ x = 2\n"
+        ),
+        "{text}"
+    );
+}
