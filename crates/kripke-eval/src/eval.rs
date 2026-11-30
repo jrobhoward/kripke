@@ -1214,7 +1214,7 @@ impl Model {
             }
             _ => {
                 let loc = domain.and_then(|d| d.loc.as_ref());
-                if let Some(e) = self.union_unlisted(set, loc) {
+                if let Some(e) = self.unlisted(set, loc) {
                     return Err(e);
                 }
                 return elements_in_tlc_order(set, arena).map_err(|e| EvalError::value(&e, loc));
@@ -3626,29 +3626,44 @@ impl Model {
         loc: Option<&Loc>,
         arena: &'v Bump,
     ) -> Result<&'v [Value<'v>], Fail> {
-        if let Some(e) = self.union_unlisted(set, loc) {
+        if let Some(e) = self.unlisted(set, loc) {
             return Err(e);
         }
         elements(set, arena).map_err(|e| EvalError::value(&e, loc))
     }
 
-    /// TLC's error for listing a union with an operand that is no set
-    /// (its `SetCupValue`), the operands in the order TLC holds them.
-    fn union_unlisted(&self, set: &Value<'_>, loc: Option<&Loc>) -> Option<Fail> {
-        let Value::Lazy(LazySet::Cup(a, b)) = set else {
+    /// TLC's error for listing a union, a difference or a filter of sets
+    /// it cannot list (its `SetCupValue`, `SetDiffValue` and
+    /// `SetPredValue`): an operand that is no set, or one of its special
+    /// sets (`Nat`, `Int`, `STRING`, `Seq(S)`), named as TLC holds them.
+    fn unlisted(&self, set: &Value<'_>, loc: Option<&Loc>) -> Option<Fail> {
+        let unlistable = |v: &Value<'_>| {
+            !v.is_set()
+                || matches!(
+                    v,
+                    Value::Lazy(LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_))
+                )
+        };
+        let Value::Lazy(lazy) = set else {
             return None;
         };
-        (!a.is_set() || !b.is_set()).then(|| {
-            EvalError::raised(
-                format!(
-                    "Attempted to enumerate S \\cup T when S:\n{}\nand T:\n{}\nare not both enumerable",
-                    self.show_value(a),
-                    self.show_value(b)
-                ),
-                loc,
-                Raised::Evaluator,
-            )
-        })
+        let message = match lazy {
+            LazySet::Cup(a, b) if unlistable(a) || unlistable(b) => format!(
+                "Attempted to enumerate S \\cup T when S:\n{}\nand T:\n{}\nare not both enumerable",
+                self.show_value(a),
+                self.show_value(b)
+            ),
+            LazySet::Diff(a, _) if unlistable(a) => format!(
+                "Attempted to enumerate S \\ T when S:\n{}\nis not enumerable.",
+                self.show_value(a)
+            ),
+            LazySet::Filter { domain, .. } if unlistable(domain) => format!(
+                "Attempted to enumerate {{ x \\in S : p(x) }} when S:\n{}\nis not enumerable",
+                self.show_value(domain)
+            ),
+            _ => return None,
+        };
+        Some(EvalError::raised(message, loc, Raised::Evaluator))
     }
 
     /// A built-in operator's value: the common ones here, each a few
@@ -4124,7 +4139,7 @@ impl Model {
                         None => {
                             // A set TLC cannot list, or a value that is no
                             // set, in its words for `CHOOSE`.
-                            if let Some(e) = self.union_unlisted(&set, domain.loc.as_ref()) {
+                            if let Some(e) = self.unlisted(&set, domain.loc.as_ref()) {
                                 return Err(e);
                             }
                             let listed = if set.is_set() {
