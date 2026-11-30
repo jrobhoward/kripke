@@ -26,6 +26,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An error in one of a state's actions comes after the successors of the
+  actions before it, as in TLC: those are counted and queued, and one that
+  violates an invariant is reported rather than the error (kripke
+  reported the error, exit 75, where TLC reported the violation).
+- A standard module's operator failing in the next-state action or a
+  successor's constraints exits with TLC's 255, not 75.
 - A union, intersection or difference with an operand that is no set is
   made as TLC makes it: a union lazily (`1 \in {1} \cup 3` holds, where
   kripke failed), an intersection or difference of an empty set empty.

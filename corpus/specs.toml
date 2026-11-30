@@ -219,6 +219,11 @@ configs = ["Randomized"]
 
 [[group]]
 dir = "."
+spec = "ErrorAfter.tla"
+configs = ["ErrorAfter", "ErrorAfterCounts"]
+
+[[group]]
+dir = "."
 spec = "QueueRead.tla"
 configs = ["QueueRead", "QueueReadBranch"]
 

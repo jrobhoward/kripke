@@ -199,16 +199,12 @@ impl InOrder<'_, '_> {
         let mut kept: Vec<Kept> = Vec::new();
         let mut early = None;
         'states: for (i, ex) in expanded.iter().enumerate() {
-            let succs = match ex {
-                Expanded::Failed(e) => {
-                    early = Some(Early::Failed(i, e.clone()));
+            let (succs, failed_after) = match successors_of(ex, i) {
+                Ok(found) => found,
+                Err(stop) => {
+                    early = Some(stop);
                     break;
                 }
-                Expanded::LiveFailed(e, _) => {
-                    early = Some(Early::Live(i, e.clone()));
-                    break;
-                }
-                Expanded::Successors(succs, ..) => succs,
             };
             if succs.is_empty() && plan.check_deadlock {
                 early = Some(Early::Deadlock(i));
@@ -247,10 +243,8 @@ impl InOrder<'_, '_> {
                     break 'states;
                 }
             }
-            // `TLCSet("exit", TRUE)` in this state's expansion: it is done,
-            // and the search stops.
-            if exits.get(i).copied().unwrap_or(false) {
-                early = Some(Early::Exit(i));
+            if let Some(stop) = stop_after(i, failed_after.as_deref(), &exits) {
+                early = Some(stop);
                 break;
             }
         }
@@ -389,7 +383,7 @@ impl InOrder<'_, '_> {
         let live = self.plan.live.as_ref()?;
         let log = &*self.log;
         for (i, ex) in expanded.iter_mut().enumerate().take(other) {
-            let Expanded::Successors(_, _, steps, _, _) = ex else {
+            let Expanded::Successors(_, _, steps, ..) = ex else {
                 continue;
             };
             let Some(steps) = steps.take() else {
@@ -415,7 +409,7 @@ impl InOrder<'_, '_> {
         self.out.generated += expanded
             .iter()
             .map(|e| match e {
-                Expanded::Successors(.., middles) => *middles,
+                Expanded::Successors(_, _, _, _, middles, _) => *middles,
                 _ => 0,
             })
             .sum::<u64>();
@@ -441,5 +435,28 @@ impl InOrder<'_, '_> {
                 buckets[n.min(OUTDEGREE_BUCKETS - 1)] += 1;
             }
         }
+    }
+}
+
+/// State `i`'s successors and the error of a later action after them, or
+/// why the search stops at it.
+fn successors_of(ex: &Expanded, i: usize) -> Result<(&[Succ], &Option<Box<EvalError>>), Early> {
+    match ex {
+        Expanded::Failed(e) => Err(Early::Failed(i, e.clone())),
+        Expanded::LiveFailed(e, _) => Err(Early::Live(i, e.clone())),
+        Expanded::Successors(succs, .., failed_after) => Ok((succs, failed_after)),
+    }
+}
+
+/// What stops the search after state `i`'s successors: an error in a later
+/// action of its, or `TLCSet("exit", TRUE)` in its expansion.
+fn stop_after(i: usize, failed_after: Option<&EvalError>, exits: &[bool]) -> Option<Early> {
+    match failed_after {
+        Some(e) => Some(Early::Failed(i, e.clone())),
+        None => exits
+            .get(i)
+            .copied()
+            .unwrap_or(false)
+            .then_some(Early::Exit(i)),
     }
 }

@@ -227,8 +227,16 @@ pub(super) enum Expanded {
     /// the behavior graph when there are liveness properties, and each
     /// successor's action when `-dump` labels or colors them (else none),
     /// and how many states `\cdot` made in the middle of its steps, which
-    /// TLC counts among the states generated.
-    Successors(Vec<Succ>, Vec<u8>, Option<Box<Steps>>, Vec<u16>, u64),
+    /// TLC counts among the states generated; and an error of a later
+    /// action, which stops the search after these successors.
+    Successors(
+        Vec<Succ>,
+        Vec<u8>,
+        Option<Box<Steps>>,
+        Vec<u16>,
+        u64,
+        Option<Box<EvalError>>,
+    ),
     Failed(EvalError),
     /// Its steps in the behavior graph failed to evaluate: an error of
     /// the liveness check, which TLC reports apart.
@@ -239,7 +247,7 @@ impl Expanded {
     /// The index of successor `j`'s action, when phase 1 recorded it.
     pub(super) fn action(&self, j: usize) -> Option<usize> {
         match self {
-            Self::Successors(_, _, _, actions, _) => actions.get(j).map(|&a| usize::from(a)),
+            Self::Successors(_, _, _, actions, ..) => actions.get(j).map(|&a| usize::from(a)),
             _ => None,
         }
     }
@@ -412,24 +420,40 @@ where
     // actions walked one by one, as `all_action_states` walks them.
     let mut actions: Vec<u16> = Vec::new();
     let _ = kripke_eval::take_middles();
+    // An error in an action: the successors of the actions before it are
+    // checked and queued, as TLC collects an action's successors whole and
+    // handles them before it walks the next action; its own are not.
     let found = if plan.dump_actions {
-        plan.actions.iter().enumerate().try_for_each(|(k, action)| {
+        let mut found = Ok(());
+        for (k, action) in plan.actions.iter().enumerate() {
+            let before = successors.len();
             let k = u16::try_from(k).unwrap_or(u16::MAX);
-            model.action_states(action, state, arena, &mut |t| {
+            let walked = model.action_states(action, state, arena, &mut |t| {
                 successors.push(t);
                 actions.push(k);
                 Ok(())
-            })
-        })
+            });
+            if let Err(e) = walked {
+                found = Err((before, e));
+                break;
+            }
+        }
+        found
     } else {
-        model.all_action_states(&plan.actions, state, arena, &mut |t| {
+        model.all_action_states_counted(&plan.actions, state, arena, &mut |t| {
             successors.push(t);
             Ok(())
         })
     };
-    if let Err(e) = found {
-        return Expanded::Failed(e);
-    }
+    let failed_after = match found {
+        Ok(()) => None,
+        Err((0, e)) => return Expanded::Failed(e),
+        Err((before, e)) => {
+            successors.truncate(before);
+            actions.truncate(before);
+            Some(Box::new(e))
+        }
+    };
     let middles = kripke_eval::take_middles();
     // Under symmetry, the parent's images, from the queue's tables or
     // hashed once for all its successors, which take the hashes of their
@@ -559,7 +583,10 @@ where
     // The behavior graph's steps from this state, to its successors in
     // the model and stuttering.
     set_level(level);
+    // A state whose expansion failed has no steps: the error stops the
+    // search after its successors.
     let steps = match &plan.live {
+        _ if failed_after.is_some() => None,
         None => None,
         Some(live) => {
             let to: Vec<(Fingerprint, &[Value<'_>])> = succs
@@ -593,7 +620,7 @@ where
             }
         }
     };
-    Expanded::Successors(succs, rows, steps, actions, middles)
+    Expanded::Successors(succs, rows, steps, actions, middles, failed_after)
 }
 
 /// The first invariant a state violates (`Ok`), or an error evaluating

@@ -663,6 +663,42 @@ fn kripke____tlc_get_queue_in_a_temporal_property____is_tlc_s_count_there() {
 }
 
 #[test]
+fn kripke____invariant_violated_before_a_later_action_fails____is_reported() {
+    for workers in ["1", "4"] {
+        let got = kripke("ErrorAfter", "ErrorAfter", &["-workers", workers]);
+
+        // TLC 2026.02.28: Up's successor x = 2 violates Inv before Bad's
+        // error is met (exit 12), 3 generated, 3 distinct.
+        let text = stdout(&got);
+        assert_eq!(got.status.code(), Some(12), "{text}");
+        assert!(text.contains("Error: Invariant Inv is violated."), "{text}");
+        assert!(
+            text.contains("3 states generated, 3 distinct states found, 0 states left on queue."),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn kripke____error_in_a_later_action____counts_the_earlier_ones_successors() {
+    let got = kripke("ErrorAfter", "ErrorAfterCounts", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: Bad's error, a standard module's
+    // operator's (exit 255), after Up's successor x = 2 is counted and
+    // queued: 3 generated, 3 distinct, 1 left on the queue.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("The second argument of \\div is 0."),
+        "{text}"
+    );
+    assert!(
+        text.contains("3 states generated, 3 distinct states found, 1 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____tlc_get_queue_with_two_successors____violates_as_in_tlc() {
     let got = kripke("QueueRead", "QueueReadBranch", &[]);
 
@@ -1937,7 +1973,9 @@ fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_th
     let one = "Init == x = 1 /\\ y = 0\n";
     let up = "Next == x' = 2 /\\ y' = 0\n";
     // Each: the module's rest, the configuration's checks, what TLC
-    // 2026.02.28 prints (its nested positions aside), what it does not.
+    // 2026.02.28 prints (its nested positions aside), what it does not, and
+    // its exit status (255 for a standard module's error in the next-state
+    // action, 75 for its evaluator's there and for either elsewhere).
     let cases = [
         // The next-state action: TLC's evaluator's error as a Java
         // exception, a standard module's as it is.
@@ -1946,18 +1984,21 @@ fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_th
             "",
             format!("{java}Attempted to apply function:\n<<1, 2>>\nto argument 3, which is not in the domain of the function. (line 5, col 24 to line 5, col 27 of module E)\nError: The behavior up to this point is:\n"),
             "",
+            75,
         ),
         (
             format!("{fcn}Next == x' = x /\\ y' = CHOOSE n \\in {{}} : TRUE\n"),
             "",
             format!("{java}Attempted to compute the value of an expression of form\nCHOOSE x \\in S: P, but no element of S satisfied P.\nline 5, col 24 to line 5, col 45 of module E\n"),
             "",
+            75,
         ),
         (
             format!("{fcn}Next == x' = x /\\ y' = Head(<<>>)\n"),
             "",
             "Error: Attempted to apply Head to the empty sequence.".to_owned(),
             "unexpected exception",
+            255,
         ),
         // A successor's constraint: as a Java exception, and the behavior
         // up to the successor.
@@ -1966,12 +2007,14 @@ fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_th
             "CONSTRAINT Con",
             format!("{java}Attempted to apply function:\n<<2>>\nto argument 3, which is not in the domain of the function. (line 6, col 17 to line 6, col 27 of module E)\nError: The behavior up to this point is:\nState 1: <Initial predicate>\n/\\ x = 1\n/\\ y = 0\n\nState 2: <Next line 5, col 9 to line 5, col 24 of module E>\n/\\ x = 2\n/\\ y = 0\n"),
             "",
+            75,
         ),
         (
             "Init == x = 1 /\\ y = 0\nNext == x' = x + 1 /\\ y' = 0\nAC == x' < 3 \\/ DOMAIN 1 = {}\n".to_owned(),
             "ACTION_CONSTRAINT AC",
             format!("{java}Attempted to apply the operator DOMAIN to a non-function\n(an integer)\nline 6, col 17 to line 6, col 24 of module E\nError: The behavior up to this point is:\n"),
             "",
+            75,
         ),
         // An initial state's constraint or invariant: TLC's evaluator's
         // error followed by the state, a standard module's not.
@@ -1980,6 +2023,7 @@ fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_th
             "CONSTRAINT Con",
             "Error: Attempted to apply the operator DOMAIN to a non-function\n(an integer)\nline 6, col 8 to line 6, col 15 of module E\nWhile working on the initial state:\n/\\ x = 1\n/\\ y = 0\n\n1 states generated, 0 distinct states found, 0 states left on queue.\nThe depth of the complete state graph search is 1.\n".to_owned(),
             "",
+            75,
         ),
         (
             "Init == x \\in {1, 2} /\\ y = 0\nNext == UNCHANGED <<x, y>>\nInv == Head(<<>>) = 1\n"
@@ -1987,10 +2031,11 @@ fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_th
             "INVARIANT Inv",
             "Error: Attempted to apply Head to the empty sequence.".to_owned(),
             "While working",
+            75,
         ),
     ];
 
-    for (body, checks, want, not) in cases {
+    for (body, checks, want, not, status) in cases {
         std::fs::write(dir.path().join("E.tla"), format!("{head}{body}====\n")).unwrap();
         std::fs::write(
             dir.path().join("E.cfg"),
@@ -2010,7 +2055,7 @@ fn kripke____errors_of_tlcs_evaluator____are_reported_by_where_as_tlc_reports_th
             .unwrap();
 
         let text = stdout(&got);
-        assert_eq!(got.status.code(), Some(75), "{body}\n{text}");
+        assert_eq!(got.status.code(), Some(status), "{body}\n{text}");
         assert!(text.contains(&want), "{body}\n{text}");
         assert!(not.is_empty() || !text.contains(not), "{body}\n{text}");
     }

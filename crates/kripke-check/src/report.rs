@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use kripke_eval::{EvalError, JAVA_EXCEPTION, Model, partial_state};
+use kripke_eval::{EvalError, JAVA_EXCEPTION, Model, Raised, partial_state};
 
 use crate::search::{ErrorIn, LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
@@ -28,6 +28,17 @@ pub fn exit_status(outcome: &Outcome) -> u8 {
             255
         }
         (Verdict::Error(_), Some(ErrorIn::Liveness)) => 255,
+        // In the next-state action or a successor's constraints, a
+        // standard module's operator failing (TLC's `EvalException`) ends
+        // the run with 255, an error of its evaluator with 75 (TLC
+        // 2026.02.28 and 2026.11.28, probed).
+        (
+            Verdict::Error(EvalError::Eval {
+                by: Raised::Operator,
+                ..
+            }),
+            Some(ErrorIn::Next),
+        ) => 255,
         (verdict, _) => verdict_status(verdict),
     }
 }
