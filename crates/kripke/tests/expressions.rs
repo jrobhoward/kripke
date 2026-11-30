@@ -191,6 +191,15 @@ const FAILS: &[(&str, &str)] = &[
         "PrintT(SUBSET <<1>>)",
         "attempted to compare set with tuple",
     ),
+    // TLC tests each element's membership in a `\\subseteq`'s right side.
+    (
+        "{1} \\subseteq 3",
+        "Attempted to check if the value:\n1\nis an element of the integer 3",
+    ),
+    (
+        "[<<1>> EXCEPT !.g = 1] = <<1>>",
+        "Attempted to access tuple at a non integral index: \"g\"",
+    ),
     // TLC's `RecordValue.equals`: a record against a function that is no
     // record fails whatever the sizes.
     (

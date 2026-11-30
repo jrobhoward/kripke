@@ -29,6 +29,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `S \subseteq T` with `T` no set fails at `S`'s first element, as TLC's
+  membership test does (kripke answered FALSE); an `EXCEPT` key of the
+  wrong kind on a tuple or a record is reported in TLC's words.
 - At an initial state, only the liveness predicates its tableau and
   initial conditions need are evaluated, as TLC does; the others
   (`ENABLED` of the fairness) wait for its successors. An action that

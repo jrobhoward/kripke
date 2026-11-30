@@ -163,4 +163,5 @@ ASSUME ({} \cap 3) = {} /\ ({} \ 3) = {}
 \* A function compared with a record of another size, and a set of both.
 ASSUME <<1, 2, 3>> # [a |-> 1] /\ [a |-> 1] # <<>>
 ASSUME {[a |-> 1], <<1, 2>>} # {}
+ASSUME {} \subseteq 1
 ====

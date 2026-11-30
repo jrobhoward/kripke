@@ -2954,6 +2954,27 @@ impl Model {
                     ..*l
                 })))
             }
+            // A key of another kind is an error, as TLC's `TupleValue.select`
+            // and `RecordValue.select`. Not for the empty tuple, which kripke
+            // holds for the empty function too, where TLC only warns.
+            Value::Tuple(items) if !items.is_empty() && !matches!(key, Value::Int(_)) => {
+                Err(EvalError::raised(
+                    format!(
+                        "Attempted to access tuple at a non integral index: {}",
+                        self.show_value(key)
+                    ),
+                    loc,
+                    Raised::Evaluator,
+                ))
+            }
+            Value::Record(_) if key.kind() != "string" => Err(EvalError::raised(
+                format!(
+                    "Attempted to access record by a non-string argument: {}",
+                    self.show_value(key)
+                ),
+                loc,
+                Raised::Evaluator,
+            )),
             Value::Tuple(items) => {
                 let Some(i) = position(
                     &mut (1..=items.len())
@@ -3912,6 +3933,11 @@ impl Model {
             BuiltIn::SubsetEq => {
                 let (a, s) = (value(0)?, value(1)?);
                 for x in self.elements_of(&a, loc, arena)? {
+                    // TLC tests each element's membership in `s`: an error
+                    // where `s` is no set, but for an empty `a`.
+                    if !s.is_set() {
+                        return Err(self.member_of_non_set(x, &s, loc));
+                    }
                     if !contains(&s, x, arena).map_err(|e| EvalError::value(&e, loc))? {
                         return Ok(Value::FALSE);
                     }
