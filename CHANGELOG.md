@@ -8,12 +8,18 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-oracle random` writes models made at random from their seeds
+  (constant expressions, typed or with subexpressions of other kinds, and
+  small specifications with and without liveness), and
+  `scripts/random.sh` compares them with TLC, each difference against
+  `corpus/random.txt`.
 - `kripke-oracle variants --kind deadlock`: passing models whose
   configuration turns deadlock checking off, checked with it on;
   `scripts/variants.sh` compares them with TLC beside the level variants.
 - `kripke-oracle variants --kind smaller`: passing models with each
-  integer constant of at least 2 made one less, compared by
-  `scripts/variants.sh` too.
+  integer constant of at least 2 made one less, and `--kind unfair`: their
+  specification's fairness taken out where they have properties, compared
+  by `scripts/variants.sh` too.
 - `kripke-oracle variants` writes tlaplus/Examples' passing models made to
   fail partway (`TLCGet("level") < d`), and `scripts/variants.sh` compares
   them with TLC, counterexamples state by state, each difference listed
@@ -29,6 +35,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The depth is 1 once an initial state is generated, as TLC reports it,
+  where a constraint keeps none of them (kripke reported 0).
 - An operator's Java override failing on a value of another class in TLC
   (`1 + TRUE`, `IsFiniteSet(3)`), and `Cardinality` of a set whose
   counting fails, exit with TLC's 75 in the next-state action, as Java

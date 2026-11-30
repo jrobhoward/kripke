@@ -3525,3 +3525,41 @@ fn kripke____dump_dot_constrained____draws_the_steps_outside_the_constraints() {
     );
     assert_eq!(written.matches("{rank = same; ").count(), 2, "{written}");
 }
+
+#[test]
+fn kripke____initial_states_all_outside_the_constraint____have_tlcs_depth_one() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("D.tla"),
+        "---- MODULE D ----\nEXTENDS Integers\nVARIABLE x\nInit == x \\in {1, 2}\nNext == x' = x\nCon == x > 5\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("D.cfg"),
+        "INIT Init\nNEXT Next\nCONSTRAINT Con\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("D.cfg"))
+        .arg(dir.path().join("D.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28: 2 generated, none kept, and depth 1 all the same.
+    let text = stdout(&got);
+    assert!(
+        text.contains("2 states generated, 0 distinct states found"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The depth of the complete state graph search is 1."),
+        "{text}"
+    );
+}

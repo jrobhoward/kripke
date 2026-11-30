@@ -543,17 +543,16 @@ impl Search<'_, '_, '_> {
 
     /// An initial state, in TLC's order; `Err` stops the search.
     fn admit_initial(&mut self, state: &[Value<'_>], arena: &Bump) -> Result<(), Stop> {
+        // TLC's depth is 1 once an initial state is generated, kept by the
+        // constraints or not.
+        self.out.depth = self.out.depth.max(1);
         let mut in_model = true;
         for c in &self.plan.constraints {
-            let holds = self.model.holds(c, state, arena).map_err(|e| {
-                // TLC's depth after an initial state's constraint fails.
-                self.out.depth = 1;
-                Stop {
-                    error_in: Some(Box::new(ErrorIn::InitialConstraint)),
-                    verdict: Verdict::Error(e),
-                    at: None,
-                    then: Some(self.model.keep(state)),
-                }
+            let holds = self.model.holds(c, state, arena).map_err(|e| Stop {
+                error_in: Some(Box::new(ErrorIn::InitialConstraint)),
+                verdict: Verdict::Error(e),
+                at: None,
+                then: Some(self.model.keep(state)),
             })?;
             if !holds {
                 in_model = false;
