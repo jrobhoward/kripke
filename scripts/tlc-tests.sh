@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # kripke against TLC on TLC's own test models (tlaplus/tlaplus,
 # tlatools/org.lamport.tlatools/test-model, MIT): each configuration that
-# has a module of its name, run with both at one worker and compared
-# (verdict, violated name, distinct states, depth). They are models
+# has a module of its name, run with both at one worker (with
+# `-lncheck final` where it has properties, liveness checked after the
+# search only, as kripke checks it) and compared (verdict, violated name,
+# distinct states, depth). They are models
 # kripke was not written against, many made to fail in a particular way.
 # Each model that differs is compared with corpus/tlc-tests.txt, which
 # gives each known difference under its cause; the script exits 1 on one
@@ -51,6 +53,11 @@ cache=${KRIPKE_TLC_TESTS_CACHE:-$scratch/cache}
         printf '[[group]]\ndir = "%s"\nspec = "%s.tla"\nconfigs = ["%s"]\n' "${dir:-.}" "$name" "$name"
         if [ "$dir" != "." ] && [ -n "$dir" ]; then
             printf 'prefix = "%s."\n' "$(printf '%s' "$dir" | tr '/' '.')"
+        fi
+        # Liveness after the search only, as kripke checks it: TLC's
+        # check during the search runs when its timer says.
+        if grep -qE '^[[:space:]]*PROPERT(Y|IES)' "$root/$cfg"; then
+            printf 'options = ["-lncheck", "final"]\n'
         fi
         printf '\n'
     done

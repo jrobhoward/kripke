@@ -11,8 +11,9 @@ All notable changes are recorded here. The format follows
 - `-lncheck` is accepted with TLC's modes (`default`, `final`, `seqfinal`,
   `off`); kripke checks liveness after the search, as TLC's `final` does.
   `scripts/random.sh` gives both checkers `-lncheck final` on the models
-  with liveness, and `scripts/variants.sh` on every variant, so that
-  TLC's timer does not decide where it stops.
+  with liveness, `scripts/variants.sh` on every variant and
+  `scripts/tlc-tests.sh` on every model with properties, so that TLC's
+  timer does not decide where it stops.
 - `kripke-oracle random` writes models made at random from their seeds
   (constant expressions, typed or with subexpressions of other kinds, and
   small specifications with and without liveness, with constraints,

@@ -1,10 +1,10 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 329 give TLC's verdict, violated name, distinct states, depth and,
+# module of their name, 336 give TLC's verdict, violated name, distinct states, depth and,
 # for a safety violation, counterexample state by state (2026-11-30, one worker, 30 s each,
-# CommunityModules on both paths, a machine shared with other runs), 10 are not compared
-# because TLC or kripke passes the 30 s, and the 87 below differ, but where TLC's draw gives its counts (Github648, RandomElementXandY) or a loaded
+# CommunityModules on both paths, `-lncheck final` for both where there are properties, a machine shared with other runs), 7 are not compared
+# because TLC or kripke passes the 30 s, and the 81 below differ, but where TLC's draw gives its counts (Github648, RandomElementXandY) or a loaded
 # machine stops kripke at 30 s before memory ends (ModuleSemanticsAssume,
 # RandomSubsetSetOfFcns, then not compared). The script fails on a model that differs and is
 # not listed here, and on one listed here that no longer differs.
@@ -36,7 +36,6 @@ pcal.SemaphoreMutex DIFFERENT
 Github1389 DIFFERENT
 Github1389Counting DIFFERENT
 Github1389Loops DIFFERENT
-Github1389StateGuard DIFFERENT
 Github1389Violated DIFFERENT
 Github1389ViolatedB DIFFERENT
 Github1389ViolatedC DIFFERENT
@@ -88,17 +87,8 @@ cdot.CdotWithContextD DIFFERENT
 Github648 DIFFERENT
 RandomElement DIFFERENT
 RandomElementXandY DIFFERENT
+examples.SpanningTree.SpanTreeRandom DIFFERENT
 RandomSubset DIFFERENT
-
-# A liveness violation TLC finds in a check during the search, which kripke makes at the
-# search's end: the same verdict with the whole state space's counts, or, where a deadlock lies
-# further on than TLC searched, the deadlock first. TLC makes the check when a timer says so,
-# so where it stops depends on the machine's load (examples.braf.BufferedRandomAccessFile).
-examples.aba-asyn-byz.aba_asyn_byz DIFFERENT
-examples.acp.ACP_SB_TLC DIFFERENT
-examples.allocator.SchedulingAllocator DIFFERENT
-examples.braf.BufferedRandomAccessFile DIFFERENT
-examples.nbacg_guer01.nbacg_guer01 DIFFERENT
 
 # Refused by name, where TLC checks: TLCExt's `AssertError` of an error in kripke's words and
 # `TLCFP`, `TLCGet("spec")`, a `TLCSet` of a named register, IOUtils' `IODeserialize`, an unbounded
@@ -109,7 +99,6 @@ Github696 DIFFERENT
 StringDeserialize DIFFERENT
 TLCSet DIFFERENT
 ValueSemanticsAssume DIFFERENT
-VoteProof.MC DIFFERENT
 suite.test216 DIFFERENT
 suite.test219a DIFFERENT
 suite.test59 DIFFERENT
