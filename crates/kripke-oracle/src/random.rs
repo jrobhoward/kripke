@@ -293,6 +293,11 @@ impl Gen {
     /// A form of type `t` from FiniteSetsExt, SequencesExt or Functions,
     /// or `None` for none of `t`.
     fn community(&mut self, t: &Ty, d: u32) -> Option<String> {
+        if self.rng.chance(0.4)
+            && let Some(e) = self.folds_and_tlc(t, d)
+        {
+            return Some(e);
+        }
         let c = self.rng.below(4);
         Some(match t {
             Ty::Int => {
@@ -366,6 +371,60 @@ impl Gen {
                     6 => format!("(IF {s} = <<>> THEN <<>> ELSE Front({s}))"),
                     _ => format!("SetToSeq({})", self.expr(&Ty::Set(e.clone()), d - 1)),
                 }
+            }
+            _ => return None,
+        })
+    }
+
+    /// A form of type `t` from the folds of FiniteSetsExt and SequencesExt
+    /// or from the TLC module (`:>` and `@@`, `ToString`, `SortSeq`), or
+    /// `None` for none of `t`. An operator that is not commutative (`-`)
+    /// tests the order of the folds.
+    fn folds_and_tlc(&mut self, t: &Ty, d: u32) -> Option<String> {
+        Some(match t {
+            Ty::Int => {
+                let op = *self.rng.pick(&["+", "-"]);
+                match self.rng.below(3) {
+                    0 => {
+                        let s = self.expr(&Ty::Set(Box::new(Ty::Int)), d - 1);
+                        format!("FoldSet(LAMBDA a, b : a {op} b, 0, {s})")
+                    }
+                    1 => {
+                        let s = self.expr(&Ty::Seq(Box::new(Ty::Int)), d - 1);
+                        format!("FoldLeft(LAMBDA a, b : a {op} b, 0, {s})")
+                    }
+                    _ => {
+                        let s = self.expr(&Ty::Seq(Box::new(Ty::Int)), d - 1);
+                        format!("FoldSeq(LAMBDA a, b : a {op} b, 0, {s})")
+                    }
+                }
+            }
+            // Not of a record or a function, which TLC prints in the order
+            // they were made (a record's fields as written, `@@`'s left
+            // keys first) until it normalizes them, and kripke normalized
+            // (`corpus/tlc-tests.txt`, "An ALIAS record").
+            Ty::Str => {
+                let mut any = self.ty(1);
+                while matches!(any, Ty::Rec(_) | Ty::Fcn(..)) {
+                    any = self.ty(1);
+                }
+                format!("ToString({})", self.expr(&any, d - 1))
+            }
+            Ty::Seq(e) if **e == Ty::Int => {
+                let s = self.expr(t, d - 1);
+                let op = *self.rng.pick(&["<", ">"]);
+                format!("SortSeq({s}, LAMBDA a, b : a {op} b)")
+            }
+            // A key of the function's domain, so that its domain stays.
+            Ty::Fcn(ints, r) => {
+                let f = self.expr(t, d - 1);
+                let key = if *ints {
+                    self.rng.range(1, 2).to_string()
+                } else {
+                    (*self.rng.pick(&["\"a\"", "\"b\""])).to_owned()
+                };
+                let v = self.expr(r, d - 1);
+                format!("(({key} :> {v}) @@ {f})")
             }
             _ => return None,
         })
