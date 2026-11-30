@@ -2,10 +2,11 @@
 # `kripke-oracle variants`) on which kripke's result is not that of TLC
 # 2026.02.28, each under its cause. Of the models TLC checks within 300 s by
 # their manifests (at commit 334c398), 95 of 97 level variants, 37 of 39
-# deadlock variants (35 of which deadlock) and 66 of 68 smaller variants
-# (the other two not finished by one checker within 300 s) give TLC's
-# verdict, counts, depth and counterexample state by state (2026-11-30, one
-# worker). The script
+# deadlock variants (35 of which deadlock), 66 of 68 smaller variants (the
+# other two not finished by one checker within 300 s) and 46 of 56 variants
+# without fairness (43 of the 56 violating a temporal property; one not
+# finished by kripke within 300 s) give TLC's verdict, counts, depth and a
+# safety counterexample state by state (2026-11-30, one worker). The script
 # fails on a variant that differs and is not listed here, and on one listed
 # here that no longer differs.
 
@@ -20,3 +21,17 @@ DiningPhilosophers.DiningPhilosophers_anim.C2_DiningPhilosophers_anim DIFFERENT
 
 # A graph made with RandomElement: its states depend on the random choices.
 SpanningTree.SpanTreeRandom.C2D_SpanTreeRandom DIFFERENT
+SpanningTree.SpanTreeRandom.C2F_SpanTreeRandom DIFFERENT
+
+# A liveness violation TLC finds in its check of the state space so far,
+# during the search, which kripke makes at the search's end: the same verdict
+# with other counts. TLC makes the check when a timer says so, so where it
+# stops depends on the machine's load (ROADMAP, "TLC's output, the rest").
+KeyValueStore.MCKVsnap.C2F_MCKVsnap DIFFERENT
+LoopInvariance.MCQuicksort.C2F_MCQuicksort DIFFERENT
+MisraReachability.MCParReach.C2F_MCParReach DIFFERENT
+MisraReachability.MCReachable.C2F_MCReachable DIFFERENT
+SpecifyingSystems.AdvancedExamples.MCInnerSerial.C2F_MCInnerSerial DIFFERENT
+YoYo.YoYoAllGraphs.C2F_YoYoAllGraphs DIFFERENT
+bcastByz.bcastByz.C2F_bcastByz DIFFERENT
+ewd687a.MCEWD687a.C2F_MCEWD687a DIFFERENT

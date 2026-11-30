@@ -1,0 +1,80 @@
+#![allow(non_snake_case)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used)]
+
+use super::{Rng, expressions, specification, symmetric};
+
+#[test]
+fn rng____a_seed____gives_the_same_numbers_everywhere() {
+    let mut rng = Rng::new(1);
+
+    let got: Vec<u64> = (0..3).map(|_| rng.next_u64() % 1000).collect();
+
+    // SplitMix64: fixed by the seed alone, so that a model's seed names it.
+    let mut again = Rng::new(1);
+    let want: Vec<u64> = (0..3).map(|_| again.next_u64() % 1000).collect();
+    assert_eq!(got, want);
+    assert_ne!(Rng::new(2).next_u64(), Rng::new(1).next_u64());
+}
+
+#[test]
+fn rng____ranges____stay_inside_their_bounds() {
+    let mut rng = Rng::new(7);
+
+    let values: Vec<i64> = (0..1000).map(|_| rng.range(-3, 5)).collect();
+
+    assert!(values.iter().all(|v| (-3..=5).contains(v)));
+    assert!(values.contains(&-3) && values.contains(&5));
+}
+
+#[test]
+fn expressions____a_seed____makes_one_module_with_its_items() {
+    let (module, config) = expressions("RE7", 7, 5, false, None);
+
+    assert_eq!(expressions("RE7", 7, 5, false, None).0, module);
+    assert!(module.starts_with("---- MODULE RE7 ----\n"), "{module}");
+    assert!(
+        module.contains("Next == ~done /\\ done' = TRUE /\\ x' = <<\n"),
+        "{module}"
+    );
+    assert_eq!(module.matches("\n    ").count(), 5, "{module}");
+    assert!(config.contains("INVARIANT Shown"), "{config}");
+}
+
+#[test]
+fn specification____with_liveness____has_properties_in_its_configuration() {
+    let (module, config) = specification("RL3", 3, true);
+
+    assert!(
+        module.contains("Spec == Init /\\ [][Next]_vars"),
+        "{module}"
+    );
+    assert!(module.contains("Prop0 == "), "{module}");
+    assert!(config.contains("PROPERTY Prop0"), "{config}");
+    let (plain, plain_config) = specification("RS3", 3, false);
+    assert!(!plain.contains("Prop0") && !plain_config.contains("PROPERTY"));
+}
+
+#[test]
+fn symmetric____a_seed____has_the_processes_permutations_as_symmetry() {
+    let (module, config) = symmetric("RY1", 1);
+
+    assert!(module.contains("Perms == Permutations(Procs)"), "{module}");
+    assert!(module.contains("Next == \\E p \\in Procs : "), "{module}");
+    assert!(config.contains("SYMMETRY Perms") && config.contains("Procs = {p1, p2, p3}"));
+}
+
+#[test]
+fn expressions____only_one____keeps_that_expression_as_made() {
+    let (all, _) = expressions("RE7", 7, 5, false, None);
+
+    let (one, _) = expressions("RE7", 7, 5, false, Some(2));
+
+    let items = |m: &str| {
+        m.lines()
+            .filter(|l| l.starts_with("    "))
+            .map(|l| l.trim_end_matches(',').to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(items(&one), vec![items(&all)[2].clone()]);
+}

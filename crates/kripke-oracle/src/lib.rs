@@ -21,6 +21,7 @@ mod hash;
 pub mod manifest;
 pub mod oracle;
 pub mod outcome;
+pub mod random;
 pub mod run;
 pub mod tlc_output;
 pub mod trace;

@@ -1,0 +1,4 @@
+# The models made at random (scripts/random.sh, `kripke-oracle random`) on
+# which kripke's result is not that of TLC 2026.02.28, each under its cause.
+# The script fails on a model that differs and is not listed here, and on one
+# listed here that no longer differs.

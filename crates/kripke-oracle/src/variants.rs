@@ -233,6 +233,264 @@ pub fn write_smaller(model: &Model, out: &Path) -> Result<Option<Written>, Oracl
     write_changed(model, out, "C2S", smaller_config)
 }
 
+/// The fairness-free variant of `model` written into `out/<model id>`:
+/// its specification without its fairness conjuncts, when the model passes,
+/// its configuration is beside its module, names a `SPECIFICATION` with
+/// fairness and has a property; `None` otherwise.
+///
+/// # Errors
+///
+/// [`OracleError::Io`] when a file cannot be read, written or linked.
+pub fn write_unfair(model: &Model, out: &Path) -> Result<Option<Written>, OracleError> {
+    let Some(expected) = &model.expected else {
+        return Ok(None);
+    };
+    let (Some(dir), Some(stem), Some(module)) = (
+        model.spec.parent(),
+        model.config.file_stem().and_then(|s| s.to_str()),
+        model.spec.file_stem().and_then(|s| s.to_str()),
+    ) else {
+        return Ok(None);
+    };
+    if expected.result != ExpectedResult::Pass || model.config.parent() != Some(dir) {
+        return Ok(None);
+    }
+    let original = fs::read_to_string(&model.config).map_err(OracleError::io(&model.config))?;
+    let cfg_text = strip_comments(&original);
+    let Some(spec) = specification_name(&cfg_text) else {
+        return Ok(None);
+    };
+    if !cfg_text
+        .split_whitespace()
+        .any(|w| w == "PROPERTY" || w == "PROPERTIES")
+    {
+        return Ok(None);
+    }
+    // The module, then those it extends beside it, in turn, for the
+    // definitions.
+    let mut names = vec![module.to_owned()];
+    let mut sources = Vec::new();
+    let mut i = 0;
+    while let Some(name) = names.get(i).cloned() {
+        i += 1;
+        let path = dir.join(format!("{name}.tla"));
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let text = strip_comments(&text);
+        for extended in extends(&text) {
+            if !names.contains(&extended) {
+                names.push(extended);
+            }
+        }
+        sources.push(text);
+    }
+    let Some(kept) = unfair_spec(&spec, &sources) else {
+        return Ok(None);
+    };
+    let target = link_dir(dir, &out.join(&model.id))?;
+    let name = format!("C2F_{}", &wrapper_name(stem)[3..]);
+    let tla = target.join(format!("{name}.tla"));
+    let text = format!(
+        "---- MODULE {name} ----\n\\* {module} without its fairness (docs/ROADMAP.md, C2).\n\
+         EXTENDS {module}\nC2FSpec == {kept}\n====\n"
+    );
+    fs::write(&tla, text).map_err(OracleError::io(&tla))?;
+    let cfg = target.join(format!("{name}.cfg"));
+    fs::write(&cfg, replace_specification(&original, &spec)).map_err(OracleError::io(&cfg))?;
+    Ok(Some(Written {
+        dir: model.id.clone(),
+        spec: name.clone(),
+        name,
+        tlc_properties: model.tlc_properties.clone(),
+    }))
+}
+
+/// `text` without its TLA+ comments (`\* ...` to the line's end, and
+/// `(* ... *)`, nested), its lines kept.
+#[must_use]
+pub fn strip_comments(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let (mut out, mut i, mut depth) = (String::with_capacity(text.len()), 0, 0usize);
+    while i < chars.len() {
+        let (c, next) = (chars[i], chars.get(i + 1).copied());
+        match (c, next) {
+            ('(', Some('*')) => {
+                depth += 1;
+                i += 2;
+            }
+            ('*', Some(')')) if depth > 0 => {
+                depth -= 1;
+                i += 2;
+            }
+            ('\\', Some('*')) if depth == 0 => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            _ => {
+                if depth == 0 || c == '\n' {
+                    out.push(c);
+                }
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The modules a module's `EXTENDS` names (comments stripped).
+#[must_use]
+pub fn extends(module: &str) -> Vec<String> {
+    let Some(at) = module.find("EXTENDS") else {
+        return Vec::new();
+    };
+    let rest = &module[at + "EXTENDS".len()..];
+    let mut names = Vec::new();
+    for part in rest.split(',') {
+        let word: String = part
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if word.is_empty() {
+            break;
+        }
+        names.push(word.clone());
+        // The list ends where a name is followed by anything but a comma.
+        if part.trim().len() != word.len() {
+            break;
+        }
+    }
+    names
+}
+
+/// The name a configuration's `SPECIFICATION` gives (comments stripped).
+#[must_use]
+pub fn specification_name(config: &str) -> Option<String> {
+    let mut words = config.split_whitespace();
+    words.find(|w| *w == "SPECIFICATION")?;
+    words.next().map(ToOwned::to_owned)
+}
+
+/// `config` with its `SPECIFICATION` naming `C2FSpec` instead of `spec`.
+#[must_use]
+pub fn replace_specification(config: &str, spec: &str) -> String {
+    let Some(at) = config.find("SPECIFICATION") else {
+        return config.to_owned();
+    };
+    let after = at + "SPECIFICATION".len();
+    match config[after..].find(spec) {
+        Some(rel) => {
+            let start = after + rel;
+            format!(
+                "{}C2FSpec{}",
+                &config[..start],
+                &config[start + spec.len()..]
+            )
+        }
+        None => config.to_owned(),
+    }
+}
+
+/// The body of the definition `name == ...` without parameters in
+/// `source` (comments stripped): from `==` to the next line that starts
+/// at the first column.
+fn definition_body(source: &str, name: &str) -> Option<String> {
+    let mut lines = source.lines();
+    let mut body = None;
+    for line in lines.by_ref() {
+        if let Some(rest) = line.strip_prefix(name)
+            && let Some(rest) = rest.trim_start().strip_prefix("==")
+        {
+            body = Some(rest.to_owned());
+            break;
+        }
+    }
+    let mut body = body?;
+    for line in lines {
+        if line.starts_with(|c: char| !c.is_whitespace()) {
+            break;
+        }
+        body.push('\n');
+        body.push_str(line);
+    }
+    Some(body)
+}
+
+/// The conjuncts of `body` at its top level: split at `/\\` outside
+/// brackets, a bulleted list's bullets included.
+fn conjuncts(body: &str) -> Vec<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let (mut parts, mut current, mut depth, mut i) = (Vec::new(), String::new(), 0i32, 0);
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            '<' if chars.get(i + 1) == Some(&'<') => depth += 1,
+            '>' if chars.get(i + 1) == Some(&'>') => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 && c == '/' && chars.get(i + 1) == Some(&'\\') {
+            parts.push(std::mem::take(&mut current));
+            i += 2;
+            continue;
+        }
+        current.push(c);
+        i += 1;
+    }
+    parts.push(current);
+    parts
+        .into_iter()
+        .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// Whether a conjunct is fairness: a `WF_` or `SF_`, or a name whose
+/// definition is (looked up in `sources`, at most `depth` deep).
+fn is_fairness(conjunct: &str, sources: &[String], depth: u32) -> bool {
+    if conjunct.contains("WF_") || conjunct.contains("SF_") {
+        return true;
+    }
+    let is_name = !conjunct.is_empty()
+        && conjunct
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    depth > 0
+        && is_name
+        && sources
+            .iter()
+            .find_map(|s| definition_body(s, conjunct))
+            .is_some_and(|body| {
+                let parts = conjuncts(&body);
+                !parts.is_empty() && parts.iter().all(|p| is_fairness(p, sources, depth - 1))
+            })
+}
+
+/// The specification `spec` without its fairness conjuncts, its definition
+/// looked up in `sources` (comments stripped); `None` when it has none or
+/// nothing is left.
+#[must_use]
+pub fn unfair_spec(spec: &str, sources: &[String]) -> Option<String> {
+    let body = sources.iter().find_map(|s| definition_body(s, spec))?;
+    let parts = conjuncts(&body);
+    let kept: Vec<&String> = parts
+        .iter()
+        .filter(|p| !is_fairness(p, sources, 3))
+        .collect();
+    if kept.len() == parts.len() || kept.is_empty() {
+        return None;
+    }
+    Some(
+        kept.iter()
+            .map(|p| format!("({p})"))
+            .collect::<Vec<_>>()
+            .join(" /\\ "),
+    )
+}
+
 /// The variant of a passing `model` whose configuration `change` changes,
 /// written into `out/<model id>` with a configuration named `prefix_...`.
 fn write_changed(

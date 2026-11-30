@@ -3,7 +3,8 @@
 #![allow(clippy::expect_used)]
 
 use super::{
-    Written, config, deadlock_config, fail_at, manifest, smaller_config, wrapper, wrapper_name,
+    Written, config, deadlock_config, extends, fail_at, manifest, replace_specification,
+    smaller_config, specification_name, strip_comments, unfair_spec, wrapper, wrapper_name,
 };
 
 #[test]
@@ -119,4 +120,46 @@ fn smaller_config____in_comments_or_none____is_none() {
     ];
 
     assert_eq!(got, [None, None]);
+}
+
+#[test]
+fn unfair_spec____fairness_conjuncts____are_taken_out() {
+    let module = strip_comments(
+        "---- MODULE M ----\nFairness == WF_vars(Next) /\\ SF_vars(A)\n\
+         Spec == /\\ Init \\* the start\n        /\\ [][Next]_vars\n        /\\ Fairness\n\
+         Other == 1\n====\n",
+    );
+
+    let got = unfair_spec("Spec", &[module]);
+
+    assert_eq!(got.as_deref(), Some("(Init) /\\ ([][Next]_vars)"));
+}
+
+#[test]
+fn unfair_spec____without_fairness____is_none() {
+    let module = "Spec == Init /\\ [][Next]_<<x, y>>\n".to_owned();
+
+    let got = unfair_spec("Spec", &[module]);
+
+    assert_eq!(got, None);
+}
+
+#[test]
+fn replace_specification____of_a_configuration____names_the_new_one() {
+    let config = "SPECIFICATION\n    Spec\nPROPERTY Live\n";
+
+    let got = (
+        specification_name(config),
+        replace_specification(config, "Spec"),
+    );
+
+    assert_eq!(got.0.as_deref(), Some("Spec"));
+    assert_eq!(got.1, "SPECIFICATION\n    C2FSpec\nPROPERTY Live\n");
+}
+
+#[test]
+fn extends____a_module____names_the_modules_of_its_extends() {
+    let got = extends("---- MODULE M ----\nEXTENDS Naturals, Inner,\n    TLC\nVARIABLE x\n");
+
+    assert_eq!(got, ["Naturals", "Inner", "TLC"]);
 }

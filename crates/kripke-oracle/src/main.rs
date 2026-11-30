@@ -13,6 +13,7 @@ use anyhow::{Context as _, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use kripke_oracle::compare::compare_expected;
 use kripke_oracle::manifest::selected;
+use kripke_oracle::random;
 use kripke_oracle::run::{self, Settings};
 use kripke_oracle::trace::{self, Step};
 use kripke_oracle::variants;
@@ -59,11 +60,35 @@ enum Cmd {
         /// The directory to write them into.
         #[arg(long)]
         out: PathBuf,
-        /// Which variants: `level`, `deadlock` or `smaller`.
+        /// Which variants: `level`, `deadlock`, `smaller` or `unfair`.
         #[arg(long, default_value = "level")]
         kind: VariantKind,
         /// The environment variable the manifest reads its root from.
         #[arg(long, default_value = "KRIPKE_CORPUS_VARIANTS")]
+        root_env: String,
+    },
+    /// Write models made at random into a directory, with their manifest
+    /// (`random.toml`), to be compared with TLC (docs/ROADMAP.md, C4, C7).
+    Random {
+        /// Which models: `expressions`, `ill-typed`, `specs`, `liveness` or
+        /// `symmetry`.
+        #[arg(long)]
+        kind: RandomKind,
+        /// The first seed.
+        #[arg(long)]
+        first: u64,
+        /// The last seed.
+        #[arg(long)]
+        last: u64,
+        /// The directory to write them into.
+        #[arg(long)]
+        out: PathBuf,
+        /// An expressions model's expression alone, numbered from 0, to find
+        /// which of the model's differs.
+        #[arg(long)]
+        only: Option<usize>,
+        /// The environment variable the manifest reads its root from.
+        #[arg(long, default_value = "KRIPKE_CORPUS_RANDOM")]
         root_env: String,
     },
     /// Compare a candidate's recorded results with a reference's.
@@ -301,6 +326,40 @@ fn cmd_models(corpus: &CorpusArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The kinds of models `kripke-oracle random` writes.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum RandomKind {
+    /// Constant expressions typed so that most evaluate, 50 a model.
+    Expressions,
+    /// Constant expressions with subexpressions of other kinds, 4 a model.
+    IllTyped,
+    /// Specifications with an invariant.
+    Specs,
+    /// Specifications with fairness and temporal properties.
+    Liveness,
+    /// Specifications over model values, with `SYMMETRY`.
+    Symmetry,
+}
+
+fn cmd_random(
+    kind: RandomKind,
+    seeds: (u64, u64),
+    only: Option<usize>,
+    out: &Path,
+    root_env: &str,
+) -> Result<ExitCode> {
+    let kind = match kind {
+        RandomKind::Expressions => random::Kind::Expressions,
+        RandomKind::IllTyped => random::Kind::IllTyped,
+        RandomKind::Specs => random::Kind::Specs,
+        RandomKind::Liveness => random::Kind::Liveness,
+        RandomKind::Symmetry => random::Kind::Symmetry,
+    };
+    let n = random::write(kind, seeds, only, out, root_env)?;
+    println!("{n} models in {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
 /// The kinds of variants `kripke-oracle variants` writes.
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 enum VariantKind {
@@ -310,6 +369,8 @@ enum VariantKind {
     Deadlock,
     /// Each integer constant of at least 2 made one less.
     Smaller,
+    /// The specification's fairness taken out, where it has properties.
+    Unfair,
 }
 
 fn cmd_variants(
@@ -326,6 +387,7 @@ fn cmd_variants(
             VariantKind::Level => variants::write_level(model, &out)?,
             VariantKind::Deadlock => variants::write_deadlock(model, &out)?,
             VariantKind::Smaller => variants::write_smaller(model, &out)?,
+            VariantKind::Unfair => variants::write_unfair(model, &out)?,
         };
         if let Some(w) = w {
             written.push(w);
@@ -515,6 +577,14 @@ fn main() -> ExitCode {
             kind,
             root_env,
         } => cmd_variants(corpus, out, *kind, root_env),
+        Cmd::Random {
+            kind,
+            first,
+            last,
+            out,
+            only,
+            root_env,
+        } => cmd_random(*kind, (*first, *last), *only, out, root_env),
         Cmd::Compare {
             corpus,
             checkers,
