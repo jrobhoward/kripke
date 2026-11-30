@@ -386,11 +386,42 @@ impl Gen {
         })
     }
 
+    /// A form of type `t` from the Bags module, over bags made of sets of
+    /// integers (`SetToBag(S) (+) SetToBag(T)`), or `None` for none of `t`.
+    fn bags(&mut self, t: &Ty, d: u32) -> Option<String> {
+        let set = Ty::Set(Box::new(Ty::Int));
+        let bag = |g: &mut Self| {
+            let (a, b) = (g.expr(&set, d - 1), g.expr(&set, d - 1));
+            match g.rng.below(3) {
+                0 => format!("SetToBag({a})"),
+                1 => format!("(SetToBag({a}) (+) SetToBag({b}))"),
+                _ => format!("(SetToBag({a}) (-) SetToBag({b}))"),
+            }
+        };
+        Some(match t {
+            Ty::Int => match self.rng.below(2) {
+                0 => format!("BagCardinality({})", bag(self)),
+                _ => format!("CopiesIn({}, {})", self.lit(&Ty::Int), bag(self)),
+            },
+            Ty::Bool => match self.rng.below(2) {
+                0 => format!("BagIn({}, {})", self.lit(&Ty::Int), bag(self)),
+                _ => format!("({} \\sqsubseteq {})", bag(self), bag(self)),
+            },
+            Ty::Set(e) if **e == Ty::Int => format!("BagToSet({})", bag(self)),
+            _ => return None,
+        })
+    }
+
     /// A form of type `t` from the folds of FiniteSetsExt and SequencesExt
     /// or from the TLC module (`:>` and `@@`, `ToString`, `SortSeq`), or
     /// `None` for none of `t`. An operator that is not commutative (`-`)
     /// tests the order of the folds.
     fn folds_and_tlc(&mut self, t: &Ty, d: u32) -> Option<String> {
+        if self.rng.chance(0.3)
+            && let Some(e) = self.bags(t, d)
+        {
+            return Some(e);
+        }
         Some(match t {
             Ty::Int => {
                 let op = *self.rng.pick(&["+", "-"]);
@@ -701,7 +732,7 @@ pub fn expressions(
          EXTENDS Integers, Sequences, FiniteSets, TLC{}\nCONSTANTS m1, m2, m3\nVARIABLES x, done\n\
          Init == x = 0 /\\ done = FALSE\nNext == ~done /\\ done' = TRUE /\\ x' = <<\n",
         if community {
-            ", FiniteSetsExt, SequencesExt, Functions"
+            ", FiniteSetsExt, SequencesExt, Functions, Bags"
         } else {
             ""
         }

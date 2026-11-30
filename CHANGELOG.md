@@ -18,7 +18,7 @@ All notable changes are recorded here. The format follows
   (constant expressions, typed or with subexpressions of other kinds, and
   small specifications with and without liveness, with constraints,
   views and symmetry, and expressions with the CommunityModules'
-  operators, their folds and the TLC module's `:>`, `@@`, `ToString` and
+  operators, the Bags module, their folds and the TLC module's `:>`, `@@`, `ToString` and
   `SortSeq`, temporal properties through definitions with parameters,
   and specifications of two instances of a module beside them, one with
   parameters, others in a `LET` and substituting an expression; an
