@@ -27,9 +27,10 @@ use kripke_ir::{
 use std::fmt;
 
 use kripke_value::{
-    BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Symbol, Value,
+    BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Refused, Symbol, Value,
     ValueError, Values, cardinality, contains_blaming, elements, elements_in_tlc_order,
-    for_each_combination, model_type, tlc_cmp, tlc_eq, tlc_equals, try_sort,
+    for_each_combination, model_type, tlc_cmp, tlc_eq, tlc_eq_blaming, tlc_equals_blaming,
+    try_sort,
 };
 
 use crate::error::{EvalError, Fail, Raised};
@@ -1258,18 +1259,74 @@ impl Model {
 
     /// The error of a membership test that failed with `e`, `blame` the
     /// element and set it refused ([`Self::member`]).
-    fn member_error(
-        &self,
-        e: &ValueError,
-        blame: Option<(Value<'_>, Value<'_>)>,
-        loc: Option<&Loc>,
-    ) -> Fail {
-        match (e, blame.and_then(|(x, s)| self.refusal(&x, &s))) {
-            (ValueError::NotMember { .. }, Some(message)) => {
-                EvalError::raised(message, loc, Raised::Evaluator)
+    fn member_error(&self, e: &ValueError, blame: Option<Refused<'_>>, loc: Option<&Loc>) -> Fail {
+        let message = match (e, blame) {
+            (ValueError::NotMember { .. }, Some(Refused::Member(x, s))) => self.refusal(&x, &s),
+            (ValueError::Incomparable { .. }, Some(Refused::Equality(a, b))) => {
+                self.inequality(&a, &b)
             }
-            _ => EvalError::value(e, loc),
+            _ => None,
+        };
+        match message {
+            Some(message) => EvalError::raised(message, loc, Raised::Evaluator),
+            None => EvalError::value(e, loc),
         }
+    }
+
+    /// `a = b`, TLC's `a.equals(b)` (`strict`, a record against a
+    /// function that is no record refused, as `=` and `#` ask it), its
+    /// error in the words of the class of the value TLC asks.
+    fn equals<'v>(
+        &self,
+        a: &Value<'v>,
+        b: &Value<'v>,
+        strict: bool,
+        loc: Option<&Loc>,
+        arena: &'v Bump,
+    ) -> Result<bool, Fail> {
+        let mut pair = None;
+        let found = if strict {
+            tlc_equals_blaming(a, b, arena, &mut pair)
+        } else {
+            tlc_eq_blaming(a, b, arena, &mut pair)
+        };
+        found.map_err(|e| {
+            let message = match (&e, pair) {
+                (ValueError::Incomparable { .. }, Some((x, y))) => self.inequality(&x, &y),
+                _ => None,
+            };
+            match message {
+                Some(message) => EvalError::raised(message, loc, Raised::Evaluator),
+                None => EvalError::value(&e, loc),
+            }
+        })
+    }
+
+    /// TLC's error for `a.equals(b)` where it does not compare the two, in
+    /// the words of `a`'s class; `None` for those kripke does not word so.
+    fn inequality(&self, a: &Value<'_>, b: &Value<'_>) -> Option<String> {
+        let (x, y) = (self.show_value(a), self.show_value(b));
+        Some(match a {
+            Value::Int(_) => {
+                format!("Attempted to check equality of integer {x} with non-integer:\n{y}")
+            }
+            Value::Str(_) | Value::Text(_) => {
+                format!("Attempted to check equality of string {x} with non-string:\n{y}")
+            }
+            Value::Bool(_) => {
+                format!("Attempted to compare equality of boolean {x} with non-boolean:\n{y}")
+            }
+            Value::Record(_) => {
+                format!("Attempted to check equality of record:\n{x}\nwith non-record\n{y}")
+            }
+            Value::Tuple(_) | Value::Fcn(_) => {
+                format!("Attempted to check equality of the function {x} with the value:\n{y}")
+            }
+            Value::Set(_) => {
+                format!("Attempted to check equality of the set {x} with the value:\n{y}")
+            }
+            _ => return None,
+        })
     }
 
     /// TLC's error for `x \in s` where `s`, a set kept as a description,
@@ -1378,7 +1435,7 @@ impl Model {
             Err(ValueError::NotMember { .. })
                 if matches!(
                     blame,
-                    Some((
+                    Some(Refused::Member(
                         _,
                         Value::Lazy(
                             LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_)
@@ -2988,7 +3045,7 @@ impl Model {
                     let equal = if kind.is_some() && scalar_kind(k) == kind {
                         scalar_eq(k, arg)
                     } else {
-                        tlc_eq(k, arg, arena).map_err(|e| EvalError::value(&e, loc))?
+                        self.equals(k, arg, false, loc, arena)?
                     };
                     if equal {
                         return Ok(*v);
@@ -3936,15 +3993,14 @@ impl Model {
             Value::Bool(x) => Ok(*x),
             _ => Err(EvalError::eval("expected a boolean", loc)),
         };
-        let value_err = |e: kripke_value::ValueError| EvalError::value(&e, loc);
         Some(match (b, values) {
             (BuiltIn::Cup | BuiltIn::Cap | BuiltIn::SetMinus, [a, s]) => {
                 self.set_op(b, *a, *s, loc, arena)
             }
-            (BuiltIn::Eq, [a, s]) => tlc_eq(a, s, arena).map(Value::Bool).map_err(value_err),
-            (BuiltIn::Neq, [a, s]) => tlc_eq(a, s, arena)
-                .map(|x| Value::Bool(!x))
-                .map_err(value_err),
+            (BuiltIn::Eq, [a, s]) => self.equals(a, s, false, loc, arena).map(Value::Bool),
+            (BuiltIn::Neq, [a, s]) => self
+                .equals(a, s, false, loc, arena)
+                .map(|x| Value::Bool(!x)),
             (BuiltIn::In, [a, s]) => self.member(s, a, loc, arena).map(Value::Bool),
             (BuiltIn::NotIn, [a, s]) => self.member(s, a, loc, arena).map(|x| Value::Bool(!x)),
             (BuiltIn::And, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(x && truth(s)?))),
@@ -3972,9 +4028,6 @@ impl Model {
         };
         let arena = env.arena();
         let value = |i: usize| self.arg_value(operand(i)?, env, ctx);
-        let vexp = |r: Result<bool, kripke_value::ValueError>| {
-            r.map(Value::Bool).map_err(|e| EvalError::value(&e, loc))
-        };
         match b {
             BuiltIn::True => Ok(Value::TRUE),
             BuiltIn::False => Ok(Value::FALSE),
@@ -4009,8 +4062,20 @@ impl Model {
             // SANY's wrapper around a theorem's or assumption's statement
             // used as an expression (`QuorumNonEmpty!:`): its operand.
             BuiltIn::Nop => value(0),
-            BuiltIn::Eq => vexp(tlc_equals(&value(0)?, &value(1)?, arena)),
-            BuiltIn::Neq => vexp(tlc_equals(&value(0)?, &value(1)?, arena).map(|x| !x)),
+            BuiltIn::Eq => Ok(Value::Bool(self.equals(
+                &value(0)?,
+                &value(1)?,
+                true,
+                loc,
+                arena,
+            )?)),
+            BuiltIn::Neq => Ok(Value::Bool(!self.equals(
+                &value(0)?,
+                &value(1)?,
+                true,
+                loc,
+                arena,
+            )?)),
             BuiltIn::In | BuiltIn::NotIn => {
                 let elem = value(0)?;
                 let set = args

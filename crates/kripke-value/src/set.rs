@@ -10,7 +10,7 @@ use std::ops::ControlFlow;
 use bumpalo::Bump;
 
 use crate::error::ValueError;
-use crate::order::{tlc_cmp, tlc_eq};
+use crate::order::{tlc_cmp, tlc_eq, tlc_eq_blaming};
 use crate::value::{LazySet, Value, Values, normalize};
 
 /// The most elements kripke enumerates: TLC's sets are indexed by 32-bit
@@ -462,9 +462,20 @@ pub fn contains<'v>(
     contains_blaming(set, element, arena, &mut None)
 }
 
-/// [`contains`], and on [`ValueError::NotMember`] the element and the set
-/// whose member test refused it in `blame`: inner ones included (`"a"` and
-/// `Nat` for `"a" \in Nat \cup {"b"}`), as TLC's message names them.
+/// What a membership test refused, as TLC's message names it.
+#[derive(Debug, Clone, Copy)]
+pub enum Refused<'v> {
+    /// A value of another kind than a described set's elements, inner
+    /// sets included (`"a"` and `Nat` for `"a" \in Nat \cup {"b"}`): the
+    /// value and the set.
+    Member(Value<'v>, Value<'v>),
+    /// Two values tested for equality that TLC does not compare (an
+    /// element of a listed set against the value): the one TLC asks first,
+    /// then the other.
+    Equality(Value<'v>, Value<'v>),
+}
+
+/// [`contains`], and where it fails what it refused in `blame`.
 ///
 /// # Errors
 ///
@@ -473,7 +484,7 @@ pub fn contains_blaming<'v>(
     set: &Value<'v>,
     element: &Value<'v>,
     arena: &'v Bump,
-    blame: &mut Option<(Value<'v>, Value<'v>)>,
+    blame: &mut Option<Refused<'v>>,
 ) -> Result<bool, ValueError> {
     // An untyped model value is in no set of other values (TLC's
     // comparison is false, not an error); the operations on sets decide
@@ -504,8 +515,14 @@ pub fn contains_blaming<'v>(
                 return Ok(found);
             }
             for e in elements.iter() {
-                if tlc_eq(e, element, arena)? {
-                    return Ok(true);
+                let mut pair = None;
+                match tlc_eq_blaming(e, element, arena, &mut pair) {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {}
+                    Err(err) => {
+                        *blame = pair.map(|(a, b)| Refused::Equality(a, b));
+                        return Err(err);
+                    }
                 }
             }
             Ok(false)
@@ -545,10 +562,10 @@ fn lazy_contains<'v>(
     lazy: &'v LazySet<'v>,
     element: &Value<'v>,
     arena: &'v Bump,
-    blame: &mut Option<(Value<'v>, Value<'v>)>,
+    blame: &mut Option<Refused<'v>>,
 ) -> Result<bool, ValueError> {
     let mut refuse = |element: &Value<'v>, set: &'static str| {
-        *blame = Some((*element, Value::Lazy(lazy)));
+        *blame = Some(Refused::Member(*element, Value::Lazy(lazy)));
         not_member(element, set)
     };
     match lazy {

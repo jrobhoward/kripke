@@ -27,14 +27,27 @@ use crate::value::{Lambda, LazySet, Value};
 /// errors of enumerating a lazy set that must be compared element by
 /// element.
 pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ordering, ValueError> {
+    cmp_in(a, b, arena, &mut None)
+}
+
+/// The two values TLC compares where a comparison fails, the one it asks
+/// first on the left (TLC's `a.equals(b)` or `a.compareTo(b)`).
+pub type Blame<'v> = Option<(Value<'v>, Value<'v>)>;
+
+fn cmp_in<'v>(
+    a: &Value<'v>,
+    b: &Value<'v>,
+    arena: &'v Bump,
+    blame: &mut Blame<'v>,
+) -> Result<Ordering, ValueError> {
     use Value::{Bool, Int, Interval, Model, Str};
     match (a, b) {
         (Model { name: x, typ: tx }, Model { name: y, typ: ty }) => match (tx, ty) {
-            (Some(p), Some(q)) if p != q => Err(incomparable(a, b)),
+            (Some(p), Some(q)) if p != q => Err(blamed(a, b, blame)),
             _ => Ok(x.cmp(y)),
         },
         (Model { typ: Some(_), .. }, _) | (_, Model { typ: Some(_), .. }) => {
-            Err(incomparable(a, b))
+            Err(blamed(a, b, blame))
         }
         (Model { .. }, _) => Ok(Ordering::Less),
         (_, Model { .. }) => Ok(Ordering::Greater),
@@ -63,15 +76,15 @@ pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Orde
                 return Ok(xs.len().cmp(&ys.len()));
             }
             for (x, y) in xs.iter().zip(ys.iter()) {
-                let c = tlc_cmp(x, y, arena)?;
+                let c = cmp_in(x, y, arena, blame)?;
                 if c != Ordering::Equal {
                     return Ok(c);
                 }
             }
             Ok(Ordering::Equal)
         }
-        _ if a.is_function() && b.is_function() => function_cmp(a, b, arena),
-        _ => Err(incomparable(a, b)),
+        _ if a.is_function() && b.is_function() => function_cmp(a, b, arena, blame),
+        _ => Err(blamed(a, b, blame)),
     }
 }
 
@@ -84,7 +97,22 @@ pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Orde
 /// [`ValueError::Incomparable`] for values TLC does not test for
 /// equality, and the errors of enumerating a lazy set.
 pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
-    eq(a, b, arena, false)
+    eq(a, b, arena, false, &mut None)
+}
+
+/// [`tlc_eq`], and where it fails the two values TLC tests for equality
+/// in `blame`.
+///
+/// # Errors
+///
+/// Those of [`tlc_eq`].
+pub fn tlc_eq_blaming<'v>(
+    a: &Value<'v>,
+    b: &Value<'v>,
+    arena: &'v Bump,
+    blame: &mut Blame<'v>,
+) -> Result<bool, ValueError> {
+    eq(a, b, arena, false, blame)
 }
 
 /// TLC's `a.equals(b)` as `=` and `#` ask it, `a` on the left: as
@@ -96,10 +124,31 @@ pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool,
 ///
 /// As [`tlc_eq`], and [`ValueError::Incomparable`] for such a record.
 pub fn tlc_equals<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
-    eq(a, b, arena, true)
+    eq(a, b, arena, true, &mut None)
 }
 
-fn eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump, strict: bool) -> Result<bool, ValueError> {
+/// [`tlc_equals`], and where it fails the two values TLC tests for
+/// equality in `blame`.
+///
+/// # Errors
+///
+/// Those of [`tlc_equals`].
+pub fn tlc_equals_blaming<'v>(
+    a: &Value<'v>,
+    b: &Value<'v>,
+    arena: &'v Bump,
+    blame: &mut Blame<'v>,
+) -> Result<bool, ValueError> {
+    eq(a, b, arena, true, blame)
+}
+
+fn eq<'v>(
+    a: &Value<'v>,
+    b: &Value<'v>,
+    arena: &'v Bump,
+    strict: bool,
+    blame: &mut Blame<'v>,
+) -> Result<bool, ValueError> {
     // A value is equal to itself: a function application's argument is
     // often the very value in the function's domain.
     if !matches!(a, Value::Lazy(_) | Value::Lambda(_)) && Value::same(a, b) {
@@ -112,7 +161,7 @@ fn eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump, strict: bool) -> Result
             Ok(false)
         }
         (Value::Lazy(x), Value::Lazy(y)) if same_infinite(x, y) => Ok(true),
-        _ if strict && record_against_non_record(a, b) => Err(incomparable(a, b)),
+        _ if strict && record_against_non_record(a, b) => Err(blamed(a, b, blame)),
         // Element by element, stopping at the first difference, as TLC's
         // `TupleValue.equals` and `RecordValue.equals`.
         (Value::Tuple(xs), Value::Tuple(ys)) => {
@@ -120,7 +169,7 @@ fn eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump, strict: bool) -> Result
                 return Ok(false);
             }
             for (x, y) in xs.iter().zip(ys.iter()) {
-                if !eq(x, y, arena, strict)? {
+                if !eq(x, y, arena, strict, blame)? {
                     return Ok(false);
                 }
             }
@@ -134,13 +183,13 @@ fn eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump, strict: bool) -> Result
                 return Ok(false);
             }
             for ((_, x), (_, y)) in xs.iter().zip(ys.iter()) {
-                if !eq(x, y, arena, strict)? {
+                if !eq(x, y, arena, strict, blame)? {
                     return Ok(false);
                 }
             }
             Ok(true)
         }
-        _ => Ok(tlc_cmp(a, b, arena)? == Ordering::Equal),
+        _ => Ok(cmp_in(a, b, arena, blame)? == Ordering::Equal),
     }
 }
 
@@ -172,6 +221,12 @@ fn same_infinite(a: &LazySet<'_>, b: &LazySet<'_>) -> bool {
     matches!((a, b), (Nat, Nat) | (Int, Int) | (Strings, Strings))
 }
 
+/// [`incomparable`], `a` and `b` kept in `blame`.
+fn blamed<'v>(a: &Value<'v>, b: &Value<'v>, blame: &mut Blame<'v>) -> ValueError {
+    *blame = Some((*a, *b));
+    incomparable(a, b)
+}
+
 fn incomparable(a: &Value<'_>, b: &Value<'_>) -> ValueError {
     ValueError::Incomparable {
         left: a.kind(),
@@ -184,7 +239,12 @@ fn interval_len(lo: i32, hi: i32) -> i64 {
 }
 
 /// Functions by domain size, then domain elements in order, then values.
-fn function_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ordering, ValueError> {
+fn function_cmp<'v>(
+    a: &Value<'v>,
+    b: &Value<'v>,
+    arena: &'v Bump,
+    blame: &mut Blame<'v>,
+) -> Result<Ordering, ValueError> {
     // Two tuples of one length, or two records of the same fields, have
     // the same domain: their values decide, compared in its order, as
     // below but without walking the keys.
@@ -194,7 +254,7 @@ fn function_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ord
     };
     if let Some((xs, ys)) = values {
         for (x, y) in xs.zip(ys) {
-            let c = tlc_cmp(x, y, arena)?;
+            let c = cmp_in(x, y, arena, blame)?;
             if c != Ordering::Equal {
                 return Ok(c);
             }
@@ -206,7 +266,7 @@ fn function_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ord
         && x.iter().zip(y.iter()).all(|(p, q)| p.0 == q.0)
     {
         for ((_, vx), (_, vy)) in x.iter().zip(y.iter()) {
-            let c = tlc_cmp(vx, vy, arena)?;
+            let c = cmp_in(vx, vy, arena, blame)?;
             if c != Ordering::Equal {
                 return Ok(c);
             }
@@ -214,25 +274,25 @@ fn function_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Ord
         return Ok(Ordering::Equal);
     }
     let (Some(na), Some(nb)) = (a.function_len(), b.function_len()) else {
-        return Err(incomparable(a, b));
+        return Err(blamed(a, b, blame));
     };
     if na != nb {
         return Ok(na.cmp(&nb));
     }
     let (Some(xs), Some(ys)) = (a.pairs(), b.pairs()) else {
-        return Err(incomparable(a, b));
+        return Err(blamed(a, b, blame));
     };
     for ((kx, _), (ky, _)) in xs.zip(ys) {
-        let c = tlc_cmp(&kx, &ky, arena)?;
+        let c = cmp_in(&kx, &ky, arena, blame)?;
         if c != Ordering::Equal {
             return Ok(c);
         }
     }
     let (Some(xs), Some(ys)) = (a.pairs(), b.pairs()) else {
-        return Err(incomparable(a, b));
+        return Err(blamed(a, b, blame));
     };
     for ((_, vx), (_, vy)) in xs.zip(ys) {
-        let c = tlc_cmp(&vx, &vy, arena)?;
+        let c = cmp_in(&vx, &vy, arena, blame)?;
         if c != Ordering::Equal {
             return Ok(c);
         }

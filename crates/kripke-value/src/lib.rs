@@ -36,11 +36,11 @@ pub use bumpalo_herd::{Herd, Member};
 pub use display::Shown;
 pub use encode::encode;
 pub use error::ValueError;
-pub use order::{tlc_cmp, tlc_eq, tlc_equals, try_sort};
+pub use order::{Blame, tlc_cmp, tlc_eq, tlc_eq_blaming, tlc_equals, tlc_equals_blaming, try_sort};
 pub use permute::permute;
 pub use set::{
-    MAX_ELEMENTS, cardinality, contains, contains_blaming, elements, elements_in_tlc_order,
-    for_each_combination,
+    MAX_ELEMENTS, Refused, cardinality, contains, contains_blaming, elements,
+    elements_in_tlc_order, for_each_combination,
 };
 pub use symbol::{Symbol, Symbols, model_type};
 pub use value::{

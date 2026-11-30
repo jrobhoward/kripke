@@ -66,7 +66,7 @@ const FAILS: &[(&str, &str)] = &[
     // A function on tuples of one is not one on their components.
     (
         "[<<y>> \\in {<<1>>, <<2>>} |-> y][2] = 2",
-        "attempted to compare tuple with integer",
+        "Attempted to check equality of the function <<1>> with the value:\n2",
     ),
     ("2147483647 + 1 = 0", "Overflow when computing 2147483647+1"),
     (
@@ -131,7 +131,10 @@ const FAILS: &[(&str, &str)] = &[
         "Cardinality(3) = 0",
         "Attempted to compute cardinality of the value\n3",
     ),
-    ("1 = \"a\"", "attempted to compare integer with string"),
+    (
+        "1 = \"a\"",
+        "Attempted to check equality of integer 1 with non-integer:\n\"a\"",
+    ),
     (
         "{1, \"a\"} = {}",
         "attempted to compare integer with string",
@@ -189,7 +192,10 @@ const FAILS: &[(&str, &str)] = &[
         "Cannot decide if element:\n\"a\"\n is element of:\nNat\nand satisfies the predicate \
          line 3, col 29 to line 3, col 33 of module E",
     ),
-    ("\"a\" \\in Nat \\cap {1, 2}", "attempted to compare"),
+    (
+        "\"a\" \\in Nat \\cap {1, 2}",
+        "Attempted to check equality of integer 1 with non-integer:\n\"a\"",
+    ),
     ("{1} \\cup 3 = {}", "attempted to compare set with integer"),
     (
         "-3",
@@ -224,7 +230,7 @@ const FAILS: &[(&str, &str)] = &[
     // record fails whatever the sizes.
     (
         "[a |-> 1, b |-> 2] = <<1>>",
-        "attempted to compare record with tuple",
+        "Attempted to check equality of record:\n[a |-> 1, b |-> 2]\nwith non-record\n<<1>>",
     ),
     (
         "IsFiniteSet(3)",
@@ -266,7 +272,7 @@ const FAILS: &[(&str, &str)] = &[
     ),
     (
         "ToString(1) = 1",
-        "attempted to compare string with integer",
+        "Attempted to check equality of string \"1\" with non-string:\n1",
     ),
     // Functions and records
     (

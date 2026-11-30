@@ -40,6 +40,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Values TLC does not test for equality (`1 = "a"`, a record against a
+  tuple, a listed set's element against the value sought, a function's
+  domain against its argument) are reported in the words of the class of
+  the value TLC asks, both values printed, where kripke named their
+  kinds.
 - An unbounded `CHOOSE` is reported in TLC's words, its place on the
   last line, and in the next-state action exits with TLC's 75 (kripke
   exited with 255); a negative exponent, `SelectSeq` and `SortSeq` of a
