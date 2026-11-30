@@ -677,6 +677,20 @@ fn kripke____tlc_get_queue_with_two_successors____violates_as_in_tlc() {
 }
 
 #[test]
+fn kripke____replace_subseqs_of_strings____are_tlc_s_overrides() {
+    let got = kripke("StringReplace", "StringReplace", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28 with CommunityModules: no error, 2
+    // generated, 1 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("2 states generated, 1 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____fold_bag____folds_as_tlc_s_override() {
     let got = kripke("BagFolds", "BagFolds", &[]);
 

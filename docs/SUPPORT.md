@@ -56,7 +56,7 @@ What TLC refuses, kripke refuses too: unbounded quantifiers and `CHOOSE`, a deci
 
 TLC's standard modules are built in, their text the jar's own: `Naturals`, `Integers`, `Reals`, `Sequences`, `FiniteSets`, `Bags`, `TLC`, `TLCExt`, `Randomization`, `Json`, `RealTime` and `Toolbox`. The operators TLC implements in Java are implemented in kripke. Other modules are read from beside the specification and from the directories `KRIPKE_TLA_LIBRARY` names: the TLAPS library, or CommunityModules' `.tla` files unpacked from its jar.
 
-CommunityModules' operators that TLC implements in Java are implemented in kripke, 66 of the jar's 70 natively or refused by name (2026-11-27). Refused:
+CommunityModules' operators that TLC implements in Java are implemented in kripke, 66 of the jar's 70 natively or refused by name (2026-11-27), and SequencesExt's `ReplaceAllSubSeqs` and `ReplaceFirstSubSeq` of strings, which it overrides otherwise, as TLC does (2026-11-29). Refused:
 
 | Operators | Why |
 | --- | --- |

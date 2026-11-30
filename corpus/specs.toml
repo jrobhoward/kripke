@@ -285,6 +285,11 @@ configs = ["SpecInstance", "SpecInstanceTrace"]
 
 [[group]]
 dir = "."
+spec = "StringReplace.tla"
+configs = ["StringReplace"]
+
+[[group]]
+dir = "."
 spec = "Strings.tla"
 configs = ["Strings"]
 

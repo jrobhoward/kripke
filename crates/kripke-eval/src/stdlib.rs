@@ -59,6 +59,10 @@ pub(crate) enum StdOp {
     /// `JsonDeserialize(file)` of module Json, or `ndJsonDeserialize` when
     /// true: a file's JSON as a value (TLC's Java override).
     JsonDeserialize(bool),
+    /// SequencesExt's `ReplaceAllSubSeqs(r, s, t)`, or `ReplaceFirstSubSeq`
+    /// when false: of three strings as TLC's override computes it, of
+    /// anything else by the definition.
+    ReplaceSubSeq(bool),
     TlcSet,
     /// CommunityModules' `AreConnectedIn(m, n, G)`, of `UndirectedGraphs`
     /// when true.
@@ -368,6 +372,7 @@ pub(crate) fn apply<'v>(
         | StdOp::RandomSubset
         | StdOp::IoEnv
         | StdOp::JsonDeserialize(_)
+        | StdOp::ReplaceSubSeq(_)
         | StdOp::AreConnectedIn(_)
         | StdOp::SimplePath(_)
         | StdOp::ConnectedComponents

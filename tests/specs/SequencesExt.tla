@@ -20,4 +20,6 @@ RemoveFirst(s, e) == CHOOSE v \in {} : TRUE
 RemoveFirstMatch(s, Test(_)) == CHOOSE v \in {} : TRUE
 Suffixes(s) == CHOOSE v \in {} : TRUE
 AllSubSeqs(s) == CHOOSE v \in {} : TRUE
+ReplaceFirstSubSeq(r, s, t) == CHOOSE v \in {} : TRUE
+ReplaceAllSubSeqs(r, s, t) == CHOOSE v \in {} : TRUE
 =============================================================================

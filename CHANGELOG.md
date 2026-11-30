@@ -19,6 +19,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- SequencesExt's `ReplaceAllSubSeqs` and `ReplaceFirstSubSeq` of three
+  strings are evaluated as TLC's overrides evaluate them, where their
+  definitions failed on a string (`ReplaceAllSubSeqs("dd", "d", "dd")`).
 - `kripke-oracle` starts TLC with `-Dtlc2.tool.impl.Tool.cdot=true` for a
   tlaplus/Examples module whose manifest lists the feature `action
   composition`, as the examples' CI does: TLC failed `MCCRDT`'s and

@@ -209,6 +209,15 @@ impl Model {
                 if module == "VectorClocks" && name == "CausalOrder" && def.params.len() == 4 {
                     return Some(StdOp::CausalOrder);
                 }
+                // SequencesExt's two overrides TLC declares with
+                // `@Evaluation`, which take strings too.
+                if module == "SequencesExt" && def.params.len() == 3 {
+                    match name {
+                        "ReplaceAllSubSeqs" => return Some(StdOp::ReplaceSubSeq(true)),
+                        "ReplaceFirstSubSeq" => return Some(StdOp::ReplaceSubSeq(false)),
+                        _ => {}
+                    }
+                }
                 if module == "Json" && def.params.len() == 1 {
                     match name {
                         "JsonDeserialize" => return Some(StdOp::JsonDeserialize(false)),

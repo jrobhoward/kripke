@@ -1544,6 +1544,7 @@ impl Model {
             }
             StdOp::RandomElement | StdOp::RandomSubset => self.std_random(op, args, env, ctx, loc),
             StdOp::IoEnv | StdOp::JsonDeserialize(_) => self.std_io(op, args, env, ctx, loc),
+            StdOp::ReplaceSubSeq(all) => self.replace_subseq(all, d, args, env, ctx, loc),
             StdOp::CausalOrder => self.causal_order(args, env, ctx, loc),
             StdOp::Community(op) => self.std_community(op, args, env, ctx, loc),
             _ => self.std_values(op, args, env, ctx, loc),
@@ -1841,6 +1842,56 @@ impl Model {
                 "internal: {op:?} is not among std_tlc's operators"
             ))),
         }
+    }
+
+    /// SequencesExt's `ReplaceAllSubSeqs(r, s, t)` (`all`) and
+    /// `ReplaceFirstSubSeq(r, s, t)` as TLC's overrides compute them: of
+    /// three strings, `s` in `t` replaced by `r` (every occurrence from
+    /// the left, or the first), an empty `s` putting `r` before each
+    /// character (or before `t`); of anything else, the definition `d`.
+    fn replace_subseq<'a, 'v>(
+        &'a self,
+        all: bool,
+        d: DefId,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let values = args
+            .iter()
+            .map(|a| self.arg_value(a, env, ctx))
+            .collect::<Result<Vec<_>, _>>()?;
+        let texts: Vec<&str> = values
+            .iter()
+            .filter_map(|v| v.as_text(&self.symbols))
+            .collect();
+        if let [r, s, t] = texts.as_slice() {
+            let out = match (all, s.is_empty()) {
+                (true, true) => {
+                    let mut out = String::from(*r);
+                    for (i, c) in t.chars().enumerate() {
+                        if i != 0 {
+                            out.push_str(r);
+                        }
+                        out.push(c);
+                    }
+                    out
+                }
+                (false, true) => format!("{r}{t}"),
+                (true, false) => t.replace(s, r),
+                (false, false) => t.replacen(s, r, 1),
+            };
+            return Ok(Value::text(&out, &self.symbols, env.arena()));
+        }
+        // TLC's override gives way to the definition.
+        let def = self.spec.def(d);
+        let mark = env.mark();
+        let value = self
+            .bind_args(&def.params, args, env, ctx, loc)
+            .and_then(|inner| self.eval_def_body(d, inner, ctx));
+        env.end(mark);
+        value
     }
 
     /// TLCExt's `AssertError(err, exp)` as TLC's override decides it:
