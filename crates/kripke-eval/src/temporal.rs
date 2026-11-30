@@ -198,14 +198,106 @@ impl Model {
         })
     }
 
+    /// The highest level of what `e` reads through `env`'s bindings: a
+    /// parameter bound to an expression passed by name has that
+    /// expression's level, in its own environment, one bound to an
+    /// operator the operator's definition's, and a `LET` definition bound
+    /// in `env` its body's. A depth past which it does not look counts as
+    /// temporal, for `e` to be taken apart rather than evaluated now.
+    fn bound_level(&self, e: &Expr, env: Env<'_, '_, '_>, depth: u32) -> Level {
+        if depth > 64 {
+            return Level::Temporal;
+        }
+        let of = |x: &Expr| self.bound_level(x, env, depth + 1);
+        let args = |args: &[Arg]| {
+            args.iter()
+                .map(|a| match a {
+                    Arg::Expr(x) => of(x),
+                    Arg::Op { op, .. } => self.op_level(*op, env),
+                })
+                .max()
+                .unwrap_or(Level::Constant)
+        };
+        let mut level = e.level.unwrap_or(Level::Temporal);
+        match &e.kind {
+            ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => {}
+            ExprKind::Apply {
+                op,
+                args: a,
+                bounds,
+            } => {
+                level = level.max(args(a)).max(self.op_level(*op, env));
+                if let OpRef::Param(p) = op
+                    && let Some(Binding::Thunk(body, captured)) = env.lookup_binding(*p)
+                {
+                    let inner = body.level.unwrap_or(Level::Temporal);
+                    level =
+                        level
+                            .max(inner)
+                            .max(self.bound_level(body, env.at(captured), depth + 1));
+                }
+                if let OpRef::Def(d) = op
+                    && let Some(Binding::Thunk(body, captured)) = env.lookup_let(*d)
+                {
+                    level = level.max(self.bound_level(body, env.at(captured), depth + 1));
+                }
+                for b in bounds {
+                    if let Some(domain) = &b.domain {
+                        level = level.max(of(domain));
+                    }
+                }
+            }
+            ExprKind::Let { defs, body } => {
+                for &d in defs {
+                    level = level.max(of(&self.spec.def(d).body));
+                }
+                level = level.max(of(body));
+            }
+            ExprKind::Label { body, .. } => level = level.max(of(body)),
+            ExprKind::At { base, path } => level = level.max(of(base)).max(of(path)),
+            ExprKind::SubstIn { substs, body } => {
+                for s in substs {
+                    if let Arg::Expr(x) = &s.with {
+                        level = level.max(of(x));
+                    }
+                }
+                level = level.max(of(body));
+            }
+        }
+        level
+    }
+
+    /// The level of an operator passed as an argument, through `env`: a
+    /// definition's level, constant for the others.
+    fn op_level(&self, op: OpRef, env: Env<'_, '_, '_>) -> Level {
+        let def = match op {
+            OpRef::Param(p) => match env.lookup_binding(p) {
+                Some(Binding::Op(OpRef::Def(d))) => Some(d),
+                _ => None,
+            },
+            _ => None,
+        };
+        def.and_then(|d| self.spec.def(d).body.level)
+            .unwrap_or(Level::Constant)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn live<'a>(&'a self, e: &'a Expr, env: Env<'_, 'a, '_>) -> Result<Live<'a>, Fail> {
         let loc = e.loc.as_ref();
         // A constant operand (`oi # oj` in `\A oi, oj \in S : oi # oj =>
         // WF_v(A(oi, oj))`) is evaluated as the formula is expanded, as
         // TLC evaluates it, so it multiplies no cases.
+        // Its level as TLC's `getLevelBound` takes it, through what its
+        // parameters stand for: `a >= 0` in `A(a) == [](a >= 0)` applied to
+        // a variable is a state predicate.
         if e.level == Some(Level::Constant) {
-            return Ok(Live::truth(self.eval_bool(e, env, Ctx::CONSTANT)?));
+            match self.bound_level(e, env, 0) {
+                Level::Constant => {
+                    return Ok(Live::truth(self.eval_bool(e, env, Ctx::CONSTANT)?));
+                }
+                Level::Temporal => {}
+                level => return Ok(self.pred(PredKind::Expr(e), level == Level::Action, env)),
+            }
         }
         if e.level != Some(Level::Temporal) {
             return Ok(self.pred(PredKind::Expr(e), e.level == Some(Level::Action), env));

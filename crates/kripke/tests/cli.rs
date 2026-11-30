@@ -3937,3 +3937,57 @@ fn kripke____unbounded_choose_in_the_next_state_action____is_tlcs_evaluator_erro
         "{text}"
     );
 }
+
+#[test]
+fn kripke____temporal_definition_applied_to_a_variable____reads_it_in_each_state() {
+    // TLC 2026.02.28: A(s) and A(s + 1) hold, B(s) and C(s) are violated
+    // (no fairness), Double(Test2, s) and DoubleStateProp(s) hold.
+    let cases = [
+        ("A(s)", 0),
+        ("A(s + 1)", 0),
+        ("B(s)", 13),
+        ("C(s)", 13),
+        ("Double(Test2, s)", 0),
+        ("DoubleStateProp(s)", 0),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+
+    let got: Vec<(Option<i32>, String)> = cases
+        .iter()
+        .map(|(property, _)| {
+            std::fs::write(
+                dir.path().join("T.tla"),
+                format!(
+                    "---- MODULE T ----\nEXTENDS Naturals\nVARIABLE s\nInit == s = 0\n\
+                     Next == IF s < 8 THEN s' = s + 1 ELSE s' = 0\nSPEC == Init /\\ [][Next]_s\n\
+                     A(a) == [](a >= 0)\nB(a) == <>(a = 3)\nC(a) == []<>(a = 0)\n\
+                     Property(ns(_), a) == [](ns(a))\nDouble(ns(_), a) == Property(ns, a)\n\
+                     StateProp(a) == [](a \\in 0..8)\nDoubleStateProp(a) == StateProp(a)\n\
+                     Test2(e) == e \\in 0..8\nP == {property}\n====\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("T.cfg"),
+                "SPECIFICATION SPEC\nCHECK_DEADLOCK FALSE\nPROPERTY P\n",
+            )
+            .unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_kripke"))
+                .arg("-config")
+                .arg(dir.path().join("T.cfg"))
+                .arg(dir.path().join("T.tla"))
+                .arg("-metadir")
+                .arg(dir.path().join("states"))
+                .env_remove("KRIPKE_TLC_JAR")
+                .env_remove("KRIPKE_SANY_JAR")
+                .env_remove("KRIPKE_TLA_LIBRARY")
+                .output()
+                .unwrap();
+            (out.status.code(), stdout(&out))
+        })
+        .collect();
+
+    for ((property, status), (code, text)) in cases.iter().zip(&got) {
+        assert_eq!(*code, Some(*status), "{property}\n{text}");
+    }
+}

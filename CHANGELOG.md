@@ -41,6 +41,12 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A temporal property that applies a definition to a variable
+  (`A(a) == [](a >= 0)` checked as `A(s)`, and through further
+  definitions and operator arguments) is checked, the operand of
+  constant level in the definition taken at the level of what it reads,
+  as TLC's `getLevelBound` takes it; kripke failed with `the identifier
+  s is either undefined`.
 - An equality with a union that cannot be listed (`{1} \cup 3 = {}`) or
   `SUBSET` of an integer is reported in TLC's words for listing or
   counting it.

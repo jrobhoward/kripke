@@ -103,8 +103,10 @@ examples.nbacg_guer01.nbacg_guer01 DIFFERENT
 # Refused by name, where TLC checks: TLCExt's `AssertError` of an error in kripke's words and
 # `TLCFP`, `TLCGet("spec")`, a `TLCSet` of a named register, IOUtils' `IODeserialize`, an unbounded
 # `\A`, a subexpression name with a selector, an `INSTANCE` in a
-# `LET` whose constant a `LET` definition stands for.
+# `LET` whose constant a `LET` definition stands for, an instance's operator passed as an
+# argument in a temporal property (`abs!Double(abs!Test3, s)`).
 EWD998.EWD998Chan DIFFERENT
+Github1161 DIFFERENT
 Github696 DIFFERENT
 StringDeserialize DIFFERENT
 TLCSet DIFFERENT
@@ -152,7 +154,6 @@ Github607 DIFFERENT
 # value (`\E i \in S : N[i]`), a primed instance variable reached through a definition under
 # `ENABLED`, an operator passed through two parametrized operators of an instance, a Java
 # override of a user's module.
-Github1161 DIFFERENT
 Github725c DIFFERENT
 Github725d DIFFERENT
 Github725e DIFFERENT

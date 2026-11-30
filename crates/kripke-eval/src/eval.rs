@@ -370,6 +370,12 @@ impl<'f, 'a, 'v> Env<'f, 'a, 'v> {
         self.lookup(Key::Param(param)).map(|(_, b)| b)
     }
 
+    /// The binding of the `LET` definition `d` without parameters, if the
+    /// environment has one ([`Model::bind_lets`]).
+    pub(crate) fn lookup_let(self, d: DefId) -> Option<Binding<'a, 'v>> {
+        self.lookup(Key::Let(d)).map(|(_, b)| b)
+    }
+
     fn lookup_at(self) -> Option<Value<'v>> {
         match self.lookup(Key::At) {
             Some((_, Binding::Value(v))) => Some(v),
