@@ -11,6 +11,9 @@ All notable changes are recorded here. The format follows
 - `kripke-oracle variants --kind deadlock`: passing models whose
   configuration turns deadlock checking off, checked with it on;
   `scripts/variants.sh` compares them with TLC beside the level variants.
+- `kripke-oracle variants --kind smaller`: passing models with each
+  integer constant of at least 2 made one less, compared by
+  `scripts/variants.sh` too.
 - `kripke-oracle variants` writes tlaplus/Examples' passing models made to
   fail partway (`TLCGet("level") < d`), and `scripts/variants.sh` compares
   them with TLC, counterexamples state by state, each difference listed

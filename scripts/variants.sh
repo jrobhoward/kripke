@@ -3,8 +3,9 @@
 # (docs/ROADMAP.md, C2, `kripke-oracle variants`), compared step by step at
 # one worker: level variants, each extended with the invariant
 # `TLCGet("level") < d`, d half its recorded depth, so that both stop
-# partway with one shortest counterexample; and deadlock variants, those
-# whose configuration turns deadlock checking off checked with it on. Each
+# partway with one shortest counterexample; deadlock variants, those whose
+# configuration turns deadlock checking off checked with it on; and smaller
+# variants, each integer constant of at least 2 made one less. Each
 # model that differs is compared with corpus/variants.txt, which gives each
 # known difference under its cause; the script exits 1 on one not listed
 # there and on one listed there that no longer differs.
@@ -37,7 +38,7 @@ runtime=${KRIPKE_VARIANTS_RUNTIME:-300}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 : > "$scratch/log"
-for kind in level deadlock; do
+for kind in level deadlock smaller; do
     env=KRIPKE_CORPUS_VARIANTS_$(echo "$kind" | tr '[:lower:]' '[:upper:]')
     "$oracle" variants --corpus corpus/examples.toml --max-runtime "$runtime" \
         --kind "$kind" --root-env "$env" --out "$scratch/$kind" > "$scratch/written"
