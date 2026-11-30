@@ -978,18 +978,32 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
     let mut places = vec![spec.parent().map(Path::to_owned).unwrap_or_default()];
     places.extend(library());
     let mut texts = source.clone();
+    // The modules found that do not parse, with the reason: reported as
+    // such, not as modules not found.
+    let mut unparsed: Vec<(String, String)> = Vec::new();
     let mut load = |name: &str| {
-        let text = places
-            .iter()
-            .find_map(|d| std::fs::read_to_string(d.join(format!("{name}.tla"))).ok())
-            .or_else(|| kripke_syntax::standard_module(name).map(str::to_owned));
-        let Some(text) = text else {
-            // A module of the specification's own file, its text already
-            // among the inputs.
-            return beside.iter().find(|m| m.name == name).cloned();
+        let found = places.iter().find_map(|d| {
+            let path = d.join(format!("{name}.tla"));
+            std::fs::read_to_string(&path).ok().map(|t| (path, t))
+        });
+        let (path, text) = match found {
+            Some((path, text)) => (Some(path), text),
+            None => match kripke_syntax::standard_module(name) {
+                Some(text) => (None, text.to_owned()),
+                // A module of the specification's own file, its text
+                // already among the inputs.
+                None => return beside.iter().find(|m| m.name == name).cloned(),
+            },
         };
         texts.push_str(&text);
-        kripke_syntax::parse_with(&text, LIMITS).ok()
+        match kripke_syntax::parse_with(&text, LIMITS) {
+            Ok(module) => Some(module),
+            Err(e) => {
+                let at = path.map_or_else(|| format!("{name}.tla"), |p| p.display().to_string());
+                unparsed.push((name.to_owned(), format!("{at}: {e}")));
+                None
+            }
+        }
     };
     let added = additions.applied(&root)?;
     let lowered = kripke_syntax::lower_warned(&added, &mut load);
@@ -1013,6 +1027,14 @@ fn own_front_end(spec: &Path, additions: &Additions) -> Result<(String, kripke_i
         kripke_syntax::LowerError::Semantic(_) => {
             print!("{e}");
             "Parsing or semantic analysis failed.".to_owned()
+        }
+        // A module that is there but does not parse: its own error.
+        kripke_syntax::LowerError::Module(name) if unparsed.iter().any(|(n, _)| *n == name) => {
+            unparsed
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, why)| why.clone())
+                .unwrap_or_default()
         }
         other => format!("{}: {other}", spec.display()),
     })?;

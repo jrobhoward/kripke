@@ -2928,6 +2928,16 @@ fn kripke_in(dir: &str, name: &str) -> Output {
 }
 
 #[test]
+fn kripke____extended_module_that_does_not_parse____is_reported_with_its_error() {
+    let out = kripke_in("unparsed", "Unparsed");
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(150), "{text}");
+    assert!(text.contains("Broken.tla: line "), "{text}");
+    assert!(!text.contains("cannot find module"), "{text}");
+}
+
+#[test]
 fn kripke____recursion_through_set_constructors____is_an_error_not_an_abort() {
     let out = kripke_in("recursion", "Perms");
 

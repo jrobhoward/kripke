@@ -19,6 +19,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A module the specification uses that is there but does not parse is
+  reported with its own parse error and file, where kripke said it could
+  not find the module.
 - SequencesExt's `ReplaceAllSubSeqs` and `ReplaceFirstSubSeq` of three
   strings are evaluated as TLC's overrides evaluate them, where their
   definitions failed on a string (`ReplaceAllSubSeqs("dd", "d", "dd")`).
