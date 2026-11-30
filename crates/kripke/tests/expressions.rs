@@ -337,3 +337,15 @@ fn result____an_assumption_that_fails____is_assumption_failed_in_the_json() {
         "{name}"
     );
 }
+
+#[test]
+fn union____empty_left_operand____is_the_right_one_as_it_is() {
+    let module = "---- MODULE Unions ----\nEXTENDS TLC, Integers\n\
+                  ASSUME PrintT({} \\cup (0..3))\nASSUME PrintT((0..3) \\cup {})\n====\n";
+
+    let got = check("Unions", module);
+
+    // TLC 2026.02.28: the interval as it is, then listed.
+    let text = stdout(&got);
+    assert!(text.contains("0..3\n{0, 1, 2, 3}\n"), "{text}");
+}

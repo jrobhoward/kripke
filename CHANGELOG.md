@@ -19,6 +19,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `{} \cup S` is `S` as it is, as TLC gives it: an interval is printed as
+  `0..3`, where kripke listed its elements.
 - A module the specification uses that is there but does not parse is
   reported with its own parse error and file, where kripke said it could
   not find the module.

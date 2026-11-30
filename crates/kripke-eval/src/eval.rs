@@ -3424,6 +3424,12 @@ impl Model {
             Value::Interval(lo, hi) => Some(lo > hi),
             _ => None,
         };
+        // TLC's `SetEnumValue.cup` and `IntervalValue.cup`: an empty left
+        // operand gives the right one as it is (`{} \cup 0..3` is the
+        // interval, which prints as one).
+        if b == BuiltIn::Cup && finite(&a) == Some(true) {
+            return Ok(s);
+        }
         if !matches!(a, Value::Lazy(_)) && !matches!(s, Value::Lazy(_)) {
             return self.set_listed(b, a, s, loc, arena);
         }
