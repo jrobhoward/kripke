@@ -44,6 +44,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A function definition whose values are actions (`N[n \in S] == x' =
+  n`, used as `\E i \in S : N[i]`) is walked as TLC walks it, the body
+  with the argument bound, where kripke evaluated the function and failed
+  (TLC's test `coverage/I`).
 - A primed variable reached through an instance's definition or a `LET`
   (`ENABLED (I!F \in S)` for `F == x'` under `x <- a`, `(LET y == a' IN
   y) = 0`, `I!G' = 0`) is assigned as TLC's `getPrimedVar` finds it,

@@ -4181,3 +4181,54 @@ fn kripke____enabled_of_a_primed_variable_reached_through_definitions____is_take
         assert_eq!(*code, Some(0), "{inv}\n{text}");
     }
 }
+
+#[test]
+fn kripke____function_whose_values_are_actions____is_walked_as_tlc_walks_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |next: &str| {
+        std::fs::write(
+            dir.path().join("A.tla"),
+            format!(
+                "---- MODULE A ----\nEXTENDS Naturals\nVARIABLE x\nN[n \\in {{1, 2, 3}}] == x' = n\n\
+                 Init == x = 0\nNext == {next}\n====\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("A.cfg"),
+            "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n",
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("A.cfg"))
+            .arg(dir.path().join("A.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap()
+    };
+
+    let (walked, outside) = (run("\\E i \\in {1, 2, 3} : N[i]"), run("N[x + 1]"));
+
+    // TLC 2026.02.28 (as its test coverage/I): 13 generated, 4 distinct;
+    // and outside the domain, its words and 75.
+    let text = stdout(&walked);
+    assert_eq!(walked.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("13 states generated, 4 distinct states found"),
+        "{text}"
+    );
+    let text = stdout(&outside);
+    assert_eq!(outside.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains(
+            "In applying the function\n[n \\in {1, 2, 3} |-> <expression line 4, col 23 to line 4, \
+             col 28 of module A>],\nthe first argument is:\n4which is not in its domain."
+        ),
+        "{text}"
+    );
+}

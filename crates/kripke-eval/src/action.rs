@@ -14,8 +14,10 @@ use std::cell::RefCell;
 use std::ops::ControlFlow;
 
 use bumpalo::collections::Vec as BumpVec;
-use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level, OpRef, ParamId};
-use kripke_value::{Bump, Value, elements, elements_in_tlc_order, for_each_combination, tlc_eq};
+use kripke_ir::{Arg, Bound, BuiltIn, Expr, ExprKind, Level, OpRef, ParamId};
+use kripke_value::{
+    Bump, Value, contains, elements, elements_in_tlc_order, for_each_combination, tlc_eq,
+};
 
 use crate::error::{EvalError, Fail, Raised};
 use crate::eval::{Binding, Ctx, Depth, Env, Frames, Vars};
@@ -496,6 +498,28 @@ impl Model {
         self.variable_slot(var, env)
     }
 
+    /// The body and bound of the function definition `f` names, when its
+    /// values are actions (`N[n \in S] == x' = n`), over one variable.
+    fn action_function<'a>(&'a self, f: &'a Expr) -> Option<(&'a Expr, &'a Bound)> {
+        let (OpRef::Def(d), [], _) = f.as_apply()? else {
+            return None;
+        };
+        if !self.plain_def(d) {
+            return None;
+        }
+        let def = self.spec.def(d);
+        match def.body.as_apply()? {
+            (
+                OpRef::BuiltIn(BuiltIn::NonRecursiveFcnSpec | BuiltIn::RecursiveFcnSpec),
+                [Arg::Expr(body)],
+                [bound],
+            ) if bound.params.len() == 1 && !bound.tuple && body.level == Some(Level::Action) => {
+                Some((body, bound))
+            }
+            _ => None,
+        }
+    }
+
     /// The body of the definition `e` names, when `e` is a user's
     /// definition without parameters that the configuration does not
     /// replace and no `RECURSIVE` statement names.
@@ -826,6 +850,51 @@ impl Model {
                     let walked = self
                         .bind_args(&def.params, args, env, Self::ctx(mode, part), loc)
                         .and_then(|inner| self.action(&def.body, inner, mode, part, k));
+                    env.end(mark);
+                    return walked;
+                }
+                // `N[i]` of a function definition whose values are actions
+                // (`N[n \in S] == x' = n`): its body walked with `n` bound
+                // to the argument, which must be in its domain, as TLC's
+                // `getNextStates` walks a function it keeps unevaluated.
+                (OpRef::BuiltIn(BuiltIn::FcnApply), [Arg::Expr(f), Arg::Expr(arg)])
+                    if let Some((body, bound)) = self.action_function(f) =>
+                {
+                    let ctx = Self::ctx(mode, part);
+                    let value = self.eval(arg, env, ctx)?;
+                    if let Some(domain) = &bound.domain {
+                        let set = self.eval(domain, env, ctx)?;
+                        if !contains(&set, &value, env.arena())
+                            .map_err(|err| EvalError::value(&err, loc))?
+                        {
+                            // TLC's words, the function printed as its
+                            // `FcnLambdaValue` prints, its body by its place.
+                            let name = bound
+                                .params
+                                .first()
+                                .map(|&p| self.spec.param(p).name.clone())
+                                .unwrap_or_default();
+                            let at = body
+                                .loc
+                                .as_ref()
+                                .map(ToString::to_string)
+                                .unwrap_or_default();
+                            return Err(EvalError::raised(
+                                format!(
+                                    "In applying the function\n[{name} \\in {} |-> <expression \
+                                     {at}>],\nthe first argument is:\n{}which is not in its domain.",
+                                    self.show_value(&set),
+                                    self.show_value(&value)
+                                ),
+                                loc,
+                                Raised::Evaluator,
+                            ));
+                        }
+                    }
+                    let mark = env.mark();
+                    let walked = self
+                        .bind_pattern(bound, value, env)
+                        .and_then(|inner| self.action(body, inner, mode, part, k));
                     env.end(mark);
                     return walked;
                 }
