@@ -1,10 +1,10 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 319 give TLC's verdict, violated name, distinct states, depth and,
+# module of their name, 321 give TLC's verdict, violated name, distinct states, depth and,
 # for a safety violation, counterexample state by state (2026-11-30, one worker, 30 s each,
 # CommunityModules on both paths, a machine shared with other runs), 10 are not compared
-# because TLC or kripke passes the 30 s, and the 97 below differ, but where TLC's draw gives its counts (Github648) or a loaded
+# because TLC or kripke passes the 30 s, and the 95 below differ, but where TLC's draw gives its counts (Github648) or a loaded
 # machine stops kripke at 30 s before memory ends (ModuleSemanticsAssume,
 # RandomSubsetSetOfFcns, then not compared). The script fails on a model that differs and is
 # not listed here, and on one listed here that no longer differs.
@@ -122,8 +122,8 @@ TLCGetNonDeterminism DIFFERENT
 Test2 DIFFERENT
 simulation.NQSpec.MC DIFFERENT
 
-# TLA+ the front end does not read: steps and facts of proofs in forms it does not skip.
-suite.test203 DIFFERENT
+# TLA+ the front end does not read: a subexpression name with an argument selector
+# (`Op1(2)!(3)!2!1`, `R!(1,2)!<<`).
 suite.test206 DIFFERENT
 suite.test209 DIFFERENT
 suite.test219 DIFFERENT
@@ -138,7 +138,6 @@ suite.test213 DIFFERENT
 suite.test214 DIFFERENT
 suite.test217 DIFFERENT
 suite.test30-true DIFFERENT
-suite.test49b DIFFERENT
 
 # Both fail, in other classes: a recursion kripke reports as an evaluation error and TLC as
 # its stack's overflow (exit 255), an error reported with other counts at the stop, a temporal

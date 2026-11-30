@@ -36,6 +36,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The front end binds a `RECURSIVE` operator named in an `INSTANCE`'s
+  substitution before its definition, as SANY does, and refuses `\mod`,
+  which is no TLA+ operator, as SANY refuses it.
 - A configuration names an operator by its symbol or backslash name
   (`++ <- PlusPlus`, `Plus <- +`, `\o <- +`), as TLC's does, where
   kripke refused the character.

@@ -3770,3 +3770,39 @@ fn kripke____operator_symbols_replaced_in_the_configuration____are_bound_as_tlc_
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(text.contains("No error has been found"), "{text}");
 }
+
+#[test]
+fn kripke____recursive_operator_substituted_before_its_definition____is_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("R.tla"),
+        "---- MODULE R ----\nEXTENDS Naturals\nRECURSIVE g(_)\n\
+         foo(n) == INSTANCE Ra WITH A <- g, b <- n\n\
+         g(n) == IF n = 0 THEN 1 ELSE n * foo(n - 1)!h\n\
+         ASSUME g(4) = 24\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Ra.tla"),
+        "---- MODULE Ra ----\nCONSTANT A(_), b\nh == A(b)\n====\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("R.cfg"), "").unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("R.cfg"))
+        .arg(dir.path().join("R.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (as its test203): the assumption holds.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("No error has been found"), "{text}");
+}

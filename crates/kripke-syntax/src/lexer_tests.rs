@@ -383,3 +383,10 @@ fn lex____unicode_with_no_operator____is_refused_where_it_is() {
         "{got:?}"
     );
 }
+
+#[test]
+fn lex____backslash_mod____is_refused_as_sany_refuses_it() {
+    let got = lex("---- MODULE M ----\nu \\mod v == u\n====\n");
+
+    assert!(got.is_err(), "{got:?}");
+}

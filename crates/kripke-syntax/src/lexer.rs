@@ -138,7 +138,6 @@ const BACKSLASH_WORDS: &[&str] = &[
     "\\ll",
     "\\lnot",
     "\\lor",
-    "\\mod",
     "\\neg",
     "\\notin",
     "\\o",

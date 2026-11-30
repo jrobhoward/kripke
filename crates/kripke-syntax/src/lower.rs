@@ -225,6 +225,11 @@ struct Lowering {
     /// Every definition of a theorem's or assumption's statement, copies
     /// an `INSTANCE` made included.
     theorem_ids: std::collections::HashSet<DefId>,
+    /// Operators a `RECURSIVE` statement declared and no definition has
+    /// defined yet, with the id their definition takes: SANY makes the
+    /// operator at the statement, so that an `INSTANCE`'s substitution
+    /// written before the definition may name it.
+    recursive_pending: HashMap<String, DefId>,
     /// Each module's definitions in the order an `INSTANCE` of it brings
     /// them (`context::instanced`).
     enumerations: HashMap<String, Vec<String>>,
@@ -522,10 +527,16 @@ impl Lowering {
                 Unit::Definition(d) => {
                     self.declare_here(&d.name, d.span);
                     let at = self.loc(d.span);
-                    let earlier = self.visible(&d.name);
+                    let pending = self.recursive_pending.remove(&d.name);
+                    let earlier = match pending {
+                        Some(_) => None,
+                        None => self.visible(&d.name),
+                    };
                     let again = self.defined_again(&d.name, d.params.len(), at.as_ref(), earlier);
-                    let id = DefId::new(self.defs.len());
-                    self.defs.push(None);
+                    let id = pending.unwrap_or_else(|| {
+                        self.defs.push(None);
+                        DefId::new(self.defs.len() - 1)
+                    });
                     if let Some(at) = at {
                         self.def_at.insert(id, at);
                     }
@@ -570,8 +581,14 @@ impl Lowering {
                 }
                 Unit::Module(inner) => self.inner_module(inner, load)?,
                 Unit::Recursive(rs) => {
-                    for (name, _, span) in rs {
+                    for (name, arity, span) in rs {
                         self.declare_here(name, *span);
+                        if !self.globals.contains_key(name) {
+                            let id = DefId::new(self.defs.len());
+                            self.defs.push(None);
+                            self.globals.insert(name.clone(), Global::Def(id, *arity));
+                            self.recursive_pending.insert(name.clone(), id);
+                        }
                     }
                 }
                 Unit::Assume(..) | Unit::Theorem(..) | Unit::Proof | Unit::Separator => {}
@@ -661,12 +678,12 @@ impl Lowering {
             let Unit::Recursive(rs) = unit else {
                 continue;
             };
-            for (name, arity, span) in rs {
+            for (name, _, span) in rs {
                 let defined = m
                     .units
                     .iter()
                     .any(|u| matches!(u, Unit::Definition(d) if d.name == *name));
-                if !defined && !self.globals.contains_key(name) {
+                if !defined && self.recursive_pending.remove(name).is_some() {
                     // Reported after the module's other errors, as SANY
                     // finds it at the module's end.
                     let at = self.loc(*span);
@@ -680,9 +697,6 @@ impl Lowering {
                             warning: false,
                         },
                     ));
-                    let id = DefId::new(self.defs.len());
-                    self.defs.push(None);
-                    self.globals.insert(name.clone(), Global::Def(id, *arity));
                 }
             }
         }
