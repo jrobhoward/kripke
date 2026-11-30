@@ -224,6 +224,11 @@ configs = ["ErrorAfter", "ErrorAfterCounts"]
 
 [[group]]
 dir = "."
+spec = "FairInit.tla"
+configs = ["FairInit"]
+
+[[group]]
+dir = "."
 spec = "QueueRead.tla"
 configs = ["QueueRead", "QueueReadBranch"]
 

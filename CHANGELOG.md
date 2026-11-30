@@ -29,6 +29,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- At an initial state, only the liveness predicates its tableau and
+  initial conditions need are evaluated, as TLC does; the others
+  (`ENABLED` of the fairness) wait for its successors. An action that
+  fails under fairness no longer hides an invariant violated by an
+  initial state (kripke reported the action's error, exit 75).
 - `=` and `#` of a record and a function that is no record (a non-empty
   tuple, a function on numbers) fail whatever their sizes, as TLC's
   `RecordValue.equals` does; kripke answered FALSE when the sizes differed.

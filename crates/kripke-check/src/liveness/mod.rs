@@ -26,6 +26,7 @@
 #![warn(clippy::cast_possible_truncation)]
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use kripke_eval::{EvalError, Live, Model, OfNext, Pred};
 use kripke_ir::Expr;
@@ -54,6 +55,18 @@ impl Cond {
             Self::Pred(i, positive) => preds.get(*i).copied().unwrap_or(false) == *positive,
             Self::And(cs) => cs.iter().all(|c| c.holds(preds)),
             Self::Or(cs) => cs.iter().any(|c| c.holds(preds)),
+        }
+    }
+
+    /// Marks in `used` the predicates the condition reads.
+    fn mark(&self, used: &mut [bool]) {
+        match self {
+            Self::Pred(i, _) => {
+                if let Some(u) = used.get_mut(*i) {
+                    *u = true;
+                }
+            }
+            Self::And(cs) | Self::Or(cs) => cs.iter().for_each(|c| c.mark(used)),
         }
     }
 
@@ -231,6 +244,8 @@ pub(crate) struct Liveness<'a> {
     /// the steps the search found rather than by evaluating it.
     of_next: Vec<Option<OfNext>>,
     properties: Vec<Property>,
+    /// The predicates an initial state's conditions read ([`Liveness::initial`]).
+    initial_preds: OnceLock<Vec<bool>>,
 }
 
 /// A lasso: the places of a path from an initial state and of a cycle,
@@ -268,6 +283,7 @@ impl<'a> Liveness<'a> {
             actual_targets: false,
             of_next: Vec::new(),
             properties: Vec::new(),
+            initial_preds: OnceLock::new(),
         };
         // Strong fairness as pairs; the rest of the fairness into the
         // normal form.
@@ -634,8 +650,39 @@ impl<'a> Liveness<'a> {
     where
         'a: 'v,
     {
-        let state = self.state_values(model, s, None, arena)?;
-        let values: Vec<bool> = state.iter().map(|v| v.unwrap_or(false)).collect();
+        // Only the predicates of the cases' initial conditions and of their
+        // tableaux' initial nodes, as TLC's `addInitState` evaluates them:
+        // the others (`ENABLED` of the fairness among them) TLC evaluates
+        // once the state's successors are found, so that an action's error
+        // is the next-state action's, after every initial state and its
+        // invariants. Those others' bits are not read here.
+        let used = self.initial_preds.get_or_init(|| {
+            let mut used = vec![false; self.preds.len()];
+            for d in self.properties.iter().flat_map(|p| &p.disjuncts) {
+                let nodes = d
+                    .tableau
+                    .initial
+                    .iter()
+                    .filter_map(|&t| d.tableau.nodes.get(t));
+                for c in d.init.iter().copied().chain(nodes.map(|n| n.init_cond)) {
+                    if let Some(c) = self.conds.get(c) {
+                        c.mark(&mut used);
+                    }
+                }
+            }
+            used
+        });
+        let values = self
+            .preds
+            .iter()
+            .zip(used)
+            .map(|(p, &u)| {
+                if p.action || !u {
+                    return Ok(false);
+                }
+                model.pred_holds(p, s, None, arena)
+            })
+            .collect::<Result<Vec<bool>, EvalError>>()?;
         Ok(self.bits(&values))
     }
 }

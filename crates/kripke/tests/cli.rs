@@ -699,6 +699,20 @@ fn kripke____error_in_a_later_action____counts_the_earlier_ones_successors() {
 }
 
 #[test]
+fn kripke____fairness_of_a_failing_action____comes_after_an_initial_invariant() {
+    let got = kripke("FairInit", "FairInit", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: the initial state violates Inv (exit
+    // 12); ENABLED Bad, which fails, is not evaluated before.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("Error: Invariant Inv is violated by the initial state:"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____tlc_get_queue_with_two_successors____violates_as_in_tlc() {
     let got = kripke("QueueRead", "QueueReadBranch", &[]);
 
