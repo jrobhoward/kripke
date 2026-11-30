@@ -148,42 +148,13 @@ impl Model {
     where
         'a: 'v,
     {
-        self.all_action_states_counted(actions, state, arena, found)
-            .map_err(|(_, e)| e)
-    }
-
-    /// As [`Model::all_action_states`], with, on an error, how many
-    /// successors the actions before the failing one gave: TLC collects an
-    /// action's successors whole before it checks and queues them, so those
-    /// of the actions before are counted and queued, and the failing
-    /// action's are not.
-    ///
-    /// # Errors
-    ///
-    /// The first error, with that count.
-    pub fn all_action_states_counted<'a, 'v>(
-        &'a self,
-        actions: &'a [Action<'a>],
-        state: &[Value<'v>],
-        arena: &'v Bump,
-        found: &mut Found<'_, 'v>,
-    ) -> Result<(), (usize, EvalError)>
-    where
-        'a: 'v,
-    {
         let frames = Frames::new(arena);
         let mut part = Partial::from_iter_in(self.variables.iter().map(|_| None), arena);
-        let mut n = 0usize;
         for action in actions {
-            let before = n;
             frames.reset(&action.links);
             let env = Env::new(&frames, action.top);
-            let mut counted = |t: &'v [Value<'v>]| {
-                n += 1;
-                found(t)
-            };
-            self.walk_next_in(action.expr, env, state, &mut part, &mut counted)
-                .map_err(|e| (before, *e))?;
+            self.walk_next_in(action.expr, env, state, &mut part, found)
+                .map_err(|e| *e)?;
         }
         Ok(())
     }

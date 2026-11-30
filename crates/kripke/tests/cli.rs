@@ -699,6 +699,20 @@ fn kripke____error_in_a_later_action____counts_the_earlier_ones_successors() {
 }
 
 #[test]
+fn kripke____error_within_one_action____counts_its_successors_before_it() {
+    let got = kripke("ErrorAfter", "ErrorWithin", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: the \\div error (exit 255) after the
+    // action's successors x = 1 and x = 2: 3 generated, 3 distinct, 2 left.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("3 states generated, 3 distinct states found, 2 states left on queue."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____fairness_of_a_failing_action____comes_after_an_initial_invariant() {
     let got = kripke("FairInit", "FairInit", &[]);
 

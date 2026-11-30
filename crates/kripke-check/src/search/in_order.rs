@@ -438,8 +438,8 @@ impl InOrder<'_, '_> {
     }
 }
 
-/// State `i`'s successors and the error of a later action after them, or
-/// why the search stops at it.
+/// State `i`'s successors and the error met after them, or why the search
+/// stops at it.
 fn successors_of(ex: &Expanded, i: usize) -> Result<(&[Succ], &Option<Box<EvalError>>), Early> {
     match ex {
         Expanded::Failed(e) => Err(Early::Failed(i, e.clone())),
@@ -448,8 +448,8 @@ fn successors_of(ex: &Expanded, i: usize) -> Result<(&[Succ], &Option<Box<EvalEr
     }
 }
 
-/// What stops the search after state `i`'s successors: an error in a later
-/// action of its, or `TLCSet("exit", TRUE)` in its expansion.
+/// What stops the search after state `i`'s successors: an error met after
+/// them, or `TLCSet("exit", TRUE)` in its expansion.
 fn stop_after(i: usize, failed_after: Option<&EvalError>, exits: &[bool]) -> Option<Early> {
     match failed_after {
         Some(e) => Some(Early::Failed(i, e.clone())),

@@ -220,7 +220,7 @@ configs = ["Randomized"]
 [[group]]
 dir = "."
 spec = "ErrorAfter.tla"
-configs = ["ErrorAfter", "ErrorAfterCounts"]
+configs = ["ErrorAfter", "ErrorAfterCounts", "ErrorWithin"]
 
 [[group]]
 dir = "."

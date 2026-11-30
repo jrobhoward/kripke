@@ -39,10 +39,10 @@ All notable changes are recorded here. The format follows
   `RecordValue.equals` does; kripke answered FALSE when the sizes differed.
 - The progress line before the liveness check groups its counts' digits
   as TLC prints them (`89,224 states generated`).
-- An error in one of a state's actions comes after the successors of the
-  actions before it, as in TLC: those are counted and queued, and one that
-  violates an invariant is reported rather than the error (kripke
-  reported the error, exit 75, where TLC reported the violation).
+- An error in a state's expansion comes after the successors found before
+  it, as in TLC: those are counted and queued, and one that violates an
+  invariant is reported rather than the error (kripke reported the error,
+  exit 75, where TLC reported the violation).
 - A standard module's operator failing in the next-state action or a
   successor's constraints exits with TLC's 255, not 75.
 - A union, intersection or difference with an operand that is no set is
