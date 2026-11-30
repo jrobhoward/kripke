@@ -152,3 +152,29 @@ fn line____checking_liveness____prints_tlc_last_progress_and_check_lines() {
         "Checking temporal properties for the complete state space with 6 total distinct states at ("
     ));
 }
+
+#[test]
+fn line____checking_liveness_of_many_states____groups_the_progress_counts() {
+    let t0 = Instant::now();
+    let mut t = Transcript::new("states/x".to_owned(), Duration::from_secs(60), t0);
+
+    let got = t
+        .line(
+            &Event::CheckingLiveness {
+                depth: 11,
+                generated: 89_224,
+                distinct: 6_048,
+                branches: 1,
+            },
+            t0,
+            SystemTime::now(),
+        )
+        .unwrap();
+
+    // TLC 2026.02.28: the progress line's counts grouped, the next's not.
+    let lines: Vec<&str> = got.lines().collect();
+    assert!(lines[0].ends_with(
+        ": 89,224 states generated, 6,048 distinct states found, 0 states left on queue."
+    ));
+    assert!(lines[1].contains("with 6048 total distinct states"));
+}

@@ -113,9 +113,12 @@ impl Transcript {
                 distinct,
                 branches,
             } => Some(format!(
-                "Progress({depth}) at {at}: {generated} states generated, {distinct} distinct \
+                "Progress({depth}) at {at}: {} states generated, {} distinct \
                  states found, 0 states left on queue.\nChecking {}temporal properties for the \
                  complete state space with {} total distinct states at ({at})",
+                // TLC groups the counts' digits on this line, not the next.
+                report::grouped(*generated),
+                report::grouped(*distinct),
                 // TLC names the branches when there are several.
                 if *branches > 1 {
                     format!("{branches} branches of ")

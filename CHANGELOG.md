@@ -29,6 +29,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- The progress line before the liveness check groups its counts' digits
+  as TLC prints them (`89,224 states generated`).
 - An error in one of a state's actions comes after the successors of the
   actions before it, as in TLC: those are counted and queued, and one that
   violates an invariant is reported rather than the error (kripke

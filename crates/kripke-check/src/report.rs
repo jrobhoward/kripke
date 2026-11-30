@@ -109,7 +109,8 @@ pub fn elapsed(d: Duration) -> String {
 }
 
 /// A count with thousands separators, as TLC's progress lines print.
-fn grouped(n: u64) -> String {
+#[must_use]
+pub fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
