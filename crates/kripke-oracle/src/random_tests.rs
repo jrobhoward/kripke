@@ -171,3 +171,16 @@ fn nested____of_a_seed____changes_its_values_by_except_paths() {
     assert!(modules.iter().any(|m| m.contains("EXCEPT ![i][j] = @ + 1")));
     assert!(modules.iter().all(|m| m.contains("Next == A0")));
 }
+
+#[test]
+fn specification____of_some_seeds____has_an_action_property() {
+    let configs: Vec<String> = (1..=20)
+        .map(|seed| specification(&format!("RS{seed}"), seed, false).1)
+        .collect();
+
+    let stepped = configs
+        .iter()
+        .filter(|c| c.contains("PROPERTY Step"))
+        .count();
+    assert!(stepped > 0 && stepped < configs.len(), "{stepped}");
+}

@@ -1010,6 +1010,21 @@ pub fn specification(name: &str, seed: u64, liveness: bool) -> (String, String) 
         config.push_str("CHECK_DEADLOCK FALSE\n");
     }
     g.extras(&mut m, &mut config, liveness);
+    // Now and then an action property, `[][A]_vars`, checked on each step,
+    // drawn apart so that the models of the seeds stay as they were
+    // otherwise.
+    let mut step = Rng::new(seed ^ 0x6163_7469_6f6e_7321);
+    if step.chance(0.3) {
+        let a = *step.pick(&[
+            "x' >= x \\/ x' = 0",
+            "Len(s') <= Len(s) + 1",
+            "b' = b \\/ x' # x",
+            "y \\subseteq y'",
+            "f'[1] >= f[1] \\/ s' # s",
+        ]);
+        let _ = writeln!(m, "Step == [][{a}]_vars");
+        config.push_str("PROPERTY Step\n");
+    }
     m.push_str("====\n");
     (m, config)
 }
