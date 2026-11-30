@@ -15,6 +15,7 @@ use kripke_oracle::compare::compare_expected;
 use kripke_oracle::manifest::selected;
 use kripke_oracle::run::{self, Settings};
 use kripke_oracle::trace::{self, Step};
+use kripke_oracle::variants;
 use kripke_oracle::{
     Cache, Comparison, Corpus, Model, Oracle, Record, compare, exact_trace, load, with_traces,
 };
@@ -47,6 +48,19 @@ enum Cmd {
         /// Run again even when a usable record exists.
         #[arg(long)]
         rerun: bool,
+    },
+    /// Write the level variants of a corpus's passing models into a
+    /// directory, with their manifest (`variants.toml`): each fails partway
+    /// with one shortest counterexample (docs/ROADMAP.md, C2).
+    Variants {
+        #[command(flatten)]
+        corpus: CorpusArgs,
+        /// The directory to write them into.
+        #[arg(long)]
+        out: PathBuf,
+        /// The environment variable the manifest reads its root from.
+        #[arg(long, default_value = "KRIPKE_CORPUS_VARIANTS")]
+        root_env: String,
     },
     /// Compare a candidate's recorded results with a reference's.
     Compare {
@@ -283,6 +297,27 @@ fn cmd_models(corpus: &CorpusArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn cmd_variants(corpus: &CorpusArgs, out: &Path, root_env: &str) -> Result<ExitCode> {
+    let (_, models, _) = corpus.load()?;
+    let out = variants::prepare(out)?;
+    let mut written = Vec::new();
+    for model in &models {
+        if let Some(w) = variants::write_level(model, &out)? {
+            written.push(w);
+        }
+    }
+    let manifest = out.join("variants.toml");
+    fs::write(&manifest, variants::manifest(&written, root_env))
+        .with_context(|| format!("writing {}", manifest.display()))?;
+    println!(
+        "{} variants of {} models in {}",
+        written.len(),
+        models.len(),
+        out.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
 fn cmd_run(
     corpus: &CorpusArgs,
     checkers: &CheckerArgs,
@@ -449,6 +484,11 @@ fn main() -> ExitCode {
             oracle,
             rerun,
         } => cmd_run(corpus, checkers, settings, *oracle, *rerun),
+        Cmd::Variants {
+            corpus,
+            out,
+            root_env,
+        } => cmd_variants(corpus, out, root_env),
         Cmd::Compare {
             corpus,
             checkers,

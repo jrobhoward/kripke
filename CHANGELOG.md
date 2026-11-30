@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `kripke-oracle variants` writes tlaplus/Examples' passing models made to
+  fail partway (`TLCGet("level") < d`), and `scripts/variants.sh` compares
+  them with TLC, counterexamples state by state, each difference listed
+  under its cause in `corpus/variants.txt`.
 - `kripke-oracle compare` compares counterexamples state by state, each
   step's label and variables read again from the runs' output, where it
   compared their length: a safety violation found with one worker must

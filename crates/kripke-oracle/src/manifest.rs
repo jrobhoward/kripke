@@ -66,6 +66,9 @@ pub(crate) struct GroupFile {
     pub(crate) options: Vec<String>,
     #[serde(default)]
     pub(crate) prefix: String,
+    /// Java system properties TLC is started with ([`Model::tlc_properties`]).
+    #[serde(default)]
+    pub(crate) tlc_properties: Vec<String>,
 }
 
 /// One model: a specification, a configuration and the options both
@@ -194,7 +197,7 @@ pub fn load(manifest: &Path, root: Option<&Path>) -> Result<Corpus, OracleError>
                 spec: spec.clone(),
                 config: dir.join(format!("{name}.cfg")),
                 options: group.options.clone(),
-                tlc_properties: Vec::new(),
+                tlc_properties: group.tlc_properties.clone(),
                 expected: None,
                 workdir: None,
             });

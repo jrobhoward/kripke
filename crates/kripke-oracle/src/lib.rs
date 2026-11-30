@@ -24,6 +24,7 @@ pub mod outcome;
 pub mod run;
 pub mod tlc_output;
 pub mod trace;
+pub mod variants;
 
 pub use cache::{Cache, Record};
 pub use compare::{Comparison, Difference, compare, exact_trace, with_traces};
