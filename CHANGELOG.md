@@ -20,7 +20,8 @@ All notable changes are recorded here. The format follows
   operators, their folds and the TLC module's `:>`, `@@`, `ToString` and
   `SortSeq`, temporal properties through definitions with parameters,
   and specifications of two instances of a module beside them, one with
-  parameters, others in a `LET` and substituting an expression), and
+  parameters, others in a `LET` and substituting an expression; an
+  action's `ENABLED` in some invariants), and
   `scripts/random.sh` compares them with TLC, each difference against
   `corpus/random.txt`; the models with liveness have no `VIEW`, where TLC
   and kripke keep different steps (DESIGN.md, "Liveness").

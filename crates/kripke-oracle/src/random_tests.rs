@@ -147,3 +147,16 @@ fn write____instances____writes_each_module_beside_its_own() {
     assert!(dir.path().join("RN1I.tla").exists());
     assert!(dir.path().join("RN2.tla").exists());
 }
+
+#[test]
+fn specification____of_some_seeds____has_an_action_enabled_in_its_invariant() {
+    let modules: Vec<String> = (1..=20)
+        .map(|seed| specification(&format!("RS{seed}"), seed, false).0)
+        .collect();
+
+    let enabled = modules
+        .iter()
+        .filter(|m| m.contains("Inv == (ENABLED A"))
+        .count();
+    assert!(enabled > 0 && enabled < modules.len(), "{enabled}");
+}

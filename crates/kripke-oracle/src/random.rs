@@ -958,11 +958,19 @@ pub fn specification(name: &str, seed: u64, liveness: bool) -> (String, String) 
     }
     let spec: String = fair.iter().map(|f| format!(" /\\ {f}")).collect();
     let _ = writeln!(m, "Spec == Init /\\ [][Next]_vars{spec}");
-    let inv = if !liveness || g.rng.chance(0.3) {
+    let mut inv = if !liveness || g.rng.chance(0.3) {
         g.boolean(2)
     } else {
         "TRUE".to_owned()
     };
+    // Now and then an action's `ENABLED` in the invariant, drawn apart so
+    // that the models of the seeds stay as they were otherwise.
+    let mut enabled = Rng::new(seed ^ 0x656e_6162_6c65_6421);
+    if enabled.chance(0.3) {
+        let a = enabled.below(n);
+        let other = *enabled.pick(&["x # 3", "b", "y = {}", "Len(s) < 2"]);
+        inv = format!("(ENABLED A{a} \\/ {other}) /\\ ({inv})");
+    }
     let _ = writeln!(m, "Inv == {inv}");
     let mut config = "SPECIFICATION Spec\nINVARIANT Inv\n".to_owned();
     if liveness {
