@@ -36,6 +36,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `[]S` in a specification for a state predicate `S` is refused in
+  TLC's words, `TLC cannot handle the temporal formula`, with its exit
+  status 255.
 - The front end binds a `RECURSIVE` operator named in an `INSTANCE`'s
   substitution before its definition, as SANY does, and refuses `\mod`,
   which is no TLA+ operator, as SANY refuses it.

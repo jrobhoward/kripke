@@ -61,6 +61,8 @@ fn verdict_status(verdict: &Verdict) -> u8 {
         Verdict::TemporalPrefixViolated(_) => 12,
         // TLC's status for a false `Assert`.
         Verdict::Error(EvalError::AssertFailed { .. }) => 14,
+        // TLC's refusal of a temporal formula in the specification.
+        Verdict::Error(EvalError::CannotHandle { .. }) => 255,
         // TLC's "current state is not a legal state".
         Verdict::Error(EvalError::NotSpecified {
             which: "Initial", ..

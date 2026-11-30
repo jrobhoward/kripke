@@ -665,6 +665,8 @@ fn result(
             let line = format!("Error: {e}");
             let status = match e {
                 CheckError::Config(_) => EXIT_CONFIG,
+                // TLC's refusal of a temporal formula in the specification.
+                CheckError::Eval(EvalError::CannotHandle { .. }) => EXIT_SYSTEM,
                 // TLC's status for a specification without an action too.
                 CheckError::Eval(_) | CheckError::NoNext => EXIT_EVAL,
                 CheckError::NotStatePredicate { .. } => EXIT_SAFETY_EVAL,

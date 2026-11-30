@@ -350,6 +350,13 @@ pub enum EvalError {
         /// Where.
         loc: Option<Loc>,
     },
+    /// A temporal formula in the specification TLC refuses, in its words:
+    /// `[]S` for `S` of constant or state level.
+    #[error("TLC cannot handle the temporal formula {}", loc.as_ref().map_or_else(String::new, ToString::to_string))]
+    CannotHandle {
+        /// Where the formula is.
+        loc: Option<Loc>,
+    },
     /// A false `Assert`, with its second argument as TLC prints it.
     #[error("The first argument of Assert evaluated to FALSE; the second argument was:\n{shown}")]
     AssertFailed {

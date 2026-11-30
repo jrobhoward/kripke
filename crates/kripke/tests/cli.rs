@@ -3806,3 +3806,38 @@ fn kripke____recursive_operator_substituted_before_its_definition____is_bound() 
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(text.contains("No error has been found"), "{text}");
 }
+
+#[test]
+fn kripke____always_of_a_state_predicate_in_the_specification____is_refused_in_tlcs_words() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("A.tla"),
+        "---- MODULE A ----\nEXTENDS Naturals\nVARIABLE x\n\
+         Spec == x = 0 /\\ [][x' = x]_x /\\ [](x < 3)\n====\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("A.cfg"), "SPECIFICATION Spec\n").unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("A.cfg"))
+        .arg(dir.path().join("A.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (as its test Github525): its words, and 255.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains(
+            "Error: TLC cannot handle the temporal formula line 4, col 37 to line 4, col 41 \
+             of module A"
+        ),
+        "{text}"
+    );
+}

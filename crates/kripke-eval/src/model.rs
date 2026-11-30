@@ -902,11 +902,7 @@ impl Model {
                 // `[]S` for `S` of constant or state level, which TLC cannot
                 // handle in a specification either.
                 [Arg::Expr(s)] if s.level.is_some_and(|l| l <= Level::State) => {
-                    Err(*EvalError::unsupported(
-                        "[]S in the specification for S of constant or state level, which TLC \
-                         cannot handle",
-                        s.loc.as_ref(),
-                    ))
+                    Err(EvalError::CannotHandle { loc: s.loc.clone() })
                 }
                 // Any other `[]F` (`[]<>P`): a temporal formula with the
                 // fairness, as below.
