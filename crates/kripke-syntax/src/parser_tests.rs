@@ -60,6 +60,27 @@ fn parse____precedence____binds_tighter_operators_first() {
 }
 
 #[test]
+fn parse____infix_and_postfix_operators_applied_as_prefix_ones____are_their_applications() {
+    let got = body_expr("+(a, b) * 2 = ^+(c) /\\ -.(d) < -(e)");
+
+    assert_eq!(sx(&got), "(/\\ (= (* (+ a b) 2) (^+ c)) (< (- d) (- e)))");
+}
+
+#[test]
+fn parse____infix_operator_applied_to_one_argument____is_refused() {
+    let got = parse("---- MODULE M ----\nD == +(a)\n====\n");
+
+    assert!(got.is_err());
+}
+
+#[test]
+fn parse____operator_synonym_through_an_instance____has_its_canonical_name() {
+    let got = body_expr("F!<=(4, 6)");
+
+    assert_eq!(sx(&got), "F!\\leq(4 6)");
+}
+
+#[test]
 fn parse____junction_lists____end_at_their_column() {
     let got = body_expr("  /\\ a\n  /\\ \\/ b\n     \\/ c\n  /\\ d");
 

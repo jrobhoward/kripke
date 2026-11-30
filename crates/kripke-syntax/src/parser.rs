@@ -950,6 +950,35 @@ impl Parser {
             }
             return Ok(self.wrap(start, ExprKind::Prefix(op, at, Box::new(operand))));
         }
+        // An infix or postfix operator applied as a prefix one, `+(4, 6)`,
+        // `^+(4)`, `-.(4)`, as SANY reads it: the application of `4 + 6`,
+        // `4^+`, `-4`. Not `-`, the prefix minus above, and not a
+        // junction's bullet.
+        if let Tok::Op(op) = t
+            && (infix(op).is_some() || is_postfix(op) || op == "-.")
+            && self.op(1, "(")
+        {
+            let at = self.span_from(self.pos);
+            self.pos += 2;
+            let mut args = self.fenced(|p| p.items(")"))?;
+            let want = if infix(op).is_some() { 2 } else { 1 };
+            if args.len() != want {
+                return self.err(format!(
+                    "the operator {op} applied to {} arguments",
+                    args.len()
+                ));
+            }
+            let last = args.pop();
+            let kind = match (args.pop(), last) {
+                (Some(left), Some(right)) => {
+                    ExprKind::Infix(op, at, Box::new(left), Box::new(right))
+                }
+                (None, Some(arg)) if op == "-." => ExprKind::Prefix("-", at, Box::new(arg)),
+                (None, Some(arg)) => ExprKind::Postfix(op, at, Box::new(arg)),
+                _ => return self.err(format!("the operator {op} applied to no arguments")),
+            };
+            return Ok(self.wrap(start, kind));
+        }
         self.primary()
     }
 
@@ -1106,7 +1135,8 @@ impl Parser {
                 Some(Tok::Ident(s)) => s,
                 // `Inv!2`: a subexpression by its place.
                 Some(Tok::Number(s)) if !segments.is_empty() => s,
-                Some(Tok::Op(o)) if !segments.is_empty() => o.to_owned(),
+                // `F!<=(4, 6)`: an operator by its canonical name.
+                Some(Tok::Op(o)) if !segments.is_empty() => canonical(o).to_owned(),
                 _ => return self.err(format!("expected a name, found {}", self.found())),
             };
             self.pos += 1;
