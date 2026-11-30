@@ -593,13 +593,107 @@ impl Parse {
         for dependency in extended.into_iter().chain(instantiated) {
             self.analyze(modules, Some(dependency), dependencies, analyzed, order)?;
         }
-        for token in modules.tokens(name.as_deref())? {
-            if token.kind == Kind::String {
-                order.intern(&token.text);
-            }
+        let tokens = modules.tokens(name.as_deref())?;
+        for token in analysis_order(&tokens) {
+            order.intern(&token.text);
         }
         Ok(())
     }
+}
+
+/// A module's string literals in the order SANY's semantic analysis meets
+/// them: as written, but in a set map `{e : x \in S}` the bounds before
+/// `e`, as SANY analyzes the bound sets first.
+fn analysis_order(tokens: &[Token]) -> Vec<&Token> {
+    let mut out = Vec::new();
+    strings_in(tokens, 0, tokens.len(), &mut out);
+    out
+}
+
+fn strings_in<'t>(tokens: &'t [Token], start: usize, end: usize, out: &mut Vec<&'t Token>) {
+    let mut i = start;
+    while i < end {
+        let token = &tokens[i];
+        if token.kind != Kind::String && token.text == "{" {
+            let close = closing(tokens, i, end);
+            match map_colon(tokens, i + 1, close) {
+                Some(colon) => {
+                    strings_in(tokens, colon + 1, close, out);
+                    strings_in(tokens, i + 1, colon, out);
+                }
+                None => strings_in(tokens, i + 1, close, out),
+            }
+            i = close + 1;
+            continue;
+        }
+        if token.kind == Kind::String {
+            out.push(token);
+        }
+        i += 1;
+    }
+}
+
+fn opens(token: &Token) -> bool {
+    token.kind != Kind::String && matches!(token.text.as_str(), "{" | "(" | "[" | "<<")
+}
+
+fn closes(token: &Token) -> bool {
+    token.kind != Kind::String
+        && (matches!(token.text.as_str(), "}" | ")" | "]" | ">>")
+            || token.text.starts_with("]_")
+            || token.text.starts_with(">>_"))
+}
+
+/// The index of the bracket that closes the one at `open`, or `end`.
+fn closing(tokens: &[Token], open: usize, end: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, token) in tokens.iter().enumerate().take(end).skip(open) {
+        if opens(token) {
+            depth += 1;
+        } else if closes(token) {
+            depth -= 1;
+            if depth == 0 {
+                return i;
+            }
+        }
+    }
+    end
+}
+
+/// In the braces' contents `start..end`, the colon of a set map `{e : x
+/// \in S}`: the first at their level that no quantifier or `CHOOSE` there
+/// takes, when what is before it is not a bound (`{x \in S : P}`, a
+/// filter, is analyzed as written).
+fn map_colon(tokens: &[Token], start: usize, end: usize) -> Option<usize> {
+    let (mut depth, mut binders, mut colon) = (0usize, 0usize, None);
+    for (i, token) in tokens.iter().enumerate().take(end).skip(start) {
+        if opens(token) {
+            depth += 1;
+        } else if closes(token) {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 && token.kind != Kind::String {
+            match token.text.as_str() {
+                "\\A" | "\\E" | "\\AA" | "\\EE" | "CHOOSE" => binders += 1,
+                ":" if binders > 0 => binders -= 1,
+                ":" => {
+                    colon = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    let colon = colon?;
+    let first = tokens.get(start)?;
+    let bound = if first.kind == Kind::Identifier {
+        tokens.get(start + 1).is_some_and(|t| t.text == "\\in")
+    } else if first.text == "<<" {
+        let close = closing(tokens, start, colon);
+        tokens.get(close + 1).is_some_and(|t| t.text == "\\in")
+    } else {
+        false
+    };
+    (!bound).then_some(colon)
 }
 
 #[cfg(test)]

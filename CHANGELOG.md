@@ -23,6 +23,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Strings written in a set map `{e : x \in S}` are ordered as TLC orders
+  them, those of its bounds before those of `e`, as SANY analyzes them:
+  a set of strings (or of values holding them) could be printed and
+  compared in another order than TLC's.
 - A `LET` definition in an assumption or a constant is evaluated once, as
   in a state, where it was evaluated at each use: CommunityModules'
   `ConnectionsIn` (Warshall's algorithm) went from exponential to linear in

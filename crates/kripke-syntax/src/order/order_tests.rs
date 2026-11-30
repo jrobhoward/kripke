@@ -135,3 +135,17 @@ fn tokenize____any_bytes_in_a_module____never_panics_and_keeps_order() {
         assert!(places.windows(2).all(|w| w[0] <= w[1]), "{places:?}");
     }
 }
+
+#[test]
+fn tlc_string_order____set_map____ranks_its_bounds_before_its_expression() {
+    // TLC 2026.02.28 orders these "pp" < "rr" < "qq" < "tt" < "uu": a set
+    // map's bound sets are analyzed before its expression, a filter's and
+    // anything else's as written.
+    let module = "---- MODULE M ----\nA == {\"qq\" : v \\in {\"pp\", \"rr\"}}\n\
+                  B == {x \\in {\"tt\"} : x # \"uu\"}\n====\n";
+
+    let order = tlc_string_order(module, &[], &mut no_modules).unwrap();
+
+    let ranks = ["pp", "rr", "qq", "tt", "uu"].map(|t| position(&order, t));
+    assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+}
