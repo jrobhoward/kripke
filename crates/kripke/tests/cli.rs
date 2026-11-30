@@ -4083,3 +4083,49 @@ fn kripke____always_of_a_state_predicate_through_definitions____is_named_as_tlc_
         );
     }
 }
+
+#[test]
+fn kripke____fairness_action_leaving_a_variable_of_its_subscript____fails_as_tlc_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("F.tla"),
+        "---- MODULE F ----\nEXTENDS Naturals\nVARIABLES x, z\nvars == <<x, z>>\n\
+         Init == x = 0 /\\ z = 0\nUp == x < 2 /\\ x' = x + 1\n\
+         Next == Up /\\ UNCHANGED z\nSpec == Init /\\ [][Next]_vars /\\ WF_vars(Up)\n\
+         Live == <>(x = 2)\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("F.cfg"),
+        "SPECIFICATION Spec\nPROPERTY Live\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("F.cfg"))
+        .arg(dir.path().join("F.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28: its error for `Up`, which leaves `z'` without a
+    // value, met where the initial state goes into the behavior graph,
+    // after its successor is queued; 255.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains(
+            "does not specify the primed value of the variable z occurring in the state formula v."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("2 states generated, 2 distinct states found, 1 states left on queue."),
+        "{text}"
+    );
+}

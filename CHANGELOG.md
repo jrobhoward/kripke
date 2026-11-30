@@ -43,6 +43,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A fairness action that leaves a variable of its subscript without a
+  value (`WF_vars(A)`, `A` not giving `z'`) is TLC's error, not an action
+  that may change it; and an error in the liveness check's evaluation of
+  a state comes after its successors are counted and queued, as in TLC.
 - A set filter over a value that is no set (`{v \in TRUE : v}`) is kept
   as a description, as TLC keeps it, failing only where it is listed or
   tested (`{} \subseteq` it holds); `SelectSeq`'s operator giving no

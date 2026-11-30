@@ -288,8 +288,21 @@ impl Model {
             match self.changes(vars, env, ctx) {
                 Ok(false) => Ok(()),
                 Ok(true) => Err(EvalError::found()),
-                Err(e) if matches!(*e, EvalError::Unassigned { .. }) => Err(EvalError::found()),
-                Err(e) => Err(e),
+                // A variable of `v` the action leaves without a value: TLC's
+                // error (`TLC_STATE_NOT_COMPLETELY_SPECIFIED_LIVE`), where
+                // TLA+ would let it change.
+                Err(e) => match *e {
+                    EvalError::Unassigned { variable, loc, .. } => Err(EvalError::raised(
+                        format!(
+                            "The action formula A appearing in a WF_v(A) or SF_v(A) operator does \
+                             not specify the primed value of the variable {variable} occurring in \
+                             the state formula v."
+                        ),
+                        loc.as_ref(),
+                        Raised::Evaluator,
+                    )),
+                    other => Err(Box::new(other)),
+                },
             }
         });
         crate::tlc::set_enabled_mark(entered);

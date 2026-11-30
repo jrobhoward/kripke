@@ -241,8 +241,10 @@ pub(super) enum Expanded {
     /// Its expansion failed before any successor was found.
     Failed(EvalError, LiveToo),
     /// Its steps in the behavior graph failed to evaluate: an error of
-    /// the liveness check, which TLC reports apart.
-    LiveFailed(EvalError, Vec<Succ>),
+    /// the liveness check, which TLC reports apart, after its successors
+    /// (and their rows) are counted and queued, as TLC's worker adds a
+    /// state to the behavior graph once its successors are.
+    LiveFailed(EvalError, Vec<Succ>, Vec<u8>),
 }
 
 impl Expanded {
@@ -264,10 +266,13 @@ impl Expanded {
                     .and_then(|(start, end)| rows.get(start as usize..end as usize));
                 Some((s, row))
             }
-            // Its successors' invariants may be another state's
-            // successors' too ([`Claims`]): no row, the state stops the
-            // search.
-            Self::LiveFailed(_, succs) => Some((succs.get(j)?, None)),
+            Self::LiveFailed(_, succs, rows) => {
+                let s = succs.get(j)?;
+                let row = s
+                    .row
+                    .and_then(|(start, end)| rows.get(start as usize..end as usize));
+                Some((s, row))
+            }
             Self::Failed(..) => None,
         }
     }
@@ -633,7 +638,7 @@ where
             set_counts(None);
             match steps {
                 Ok(steps) => Some(Box::new(steps)),
-                Err(e) => return Expanded::LiveFailed(e, succs),
+                Err(e) => return Expanded::LiveFailed(e, succs, rows),
             }
         }
     };

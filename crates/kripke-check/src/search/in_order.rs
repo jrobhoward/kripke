@@ -243,7 +243,7 @@ impl InOrder<'_, '_> {
                     break 'states;
                 }
             }
-            if let Some(stop) = stop_after(i, failed_after.as_deref(), &exits) {
+            if let Some(stop) = stop_after(i, ex, failed_after.as_deref(), &exits) {
                 early = Some(stop);
                 break;
             }
@@ -444,20 +444,25 @@ impl InOrder<'_, '_> {
 fn successors_of(ex: &Expanded, i: usize) -> Result<(&[Succ], &FailedAfter), Early> {
     match ex {
         Expanded::Failed(e, live) => Err(Early::Failed(i, e.clone(), *live)),
-        Expanded::LiveFailed(e, _) => Err(Early::Live(i, e.clone())),
+        Expanded::LiveFailed(_, succs, _) => Ok((succs, &None)),
         Expanded::Successors(succs, .., failed_after) => Ok((succs, failed_after)),
     }
 }
 
 /// What stops the search after state `i`'s successors: an error met after
-/// them, or `TLCSet("exit", TRUE)` in its expansion.
+/// them, its steps failing in the behavior graph, or `TLCSet("exit",
+/// TRUE)` in its expansion.
 fn stop_after(
     i: usize,
+    ex: &Expanded,
     failed_after: Option<&(EvalError, LiveToo)>,
     exits: &[bool],
 ) -> Option<Early> {
     match failed_after {
         Some((e, live)) => Some(Early::Failed(i, e.clone(), *live)),
+        // The state's steps failed in the behavior graph: after its
+        // successors, as TLC's worker meets it.
+        None if let Expanded::LiveFailed(e, ..) = ex => Some(Early::Live(i, e.clone())),
         None => exits
             .get(i)
             .copied()
