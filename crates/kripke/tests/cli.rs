@@ -3736,3 +3736,37 @@ fn kripke____parametrized_instance_as_the_specification____is_checked() {
         "{text}"
     );
 }
+
+#[test]
+fn kripke____operator_symbols_replaced_in_the_configuration____are_bound_as_tlc_binds_them() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("O.tla"),
+        "---- MODULE O ----\nEXTENDS Naturals, Sequences\nCONSTANT _++_, Plus(_, _)\n\
+         PlusPlus(a, b) == <<a, b>>\nASSUME 2 ++ 4 = <<2, 4>>\nASSUME Plus(2, 4) = 6\n\
+         ASSUME 1 \\o 2 = 3\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("O.cfg"),
+        "CONSTANT\n  ++ <- PlusPlus\n  Plus <- +\n  \\o <- +\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("O.cfg"))
+        .arg(dir.path().join("O.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (as its test30): every assumption holds.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("No error has been found"), "{text}");
+}

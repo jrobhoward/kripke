@@ -1,10 +1,10 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 317 give TLC's verdict, violated name, distinct states, depth and,
+# module of their name, 319 give TLC's verdict, violated name, distinct states, depth and,
 # for a safety violation, counterexample state by state (2026-11-30, one worker, 30 s each,
 # CommunityModules on both paths, a machine shared with other runs), 10 are not compared
-# because TLC or kripke passes the 30 s, and the 99 below differ, but where TLC's draw gives its counts (Github648) or a loaded
+# because TLC or kripke passes the 30 s, and the 97 below differ, but where TLC's draw gives its counts (Github648) or a loaded
 # machine stops kripke at 30 s before memory ends (ModuleSemanticsAssume,
 # RandomSubsetSetOfFcns, then not compared). The script fails on a model that differs and is
 # not listed here, and on one listed here that no longer differs.
@@ -122,14 +122,11 @@ TLCGetNonDeterminism DIFFERENT
 Test2 DIFFERENT
 simulation.NQSpec.MC DIFFERENT
 
-# TLA+ the front end does not read: steps and facts of proofs in forms it does not skip; and, in
-# a configuration, an operator symbol replaced (`++ <- PlusPlus`).
+# TLA+ the front end does not read: steps and facts of proofs in forms it does not skip.
 suite.test203 DIFFERENT
 suite.test206 DIFFERENT
 suite.test209 DIFFERENT
 suite.test219 DIFFERENT
-suite.test30 DIFFERENT
-suite.test999 DIFFERENT
 
 # A module SANY refuses and kripke's front end reads (ROADMAP P1, "the rest of SANY's semantic
 # checks"), or a configuration TLC refuses before the search by evaluating a constant's

@@ -36,6 +36,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A configuration names an operator by its symbol or backslash name
+  (`++ <- PlusPlus`, `Plus <- +`, `\o <- +`), as TLC's does, where
+  kripke refused the character.
 - The front end reads an infix or postfix operator applied as a prefix
   one (`+(4, 6)`, `^+(4)`, `-.(4)`), as SANY does, and an operator's
   synonym through an instance (`F!<=(4, 6)`).

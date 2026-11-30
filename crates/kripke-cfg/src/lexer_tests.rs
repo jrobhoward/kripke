@@ -137,3 +137,51 @@ fn lex____positions____count_lines_and_columns_from_one() {
     assert_eq!(got[0].pos, Pos { line: 1, column: 1 });
     assert_eq!(got[1].pos, Pos { line: 2, column: 3 });
 }
+
+#[test]
+fn lex____operator_symbols_and_backslash_names____are_names() {
+    let text = "++ <- PlusPlus\nPlus <- +\n\\o <- +\nx<-y\n::= <- A";
+
+    let got = toks(text);
+
+    let arrow = Tok::Punct(Punct::LeftArrow);
+    assert_eq!(
+        got,
+        vec![
+            ident("++"),
+            arrow.clone(),
+            ident("PlusPlus"),
+            ident("Plus"),
+            arrow.clone(),
+            ident("+"),
+            ident("\\o"),
+            arrow.clone(),
+            ident("+"),
+            ident("x"),
+            arrow.clone(),
+            ident("y"),
+            ident("::="),
+            arrow,
+            ident("A"),
+        ]
+    );
+}
+
+#[test]
+fn lex____equals_sign_and_bang____stay_punctuation() {
+    let text = "N = 3 M!x";
+
+    let got = toks(text);
+
+    assert_eq!(
+        got,
+        vec![
+            ident("N"),
+            Tok::Punct(Punct::Eq),
+            Tok::Number("3".to_owned()),
+            ident("M"),
+            Tok::Punct(Punct::Bang),
+            ident("x"),
+        ]
+    );
+}

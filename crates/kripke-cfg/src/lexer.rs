@@ -3,7 +3,9 @@
 //! TLC reads configuration files with the TLA+ lexer, so comments are TLA+
 //! comments: `\*` to the end of the line, and `(* ... *)`, which nest.
 //! Identifiers are runs of letters, digits and underscores with at least
-//! one letter or underscore; a run of digits alone is a number.
+//! one letter or underscore; a run of digits alone is a number. An
+//! operator's symbol (`++`) or backslash name (`\\o`) is a name too, for a
+//! replacement (`++ <- PlusPlus`).
 
 use crate::config::Pos;
 use crate::error::CfgError;
@@ -109,6 +111,35 @@ fn is_word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+fn is_symbol_char(c: char) -> bool {
+    "+-*/^<>=|&$%#@!~.:?".contains(c)
+}
+
+/// TLA+'s operator symbols a configuration may name (TLC reads it with
+/// the TLA+ lexer). Not `=` and `<-`, the configuration's own, nor `!` and
+/// `-`: an instance's separator, and the minus TLC fails on in a value.
+const SYMBOLS: [&str; 41] = [
+    "+", "*", "/", "^", "<", ">", "..", "...", "|", "||", "&", "&&", "$", "$$", "??", "%%", "##",
+    "++", "--", "**", "//", "^^", "@@", "!!", "|-", "|=", "-|", "=|", "<:", ":>", ":=", "::=",
+    "<=", "=<", ">=", "%", "#", "/=", "^+", "^*", "^#",
+];
+
+/// The length of the operator symbol at the front of `chars`: the
+/// longest run of symbol characters that is one.
+fn symbol_ahead(chars: &Chars<'_>) -> Option<usize> {
+    let run: String = chars
+        .rest
+        .clone()
+        .take_while(|&c| is_symbol_char(c))
+        .collect();
+    if run.starts_with("<-") {
+        return None;
+    }
+    (1..=run.len())
+        .rev()
+        .find(|&n| SYMBOLS.contains(&&run[..n]))
+}
+
 /// The tokens of `text`, comments and white space dropped.
 pub(crate) fn lex(text: &str) -> Result<Vec<Token>, CfgError> {
     let mut chars = Chars::new(text);
@@ -129,6 +160,29 @@ pub(crate) fn lex(text: &str) -> Result<Vec<Token>, CfgError> {
                 tok: word(&mut chars),
                 pos,
             }),
+            // `\o`, `\prec`: an operator named by a backslash and letters.
+            '\\' if chars.peek_second().is_some_and(|c| c.is_ascii_alphabetic()) => {
+                chars.bump();
+                let Tok::Ident(name) = word(&mut chars) else {
+                    return Err(CfgError::UnexpectedChar { pos, found: '\\' });
+                };
+                tokens.push(Token {
+                    tok: Tok::Ident(format!("\\{name}")),
+                    pos,
+                });
+            }
+            // `++ <- PlusPlus`, `Plus <- +`: an operator symbol as a name.
+            c if is_symbol_char(c) && symbol_ahead(&chars).is_some() => {
+                let len = symbol_ahead(&chars).unwrap_or(0);
+                let mut name = String::new();
+                for _ in 0..len {
+                    name.extend(chars.bump());
+                }
+                tokens.push(Token {
+                    tok: Tok::Ident(name),
+                    pos,
+                });
+            }
             '<' if chars.peek_second() == Some('-') => {
                 chars.bump();
                 chars.bump();
