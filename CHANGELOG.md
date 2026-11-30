@@ -23,6 +23,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An error of TLC's evaluator in an action property exits with TLC's 75,
+  not 255 (255 stays for a standard module's operator), and `[A]_e` and
+  `<A>_e` leave `e` unevaluated when `A` decides, as TLC does.
+- A value that is no boolean where one is needed (an invariant, a
+  constraint, a quantifier's or `CHOOSE`'s body, a set filter, the
+  initial predicate and next-state action, `[A]_e`), and membership in a
+  value that is no set, are reported in TLC's words.
 - An `ASSUME` whose value is not a boolean is reported as TLC reports it,
   an assumption it failed to evaluate (`TLC expected a boolean value`),
   and not as a false one.

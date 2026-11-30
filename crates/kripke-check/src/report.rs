@@ -17,12 +17,13 @@ use crate::search::{ErrorIn, LassoEnd, Outcome, Progress, SimProgress, Simulatio
 pub fn exit_status(outcome: &Outcome) -> u8 {
     match (&outcome.verdict, &outcome.error_in) {
         // TLC's `FAILURE_SAFETY_EVAL` for an invariant that fails to
-        // evaluate past the initial states (a false `Assert` too), its
-        // `ERROR` for an action property, where a false `Assert` keeps its
-        // 14 (TLC 2026.02.28, probed).
+        // evaluate past the initial states (a false `Assert` too), and for
+        // an action property 255 where a standard module's operator fails,
+        // a false `Assert` keeping its 14 and an error of TLC's evaluator
+        // its 75 (TLC 2026.02.28, probed).
         (Verdict::Error(_), Some(ErrorIn::Invariant { initial: false, .. })) => 76,
         (Verdict::Error(e), Some(ErrorIn::ActionProperty(_)))
-            if !matches!(e, EvalError::AssertFailed { .. }) =>
+            if !matches!(e, EvalError::AssertFailed { .. }) && !e.by_evaluator() =>
         {
             255
         }

@@ -133,7 +133,10 @@ const FAILS: &[(&str, &str)] = &[
         "{1, \"a\"} = {}",
         "attempted to compare integer with string",
     ),
-    ("3 \\in 4", "attempted to compare set with integer"),
+    (
+        "3 \\in 4",
+        "Attempted to check if the value:\n3\nis an element of the integer 4",
+    ),
     // Membership across kinds (TLC: "Attempted to check if the value:
     // \"a\" is an element of Nat" and the like); a union tests its finite
     // operand first, an intersection lists it.

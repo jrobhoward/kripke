@@ -698,14 +698,20 @@ impl Model {
     ) -> Result<bool, Fail> {
         match self.eval(e, env, ctx)? {
             Value::Bool(b) => Ok(b),
-            other => Err(EvalError::eval(
-                format!(
-                    "expected a boolean, found the {} {}",
-                    other.kind(),
-                    other.show(&self.symbols)
-                ),
-                e.loc.as_ref(),
-            )),
+            // TLC's words, with the expression's semantic node: a numeral
+            // as itself, anything else as its place.
+            _ => {
+                let node = match (&e.kind, e.loc.as_ref()) {
+                    (ExprKind::Num(n), _) => n.to_string(),
+                    (_, Some(at)) => at.to_string(),
+                    (_, None) => String::new(),
+                };
+                Err(EvalError::raised(
+                    format!("TLC expected a boolean value, but did not find one. {node}"),
+                    None,
+                    Raised::Evaluator,
+                ))
+            }
         }
     }
 
@@ -803,6 +809,56 @@ impl Model {
         ctx: Ctx<'_, 'v>,
     ) -> Result<bool, Fail> {
         self.eval_bool(arg_expr(arg)?, env, ctx)
+    }
+
+    /// The body of a quantifier or `CHOOSE` as a boolean, TLC's error for
+    /// one that is no boolean naming the whole expression (`at`).
+    fn body_bool<'a, 'v>(
+        &'a self,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        at: Option<&Loc>,
+    ) -> Result<bool, Fail> {
+        match self.arg_value(body, env, ctx)? {
+            Value::Bool(b) => Ok(b),
+            _ => Err(EvalError::raised(
+                format!(
+                    "TLC expected a boolean value, but did not find one. {}",
+                    at.map(ToString::to_string).unwrap_or_default()
+                ),
+                None,
+                Raised::Evaluator,
+            )),
+        }
+    }
+
+    /// A set filter's predicate as a boolean, in TLC's words for one that
+    /// is no boolean, with its semantic node (a numeral as itself).
+    fn filter_bool<'a, 'v>(
+        &'a self,
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+    ) -> Result<bool, Fail> {
+        let value = self.arg_value(body, env, ctx)?;
+        if let Value::Bool(b) = value {
+            return Ok(b);
+        }
+        let e = arg_expr(body)?;
+        let node = match (&e.kind, e.loc.as_ref()) {
+            (ExprKind::Num(n), _) => n.to_string(),
+            (_, Some(at)) => at.to_string(),
+            (_, None) => String::new(),
+        };
+        Err(EvalError::raised(
+            format!(
+                "Attempted to evaluate an expression of form {{x \\in S : P(x)}} when P was {}.\n{node}",
+                a_kind(&value)
+            ),
+            None,
+            Raised::Evaluator,
+        ))
     }
 
     pub(crate) fn arg_value<'a, 'v>(
@@ -1119,6 +1175,24 @@ impl Model {
     /// making the set: `elem \in S`, then `P` of `elem`. `set` is looked
     /// through labels, `LET`s and definitions (`<<s, t>> \in TC1(R)`);
     /// `None` when it is not such a filter.
+    /// TLC's error for `elem \\in v` where `v` is no set, in the words of
+    /// its value classes; kripke's tuples take a tuple's, functions on
+    /// `1..n` among them, which TLC words as functions.
+    fn member_of_non_set(&self, elem: &Value<'_>, v: &Value<'_>, loc: Option<&Loc>) -> Fail {
+        let (elem_shown, shown) = (self.show_value(elem), self.show_value(v));
+        let message = match v {
+            Value::Tuple(_) => "Attempted to check set membership in a tuple value.".to_owned(),
+            Value::Record(_) => {
+                format!("Attempted to check if element:\n{elem_shown}\nis in the record:\n{shown}")
+            }
+            _ => format!(
+                "Attempted to check if the value:\n{elem_shown}\nis an element of the {} {shown}",
+                v.kind()
+            ),
+        };
+        EvalError::raised(message, loc, Raised::Evaluator)
+    }
+
     fn filter_member<'a, 'v>(
         &'a self,
         set: &'a Expr,
@@ -3116,6 +3190,7 @@ impl Model {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn quantifier<'a, 'v>(
         &'a self,
         bounds: &'a [Bound],
@@ -3123,9 +3198,10 @@ impl Model {
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
         exists: bool,
+        at: Option<&Loc>,
     ) -> Result<bool, Fail> {
         let mut decide = |inner: Env<'_, 'a, 'v>, _: &[Value<'v>]| {
-            Ok(if self.arg_bool(body, inner, ctx)? == exists {
+            Ok(if self.body_bool(body, inner, ctx, at)? == exists {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -3671,7 +3747,11 @@ impl Model {
                 let found = match self.filter_member(arg_expr(set)?, &elem, env, ctx)? {
                     Some(found) => found,
                     None => {
-                        contains(&value(1)?, &elem, arena).map_err(|e| EvalError::value(&e, loc))?
+                        let set = value(1)?;
+                        if !set.is_set() {
+                            return Err(self.member_of_non_set(&elem, &set, loc));
+                        }
+                        contains(&set, &elem, arena).map_err(|e| EvalError::value(&e, loc))?
                     }
                 };
                 Ok(Value::Bool(found == (b == BuiltIn::In)))
@@ -3747,12 +3827,6 @@ impl Model {
                 .get(i)
                 .ok_or_else(|| EvalError::eval("internal: missing operand", loc))?;
             self.arg_value(a, env, ctx)
-        };
-        let boolean = |i: usize| -> Result<bool, Fail> {
-            let a = args
-                .get(i)
-                .ok_or_else(|| EvalError::eval("internal: missing operand", loc))?;
-            self.arg_bool(a, env, ctx)
         };
         let vexp = |r: Result<bool, kripke_value::ValueError>| {
             r.map(Value::Bool).map_err(|e| EvalError::value(&e, loc))
@@ -3855,7 +3929,25 @@ impl Model {
                 vexp(tlc_eq(&now, &then, arena))?
             }
             BuiltIn::SquareAct | BuiltIn::AngleAct => {
-                let action = boolean(0)?;
+                // As TLC's evaluator: its words for an `A` that is no
+                // boolean, and `e` left unevaluated when `A` decides.
+                let square = b == BuiltIn::SquareAct;
+                let action = match value(0)? {
+                    Value::Bool(x) => x,
+                    _ => {
+                        let form = if square { "[A]_e" } else { "<A>_e" };
+                        return Err(EvalError::raised(
+                            format!(
+                                "Attempted to evaluate an expression of form {form}, but A was not a boolean."
+                            ),
+                            loc,
+                            Raised::EvaluatorAt,
+                        ));
+                    }
+                };
+                if action == square {
+                    return Ok(Value::Bool(action));
+                }
                 let a = args
                     .get(1)
                     .ok_or_else(|| EvalError::eval("internal: missing operand", loc))?;
@@ -3870,17 +3962,21 @@ impl Model {
                 )?;
                 let unchanged =
                     tlc_eq(&now, &then, arena).map_err(|e| EvalError::value(&e, loc))?;
-                Value::Bool(if b == BuiltIn::SquareAct {
-                    action || unchanged
-                } else {
-                    action && !unchanged
-                })
+                // `A` FALSE under `[A]_e`, TRUE under `<A>_e`.
+                Value::Bool(if square { unchanged } else { !unchanged })
             }
             BuiltIn::BoundedExists | BuiltIn::BoundedForall => {
                 let body = args
                     .first()
                     .ok_or_else(|| EvalError::eval("internal: missing body", loc))?;
-                Value::Bool(self.quantifier(bounds, body, env, ctx, b == BuiltIn::BoundedExists)?)
+                Value::Bool(self.quantifier(
+                    bounds,
+                    body,
+                    env,
+                    ctx,
+                    b == BuiltIn::BoundedExists,
+                    loc,
+                )?)
             }
             BuiltIn::BoundedChoose => {
                 let body = args
@@ -3890,7 +3986,7 @@ impl Model {
                     return Err(EvalError::unsupported("CHOOSE over several bounds", loc));
                 };
                 let mut pick = |inner: Env<'_, 'a, 'v>, values: &[Value<'v>]| {
-                    Ok(if self.arg_bool(body, inner, ctx)? {
+                    Ok(if self.body_bool(body, inner, ctx, loc)? {
                         ControlFlow::Break(if bound.tuple {
                             Value::Tuple(arena.alloc_slice_copy(values))
                         } else {
@@ -3979,7 +4075,7 @@ impl Model {
                     let mark = env.mark();
                     let held = self
                         .bind_pattern(bound, item, env)
-                        .and_then(|inner| self.arg_bool(body, inner, ctx));
+                        .and_then(|inner| self.filter_bool(body, inner, ctx));
                     env.end(mark);
                     if held? {
                         out.push(item);

@@ -588,7 +588,7 @@ impl Model {
         // there gives the state once (`\A m \in S : P \/ Q` after the
         // assignments, once, not once for each true disjunct of each `m`).
         if !part.is_empty() && part.iter().all(Option::is_some) {
-            return if self.eval_bool(e, env, Self::ctx(mode, part))? {
+            return if self.walk_bool(e, env, mode, part, true)? {
                 k(part)
             } else {
                 Ok(())
@@ -813,11 +813,53 @@ impl Model {
             },
             _ => {}
         }
-        if self.eval_bool(e, env, Self::ctx(mode, part))? {
+        if self.walk_bool(e, env, mode, part, false)? {
             k(part)
         } else {
             Ok(())
         }
+    }
+
+    /// An expression the walk evaluates rather than walks, with TLC's
+    /// words for one that is no boolean: those of its `getInitStates` and
+    /// `getNextStates` for a literal reached by the walk, those of its
+    /// evaluation of an operator's application or of what is left once
+    /// every variable has its value (`assigned`) otherwise, each with the
+    /// semantic node (a numeral as itself, anything else as its place).
+    fn walk_bool<'a, 'v>(
+        &'a self,
+        e: &'a Expr,
+        env: Env<'_, 'a, 'v>,
+        mode: Mode<'_, 'v>,
+        part: &Partial<'v>,
+        assigned: bool,
+    ) -> Result<bool, Fail> {
+        let value = self.eval(e, env, Self::ctx(mode, part))?;
+        if let Value::Bool(b) = value {
+            return Ok(b);
+        }
+        let node = match (&e.kind, e.loc.as_ref()) {
+            (ExprKind::Num(n), _) => n.to_string(),
+            (_, Some(at)) => at.to_string(),
+            (_, None) => String::new(),
+        };
+        let (relation, states) = match mode {
+            Mode::Init => ("init", "initial states"),
+            Mode::Next(_) => ("next", "next states"),
+        };
+        let literal = matches!(
+            e.kind,
+            ExprKind::Num(_) | ExprKind::Str(_) | ExprKind::Decimal { .. }
+        );
+        let message = if literal && !assigned {
+            format!("The {relation} state relation is not a boolean expression.\n{node}")
+        } else {
+            format!(
+                "In computing {states}, TLC expected a boolean expression,\nbut instead found {}.\n{node}",
+                self.show_value(&value)
+            )
+        };
+        Err(EvalError::raised(message, None, Raised::Evaluator))
     }
 
     /// `\E` (each binding in turn) or `\A` (the conjunction of the
