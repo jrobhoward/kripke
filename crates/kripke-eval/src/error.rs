@@ -426,7 +426,10 @@ impl EvalError {
     #[cold]
     #[inline(never)]
     pub(crate) fn value(error: &ValueError, loc: Option<&Loc>) -> Fail {
-        Self::eval(error, loc)
+        // TLC raises these from its values (comparisons across kinds,
+        // membership, sets it cannot list or count) as Java runtime
+        // exceptions, as its evaluator raises its own.
+        Self::raised(error, loc, Raised::Evaluator)
     }
 }
 

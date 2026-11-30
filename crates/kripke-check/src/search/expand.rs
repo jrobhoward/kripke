@@ -372,7 +372,7 @@ pub(super) fn eval_value_error(e: &kripke_value::ValueError) -> EvalError {
     EvalError::Eval {
         message: e.to_string(),
         loc: None,
-        by: kripke_eval::Raised::Operator,
+        by: kripke_eval::Raised::Evaluator,
     }
 }
 
