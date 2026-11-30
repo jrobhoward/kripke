@@ -29,6 +29,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `=` and `#` of a record and a function that is no record (a non-empty
+  tuple, a function on numbers) fail whatever their sizes, as TLC's
+  `RecordValue.equals` does; kripke answered FALSE when the sizes differed.
 - The progress line before the liveness check groups its counts' digits
   as TLC prints them (`89,224 states generated`).
 - An error in one of a state's actions comes after the successors of the

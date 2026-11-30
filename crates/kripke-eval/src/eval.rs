@@ -29,7 +29,7 @@ use std::fmt;
 use kripke_value::{
     BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Symbol, Value,
     ValueError, Values, cardinality, contains, elements, elements_in_tlc_order,
-    for_each_combination, tlc_cmp, tlc_eq, try_sort,
+    for_each_combination, tlc_cmp, tlc_eq, tlc_equals, try_sort,
 };
 
 use crate::error::{EvalError, Fail, Raised};
@@ -3802,8 +3802,8 @@ impl Model {
             // SANY's wrapper around a theorem's or assumption's statement
             // used as an expression (`QuorumNonEmpty!:`): its operand.
             BuiltIn::Nop => value(0),
-            BuiltIn::Eq => vexp(tlc_eq(&value(0)?, &value(1)?, arena)),
-            BuiltIn::Neq => vexp(tlc_eq(&value(0)?, &value(1)?, arena).map(|x| !x)),
+            BuiltIn::Eq => vexp(tlc_equals(&value(0)?, &value(1)?, arena)),
+            BuiltIn::Neq => vexp(tlc_equals(&value(0)?, &value(1)?, arena).map(|x| !x)),
             BuiltIn::In | BuiltIn::NotIn => {
                 let elem = value(0)?;
                 let set = args

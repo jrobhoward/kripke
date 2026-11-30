@@ -160,4 +160,7 @@ ASSUME Len(<<SUBSET 3>>) = 1
 ASSUME 1 \in {1} \cup 3
 ASSUME Len(<<{1} \cup 3>>) = 1 /\ Len(<<3 \ {1}>>) = 1
 ASSUME ({} \cap 3) = {} /\ ({} \ 3) = {}
+\* A function compared with a record of another size, and a set of both.
+ASSUME <<1, 2, 3>> # [a |-> 1] /\ [a |-> 1] # <<>>
+ASSUME {[a |-> 1], <<1, 2>>} # {}
 ====

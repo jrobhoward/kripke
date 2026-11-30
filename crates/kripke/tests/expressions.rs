@@ -191,6 +191,12 @@ const FAILS: &[(&str, &str)] = &[
         "PrintT(SUBSET <<1>>)",
         "attempted to compare set with tuple",
     ),
+    // TLC's `RecordValue.equals`: a record against a function that is no
+    // record fails whatever the sizes.
+    (
+        "[a |-> 1, b |-> 2] = <<1>>",
+        "attempted to compare record with tuple",
+    ),
     (
         "IsFiniteSet(3)",
         "Attempted to check if the integer 3 is a finite set.",

@@ -84,6 +84,22 @@ pub fn tlc_cmp<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<Orde
 /// [`ValueError::Incomparable`] for values TLC does not test for
 /// equality, and the errors of enumerating a lazy set.
 pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
+    eq(a, b, arena, false)
+}
+
+/// TLC's `a.equals(b)` as `=` and `#` ask it, `a` on the left: as
+/// [`tlc_eq`], and an error for a record against a function that is no
+/// record, at any depth, which TLC's `RecordValue.equals` refuses whatever
+/// the sizes (`[a |-> 1, b |-> 2] = <<1>>`).
+///
+/// # Errors
+///
+/// As [`tlc_eq`], and [`ValueError::Incomparable`] for such a record.
+pub fn tlc_equals<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool, ValueError> {
+    eq(a, b, arena, true)
+}
+
+fn eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump, strict: bool) -> Result<bool, ValueError> {
     // A value is equal to itself: a function application's argument is
     // often the very value in the function's domain.
     if !matches!(a, Value::Lazy(_) | Value::Lambda(_)) && Value::same(a, b) {
@@ -96,6 +112,7 @@ pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool,
             Ok(false)
         }
         (Value::Lazy(x), Value::Lazy(y)) if same_infinite(x, y) => Ok(true),
+        _ if strict && record_against_non_record(a, b) => Err(incomparable(a, b)),
         // Element by element, stopping at the first difference, as TLC's
         // `TupleValue.equals` and `RecordValue.equals`.
         (Value::Tuple(xs), Value::Tuple(ys)) => {
@@ -103,7 +120,7 @@ pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool,
                 return Ok(false);
             }
             for (x, y) in xs.iter().zip(ys.iter()) {
-                if !tlc_eq(x, y, arena)? {
+                if !eq(x, y, arena, strict)? {
                     return Ok(false);
                 }
             }
@@ -114,7 +131,7 @@ pub fn tlc_eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump) -> Result<bool,
                 return Ok(false);
             }
             for ((nx, x), (ny, y)) in xs.iter().zip(ys.iter()) {
-                if nx != ny || !tlc_eq(x, y, arena)? {
+                if nx != ny || !eq(x, y, arena, strict)? {
                     return Ok(false);
                 }
             }
@@ -130,6 +147,19 @@ pub(crate) fn uncountable(l: &Lambda<'_>) -> ValueError {
         Err(e) => e,
         Ok(_) => ValueError::Infinite("the domain of a function"),
     }
+}
+
+/// A record tested for equality with a function that is no record, as
+/// TLC's `RecordValue.equals` refuses it whatever the sizes: a tuple but
+/// the empty one, or a function on values not all strings (kripke holds
+/// every function on strings as a record). The other way round, TLC
+/// compares sizes first, as kripke does. Not in the ordering: which of two
+/// values a sort puts on the left is the sort's.
+fn record_against_non_record(a: &Value<'_>, b: &Value<'_>) -> bool {
+    matches!(
+        (a, b),
+        (Value::Record(_), Value::Tuple(items)) if !items.is_empty()
+    ) || matches!((a, b), (Value::Record(_), Value::Fcn(_)))
 }
 
 /// `Nat = Nat`, `Int = Int` and `STRING = STRING`, which cannot be
