@@ -32,6 +32,10 @@ pub enum Kind {
     Symmetry,
     /// Constant expressions with the CommunityModules' operators.
     Community,
+    /// A specification of two instances of a module beside it, one with
+    /// parameters, with substitutions: actions, invariants and properties
+    /// through them, and an instance's operator passed as an argument.
+    Instances,
 }
 
 impl Kind {
@@ -45,6 +49,7 @@ impl Kind {
             Self::Liveness => "RL",
             Self::Symmetry => "RY",
             Self::Community => "RC",
+            Self::Instances => "RN",
         }
     }
 }
@@ -990,6 +995,112 @@ pub fn specification(name: &str, seed: u64, liveness: bool) -> (String, String) 
     (m, config)
 }
 
+/// A specification of two instances of module `<name>I`, made from
+/// `seed`, and that module: `I`, named or not, and `J(k)`, with
+/// substitutions of a constant and both variables; actions of each (one
+/// under `\E`), fairness of some, an invariant and properties through
+/// them (an instance's operator passed as an argument among them).
+/// Returns the module, its configuration and the instantiated module.
+#[must_use]
+pub fn instances(name: &str, seed: u64) -> (String, String, String) {
+    let mut rng = Rng::new(seed);
+    let inner = format!(
+        "---- MODULE {name}I ----\n\\* Instantiated by {name} (`kripke-oracle random`).\n\
+         EXTENDS Integers, FiniteSets\nCONSTANT N\nVARIABLES a, c\n\
+         Up == a < N /\\ a' = a + 1 /\\ UNCHANGED c\n\
+         Wrap == a = N /\\ a' = 0 /\\ UNCHANGED c\n\
+         Add(v) == c' = c \\cup {{v % 3}} /\\ UNCHANGED a\n\
+         Drop == c # {{}} /\\ c' = c \\ {{CHOOSE e \\in c : TRUE}} /\\ UNCHANGED a\n\
+         Bounded == a <= N\nSmall(k) == Cardinality(c) <= k\n\
+         Reach == <>(a = N)\nBack == []<>(a = 0)\nT(e) == e < N\n\
+         RECURSIVE Sum(_)\n\
+         Sum(S) == IF S = {{}} THEN 0 ELSE LET e == CHOOSE e \\in S : TRUE IN e + Sum(S \\ {{e}})\n\
+         ====\n"
+    );
+    let (n1, n2, k) = (rng.range(2, 4), rng.range(2, 3), rng.range(1, 3));
+    // `I` named, or unnamed: its definitions then the module's own.
+    let named = rng.chance(0.7);
+    let i = |d: &str| {
+        if named {
+            format!("I!{d}")
+        } else {
+            d.to_owned()
+        }
+    };
+    let j = |d: &str| format!("J({n2})!{d}");
+    let instance = if named {
+        format!("I == INSTANCE {name}I WITH N <- {n1}, a <- x, c <- y")
+    } else {
+        format!("INSTANCE {name}I WITH N <- {n1}, a <- x, c <- y")
+    };
+    let mut actions = vec![format!("{} /\\ UNCHANGED z", i("Up"))];
+    if rng.chance(0.6) {
+        actions.push(format!("{} /\\ UNCHANGED z", i("Wrap")));
+    }
+    if rng.chance(0.6) {
+        actions.push(format!("\\E v \\in 0..2 : {} /\\ UNCHANGED z", i("Add(v)")));
+    }
+    actions.push(format!("{} /\\ UNCHANGED x", j("Up")));
+    if rng.chance(0.6) {
+        actions.push(format!("{} /\\ UNCHANGED x", j("Wrap")));
+    }
+    if rng.chance(0.5) {
+        actions.push(format!("{} /\\ UNCHANGED x", j("Drop")));
+    }
+    let next: String = actions.iter().map(|a| format!("\n    \\/ {a}")).collect();
+    let mut fair = String::new();
+    // Each the action `Next` takes, its other variables unchanged: one
+    // leaving a variable of `vars` without a value is TLC's error.
+    for (chance, f) in [
+        (0.4, format!("WF_vars({} /\\ UNCHANGED z)", i("Up"))),
+        (0.3, format!("SF_vars({} /\\ UNCHANGED x)", j("Wrap"))),
+        (0.3, format!("WF_vars({} /\\ UNCHANGED x)", j("Up"))),
+        (0.05, format!("WF_vars({})", i("Up"))),
+    ] {
+        if rng.chance(chance) {
+            fair.push_str(&format!(" /\\ {f}"));
+        }
+    }
+    let inv = match rng.below(4) {
+        0 => i("Bounded"),
+        1 => format!("{} /\\ {}", i("Bounded"), j(&format!("Small({k})"))),
+        2 => format!("{} < {}", i("Sum(y)"), rng.range(2, 6)),
+        _ => j(&format!("Small({k})")),
+    };
+    let props = [
+        i("Reach"),
+        j("Back"),
+        // `J(k)!T` is no operator argument SANY takes: `I`'s only.
+        format!("Holds({}, x)", i("T")),
+        format!("[]({} => <>({}))", i("Bounded"), j("Bounded")),
+    ];
+    let picked: Vec<usize> = (0..1 + rng.below(2))
+        .map(|_| rng.below(props.len()))
+        .collect();
+    let mut module = format!(
+        "---- MODULE {name} ----\n\\* Made at random from seed {seed} (`kripke-oracle random`).\n\
+         EXTENDS Integers, FiniteSets\nVARIABLES x, y, z\nvars == <<x, y, z>>\n{instance}\n\
+         J(k) == INSTANCE {name}I WITH N <- k, a <- z, c <- y\n\
+         Holds(op(_), v) == [](op(v))\n\
+         Init == x = 0 /\\ y = {{}} /\\ z = 0\nNext =={next}\n\
+         Spec == Init /\\ [][Next]_vars{fair}\nInv == {inv}\n"
+    );
+    let mut names = Vec::new();
+    for (n, &p) in picked.iter().enumerate() {
+        let _ = writeln!(module, "Prop{n} == {}", props[p]);
+        names.push(format!("Prop{n}"));
+    }
+    module.push_str("====\n");
+    let mut config = format!(
+        "SPECIFICATION Spec\nINVARIANT Inv\nPROPERTY {}\n",
+        names.join(" ")
+    );
+    if rng.chance(0.7) {
+        config.push_str("CHECK_DEADLOCK FALSE\n");
+    }
+    (module, config, inner)
+}
+
 /// A specification over three processes (model values) with `SYMMETRY`:
 /// who holds a token (`owner`, a process or `none`), the processes waiting
 /// (`waiting`), and a counter for each (`count`), actions for some process
@@ -1102,6 +1213,12 @@ pub fn write(
             Kind::Specs => specification(&name, seed, false),
             Kind::Liveness => specification(&name, seed, true),
             Kind::Symmetry => symmetric(&name, seed),
+            Kind::Instances => {
+                let (module, config, inner) = instances(&name, seed);
+                let path = out.join(format!("{name}I.tla"));
+                fs::write(&path, inner).map_err(OracleError::io(&path))?;
+                (module, config)
+            }
         };
         let tla = out.join(format!("{name}.tla"));
         fs::write(&tla, module).map_err(OracleError::io(&tla))?;

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{Kind, Rng, expressions, specification, symmetric, write};
+use super::{Kind, Rng, expressions, instances, specification, symmetric, write};
 
 #[test]
 fn rng____a_seed____gives_the_same_numbers_everywhere() {
@@ -119,4 +119,31 @@ fn specification____with_liveness____has_properties_through_definitions_with_par
         m.contains("PropD0(p, q) == ") || m.contains("PropD1(p, q) == "),
         "{m}"
     );
+}
+
+#[test]
+fn instances____of_a_seed____instantiate_the_module_beside_them() {
+    let (module, config, inner) = instances("RN5", 5);
+
+    assert!(inner.starts_with("---- MODULE RN5I ----"), "{inner}");
+    assert!(
+        module.contains("J(k) == INSTANCE RN5I WITH N <- k, a <- z, c <- y"),
+        "{module}"
+    );
+    assert!(module.contains("INSTANCE RN5I WITH N <- "), "{module}");
+    assert!(
+        config.starts_with("SPECIFICATION Spec\nINVARIANT Inv\nPROPERTY Prop0"),
+        "{config}"
+    );
+}
+
+#[test]
+fn write____instances____writes_each_module_beside_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let n = write(Kind::Instances, (1, 2), None, dir.path(), "X").unwrap();
+
+    assert_eq!(n, 2);
+    assert!(dir.path().join("RN1I.tla").exists());
+    assert!(dir.path().join("RN2.tla").exists());
 }
