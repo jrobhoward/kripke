@@ -5,7 +5,9 @@
 //! asks the right operand for more than its high end, which reads every
 //! expression SANY accepts. Two operators at one level whose ranges
 //! overlap are SANY's precedence conflict, refused, unless one associative
-//! operator repeats (`a + b + c`). A `/\` or `\/` that opens
+//! operator repeats (`a + b + c`); so is an infix operator after a prefix
+//! one's operand whose range overlaps the prefix one's (`DOMAIN f + g`, with
+//! SANY's 10 to 13 for `DOMAIN`, `SUBSET` and `UNION`). A `/\` or `\/` that opens
 //! an expression starts a list laid out by column: a token at or left of
 //! the bullet's column ends the item, as in SANY; inside brackets the
 //! column does not count. Proofs, and `USE` and `HIDE`, are skipped: a
@@ -207,14 +209,16 @@ fn conflict(prev: (&str, u8, u8), next: (&str, u8, u8)) -> bool {
     overlap && !(sany_name(p) == sany_name(n) && associative(p))
 }
 
-/// A prefix operator's precedence: its operand binds tighter.
-fn prefix(tok: &Tok) -> Option<(&'static str, u8)> {
+/// A prefix operator's range, SANY's (`tla2sany.parser.Operators`, not
+/// the book's 8 and 9 for `SUBSET`, `UNION` and `DOMAIN`): its operand
+/// takes the infix operators above the range, and one that overlaps it is
+/// a precedence conflict.
+fn prefix(tok: &Tok) -> Option<(&'static str, u8, u8)> {
     Some(match tok {
-        Tok::Op(o @ ("~" | "\\lnot" | "\\neg" | "[]" | "<>"))
-        | Tok::Keyword(o @ ("ENABLED" | "UNCHANGED")) => (o, 4),
-        Tok::Keyword(o @ ("SUBSET" | "UNION")) => (o, 8),
-        Tok::Keyword(o @ "DOMAIN") => (o, 9),
-        Tok::Op(o @ "-") => (o, 12),
+        Tok::Op(o @ ("~" | "\\lnot" | "\\neg")) => (o, 4, 4),
+        Tok::Op(o @ ("[]" | "<>")) | Tok::Keyword(o @ ("ENABLED" | "UNCHANGED")) => (o, 4, 15),
+        Tok::Keyword(o @ ("SUBSET" | "UNION" | "DOMAIN")) => (o, 10, 13),
+        Tok::Op(o @ "-") => (o, 12, 12),
         _ => return None,
     })
 }
@@ -924,10 +928,26 @@ impl Parser {
             let list = self.junction(b)?;
             return Ok(self.wrap(start, list));
         }
-        if let Some((op, prec)) = prefix(&t) {
+        if let Some((op, lo, hi)) = prefix(&t) {
             let at = self.span_from(self.pos);
             self.pos += 1;
-            let operand = self.expr_above(prec + 1)?;
+            let operand = self.expr_above(hi + 1)?;
+            // SANY's precedence conflict: an infix operator after the
+            // operand whose range is not wholly below the prefix one's.
+            if let Some(Tok::Op(next)) = self.tok(0).cloned() {
+                let range = match next {
+                    "\\X" | "\\times" => Some((10, 13)),
+                    other if is_postfix(other) => None,
+                    other => infix(other),
+                };
+                if let Some((nlo, nhi)) = range
+                    && nlo <= hi
+                    && nhi >= lo
+                {
+                    let name = if op == "-" { "-." } else { op };
+                    return self.conflict_at(start, name, sany_name(next));
+                }
+            }
             return Ok(self.wrap(start, ExprKind::Prefix(op, at, Box::new(operand))));
         }
         self.primary()
@@ -1118,7 +1138,7 @@ impl Parser {
         }
         // A prefix operator that is a word: `F(SUBSET)`, `F(DOMAIN)`.
         if let Some(word @ Tok::Keyword(_)) = self.tok(0).cloned()
-            && let Some((o, _)) = prefix(&word)
+            && let Some((o, _, _)) = prefix(&word)
             && (self.op(1, ",") || self.op(1, ")"))
         {
             let start = self.pos;

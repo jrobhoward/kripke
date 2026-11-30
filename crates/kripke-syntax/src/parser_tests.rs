@@ -183,6 +183,12 @@ fn parse____operators_whose_ranges_overlap____are_refused_as_sany_refuses_them()
         ("a * b \\X c", "*", "\\times"),
         ("a * -b", "*", "-."),
         ("a ^ -b", "^", "-."),
+        // A prefix operator's range is SANY's, 10 to 13 for these three.
+        ("DOMAIN f + g", "DOMAIN", "+"),
+        ("SUBSET s \\X t", "SUBSET", "\\times"),
+        ("UNION s \\o t", "UNION", "\\o"),
+        ("-a \\X b", "-.", "\\times"),
+        ("UNCHANGED x = y", "UNCHANGED", "="),
     ];
 
     for (text, first, second) in cases {
@@ -193,6 +199,26 @@ fn parse____operators_whose_ranges_overlap____are_refused_as_sany_refuses_them()
             matches!(&got, Err(ParseError::Syntax { message, line: 2, .. }) if *message == want),
             "{text}: {got:?}"
         );
+    }
+}
+
+#[test]
+fn parse____prefix_operator_before_one_apart____reads_as_sany_reads_it() {
+    // Accepted by SANY 2026.02.28: the infix operator below the prefix
+    // one's range ends its operand, one above it is inside.
+    let cases = [
+        "DOMAIN f \\cup g",
+        "DOMAIN f .. g",
+        "SUBSET s ^ t",
+        "-a + b",
+        "~a = b",
+        "UNCHANGED x /\\ y",
+    ];
+
+    for text in cases {
+        let got = parse(&format!("---- MODULE M ----\nD == {text}\n====\n"));
+
+        assert!(got.is_ok(), "{text}: {got:?}");
     }
 }
 

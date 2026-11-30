@@ -19,6 +19,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A prefix operator's operand followed by an infix operator whose
+  precedence range overlaps the prefix one's is refused as SANY refuses it,
+  with SANY's ranges (10 to 13 for `DOMAIN`, `SUBSET` and `UNION`, 4 to 15
+  for `ENABLED`, `UNCHANGED`, `[]` and `<>`): kripke read `DOMAIN f + g` as
+  `DOMAIN (f + g)`, a module TLC does not parse.
 - `{} \cup S` is `S` as it is, as TLC gives it: an interval is printed as
   `0..3`, where kripke listed its elements.
 - A module the specification uses that is there but does not parse is
