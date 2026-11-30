@@ -219,6 +219,10 @@ const FAILS: &[(&str, &str)] = &[
         "Attempted to apply the operator ~ to a non-boolean\n(an integer)",
     ),
     (
+        "~{1}",
+        "Attempted to apply the operator ~ to a non-boolean\n(a set of the form {e1, ... ,eN})",
+    ),
+    (
         "TRUE /\\ 3",
         "Attempted to evaluate an expression of form P /\\ Q when Q was\nan integer.",
     ),

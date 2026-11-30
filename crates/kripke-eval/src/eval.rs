@@ -4621,14 +4621,39 @@ impl<'v> Graph<'v> {
 
 /// A value's kind with its article, as TLC names it in errors (`an
 /// integer`, `a set`).
+/// A value's kind as TLC's `getKindString` names it, by the class TLC
+/// holds it in: kripke's tuples are TLC's tuples (a function on `1..n`
+/// made with `:>` and `@@` TLC holds as a function), its lazy sets the
+/// classes they follow.
 fn a_kind(v: &Value<'_>) -> String {
-    let kind = v.kind();
-    let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
-        "an"
-    } else {
-        "a"
+    let kind = match v {
+        Value::Bool(_) => "a Boolean value",
+        Value::Int(_) => "an integer",
+        Value::Str(_) | Value::Text(_) => "a string",
+        Value::Model { .. } => "a model value",
+        Value::Set(_) => "a set of the form {e1, ... ,eN}",
+        Value::Interval(..) => "a set of the form i..j",
+        Value::Tuple(_) => "a tuple",
+        Value::Record(_) => "a record",
+        Value::Fcn(_) => "a function  of the form (d1 :> e1 @@ ... @@ dN :> eN)",
+        Value::Lambda(_) => "a function of the form  [x \\in S |-> expr]",
+        Value::Lazy(lazy) => match lazy {
+            LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_) => {
+                "a special set constant"
+            }
+            LazySet::Subset(_) => "a set of the form SUBSET S",
+            LazySet::Functions { .. } => "a set of the form [S -> T]",
+            LazySet::Records(_) => "a set of the form [d1 : S1, ... , dN : SN]",
+            LazySet::Product(_) => "a cartesian product",
+            LazySet::Cup(..) => "a set of the form S \\cup T",
+            LazySet::Cap(..) => "a set of the form S \\cap T",
+            LazySet::Diff(..) => "a set of the form S \\ T",
+            LazySet::Union(_) => "a set of the form UNION  S",
+            LazySet::Filter { .. } => "a set of the form {x \\in S : expr}",
+            _ => "a set",
+        },
     };
-    format!("{article} {kind}")
+    kind.to_owned()
 }
 
 #[cfg(test)]

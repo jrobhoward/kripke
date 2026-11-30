@@ -29,6 +29,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A value's kind in an error message is named as TLC names it, by the
+  class TLC holds it in (`a set of the form {e1, ... ,eN}`, `a Boolean
+  value`, `a set of the form [S -> T]`), not `a set`.
 - `S \subseteq T` with `T` no set fails at `S`'s first element, as TLC's
   membership test does (kripke answered FALSE); an `EXCEPT` key of the
   wrong kind on a tuple or a record is reported in TLC's words.
