@@ -780,8 +780,10 @@ impl Model {
         frame: usize,
         ctx: Ctx<'_, 'v>,
     ) -> Result<Value<'v>, Fail> {
+        // Kept where the state it may read is whole, or where there is
+        // none (an assumption, a constant): not while one is being made.
         let keep = !ctx.primed
-            && matches!(ctx.cur, Vars::Full(_))
+            && matches!(ctx.cur, Vars::Full(_) | Vars::Absent)
             && matches!(body.level, Some(Level::Constant | Level::State));
         if keep && let Some(v) = captured.frames.kept(frame) {
             return Ok(v);
@@ -2832,11 +2834,13 @@ impl Model {
 
     /// `f[arg]` where `f` is a function definition: its body at `arg`,
     /// without building the whole function (whose domain may be
-    /// infinite, as `Seq(S)`'s is).
+    /// infinite, as `Seq(S)`'s is); with `then`, that body applied to it
+    /// as well (`f[arg][then]`), without building it either.
     fn apply_fcn_def<'a, 'v>(
         &'a self,
         d: DefId,
         arg: Value<'v>,
+        then: Option<Value<'v>>,
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
         loc: Option<&Loc>,
@@ -2892,20 +2896,22 @@ impl Model {
             body_arg,
             recursion,
             &self.spec.def(d).name,
-            arg,
+            (arg, then),
             env,
             ctx,
             loc,
         )
     }
 
-    /// `[x \in S |-> e][a]` with `S` one that cannot be listed: applied
-    /// without making the function, as a definition is
-    /// ([`Model::apply_fcn_def`]).
+    /// `[x \in S |-> e][a]` with `S` one that cannot be listed, or any
+    /// `S` when `always`: applied without making the function, as a
+    /// definition is ([`Model::apply_fcn_def`]) and as TLC applies its
+    /// `FcnLambdaValue`.
     fn apply_fcn_constructor<'a, 'v>(
         &'a self,
         f: &'a Expr,
         arg: Value<'v>,
+        always: bool,
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
         loc: Option<&Loc>,
@@ -2923,16 +2929,27 @@ impl Model {
                 listable = false;
             }
         }
-        if listable {
+        if listable && !always {
             return Ok(None);
         }
-        self.apply_lambda(bounds, body_arg, None, "the function", arg, env, ctx, loc)
+        self.apply_lambda(
+            bounds,
+            body_arg,
+            None,
+            "the function",
+            (arg, None),
+            env,
+            ctx,
+            loc,
+        )
     }
 
     /// A function's body at `arg`, each bound variable bound to its part
     /// of `arg` after checking it is in its domain; `recursion` binds the
-    /// function's own name, for a recursive definition. `None` when the
-    /// bounds or `arg` are not of a form applied this way.
+    /// function's own name, for a recursive definition. With `then`, the
+    /// body is applied to it too, a function constructor without being
+    /// made (`trcl[n-1][x, y]`, as TLC's `FcnLambdaValue` is applied).
+    /// `None` when the bounds or `arg` are not of a form applied this way.
     #[allow(clippy::too_many_arguments)]
     fn apply_lambda<'a, 'v>(
         &'a self,
@@ -2940,7 +2957,7 @@ impl Model {
         body_arg: &'a Arg,
         recursion: Option<(ParamId, DefId)>,
         label: &str,
-        arg: Value<'v>,
+        (arg, then): (Value<'v>, Option<Value<'v>>),
         env: Env<'_, 'a, 'v>,
         ctx: Ctx<'_, 'v>,
         loc: Option<&Loc>,
@@ -3003,7 +3020,15 @@ impl Model {
                     _ => return Err(outside()),
                 }
             }
-            self.eval(arg_expr(body_arg)?, inner, ctx)
+            let body = arg_expr(body_arg)?;
+            let Some(next) = then else {
+                return self.eval(body, inner, ctx);
+            };
+            if let Some(v) = self.apply_fcn_constructor(body, next, true, inner, ctx, loc)? {
+                return Ok(v);
+            }
+            let f = self.eval(body, inner, ctx)?;
+            self.select(&f, &next, loc, env.arena())
         })();
         env.end(mark);
         value.map(Some)
@@ -3597,12 +3622,25 @@ impl Model {
                 let f = operand(0)?;
                 let argument = value(1)?;
                 if let Some(d) = self.fcn_def_of(arg_expr(f)?, env)
-                    && let Some(v) = self.apply_fcn_def(d, argument, env, ctx, loc)?
+                    && let Some(v) = self.apply_fcn_def(d, argument, None, env, ctx, loc)?
                 {
                     return Ok(v);
                 }
+                // `g[a][argument]`, `g` a function definition whose value at
+                // `a` is a function written out: neither made (TLC's
+                // `FcnLambdaValue`; Relation's `TransitiveClosure` applies
+                // `trcl[n-1]` three times for each pair).
+                if let Some((OpRef::BuiltIn(BuiltIn::FcnApply), [Arg::Expr(g), Arg::Expr(a)], _)) =
+                    arg_expr(f)?.as_apply()
+                    && let Some(d) = self.fcn_def_of(g, env)
+                {
+                    let at = self.eval(a, env, ctx)?;
+                    if let Some(v) = self.apply_fcn_def(d, at, Some(argument), env, ctx, loc)? {
+                        return Ok(v);
+                    }
+                }
                 if let Some(v) =
-                    self.apply_fcn_constructor(arg_expr(f)?, argument, env, ctx, loc)?
+                    self.apply_fcn_constructor(arg_expr(f)?, argument, false, env, ctx, loc)?
                 {
                     return Ok(v);
                 }
@@ -4150,7 +4188,7 @@ impl<'a: 'v, 'v> LambdaBody for FcnBody<'a, 'v> {
                 self.body,
                 None,
                 "the function",
-                *arg,
+                (*arg, None),
                 env,
                 ctx,
                 None,

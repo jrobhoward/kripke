@@ -349,3 +349,18 @@ fn union____empty_left_operand____is_the_right_one_as_it_is() {
     let text = stdout(&got);
     assert!(text.contains("0..3\n{0, 1, 2, 3}\n"), "{text}");
 }
+
+#[test]
+fn assumptions____a_let_and_a_function_applied_twice____are_evaluated_as_tlc_evaluates_them() {
+    let module = "---- MODULE Lazy ----\nEXTENDS TLC, Naturals\n\
+                  F[n \\in 0..2] == [x \\in 1..3 |-> IF n = 0 THEN PrintT(<<\"leaf\", x>>) ELSE F[n - 1][x]]\n\
+                  ASSUME F[2][1]\n\
+                  ASSUME LET y == PrintT(\"let\") IN y /\\ y /\\ y\n====\n";
+
+    let got = check("Lazy", module);
+
+    // TLC 2026.02.28: the one leaf asked for, the `LET` once.
+    let text = stdout(&got);
+    assert_eq!(text.matches("\"leaf\"").count(), 1, "{text}");
+    assert_eq!(text.matches("\"let\"").count(), 1, "{text}");
+}

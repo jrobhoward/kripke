@@ -1,7 +1,7 @@
 # CommunityModules' tests (tlaplus/CommunityModules, tests/*Tests.tla, at
 # cbf7a66) on which kripke's result is not that of TLC 2026.11.28 with
 # CommunityModules-deps.jar (scripts/community-tests.sh), each under its
-# cause. Of the 18 modules the script runs, 10 give TLC's result (2026-11-29,
+# cause. Of the 19 modules the script runs, 11 give TLC's result (2026-11-29,
 # one worker), IOUtilsTests among them: it fails in both, at an assumption of
 # an environment variable whose name a shell cannot export. The script fails on a module
 # that differs and is not listed here, and on one listed here that no longer

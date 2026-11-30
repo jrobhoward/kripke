@@ -19,6 +19,14 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A `LET` definition in an assumption or a constant is evaluated once, as
+  in a state, where it was evaluated at each use: CommunityModules'
+  `ConnectionsIn` (Warshall's algorithm) went from exponential to linear in
+  the graph's nodes.
+- `g[a][b]`, `g` a function definition whose value at `a` is a function
+  written out, is applied without making that function, as TLC applies it:
+  Relation's `TransitiveClosure` of 4 nodes took over a minute, and
+  CommunityModules' `GraphsTests` passed 49 GB, which now takes 1.4 s.
 - A prefix operator's operand followed by an infix operator whose
   precedence range overlaps the prefix one's is refused as SANY refuses it,
   with SANY's ranges (10 to 13 for `DOMAIN`, `SUBSET` and `UNION`, 4 to 15

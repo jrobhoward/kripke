@@ -6,8 +6,7 @@
 # TLC's Java overrides do. Each module that differs is compared with
 # corpus/community-tests.txt, which gives each known difference under its
 # cause; the script exits 1 on one not listed there and on one listed there
-# that no longer differs. Left out: IOUtilsUnixTests, which runs commands, and
-# GraphsTests, which passes 49 GB in kripke (ROADMAP E2).
+# that no longer differs. Left out: IOUtilsUnixTests, which runs commands.
 #
 # Usage: scripts/community-tests.sh [--help] [KRIPKE]
 #   KRIPKE   the kripke binary (default target/release/kripke)
@@ -48,7 +47,7 @@ ln -s "$tests" "$models/tests"
 printf 'name = "community"\nroot_env = "KRIPKE_CORPUS_COMMUNITY_MODELS"\n' > "$scratch/community.toml"
 for f in "$tests"/*Tests.tla; do
     t=$(basename "$f" .tla)
-    case $t in AllTests | IOUtilsUnixTests | GraphsTests) continue ;; esac
+    case $t in AllTests | IOUtilsUnixTests) continue ;; esac
     w=CM_$t
     printf -- '---- MODULE %s ----\nEXTENDS %s\nVARIABLE cm_x\nCM_Init == cm_x = 0\nCM_Next == UNCHANGED cm_x\n====\n' \
         "$w" "$t" > "$models/$w.tla"
