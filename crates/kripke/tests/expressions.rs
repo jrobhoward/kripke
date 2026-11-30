@@ -197,6 +197,10 @@ const FAILS: &[(&str, &str)] = &[
         "Attempted to check if the value:\n1\nis an element of the integer 3",
     ),
     (
+        "\\E x \\in {1} \\cup 3 : TRUE",
+        "Attempted to enumerate S \\cup T when S:\n{1}\nand T:\n3\nare not both enumerable",
+    ),
+    (
         "[<<1>> EXCEPT !.g = 1] = <<1>>",
         "Attempted to access tuple at a non integral index: \"g\"",
     ),

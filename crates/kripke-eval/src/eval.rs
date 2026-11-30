@@ -1214,6 +1214,9 @@ impl Model {
             }
             _ => {
                 let loc = domain.and_then(|d| d.loc.as_ref());
+                if let Some(e) = self.union_unlisted(set, loc) {
+                    return Err(e);
+                }
                 return elements_in_tlc_order(set, arena).map_err(|e| EvalError::value(&e, loc));
             }
         };
@@ -3623,7 +3626,29 @@ impl Model {
         loc: Option<&Loc>,
         arena: &'v Bump,
     ) -> Result<&'v [Value<'v>], Fail> {
+        if let Some(e) = self.union_unlisted(set, loc) {
+            return Err(e);
+        }
         elements(set, arena).map_err(|e| EvalError::value(&e, loc))
+    }
+
+    /// TLC's error for listing a union with an operand that is no set
+    /// (its `SetCupValue`), the operands in the order TLC holds them.
+    fn union_unlisted(&self, set: &Value<'_>, loc: Option<&Loc>) -> Option<Fail> {
+        let Value::Lazy(LazySet::Cup(a, b)) = set else {
+            return None;
+        };
+        (!a.is_set() || !b.is_set()).then(|| {
+            EvalError::raised(
+                format!(
+                    "Attempted to enumerate S \\cup T when S:\n{}\nand T:\n{}\nare not both enumerable",
+                    self.show_value(a),
+                    self.show_value(b)
+                ),
+                loc,
+                Raised::Evaluator,
+            )
+        })
     }
 
     /// A built-in operator's value: the common ones here, each a few
@@ -4099,6 +4124,9 @@ impl Model {
                         None => {
                             // A set TLC cannot list, or a value that is no
                             // set, in its words for `CHOOSE`.
+                            if let Some(e) = self.union_unlisted(&set, domain.loc.as_ref()) {
+                                return Err(e);
+                            }
                             let listed = if set.is_set() {
                                 match elements_in_tlc_order(&set, arena) {
                                     Ok(items) => Some(items),

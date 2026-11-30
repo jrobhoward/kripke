@@ -29,6 +29,8 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Listing a union with an operand that is no set is reported in TLC's
+  words (`Attempted to enumerate S \cup T when S: ...`).
 - A value's kind in an error message is named as TLC names it, by the
   class TLC holds it in (`a set of the form {e1, ... ,eN}`, `a Boolean
   value`, `a set of the form [S -> T]`), not `a set`.
