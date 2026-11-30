@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# kripke against TLC on models made to fail from tlaplus/Examples' passing
-# ones (docs/ROADMAP.md, C2): each extended with the invariant
-# `TLCGet("level") < d`, d half its recorded depth (`kripke-oracle
-# variants`), so that both stop partway with one shortest counterexample,
-# compared step by step at one worker. Each model that differs is compared
-# with corpus/variants.txt, which gives each known difference under its
-# cause; the script exits 1 on one not listed there and on one listed there
-# that no longer differs.
+# kripke against TLC on variants of tlaplus/Examples' passing models
+# (docs/ROADMAP.md, C2, `kripke-oracle variants`), compared step by step at
+# one worker: level variants, each extended with the invariant
+# `TLCGet("level") < d`, d half its recorded depth, so that both stop
+# partway with one shortest counterexample; and deadlock variants, those
+# whose configuration turns deadlock checking off checked with it on. Each
+# model that differs is compared with corpus/variants.txt, which gives each
+# known difference under its cause; the script exits 1 on one not listed
+# there and on one listed there that no longer differs.
 #
 # Usage: scripts/variants.sh [--help] [KRIPKE]
 #   KRIPKE   the kripke binary (default target/release/kripke)
@@ -35,21 +36,26 @@ runtime=${KRIPKE_VARIANTS_RUNTIME:-300}
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-"$oracle" variants --corpus corpus/examples.toml --max-runtime "$runtime" \
-    --out "$scratch/variants" > "$scratch/written"
-cat "$scratch/written"
-export KRIPKE_CORPUS_VARIANTS=$scratch/variants
+: > "$scratch/log"
+for kind in level deadlock; do
+    env=KRIPKE_CORPUS_VARIANTS_$(echo "$kind" | tr '[:lower:]' '[:upper:]')
+    "$oracle" variants --corpus corpus/examples.toml --max-runtime "$runtime" \
+        --kind "$kind" --root-env "$env" --out "$scratch/$kind" > "$scratch/written"
+    echo "$kind: $(cat "$scratch/written")"
+    export "$env=$scratch/$kind"
 
-# The oracle exits 1 when a model differs: the list decides instead.
-"$oracle" compare --corpus "$scratch/variants/variants.toml" --reference tlc \
-    --candidate kripke --kripke "$kripke" --heap 4g --run-missing --workers 1 \
-    --timeout 300 --cache "$scratch/cache" > "$scratch/log" 2>&1 || true
-if ! grep -q '^kripke against tlc:' "$scratch/log"; then
-    tail -n 20 "$scratch/log"
-    echo "variants: the comparison did not finish" >&2
-    exit 1
-fi
-tail -n 1 "$scratch/log"
+    # The oracle exits 1 when a model differs: the list decides instead.
+    "$oracle" compare --corpus "$scratch/$kind/variants.toml" --reference tlc \
+        --candidate kripke --kripke "$kripke" --heap 4g --run-missing --workers 1 \
+        --timeout 300 --cache "$scratch/cache" > "$scratch/$kind.log" 2>&1 || true
+    if ! grep -q '^kripke against tlc:' "$scratch/$kind.log"; then
+        tail -n 20 "$scratch/$kind.log"
+        echo "variants: the comparison of the $kind variants did not finish" >&2
+        exit 1
+    fi
+    echo "$kind: $(tail -n 1 "$scratch/$kind.log")"
+    cat "$scratch/$kind.log" >> "$scratch/log"
+done
 key() { sed -E -e 's/^([^ ]+) +DIFFERENT.*/\1 DIFFERENT/' | LC_ALL=C sort; }
 { grep -e ' DIFFERENT' "$scratch/log" || true; } > "$scratch/got"
 key < "$scratch/got" > "$scratch/got.keys"

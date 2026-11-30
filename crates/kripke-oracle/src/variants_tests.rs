@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{Written, config, fail_at, manifest, wrapper, wrapper_name};
+use super::{
+    Written, config, deadlock_config, fail_at, manifest, smaller_config, wrapper, wrapper_name,
+};
 
 #[test]
 fn fail_at____a_depth____is_half_of_it_and_at_least_two() {
@@ -41,12 +43,14 @@ fn manifest____of_variants____groups_each_with_its_properties() {
     let written = [
         Written {
             dir: "a.MC".to_owned(),
+            spec: "C2_MC".to_owned(),
             name: "C2_MC".to_owned(),
             tlc_properties: vec![],
         },
         Written {
             dir: "b.MC".to_owned(),
-            name: "C2_MC".to_owned(),
+            spec: "MC".to_owned(),
+            name: "C2D_MC".to_owned(),
             tlc_properties: vec!["-Dx=true".to_owned()],
         },
     ];
@@ -61,7 +65,58 @@ fn manifest____of_variants____groups_each_with_its_properties() {
         "{got}"
     );
     assert!(
-        got.contains("prefix = \"b.MC.\"\ntlc_properties = [\"-Dx=true\"]\n"),
+        got.contains(
+            "spec = \"MC.tla\"\nconfigs = [\"C2D_MC\"]\nprefix = \"b.MC.\"\ntlc_properties = [\"-Dx=true\"]\n"
+        ),
         "{got}"
     );
+}
+
+#[test]
+fn deadlock_config____turned_off____is_turned_on() {
+    let got = deadlock_config("SPECIFICATION Spec\nCHECK_DEADLOCK\n  FALSE\nINVARIANT Inv\n");
+
+    assert_eq!(
+        got.as_deref(),
+        Some("SPECIFICATION Spec\nCHECK_DEADLOCK\n  TRUE\nINVARIANT Inv\n")
+    );
+}
+
+#[test]
+fn deadlock_config____only_in_comments____is_none() {
+    let got = deadlock_config(
+        "SPECIFICATION Spec\n\\* CHECK_DEADLOCK FALSE\n(* CHECK_DEADLOCK FALSE *)\n",
+    );
+
+    assert_eq!(got, None);
+}
+
+#[test]
+fn deadlock_config____turned_on_or_absent____is_none() {
+    let got = [
+        deadlock_config("SPECIFICATION Spec\nCHECK_DEADLOCK TRUE\n"),
+        deadlock_config("SPECIFICATION Spec\n"),
+    ];
+
+    assert_eq!(got, [None, None]);
+}
+
+#[test]
+fn smaller_config____integer_constants____are_one_less() {
+    let got = smaller_config("CONSTANTS\n  N = 3\n  M=10 Procs = {1, 2}\n  K = 1\nINIT Init\n");
+
+    assert_eq!(
+        got.as_deref(),
+        Some("CONSTANTS\n  N = 2\n  M=9 Procs = {1, 2}\n  K = 1\nINIT Init\n")
+    );
+}
+
+#[test]
+fn smaller_config____in_comments_or_none____is_none() {
+    let got = [
+        smaller_config("\\* N = 3\n(* M = 4 *)\nCONSTANT K = 1\n"),
+        smaller_config("CONSTANT P = p\n"),
+    ];
+
+    assert_eq!(got, [None, None]);
 }
