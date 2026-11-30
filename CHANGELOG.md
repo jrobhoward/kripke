@@ -6,6 +6,14 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-30
+
+### Changed
+
+- A checkpoint written by 0.9.0 is refused by `-recover`, which names
+  the revision of results it was written with: fixes since then change
+  counts, verdicts and counterexamples, so such a run starts again.
+
 ### Added
 
 - `-lncheck` is accepted with TLC's modes (`default`, `final`, `seqfinal`,
@@ -341,5 +349,6 @@ are in the repository's history.
   on x86-64 are checked in CI; FreeBSD and Linux on a Raspberry Pi by
   hand.
 
-[Unreleased]: https://github.com/jrobhoward/kripke/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/jrobhoward/kripke/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/jrobhoward/kripke/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/jrobhoward/kripke/releases/tag/v0.9.0

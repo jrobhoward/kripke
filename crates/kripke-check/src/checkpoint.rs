@@ -56,7 +56,7 @@ const FORMAT: u32 = 6;
 /// a checkpoint written before it. A release that raises neither this nor
 /// [`FORMAT`] recovers the checkpoints of the one before; kripke's version
 /// is in the manifest to be named, not compared.
-const RESULTS: u32 = 1;
+const RESULTS: u32 = 2;
 const MANIFEST: &str = "checkpoint.json";
 const STATES_MAGIC: &[u8; 8] = b"KRIPKEST";
 const GRAPH_MAGIC: &[u8; 8] = b"KRIPKELG";
