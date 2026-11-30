@@ -97,8 +97,9 @@ KRIPKE_CORPUS_TLC_TESTS=~/git/tla/tlaplus/tlatools/org.lamport.tlatools/test-mod
 # examples-quick.sh).
 KRIPKE_TLC_JAR=~/tla/tla2tools.jar KRIPKE_TLA_LIBRARY=~/tla/lib/community:~/tla/lib/tlaps scripts/variants.sh
 # Models made at random from their seeds (expressions, specifications with
-# and without liveness), compared with TLC, each difference against
-# corpus/random.txt.
+# and without liveness, over model values with SYMMETRY, of two instances of
+# a module), compared with TLC, each difference against corpus/random.txt;
+# KRIPKE_TLC_COMMUNITY_JAR adds the CommunityModules' operators.
 KRIPKE_TLC_JAR=~/tla/tla2tools.jar scripts/random.sh
 # CommunityModules' own tests (a tlaplus/CommunityModules checkout), each
 # difference against corpus/community-tests.txt.
