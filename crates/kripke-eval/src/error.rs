@@ -154,7 +154,7 @@ pub(crate) enum StdError {
     #[error("0^0 is undefined.")]
     ZeroToZero,
     /// A negative exponent.
-    #[error("negative exponent {0} in ^")]
+    #[error("The second argument of ^ should be a natural number, but instead it is:\n{0}")]
     NegativeExponent(i32),
     /// `x % y` with `y` not positive.
     #[error("The second argument of % should be a positive number, but instead it is:\n{0}")]

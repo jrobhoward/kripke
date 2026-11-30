@@ -75,7 +75,10 @@ const FAILS: &[(&str, &str)] = &[
     ),
     ("65536 * 65536 = 0", "Overflow when computing 65536*65536"),
     ("2 ^ 31 = 0", "Overflow when computing 2^31"),
-    ("2 ^ (-1) = 0", "negative exponent -1 in ^"),
+    (
+        "2 ^ (-1) = 0",
+        "The second argument of ^ should be a natural number, but instead it is:\n-1",
+    ),
     ("0 ^ 0 = 1", "0^0 is undefined"),
     ("1 \\div 0 = 0", "The second argument of \\div is 0."),
     (
@@ -117,7 +120,7 @@ const FAILS: &[(&str, &str)] = &[
     ),
     (
         "SelectSeq(3, LAMBDA x : TRUE) = <<>>",
-        "expected a sequence",
+        "The first argument of SelectSeq should be a sequence, but instead it is:\n3",
     ),
     // Sets
     (
@@ -321,13 +324,11 @@ const FAILS: &[(&str, &str)] = &[
     ),
     (
         "(CHOOSE x : x = 1) = 1",
-        "attempted to evaluate an unbounded CHOOSE",
+        "TLC attempted to evaluate an unbounded CHOOSE.\nMake sure that the expression is of form \
+         CHOOSE x \\in S: P(x).\nline 3, col 9 to line 3, col 24 of module E",
     ),
     // TLC
-    (
-        "TLCGet(99) = 1",
-        "TLCGet(99): the register was not set by TLCSet",
-    ),
+    ("TLCGet(99) = 1", "TLCGet(99) was undefined."),
     (
         "TLCSet(\"hits\", 0)",
         "The first argument of TLCSet should be a nonnegative integer, but instead it is:\n\"hits\"",

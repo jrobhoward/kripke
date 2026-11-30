@@ -40,6 +40,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An unbounded `CHOOSE` is reported in TLC's words, its place on the
+  last line, and in the next-state action exits with TLC's 75 (kripke
+  exited with 255); a negative exponent, `SelectSeq` and `SortSeq` of a
+  value that is no sequence, and `TLCGet` of a register never set are
+  reported in TLC's words.
 - A value tested for membership in a set of other values (`"a" \in Nat`,
   `1 \in SUBSET {1}`, `<<1>> \in [a : {1}]`, `"a" \in {x \in Nat : P}`)
   is refused in the words of TLC's class of that set, the values printed,

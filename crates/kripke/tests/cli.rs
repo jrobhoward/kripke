@@ -3900,3 +3900,40 @@ fn kripke____always_of_a_state_predicate_in_the_specification____is_refused_in_t
         "{text}"
     );
 }
+
+#[test]
+fn kripke____unbounded_choose_in_the_next_state_action____is_tlcs_evaluator_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("C.tla"),
+        "---- MODULE C ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\n\
+         Next == x' = (CHOOSE y : y = 1)\n====\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("C.cfg"), "INIT Init\nNEXT Next\n").unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("C.cfg"))
+        .arg(dir.path().join("C.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28: a Java exception in its words, its place on the last
+    // line, and 75.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains(
+            "The exception was a java.lang.RuntimeException\n: TLC attempted to evaluate an \
+             unbounded CHOOSE.\nMake sure that the expression is of form CHOOSE x \\in S: P(x).\n\
+             line 5, col 15 to line 5, col 30 of module C"
+        ),
+        "{text}"
+    );
+}

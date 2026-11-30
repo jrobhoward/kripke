@@ -1971,8 +1971,18 @@ impl Model {
                 let [s, Arg::Op { op: test, .. }] = args else {
                     return Err(fail("expected a sequence and an operator".to_owned()));
                 };
-                let Some(items) = self.arg_value(s, env, ctx)?.as_seq() else {
-                    return Err(fail("expected a sequence".to_owned()));
+                let seq = self.arg_value(s, env, ctx)?;
+                let Some(items) = seq.as_seq() else {
+                    // TLC's words, `SortSeq`'s asking for a natural number.
+                    let (name, what) = if op == StdOp::SelectSeq {
+                        ("SelectSeq", "sequence")
+                    } else {
+                        ("SortSeq", "natural number")
+                    };
+                    return Err(fail(format!(
+                        "The first argument of {name} should be a {what}, but instead it is:\n{}",
+                        self.show_value(&seq)
+                    )));
                 };
                 let truth = |v: Value<'v>| -> Result<bool, Fail> {
                     match v {
@@ -2071,7 +2081,7 @@ impl Model {
                     // exception (exit 75 in the next-state action).
                     Value::Int(i) => crate::tlc::register(i).ok_or_else(|| {
                         EvalError::raised(
-                            format!("TLCGet({i}): the register was not set by TLCSet"),
+                            format!("TLCGet({i}) was undefined."),
                             loc,
                             Raised::Evaluator,
                         )
@@ -4511,11 +4521,14 @@ impl Model {
                 Value::Bool(self.enabled(arg_expr(a)?, env, cur)?)
             }
             // As TLC: an error of the specification, not a refusal.
+            // TLC's evaluator's error, its place on the last line (exit 75
+            // in the next-state action, TLC 2026.02.28).
             BuiltIn::UnboundedChoose => {
-                return Err(EvalError::eval(
-                    "attempted to evaluate an unbounded CHOOSE; make sure that the expression \
-                     is of form CHOOSE x \\in S: P(x)",
+                return Err(EvalError::raised(
+                    "TLC attempted to evaluate an unbounded CHOOSE.\nMake sure that the expression \
+                     is of form CHOOSE x \\in S: P(x).",
                     loc,
+                    Raised::EvaluatorAt,
                 ));
             }
             // A temporal formula where a value is wanted: TLC's error, with
