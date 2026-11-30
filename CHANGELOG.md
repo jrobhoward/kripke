@@ -29,6 +29,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A set of records with an empty field set is empty, the field sets after
+  it not listed, as TLC's enumerator goes through them (`[g : {}, h : 3]`
+  was an error).
 - Records of other fields are unequal before their values are compared,
   as in TLC: `[f |-> FALSE, g |-> 1] # [f |-> 2, h |-> 3]` holds, where
   kripke failed comparing `FALSE` with `2`.

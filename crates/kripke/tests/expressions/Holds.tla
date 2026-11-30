@@ -166,4 +166,6 @@ ASSUME {[a |-> 1], <<1, 2>>} # {}
 ASSUME {} \subseteq 1
 \* Records of other fields differ before their values are compared.
 ASSUME [f |-> FALSE, g |-> 1] # [f |-> 2, h |-> 3]
+\* A set of records is empty at its first empty field set, the others not listed.
+ASSUME [g : {}, h : 3] = {} /\ ~\E r \in [g : {}, h : 3] : TRUE
 ====

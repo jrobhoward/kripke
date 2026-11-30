@@ -58,9 +58,21 @@ fn lazy_cardinality(lazy: &LazySet<'_>) -> Result<u64, ValueError> {
             let d = u32::try_from(size_of(domain)?).map_err(|_| ValueError::TooLarge(u64::MAX))?;
             too_large(size_of(range)?.checked_pow(d))
         }
-        LazySet::Records(fields) => fields
-            .iter()
-            .try_fold(1u64, |acc, (_, s)| too_large(acc.checked_mul(size_of(s)?))),
+        // As the factors of a product, below: TLC's enumerator stops at the
+        // first empty field set, in its order of the fields. (Its `size`
+        // counts them all, so that printing such a set, which counts it,
+        // fails in TLC where kripke prints `{}`.)
+        LazySet::Records(fields) => {
+            let mut acc = 1u64;
+            for (_, s) in *fields {
+                let n = size_of(s)?;
+                if n == 0 {
+                    return Ok(0);
+                }
+                acc = too_large(acc.checked_mul(n))?;
+            }
+            Ok(acc)
+        }
         // As TLC's enumerator goes through the factors: an empty one makes
         // the product empty, those after it not looked at.
         LazySet::Product(sets) => {
@@ -211,10 +223,16 @@ pub(crate) fn enumerate<'v>(
             in_order = true;
         }
         LazySet::Records(fields) => {
-            let sets = fields
-                .iter()
-                .map(|(_, s)| elements(s, arena))
-                .collect::<Result<Vec<_>, _>>()?;
+            // The field sets in order, as TLC's enumerator lists them: an
+            // empty one makes the set empty, those after it not listed.
+            let mut sets = Vec::with_capacity(fields.len());
+            for (_, s) in fields.iter() {
+                let listed = elements(s, arena)?;
+                if listed.is_empty() {
+                    return Ok(&[]);
+                }
+                sets.push(listed);
+            }
             for choice in product_indices(&sets.iter().map(|s| s.len()).collect::<Vec<_>>()) {
                 let mut record = crate::value::Fields::with_capacity_in(fields.len(), arena);
                 record.extend(
