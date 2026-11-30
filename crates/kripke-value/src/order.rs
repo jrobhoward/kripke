@@ -126,12 +126,15 @@ fn eq<'v>(a: &Value<'v>, b: &Value<'v>, arena: &'v Bump, strict: bool) -> Result
             }
             Ok(true)
         }
+        // The fields' names first, then their values, as TLC's
+        // `RecordValue.equals`: records of other fields differ without
+        // their values being compared.
         (Value::Record(xs), Value::Record(ys)) => {
-            if xs.len() != ys.len() {
+            if xs.len() != ys.len() || xs.iter().zip(ys.iter()).any(|((nx, _), (ny, _))| nx != ny) {
                 return Ok(false);
             }
-            for ((nx, x), (ny, y)) in xs.iter().zip(ys.iter()) {
-                if nx != ny || !eq(x, y, arena, strict)? {
+            for ((_, x), (_, y)) in xs.iter().zip(ys.iter()) {
+                if !eq(x, y, arena, strict)? {
                     return Ok(false);
                 }
             }

@@ -29,6 +29,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- Records of other fields are unequal before their values are compared,
+  as in TLC: `[f |-> FALSE, g |-> 1] # [f |-> 2, h |-> 3]` holds, where
+  kripke failed comparing `FALSE` with `2`.
 - `0^0` is reported with TLC's period (`0^0 is undefined.`).
 - Listing a union, a difference or a filter of a set TLC cannot list (a
   value that is no set, `Nat`, `Int`, `STRING`, `Seq(S)`) is reported in

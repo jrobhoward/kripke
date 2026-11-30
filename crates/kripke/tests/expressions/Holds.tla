@@ -164,4 +164,6 @@ ASSUME ({} \cap 3) = {} /\ ({} \ 3) = {}
 ASSUME <<1, 2, 3>> # [a |-> 1] /\ [a |-> 1] # <<>>
 ASSUME {[a |-> 1], <<1, 2>>} # {}
 ASSUME {} \subseteq 1
+\* Records of other fields differ before their values are compared.
+ASSUME [f |-> FALSE, g |-> 1] # [f |-> 2, h |-> 3]
 ====
