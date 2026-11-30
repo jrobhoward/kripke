@@ -70,8 +70,8 @@ enum Cmd {
     /// Write models made at random into a directory, with their manifest
     /// (`random.toml`), to be compared with TLC (docs/ROADMAP.md, C4, C7).
     Random {
-        /// Which models: `expressions`, `ill-typed`, `specs`, `liveness` or
-        /// `symmetry`.
+        /// Which models: `expressions`, `ill-typed`, `specs`, `liveness`,
+        /// `symmetry` or `community`.
         #[arg(long)]
         kind: RandomKind,
         /// The first seed.
@@ -339,6 +339,9 @@ enum RandomKind {
     Liveness,
     /// Specifications over model values, with `SYMMETRY`.
     Symmetry,
+    /// Constant expressions with the CommunityModules' operators, 20 a
+    /// model.
+    Community,
 }
 
 fn cmd_random(
@@ -354,6 +357,7 @@ fn cmd_random(
         RandomKind::Specs => random::Kind::Specs,
         RandomKind::Liveness => random::Kind::Liveness,
         RandomKind::Symmetry => random::Kind::Symmetry,
+        RandomKind::Community => random::Kind::Community,
     };
     let n = random::write(kind, seeds, only, out, root_env)?;
     println!("{n} models in {}", out.display());

@@ -29,9 +29,9 @@ fn rng____ranges____stay_inside_their_bounds() {
 
 #[test]
 fn expressions____a_seed____makes_one_module_with_its_items() {
-    let (module, config) = expressions("RE7", 7, 5, false, None);
+    let (module, config) = expressions("RE7", 7, 5, (false, false), None);
 
-    assert_eq!(expressions("RE7", 7, 5, false, None).0, module);
+    assert_eq!(expressions("RE7", 7, 5, (false, false), None).0, module);
     assert!(module.starts_with("---- MODULE RE7 ----\n"), "{module}");
     assert!(
         module.contains("Next == ~done /\\ done' = TRUE /\\ x' = <<\n"),
@@ -66,9 +66,9 @@ fn symmetric____a_seed____has_the_processes_permutations_as_symmetry() {
 
 #[test]
 fn expressions____only_one____keeps_that_expression_as_made() {
-    let (all, _) = expressions("RE7", 7, 5, false, None);
+    let (all, _) = expressions("RE7", 7, 5, (false, false), None);
 
-    let (one, _) = expressions("RE7", 7, 5, false, Some(2));
+    let (one, _) = expressions("RE7", 7, 5, (false, false), Some(2));
 
     let items = |m: &str| {
         m.lines()

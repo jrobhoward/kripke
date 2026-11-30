@@ -10,9 +10,10 @@ All notable changes are recorded here. The format follows
 
 - `kripke-oracle random` writes models made at random from their seeds
   (constant expressions, typed or with subexpressions of other kinds, and
-  small specifications with and without liveness), and
-  `scripts/random.sh` compares them with TLC, each difference against
-  `corpus/random.txt`.
+  small specifications with and without liveness, with constraints,
+  views and symmetry, and expressions with the CommunityModules'
+  operators), and `scripts/random.sh` compares them with TLC, each
+  difference against `corpus/random.txt`.
 - `kripke-oracle variants --kind deadlock`: passing models whose
   configuration turns deadlock checking off, checked with it on;
   `scripts/variants.sh` compares them with TLC beside the level variants.

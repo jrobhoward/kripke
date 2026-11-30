@@ -20,6 +20,11 @@
 #                            liveness=200 symmetry=100")
 #   KRIPKE_ORACLE            the kripke-oracle binary (default
 #                            target/release/kripke-oracle)
+#   KRIPKE_TLC_COMMUNITY_JAR the TLC build CommunityModules-deps.jar works
+#                            with (2026.11.28): with KRIPKE_TLC_CLASS_PATH
+#                            (that jar) and KRIPKE_TLA_LIBRARY (the
+#                            modules), the expressions with CommunityModules'
+#                            operators too, 20 a model (community=100)
 set -euo pipefail
 
 if [ "${1:-}" = "--help" ]; then
@@ -42,7 +47,7 @@ for entry in $seeds; do
     export KRIPKE_CORPUS_RANDOM=$scratch/$kind
 
     # The oracle exits 1 when a model differs: the list decides instead.
-    "$oracle" compare --corpus "$scratch/$kind/random.toml" --reference tlc \
+    env -u KRIPKE_TLC_CLASS_PATH "$oracle" compare --corpus "$scratch/$kind/random.toml" --reference tlc \
         --candidate kripke --kripke "$kripke" --heap 2g --run-missing --workers 1 \
         --timeout 120 --cache "$scratch/cache" > "$scratch/$kind.log" 2>&1 || true
     if ! grep -q '^kripke against tlc:' "$scratch/$kind.log"; then
@@ -53,6 +58,22 @@ for entry in $seeds; do
     echo "$kind: $(tail -n 1 "$scratch/$kind.log")"
     cat "$scratch/$kind.log" >> "$scratch/log"
 done
+# CommunityModules' operators, with the TLC build their jar works with.
+if [ -n "${KRIPKE_TLC_COMMUNITY_JAR:-}" ] && [ -n "${KRIPKE_TLC_CLASS_PATH:-}" ]; then
+    "$oracle" random --kind community --first 1 --last 100 --out "$scratch/community" > /dev/null
+    export KRIPKE_CORPUS_RANDOM=$scratch/community
+    KRIPKE_TLC_JAR=$KRIPKE_TLC_COMMUNITY_JAR "$oracle" compare \
+        --corpus "$scratch/community/random.toml" --reference tlc --candidate kripke \
+        --kripke "$kripke" --heap 2g --run-missing --workers 1 --timeout 120 \
+        --cache "$scratch/cache-community" > "$scratch/community.log" 2>&1 || true
+    if ! grep -q '^kripke against tlc:' "$scratch/community.log"; then
+        tail -n 20 "$scratch/community.log"
+        echo "random: the comparison of the community models did not finish" >&2
+        exit 1
+    fi
+    echo "community: $(tail -n 1 "$scratch/community.log")"
+    cat "$scratch/community.log" >> "$scratch/log"
+fi
 key() { sed -E -e 's/^([^ ]+) +DIFFERENT.*/\1 DIFFERENT/' | LC_ALL=C sort; }
 { grep -e ' DIFFERENT' "$scratch/log" || true; } > "$scratch/got"
 key < "$scratch/got" > "$scratch/got.keys"

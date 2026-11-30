@@ -30,6 +30,8 @@ pub enum Kind {
     Liveness,
     /// A specification over a set of model values, with `SYMMETRY`.
     Symmetry,
+    /// Constant expressions with the CommunityModules' operators.
+    Community,
 }
 
 impl Kind {
@@ -42,6 +44,7 @@ impl Kind {
             Self::Specs => "RS",
             Self::Liveness => "RL",
             Self::Symmetry => "RY",
+            Self::Community => "RC",
         }
     }
 }
@@ -118,6 +121,8 @@ struct Gen {
     bound: Vec<(String, Ty)>,
     counter: u32,
     ill: f64,
+    /// Whether the CommunityModules' operators are among the forms.
+    community: bool,
 }
 
 impl Gen {
@@ -215,6 +220,12 @@ impl Gen {
         if let Some(e) = self.any_type(t, d) {
             return e;
         }
+        if self.community
+            && self.rng.chance(0.35)
+            && let Some(e) = self.community(t, d)
+        {
+            return e;
+        }
         match t {
             Ty::Int => self.int(d),
             Ty::Bool => self.boolean(d),
@@ -274,6 +285,87 @@ impl Gen {
                     self.expr(t, d - 1),
                 );
                 format!("(CASE {b1} -> {x} [] {b2} -> {y} [] OTHER -> {z})")
+            }
+            _ => return None,
+        })
+    }
+
+    /// A form of type `t` from FiniteSetsExt, SequencesExt or Functions,
+    /// or `None` for none of `t`.
+    fn community(&mut self, t: &Ty, d: u32) -> Option<String> {
+        let c = self.rng.below(4);
+        Some(match t {
+            Ty::Int => {
+                let s = self.expr(&Ty::Set(Box::new(Ty::Int)), d - 1);
+                let w = self.lit(&Ty::Int);
+                match c {
+                    0 => format!("Max(({s}) \\cup {{{w}}})"),
+                    1 => format!("Min(({s}) \\cup {{{w}}})"),
+                    2 => format!("SumSet({s})"),
+                    _ => {
+                        let ints = self.rng.chance(0.5);
+                        let f = self.expr(&Ty::Fcn(ints, Box::new(Ty::Int)), d - 1);
+                        format!("SumFunction({f})")
+                    }
+                }
+            }
+            Ty::Bool => {
+                let et = self.ty(1);
+                let seq = Ty::Seq(Box::new(et.clone()));
+                match c {
+                    0 => format!(
+                        "Contains({}, {})",
+                        self.expr(&seq, d - 1),
+                        self.expr(&et, d - 1)
+                    ),
+                    1 => format!(
+                        "IsPrefix({}, {})",
+                        self.expr(&seq, d - 1),
+                        self.expr(&seq, d - 1)
+                    ),
+                    2 => format!(
+                        "IsSuffix({}, {})",
+                        self.expr(&seq, d - 1),
+                        self.expr(&seq, d - 1)
+                    ),
+                    _ => {
+                        let f = Ty::Fcn(self.rng.chance(0.5), Box::new(et));
+                        format!("IsInjective({})", self.expr(&f, d - 1))
+                    }
+                }
+            }
+            Ty::Set(e) => match c {
+                0 => format!("ToSet({})", self.expr(&Ty::Seq(e.clone()), d - 1)),
+                1 => format!("SymDiff({}, {})", self.expr(t, d - 1), self.expr(t, d - 1)),
+                2 => format!(
+                    "FlattenSet({{{}, {}}})",
+                    self.expr(t, d - 1),
+                    self.expr(t, d - 1)
+                ),
+                _ => match &**e {
+                    Ty::Seq(x) => {
+                        let s = self.expr(&Ty::Seq(x.clone()), d - 1);
+                        let op = *self.rng.pick(&["Prefixes", "Suffixes"]);
+                        format!("{op}({s})")
+                    }
+                    _ => {
+                        let f = Ty::Fcn(self.rng.chance(0.5), e.clone());
+                        format!("Range({})", self.expr(&f, d - 1))
+                    }
+                },
+            },
+            Ty::Seq(e) => {
+                let s = self.expr(t, d - 1);
+                match self.rng.below(8) {
+                    0 => format!("Reverse({s})"),
+                    1 => format!("Remove({s}, {})", self.expr(e, d - 1)),
+                    2 => format!("Cons({}, {s})", self.expr(e, d - 1)),
+                    3 => format!("InsertAt({s}, 1, {})", self.expr(e, d - 1)),
+                    4 => format!("ReplaceAll({s}, {}, {})", self.lit(e), self.lit(e)),
+                    5 => format!("FlattenSeq(<<{s}, {}>>)", self.expr(t, d - 1)),
+                    6 => format!("(IF {s} = <<>> THEN <<>> ELSE Front({s}))"),
+                    _ => format!("SetToSeq({})", self.expr(&Ty::Set(e.clone()), d - 1)),
+                }
             }
             _ => return None,
         })
@@ -392,7 +484,9 @@ impl Gen {
                 format!("{{{body} : {v} \\in {s}}}")
             }
             60..=69 => match e {
-                Ty::Set(inner) => format!("SUBSET ({})", self.expr(&Ty::Set(inner.clone()), d - 1)),
+                Ty::Set(inner) => {
+                    format!("(SUBSET ({}))", self.expr(&Ty::Set(inner.clone()), d - 1))
+                }
                 Ty::Int => format!("(({})..({}))", self.rng.range(-1, 2), self.rng.range(0, 3)),
                 Ty::Rec(fields) => {
                     let parts: Vec<String> = fields
@@ -416,14 +510,14 @@ impl Gen {
                 Ty::Int | Ty::Str => {
                     let r = self.ty(1);
                     format!(
-                        "DOMAIN ({})",
+                        "(DOMAIN ({}))",
                         self.expr(&Ty::Fcn(*e == Ty::Int, Box::new(r)), d - 1)
                     )
                 }
                 _ => self.lit(t),
             },
             80..=89 => format!(
-                "UNION ({})",
+                "(UNION ({}))",
                 self.expr(&Ty::Set(Box::new(t.clone())), d - 1)
             ),
             _ => self.lit(t),
@@ -512,7 +606,7 @@ pub fn expressions(
     name: &str,
     seed: u64,
     n: usize,
-    ill: bool,
+    (ill, community): (bool, bool),
     only: Option<usize>,
 ) -> (String, String) {
     let mut g = Gen {
@@ -520,6 +614,7 @@ pub fn expressions(
         bound: Vec::new(),
         counter: 0,
         ill: if ill { 0.2 } else { 0.0 },
+        community,
     };
     let mut items = Vec::with_capacity(n);
     for _ in 0..n {
@@ -534,8 +629,13 @@ pub fn expressions(
     }
     let mut module = format!(
         "---- MODULE {name} ----\n\\* Made at random from seed {seed} (`kripke-oracle random`).\n\
-         EXTENDS Integers, Sequences, FiniteSets, TLC\nCONSTANTS m1, m2, m3\nVARIABLES x, done\n\
-         Init == x = 0 /\\ done = FALSE\nNext == ~done /\\ done' = TRUE /\\ x' = <<\n"
+         EXTENDS Integers, Sequences, FiniteSets, TLC{}\nCONSTANTS m1, m2, m3\nVARIABLES x, done\n\
+         Init == x = 0 /\\ done = FALSE\nNext == ~done /\\ done' = TRUE /\\ x' = <<\n",
+        if community {
+            ", FiniteSetsExt, SequencesExt, Functions"
+        } else {
+            ""
+        }
     );
     for (i, e) in items.iter().enumerate() {
         let sep = if i + 1 < items.len() { "," } else { "" };
@@ -926,8 +1026,9 @@ pub fn write(
     for seed in first..=last {
         let name = format!("{}{seed}", kind.prefix());
         let (module, config) = match kind {
-            Kind::Expressions => expressions(&name, seed, 50, false, only),
-            Kind::IllTyped => expressions(&name, seed, 4, true, only),
+            Kind::Expressions => expressions(&name, seed, 50, (false, false), only),
+            Kind::IllTyped => expressions(&name, seed, 4, (true, false), only),
+            Kind::Community => expressions(&name, seed, 20, (false, true), only),
             Kind::Specs => specification(&name, seed, false),
             Kind::Liveness => specification(&name, seed, true),
             Kind::Symmetry => symmetric(&name, seed),
