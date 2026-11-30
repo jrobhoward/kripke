@@ -1,10 +1,10 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 325 give TLC's verdict, violated name, distinct states, depth and,
+# module of their name, 328 give TLC's verdict, violated name, distinct states, depth and,
 # for a safety violation, counterexample state by state (2026-11-30, one worker, 30 s each,
 # CommunityModules on both paths, a machine shared with other runs), 10 are not compared
-# because TLC or kripke passes the 30 s, and the 91 below differ, but where TLC's draw gives its counts (Github648, RandomElementXandY) or a loaded
+# because TLC or kripke passes the 30 s, and the 88 below differ, but where TLC's draw gives its counts (Github648, RandomElementXandY) or a loaded
 # machine stops kripke at 30 s before memory ends (ModuleSemanticsAssume,
 # RandomSubsetSetOfFcns, then not compared). The script fails on a model that differs and is
 # not listed here, and on one listed here that no longer differs.
@@ -147,14 +147,8 @@ FingerprintExceptionHang DIFFERENT
 Github696b DIFFERENT
 Github607 DIFFERENT
 
-# Evaluation TLC does lazily or by walking, which kripke does not: a recursive function
-# whose value at an argument refers to itself at that argument, an action that is a function's
-# value (`\E i \in S : N[i]`), a primed instance variable reached through a definition under
-# `ENABLED`, an operator passed through two parametrized operators of an instance, a Java
-# override of a user's module.
-Github725c DIFFERENT
-Github725d DIFFERENT
-Github725e DIFFERENT
+# Evaluation TLC does lazily or by walking, which kripke does not: an action that is a
+# function's value (`\E i \in S : N[i]`), a Java override of a user's module.
 UserModuleOverride DIFFERENT
 coverage.I DIFFERENT
 

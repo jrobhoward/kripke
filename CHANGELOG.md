@@ -44,6 +44,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A primed variable reached through an instance's definition or a `LET`
+  (`ENABLED (I!F \in S)` for `F == x'` under `x <- a`, `(LET y == a' IN
+  y) = 0`, `I!G' = 0`) is assigned as TLC's `getPrimedVar` finds it,
+  where kripke failed with `the identifier a is either undefined` (TLC's
+  tests `Github725c`, `d` and `e`).
 - A fairness action that leaves a variable of its subscript without a
   value (`WF_vars(A)`, `A` not giving `z'`) is TLC's error, not an action
   that may change it; and an error in the liveness check's evaluation of

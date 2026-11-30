@@ -472,6 +472,20 @@ impl Model {
         if let Some(body) = self.named_body(lhs) {
             return self.target_expr(body, mode, env);
         }
+        // An instance's definition that is its variable (`I!F` for `F ==
+        // x'` under `x <- a`): through the substitutions, the frames they
+        // need taken off again.
+        if let ExprKind::SubstIn { substs, body } = &lhs.kind {
+            let mark = env.mark();
+            let found = self.target_expr(body, mode, Self::substitute(substs, env));
+            env.end(mark);
+            return found;
+        }
+        // `LET y == a' IN y`: its body, whose definitions are found by
+        // their ids.
+        if let ExprKind::Let { body, .. } = &lhs.kind {
+            return self.target_expr(body, mode, env);
+        }
         let var = match mode {
             Mode::Init => lhs,
             Mode::Next(_) => match lhs.as_apply()? {
@@ -502,6 +516,14 @@ impl Model {
         // A definition that is a variable (`c == x`, then `c' = TRUE`).
         if let Some(body) = self.named_body(var) {
             return self.variable_slot(body, env);
+        }
+        // An instance's definition that is its variable (`I!F'` for `F ==
+        // x` under `x <- a`).
+        if let ExprKind::SubstIn { substs, body } = &var.kind {
+            let mark = env.mark();
+            let found = self.variable_slot(body, Self::substitute(substs, env));
+            env.end(mark);
+            return found;
         }
         match var.as_apply()? {
             (OpRef::Decl(d), [], _) => match self.substitution(d, env) {

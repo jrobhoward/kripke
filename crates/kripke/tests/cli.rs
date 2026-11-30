@@ -4129,3 +4129,55 @@ fn kripke____fairness_action_leaving_a_variable_of_its_subscript____fails_as_tlc
         "{text}"
     );
 }
+
+#[test]
+fn kripke____enabled_of_a_primed_variable_reached_through_definitions____is_taken_as_tlc_takes_it()
+{
+    // TLC 2026.02.28 (its tests Github725c, d and e): each invariant holds.
+    let invariants = [
+        "ENABLED (I!F \\in {0, 1, 2})",
+        "ENABLED ((LET y == a' IN y) = 0)",
+        "ENABLED (I!G' = 0)",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("Inner.tla"),
+        "---- MODULE Inner ----\nVARIABLE x\nF == x'\nG == x\n====\n",
+    )
+    .unwrap();
+
+    let got: Vec<(Option<i32>, String)> = invariants
+        .iter()
+        .map(|inv| {
+            std::fs::write(
+                dir.path().join("E.tla"),
+                format!(
+                    "---- MODULE E ----\nVARIABLE a\nI == INSTANCE Inner WITH x <- a\n\
+                     Init == a = 0\nNext == UNCHANGED a\nInv == {inv}\n====\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("E.cfg"),
+                "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+            )
+            .unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_kripke"))
+                .arg("-config")
+                .arg(dir.path().join("E.cfg"))
+                .arg(dir.path().join("E.tla"))
+                .arg("-metadir")
+                .arg(dir.path().join("states"))
+                .env_remove("KRIPKE_TLC_JAR")
+                .env_remove("KRIPKE_SANY_JAR")
+                .env_remove("KRIPKE_TLA_LIBRARY")
+                .output()
+                .unwrap();
+            (out.status.code(), stdout(&out))
+        })
+        .collect();
+
+    for (inv, (code, text)) in invariants.iter().zip(&got) {
+        assert_eq!(*code, Some(0), "{inv}\n{text}");
+    }
+}
