@@ -23,6 +23,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A union, intersection or difference with an operand that is no set is
+  made as TLC makes it: a union lazily (`1 \in {1} \cup 3` holds, where
+  kripke failed), an intersection or difference of an empty set empty.
 - A Cartesian product with an empty factor is empty, the factors after it
   not listed, as TLC's enumerator goes through them (`{} \X <<1>>` was an
   error); printing `SUBSET` of a value that is no set fails, as in TLC.

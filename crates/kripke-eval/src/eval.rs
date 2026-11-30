@@ -3638,6 +3638,31 @@ impl Model {
         if b == BuiltIn::Cup && finite(&a) == Some(true) {
             return Ok(s);
         }
+        // An operand that is no set: TLC's `Reducible` operand (a listed
+        // set or an interval) makes the result, a union lazily (`1 \in {1}
+        // \cup 3` holds), an intersection or difference testing each of
+        // its elements in the other (an error but for an empty set); with
+        // none, a description, failing only when used.
+        if !a.is_set() || !s.is_set() {
+            let tested = |first: Value<'v>, other: Value<'v>| -> Result<Value<'v>, Fail> {
+                match self.elements_of(&first, loc, arena)?.first() {
+                    Some(x) => Err(self.member_of_non_set(x, &other, loc)),
+                    None => Ok(first),
+                }
+            };
+            let lazy = match (b, finite(&a).is_some(), finite(&s).is_some()) {
+                (BuiltIn::Cup, true, _) => LazySet::Cup(a, s),
+                (BuiltIn::Cup, false, true) if finite(&s) == Some(true) => return Ok(a),
+                (BuiltIn::Cup, false, true) => LazySet::Cup(s, a),
+                (BuiltIn::Cup, false, false) => LazySet::Cup(a, s),
+                (BuiltIn::Cap, true, _) => return tested(a, s),
+                (BuiltIn::Cap, false, true) => return tested(s, a),
+                (BuiltIn::Cap, false, false) => LazySet::Cap(a, s),
+                (_, true, _) => return tested(a, s),
+                _ => LazySet::Diff(a, s),
+            };
+            return Ok(Value::lazy(lazy, arena));
+        }
         if !matches!(a, Value::Lazy(_)) && !matches!(s, Value::Lazy(_)) {
             return self.set_listed(b, a, s, loc, arena);
         }

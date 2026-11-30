@@ -155,4 +155,9 @@ ASSUME ~IsABag(TRUE) /\ ~IsABag(3) /\ ~IsABag({1}) /\ ~IsABag("s")
 ASSUME ({} \X <<1>>) = {}
 ASSUME ~\E x \in {} \X <<1>> : TRUE
 ASSUME Len(<<SUBSET 3>>) = 1
+\* A set operation on a value that is no set, as TLC's Reducible operand makes
+\* it: a union lazily, an intersection or difference of an empty set empty.
+ASSUME 1 \in {1} \cup 3
+ASSUME Len(<<{1} \cup 3>>) = 1 /\ Len(<<3 \ {1}>>) = 1
+ASSUME ({} \cap 3) = {} /\ ({} \ 3) = {}
 ====
