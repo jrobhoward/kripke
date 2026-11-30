@@ -2064,9 +2064,16 @@ impl Model {
                         self.show_value(&seq)
                     )));
                 };
+                // TLC's words for `SelectSeq`'s operator giving no boolean,
+                // with the value it gave.
                 let truth = |v: Value<'v>| -> Result<bool, Fail> {
                     match v {
                         Value::Bool(b) => Ok(b),
+                        _ if op == StdOp::SelectSeq => Err(fail(format!(
+                            "The second argument of SelectSeq should be a operator, but instead \
+                             it is:\n{}",
+                            self.show_value(&v)
+                        ))),
                         _ => Err(fail("the operator did not give a boolean".to_owned())),
                     }
                 };
@@ -4445,9 +4452,10 @@ impl Model {
                 // tested without listing it. Over one that can, listed now:
                 // a description would be listed again at each use, where
                 // TLC's keeps its elements once listed.
-                if let Value::Lazy(_) = set
-                    && cardinality(&set).is_err()
-                {
+                // Over a value that is no set too: TLC fails only where the
+                // filter is listed or tested (`{} \subseteq {v \in TRUE : v}`
+                // holds).
+                if !set.is_set() || matches!(set, Value::Lazy(_)) && cardinality(&set).is_err() {
                     let test = self.set_filter(bound, body, env, ctx);
                     return Ok(Value::lazy(LazySet::Filter { domain: set, test }, arena));
                 }

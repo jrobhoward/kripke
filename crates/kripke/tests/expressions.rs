@@ -122,6 +122,10 @@ const FAILS: &[(&str, &str)] = &[
         "SelectSeq(3, LAMBDA x : TRUE) = <<>>",
         "The first argument of SelectSeq should be a sequence, but instead it is:\n3",
     ),
+    (
+        "SelectSeq(<<1>>, LAMBDA x : 3) = <<>>",
+        "The second argument of SelectSeq should be a operator, but instead it is:\n3",
+    ),
     // Sets
     (
         "Cardinality(Nat) = 0",

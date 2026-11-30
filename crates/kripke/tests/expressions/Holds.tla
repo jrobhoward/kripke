@@ -164,6 +164,9 @@ ASSUME ({} \cap 3) = {} /\ ({} \ 3) = {}
 ASSUME <<1, 2, 3>> # [a |-> 1] /\ [a |-> 1] # <<>>
 ASSUME {[a |-> 1], <<1, 2>>} # {}
 ASSUME {} \subseteq 1
+\* A filter of a value that is no set, never tested: TLC keeps it as a
+\* description and fails only where it is listed or tested.
+ASSUME {} \subseteq {v \in TRUE : v}
 \* Records of other fields differ before their values are compared.
 ASSUME [f |-> FALSE, g |-> 1] # [f |-> 2, h |-> 3]
 \* TLCExt's TLCModelValue: the model value of that name.

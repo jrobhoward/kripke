@@ -42,6 +42,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A set filter over a value that is no set (`{v \in TRUE : v}`) is kept
+  as a description, as TLC keeps it, failing only where it is listed or
+  tested (`{} \subseteq` it holds); `SelectSeq`'s operator giving no
+  boolean is reported in TLC's words.
 - An instance's operator passed as an operator argument (`Property(L!T,
   s)`) is read as SANY reads it, where the front end refused it as an
   expression in an operator's place (TLC's test `Github1161`).
