@@ -731,6 +731,71 @@ impl Model {
         }
     }
 
+    /// Operand `i` of the boolean operator `b`, with TLC's words for one
+    /// that is no boolean: at the whole expression (`at`) for `~`, `/\\`,
+    /// `\\/`, `=>` and `<=>`, and at the item for a list's item.
+    #[allow(clippy::too_many_arguments)]
+    fn logic_operand<'a, 'v>(
+        &'a self,
+        b: BuiltIn,
+        arg: &'a Arg,
+        i: usize,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        at: Option<&Loc>,
+    ) -> Result<bool, Fail> {
+        let value = self.arg_value(arg, env, ctx)?;
+        if let Value::Bool(x) = value {
+            return Ok(x);
+        }
+        let kind = a_kind(&value);
+        let side = if i == 0 { "P" } else { "Q" };
+        let (message, by) = match b {
+            BuiltIn::Not => (
+                format!("Attempted to apply the operator ~ to a non-boolean\n({kind})"),
+                Raised::EvaluatorAt,
+            ),
+            BuiltIn::And | BuiltIn::Or | BuiltIn::Implies => {
+                let op = match b {
+                    BuiltIn::And => "/\\",
+                    BuiltIn::Or => "\\/",
+                    _ => "=>",
+                };
+                (
+                    format!("Attempted to evaluate an expression of form P {op} Q when {side} was\n{kind}."),
+                    Raised::EvaluatorAt,
+                )
+            }
+            BuiltIn::Equiv => (
+                "Attempted to evaluate an expression of form P <=> Q when P or Q was not a boolean."
+                    .to_owned(),
+                Raised::EvaluatorAt,
+            ),
+            _ => {
+                let list = if b == BuiltIn::ConjList {
+                    "conjunction"
+                } else {
+                    "disjunction"
+                };
+                // TLC prints the item's semantic node: a numeral as
+                // itself, anything else as its place.
+                let item = arg_expr(arg)?;
+                let node = match (&item.kind, item.loc.as_ref()) {
+                    (ExprKind::Num(n), _) => n.to_string(),
+                    (_, Some(at)) => at.to_string(),
+                    (_, None) => value.show(&self.symbols).to_string(),
+                };
+                (
+                    format!(
+                        "A non-boolean expression ({kind}) was used as a formula in a {list}.\n{node}"
+                    ),
+                    Raised::Evaluator,
+                )
+            }
+        };
+        Err(EvalError::raised(message, at, by))
+    }
+
     fn arg_bool<'a, 'v>(
         &'a self,
         arg: &'a Arg,
@@ -1830,7 +1895,9 @@ impl Model {
                 let [c, m] = args else {
                     return Err(fail("Assert takes two arguments".to_owned()));
                 };
-                if self.arg_bool(c, env, ctx)? {
+                // TLC's override: anything but TRUE fails the assertion,
+                // a value that is no boolean too.
+                if matches!(self.arg_value(c, env, ctx)?, Value::Bool(true)) {
                     Ok(Value::TRUE)
                 } else {
                     let message = self.arg_value(m, env, ctx)?;
@@ -3557,31 +3624,40 @@ impl Model {
         };
         let arena = env.arena();
         let value = |i: usize| self.arg_value(operand(i)?, env, ctx);
-        let boolean = |i: usize| self.arg_bool(operand(i)?, env, ctx);
         let vexp = |r: Result<bool, kripke_value::ValueError>| {
             r.map(Value::Bool).map_err(|e| EvalError::value(&e, loc))
         };
         match b {
             BuiltIn::True => Ok(Value::TRUE),
             BuiltIn::False => Ok(Value::FALSE),
-            BuiltIn::Not => Ok(Value::Bool(!boolean(0)?)),
+            BuiltIn::Not => Ok(Value::Bool(!self.logic_operand(
+                b,
+                operand(0)?,
+                0,
+                env,
+                ctx,
+                loc,
+            )?)),
             BuiltIn::And | BuiltIn::ConjList => {
-                for a in args {
-                    if !self.arg_bool(a, env, ctx)? {
+                for (i, a) in args.iter().enumerate() {
+                    if !self.logic_operand(b, a, i, env, ctx, loc)? {
                         return Ok(Value::FALSE);
                     }
                 }
                 Ok(Value::TRUE)
             }
             BuiltIn::Or | BuiltIn::DisjList => {
-                for a in args {
-                    if self.arg_bool(a, env, ctx)? {
+                for (i, a) in args.iter().enumerate() {
+                    if self.logic_operand(b, a, i, env, ctx, loc)? {
                         return Ok(Value::TRUE);
                     }
                 }
                 Ok(Value::FALSE)
             }
-            BuiltIn::Implies => Ok(Value::Bool(!boolean(0)? || boolean(1)?)),
+            BuiltIn::Implies => Ok(Value::Bool(
+                !self.logic_operand(b, operand(0)?, 0, env, ctx, loc)?
+                    || self.logic_operand(b, operand(1)?, 1, env, ctx, loc)?,
+            )),
             // SANY's wrapper around a theorem's or assumption's statement
             // used as an expression (`QuorumNonEmpty!:`): its operand.
             BuiltIn::Nop => value(0),
@@ -3684,7 +3760,16 @@ impl Model {
         Ok(match b {
             BuiltIn::Boolean => BOOLEAN,
             BuiltIn::String => Value::lazy(LazySet::Strings, arena),
-            BuiltIn::Equiv => Value::Bool(boolean(0)? == boolean(1)?),
+            BuiltIn::Equiv => {
+                let operand = |i: usize| {
+                    args.get(i)
+                        .ok_or_else(|| EvalError::eval("internal: missing operand", loc))
+                };
+                Value::Bool(
+                    self.logic_operand(b, operand(0)?, 0, env, ctx, loc)?
+                        == self.logic_operand(b, operand(1)?, 1, env, ctx, loc)?,
+                )
+            }
             BuiltIn::SubsetEq => {
                 let (a, s) = (value(0)?, value(1)?);
                 for x in self.elements_of(&a, loc, arena)? {

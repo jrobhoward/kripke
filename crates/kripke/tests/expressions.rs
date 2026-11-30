@@ -176,6 +176,30 @@ const FAILS: &[(&str, &str)] = &[
     ),
     ("\"a\" \\in Nat \\cap {1, 2}", "attempted to compare"),
     ("{1} \\cup 3 = {}", "attempted to compare set with integer"),
+    (
+        "IsFiniteSet(3)",
+        "Attempted to check if the integer 3 is a finite set.",
+    ),
+    (
+        "Assert(3, \"no\")",
+        "The first argument of Assert evaluated to FALSE; the second argument was:\n\"no\"",
+    ),
+    (
+        "~3",
+        "Attempted to apply the operator ~ to a non-boolean\n(an integer)",
+    ),
+    (
+        "TRUE /\\ 3",
+        "Attempted to evaluate an expression of form P /\\ Q when Q was\nan integer.",
+    ),
+    (
+        "3 => TRUE",
+        "Attempted to evaluate an expression of form P => Q when P was\nan integer.",
+    ),
+    (
+        "TRUE <=> 3",
+        "Attempted to evaluate an expression of form P <=> Q when P or Q was not a boolean.",
+    ),
     ("UNION 3 = {}", "attempted to compare set with integer"),
     ("SUBSET 3 = {}", "attempted to compare set with integer"),
     (
@@ -228,8 +252,10 @@ const FAILS: &[(&str, &str)] = &[
         "IF 3 THEN TRUE ELSE FALSE",
         "A non-boolean expression (an integer) was used as the condition of an IF.",
     ),
-    ("3 /\\ TRUE", "expected a boolean, found the integer 3"),
-    ("~ 3", "expected a boolean, found the integer 3"),
+    (
+        "3 /\\ TRUE",
+        "Attempted to evaluate an expression of form P /\\ Q when P was\nan integer.",
+    ),
     (
         "CASE 1 = 2 -> TRUE",
         "Attempted to evaluate a CASE with no conditions true.",

@@ -23,6 +23,13 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `IsFiniteSet` of a value that is no set is an error, as in TLC, and not
+  FALSE: an invariant `IsFiniteSet(3)` failed to evaluate in TLC and was
+  reported violated by kripke.
+- `Assert` whose condition is not a boolean fails the assertion, as TLC's
+  override does, with its message.
+- A non-boolean operand of `~`, `/\`, `\/`, `=>`, `<=>` and of a bulleted
+  conjunction or disjunction is reported in TLC's words.
 - Strings written in a set map `{e : x \in S}` are ordered as TLC orders
   them, those of its bounds before those of `e`, as SANY analyzes them:
   a set of strings (or of values holding them) could be printed and

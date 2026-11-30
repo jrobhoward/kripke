@@ -297,7 +297,16 @@ pub(crate) fn apply<'v>(
                 tuple(&items[lo..hi])
             }
         }
-        StdOp::IsFiniteSet => Value::Bool(cardinality(a(0)?).is_ok_and(|n| n.is_some())),
+        // TLC's override: FALSE for a set it cannot count, an error for a
+        // value that is no set (an invariant `IsFiniteSet(3)` fails rather
+        // than being violated).
+        StdOp::IsFiniteSet => {
+            let v = a(0)?;
+            if !v.is_set() {
+                return Err(StdError::IsFiniteSetOf(v.kind(), show(v)));
+            }
+            Value::Bool(cardinality(v).is_ok_and(|n| n.is_some()))
+        }
         // TLC's override (probed on 2026.02.28 and 2026.11.28): a function
         // whose values are all positive integers, and FALSE for anything
         // else, where the module's definition (`B \in [DOMAIN B -> ...]`)

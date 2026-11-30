@@ -185,6 +185,10 @@ pub(crate) enum StdError {
     /// of value (shown), as TLC words it.
     #[error("Attempted to compute cardinality of the value\n{0}")]
     Cardinality(String),
+    /// `IsFiniteSet` of a value that is no set, as TLC's override words it:
+    /// its kind and the value shown.
+    #[error("Attempted to check if the {0} {1} is a finite set.")]
+    IsFiniteSetOf(&'static str, String),
     /// `@@` of values that are not functions.
     #[error("@@ of values that are not functions")]
     MergeNotFunctions,
