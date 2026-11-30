@@ -335,6 +335,8 @@ fn user_file(path: &Path) -> std::io::Result<()> {
 /// Runs the check `args` describes and returns the exit status.
 pub(crate) fn run(args: &CheckArgs) -> u8 {
     let start = Instant::now();
+    // The evaluator's warnings, as TLC's (an `EXCEPT` outside the domain).
+    output::set_warnings(!args.no_warning);
     let mut out = Out {
         log: args.tui.then(Vec::new),
     };

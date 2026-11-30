@@ -2923,15 +2923,23 @@ impl Model {
     }
 
     /// `f` with the value at `path` replaced by `update(old)`; an argument
-    /// outside the domain leaves `f` as it is, as in TLC.
+    /// outside the domain leaves `f` as it is, as in TLC, with TLC's warning
+    /// naming the place of the function's expression (`base`).
     fn except<'v>(
         &self,
         f: &Value<'v>,
         path: &[Value<'v>],
         update: &mut dyn FnMut(Value<'v>) -> Result<Value<'v>, Fail>,
-        loc: Option<&Loc>,
+        (loc, base): (Option<&Loc>, Option<&Loc>),
         arena: &'v Bump,
     ) -> Result<Value<'v>, Fail> {
+        let missing = || {
+            if let Some(at) = base {
+                crate::output::warning(&format!(
+                    "The EXCEPT was applied to non-existing fields of the value at\n{at}"
+                ));
+            }
+        };
         let Some((key, rest)) = path.split_first() else {
             return update(*f);
         };
@@ -2950,10 +2958,11 @@ impl Model {
             // to its `EXCEPT`s, if the argument is in its domain.
             Value::Lambda(l) => {
                 if !contains(&l.domain, key, arena).map_err(|e| EvalError::value(&e, loc))? {
+                    missing();
                     return Ok(*f);
                 }
                 let old = self.select(f, key, loc, arena)?;
-                let new = self.except(&old, rest, update, loc, arena)?;
+                let new = self.except(&old, rest, update, (loc, base), arena)?;
                 let mut excepts = BumpVec::with_capacity_in(l.excepts.len() + 1, arena);
                 excepts.push((*key, new));
                 excepts.extend_from_slice(l.excepts);
@@ -2989,16 +2998,18 @@ impl Model {
                         .map(|i| Value::Int(i32::try_from(i).unwrap_or(i32::MAX))),
                 )?
                 else {
+                    missing();
                     return Ok(*f);
                 };
-                let new = self.except(&items[i], rest, update, loc, arena)?;
+                let new = self.except(&items[i], rest, update, (loc, base), arena)?;
                 Ok(Value::Tuple(replaced(arena, items, i, new)))
             }
             Value::Record(fields) => {
                 let Some(i) = position(&mut fields.iter().map(|(n, _)| Value::Str(*n)))? else {
+                    missing();
                     return Ok(*f);
                 };
-                let new = self.except(&fields[i].1, rest, update, loc, arena)?;
+                let new = self.except(&fields[i].1, rest, update, (loc, base), arena)?;
                 Ok(Value::Record(
                     arena.alloc_slice_fill_iter(
                         fields
@@ -3010,9 +3021,10 @@ impl Model {
             }
             Value::Fcn(fcn) => {
                 let Some(i) = position(&mut fcn.domain.iter().copied())? else {
+                    missing();
                     return Ok(*f);
                 };
-                let new = self.except(&fcn.values[i], rest, update, loc, arena)?;
+                let new = self.except(&fcn.values[i], rest, update, (loc, base), arena)?;
                 Ok(Value::Fcn(arena.alloc(kripke_value::Fcn {
                     domain: fcn.domain,
                     values: replaced(arena, fcn.values, i, new),
@@ -4318,6 +4330,11 @@ impl Model {
             }
             BuiltIn::Except => {
                 let mut f = value(0)?;
+                // TLC's warning names the place of the function's expression.
+                let base = args
+                    .first()
+                    .and_then(|a| arg_expr(a).ok())
+                    .and_then(|e| e.loc.as_ref());
                 for update in &args[1..] {
                     let (path, new) = Self::pair(update, loc)?;
                     let steps = match arg_expr(path)?.as_apply() {
@@ -4338,7 +4355,7 @@ impl Model {
                             env.end(mark);
                             value
                         },
-                        loc,
+                        (loc, base),
                         arena,
                     )?;
                 }

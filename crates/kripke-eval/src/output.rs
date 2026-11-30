@@ -4,7 +4,9 @@
 //! `PrintT` alone to a file of the user's (TLC's `-userFile`).
 
 use std::cell::RefCell;
-use std::sync::{Arc, RwLock};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// A line's destination; called from any worker.
 pub type Sink = Arc<dyn Fn(&str) + Send + Sync>;
@@ -88,5 +90,60 @@ pub fn note(line: &str) {
     match current() {
         Some(sink) => sink(line),
         None => eprintln!("{line}"),
+    }
+}
+
+/// Whether TLC's warnings are printed (not under `-nowarning`).
+static WARN: AtomicBool = AtomicBool::new(true);
+
+/// Whether TLC's hint to turn warnings off has been printed, after the
+/// run's first warning.
+static HINTED: AtomicBool = AtomicBool::new(false);
+
+/// The warnings printed so far: TLC prints each once.
+static PRINTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Prints TLC's warnings from now on, or none (`-nowarning`).
+pub fn set_warnings(on: bool) {
+    WARN.store(on, Ordering::Relaxed);
+}
+
+/// Records that the hint after the run's first warning was printed, by
+/// whoever printed that warning.
+pub fn hinted() {
+    HINTED.store(true, Ordering::Relaxed);
+}
+
+/// A warning met while evaluating, as TLC's `MP.printWarning` prints it:
+/// once for each line printed, on stdout (not the user's file), TLC's hint
+/// after the run's first warning, none under `-nowarning`.
+pub fn warning(text: &str) {
+    if !WARN.load(Ordering::Relaxed) {
+        return;
+    }
+    // TLC keeps the message printed, the hint with it: the run's first
+    // warning, met again, is printed once more without the hint.
+    let mut line = format!("Warning: {text}");
+    let first = !HINTED.load(Ordering::Relaxed);
+    if first {
+        line.push_str("\n(Use the -nowarning option to disable this warning.)");
+    }
+    let new = PRINTED
+        .lock()
+        .map(|mut printed| {
+            printed
+                .get_or_insert_with(HashSet::new)
+                .insert(line.clone())
+        })
+        .unwrap_or(false);
+    if !new {
+        return;
+    }
+    if first {
+        HINTED.store(true, Ordering::Relaxed);
+    }
+    match current() {
+        Some(sink) => sink(&line),
+        None => println!("{line}"),
     }
 }

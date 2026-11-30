@@ -93,6 +93,8 @@ impl Transcript {
                 Warnings::Some => Some(format!("Warning: {w}")),
                 Warnings::None => {
                     self.warnings = Warnings::Some;
+                    // The evaluator's later warnings print no second hint.
+                    kripke_eval::output::hinted();
                     Some(format!(
                         "Warning: {w}\n(Use the -nowarning option to disable this warning.)"
                     ))

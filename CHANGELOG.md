@@ -35,6 +35,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An `EXCEPT` whose path is not in the value prints TLC's warning (`The
+  EXCEPT was applied to non-existing fields of the value at` its place),
+  once for each line as TLC prints it, none under `-nowarning`.
 - The depth is 1 once an initial state is generated, as TLC reports it,
   where a constraint keeps none of them (kripke reported 0).
 - An operator's Java override failing on a value of another class in TLC

@@ -3563,3 +3563,52 @@ fn kripke____initial_states_all_outside_the_constraint____have_tlcs_depth_one() 
         "{text}"
     );
 }
+
+#[test]
+fn kripke____except_outside_the_domain____warns_as_tlc_does() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("W.tla"),
+        "---- MODULE W ----\nEXTENDS Integers\nVARIABLE f\nInit == f = <<0>>\n\
+         Next == f[1] < 2 /\\ f' = [[f EXCEPT ![1] = @ + 1] EXCEPT ![5] = 0]\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("W.cfg"),
+        "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n",
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .args(extra)
+            .arg("-config")
+            .arg(dir.path().join("W.cfg"))
+            .arg(dir.path().join("W.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap()
+    };
+
+    let (warned, quiet) = (run(&[]), run(&["-nowarning"]));
+
+    // TLC 2026.02.28: the warning once with its hint and once more without,
+    // as TLC keeps the message printed with the hint; none with -nowarning.
+    let warning = "Warning: The EXCEPT was applied to non-existing fields of the value at\nline 5, col 27 to line 5, col 49 of module W\n";
+    let text = stdout(&warned);
+    assert!(
+        text.contains(&format!(
+            "{warning}(Use the -nowarning option to disable this warning.)\n{warning}"
+        )),
+        "{text}"
+    );
+    assert_eq!(text.matches("Warning: The EXCEPT").count(), 2, "{text}");
+    assert!(
+        !stdout(&quiet).contains("Warning: The EXCEPT"),
+        "{}",
+        stdout(&quiet)
+    );
+}
