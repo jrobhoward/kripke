@@ -428,3 +428,14 @@ fn assumptions____a_let_and_a_function_applied_twice____are_evaluated_as_tlc_eva
     assert_eq!(text.matches("\"leaf\"").count(), 1, "{text}");
     assert_eq!(text.matches("\"let\"").count(), 1, "{text}");
 }
+
+#[test]
+fn subset____of_the_empty_tuple____prints_as_tlc_lists_it() {
+    let module = "---- MODULE Subsets ----\nEXTENDS TLC\nASSUME PrintT(SUBSET <<>>)\n====\n";
+
+    let got = check("Subsets", module);
+
+    // TLC 2026.02.28: the empty tuple listed as the empty set.
+    let text = stdout(&got);
+    assert!(text.contains("\n{{}}\n"), "{text}");
+}

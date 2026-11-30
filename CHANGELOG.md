@@ -56,7 +56,8 @@ All notable changes are recorded here. The format follows
   kripke failed), an intersection or difference of an empty set empty.
 - A Cartesian product with an empty factor is empty, the factors after it
   not listed, as TLC's enumerator goes through them (`{} \X <<1>>` was an
-  error); printing `SUBSET` of a value that is no set fails, as in TLC.
+  error); printing `SUBSET` of a value that is no set fails, as in TLC,
+  but for the empty tuple, which TLC lists as the empty set (`{{}}`).
 - A quantifier over a value that is no set, or over `Nat` or `Int`, and a
   `CHOOSE` over a set TLC cannot list, are reported in TLC's words.
 - An error of TLC's evaluator in an action property exits with TLC's 75,
