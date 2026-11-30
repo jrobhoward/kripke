@@ -2366,21 +2366,6 @@ fn kripke____assert_error_failing_in_other_words____is_refused_by_name() {
 }
 
 #[test]
-fn kripke____specification_of_a_parametrized_instance____is_refused_by_name() {
-    let out = kripke_in("refused", "Parametrized");
-
-    let text = stdout(&out);
-    assert_eq!(out.status.code(), Some(75), "{text}");
-    assert!(
-        text.contains(
-            "not supported: a specification that is an operator applied to arguments \
-             (IM!Spec(y))"
-        ),
-        "{text}"
-    );
-}
-
-#[test]
 fn kripke____constant_replaced_by_a_definition_that_reads_a_variable____is_refused_as_tlc() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -3651,6 +3636,103 @@ fn kripke____unchanged_of_a_constant_put_for_a_variable____holds() {
     assert_eq!(got.status.code(), Some(0), "{text}");
     assert!(
         text.contains("4 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____specification_applied_to_arguments____is_taken_apart_as_tlc_does() {
+    // TLC 2026.02.28 gives the same verdicts, 4 states generated, 3 distinct.
+    let cases = [
+        (
+            "SPECIFICATION S\nPROPERTY Live\n",
+            0,
+            "No error has been found",
+        ),
+        (
+            "SPECIFICATION U\nPROPERTY Live\n",
+            13,
+            "Temporal properties were violated",
+        ),
+        (
+            "SPECIFICATION S\nINVARIANT Inv\n",
+            12,
+            "Invariant Inv is violated",
+        ),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("P.tla"),
+        "---- MODULE P ----\nEXTENDS Naturals\nVARIABLE x\nStep(n) == x' = (x + 1) % n\n\
+         Spec(n, Fair(_)) == x = 0 /\\ [][Step(n)]_x /\\ Fair(n)\nWFStep(n) == WF_x(Step(n))\n\
+         None(n) == TRUE\nS == Spec(3, WFStep)\nU == Spec(3, None)\nLive == []<>(x = 2)\n\
+         Inv == x < 2\n====\n",
+    )
+    .unwrap();
+
+    let got: Vec<(Option<i32>, String)> = cases
+        .iter()
+        .map(|(cfg, _, _)| {
+            std::fs::write(dir.path().join("P.cfg"), cfg).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_kripke"))
+                .arg("-config")
+                .arg(dir.path().join("P.cfg"))
+                .arg(dir.path().join("P.tla"))
+                .arg("-metadir")
+                .arg(dir.path().join("states"))
+                .env_remove("KRIPKE_TLC_JAR")
+                .env_remove("KRIPKE_SANY_JAR")
+                .env_remove("KRIPKE_TLA_LIBRARY")
+                .output()
+                .unwrap();
+            (out.status.code(), stdout(&out))
+        })
+        .collect();
+
+    for ((_, status, says), (code, text)) in cases.iter().zip(&got) {
+        assert_eq!(*code, Some(*status), "{text}");
+        assert!(text.contains(says), "{text}");
+    }
+}
+
+#[test]
+fn kripke____parametrized_instance_as_the_specification____is_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("Q.tla"),
+        "---- MODULE Q ----\nEXTENDS Naturals\nVARIABLE y\nIM(x, k) == INSTANCE Qa\n\
+         S == IM(y, 4)!Spec\nLive == <>(y = 3)\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Qa.tla"),
+        "---- MODULE Qa ----\nEXTENDS Naturals\nCONSTANT k\nVARIABLE x\n\
+         Next == x < k /\\ x' = x + 1\nSpec == x = 0 /\\ [][Next]_x /\\ WF_x(Next)\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Q.cfg"),
+        "SPECIFICATION S\nPROPERTY Live\nCHECK_DEADLOCK FALSE\n",
+    )
+    .unwrap();
+
+    let got = Command::new(env!("CARGO_BIN_EXE_kripke"))
+        .arg("-config")
+        .arg(dir.path().join("Q.cfg"))
+        .arg(dir.path().join("Q.tla"))
+        .arg("-metadir")
+        .arg(dir.path().join("states"))
+        .env_remove("KRIPKE_TLC_JAR")
+        .env_remove("KRIPKE_SANY_JAR")
+        .env_remove("KRIPKE_TLA_LIBRARY")
+        .output()
+        .unwrap();
+
+    // TLC 2026.02.28 (as its test61): 5 generated, 5 distinct, no error.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("5 states generated, 5 distinct states found"),
         "{text}"
     );
 }

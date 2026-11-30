@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use kripke_cfg::{CfgValue, Config, ConstantEntry, Name};
-use kripke_ir::{Arg, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, ModuleId, OpRef, Spec};
+use kripke_ir::{
+    Arg, Bound, BuiltIn, DeclId, DefId, Expr, ExprKind, Level, ModuleId, OpRef, ParamId, Spec,
+    Subst,
+};
 use kripke_value::{Bump, Herd, Symbol, Symbols, Value, Values, pprint};
 
 use crate::error::{BindError, EvalError};
@@ -842,6 +845,34 @@ impl Model {
             {
                 self.split_spec(&self.spec.def(*d).body, substs, out)
             }
+            // A definition applied to arguments (`IM(y)!Spec` of a
+            // parametrized `INSTANCE`): its body with the arguments for
+            // its parameters.
+            ExprKind::Apply {
+                op: OpRef::Def(d),
+                args,
+                ..
+            } if self.std_ops[d.index()].is_none() && self.overrides[d.index()].is_none() => {
+                let def = self.spec.def(*d);
+                let binds: Vec<(ParamId, &Arg)> =
+                    def.params.iter().copied().zip(args.iter()).collect();
+                match bind_params(&self.spec, &def.body, &binds) {
+                    Some(body) if def.params.len() == args.len() => {
+                        self.split_spec(Box::leak(Box::new(body)), substs, out)
+                    }
+                    _ if e.level == Some(Level::Temporal) => {
+                        out.fairness.push(wrap(e));
+                        Ok(())
+                    }
+                    _ => Err(*EvalError::unsupported(
+                        format!(
+                            "the temporal formula {} in the specification",
+                            self.spec.show(e)
+                        ),
+                        e.loc.as_ref(),
+                    )),
+                }
+            }
             ExprKind::Apply {
                 op: OpRef::BuiltIn(BuiltIn::Always),
                 args,
@@ -1362,6 +1393,119 @@ fn impure_defs(spec: &Spec) -> Vec<bool> {
         }
     }
     impure
+}
+
+/// `e` with each parameter of `binds` replaced by its argument: the body
+/// of a definition applied to arguments (`IM(y)!Spec`, a parametrized
+/// `INSTANCE`), taken apart as a specification. `None` when `e` has a
+/// `LET`, whose definitions might name the parameters out of reach.
+/// Each expression's level is at least its parts': an argument may be of a
+/// higher level than the parameter it replaces, an operator argument
+/// (`WF_x(A)` for `Fair(_)`) of a higher one than its application.
+fn bind_params(spec: &Spec, e: &Expr, binds: &[(ParamId, &Arg)]) -> Option<Expr> {
+    let arg = |a: &Arg| -> Option<Arg> {
+        Some(match a {
+            Arg::Expr(x) => Arg::Expr(bind_params(spec, x, binds)?),
+            Arg::Op {
+                op: OpRef::Param(p),
+                loc,
+            } => match binds.iter().find(|(q, _)| q == p) {
+                Some((_, bound)) => (*bound).clone(),
+                None => Arg::Op {
+                    op: OpRef::Param(*p),
+                    loc: loc.clone(),
+                },
+            },
+            Arg::Op { .. } => a.clone(),
+        })
+    };
+    let mut level = e.level;
+    let kind = match &e.kind {
+        ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => e.kind.clone(),
+        ExprKind::Apply { op, args, bounds } => {
+            let bound = match op {
+                OpRef::Param(p) => binds.iter().find(|(q, _)| q == p).map(|(_, a)| *a),
+                _ => None,
+            };
+            let op = match bound {
+                Some(Arg::Expr(x)) if args.is_empty() => return Some(x.clone()),
+                Some(Arg::Op { op, .. }) => *op,
+                Some(Arg::Expr(_)) => return None,
+                None => *op,
+            };
+            if let OpRef::Def(d) = op {
+                level = level.max(spec.def(d).body.level);
+            }
+            let bounds = bounds
+                .iter()
+                .map(|b| {
+                    Some(Bound {
+                        params: b.params.clone(),
+                        tuple: b.tuple,
+                        domain: match &b.domain {
+                            Some(d) => Some(bind_params(spec, d, binds)?),
+                            None => None,
+                        },
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            ExprKind::Apply {
+                op,
+                args: args.iter().map(arg).collect::<Option<Vec<_>>>()?,
+                bounds,
+            }
+        }
+        ExprKind::Let { .. } => return None,
+        ExprKind::Label { name, params, body } => ExprKind::Label {
+            name: name.clone(),
+            params: params.clone(),
+            body: Box::new(bind_params(spec, body, binds)?),
+        },
+        ExprKind::At { base, path } => ExprKind::At {
+            base: Box::new(bind_params(spec, base, binds)?),
+            path: Box::new(bind_params(spec, path, binds)?),
+        },
+        ExprKind::SubstIn { substs, body } => ExprKind::SubstIn {
+            substs: substs
+                .iter()
+                .map(|s| {
+                    Some(Subst {
+                        target: s.target,
+                        with: arg(&s.with)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?,
+            body: Box::new(bind_params(spec, body, binds)?),
+        },
+    };
+    let mut parts = Vec::new();
+    match &kind {
+        ExprKind::Apply { args, bounds, .. } => {
+            parts.extend(args.iter().filter_map(|a| match a {
+                Arg::Expr(x) => Some(x),
+                Arg::Op { .. } => None,
+            }));
+            parts.extend(bounds.iter().filter_map(|b| b.domain.as_ref()));
+        }
+        ExprKind::Label { body, .. } => parts.push(body),
+        ExprKind::At { base, path } => parts.extend([&**base, &**path]),
+        ExprKind::SubstIn { substs, body } => {
+            parts.push(body);
+            parts.extend(substs.iter().filter_map(|s| match &s.with {
+                Arg::Expr(x) => Some(x),
+                Arg::Op { .. } => None,
+            }));
+        }
+        _ => {}
+    }
+    for x in parts {
+        level = level.max(x.level);
+    }
+    Some(Expr {
+        level,
+        loc: e.loc.clone(),
+        kind,
+    })
 }
 
 /// The definitions `e` applies or passes, into `out`.

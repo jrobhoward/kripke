@@ -36,6 +36,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A specification that is an operator applied to arguments (`IM(y)!Spec`
+  of a parametrized `INSTANCE`, `Spec(3, WFStep)`) is checked, its body
+  taken with the arguments for its parameters, where kripke refused it.
 - A specification's `[]F` for a temporal `F` other than `[A]_v`
   (`[]<>P`) is taken with its fairness as the properties' hypothesis, as
   TLC takes it, where kripke refused it; `[]S` for a state predicate `S`
