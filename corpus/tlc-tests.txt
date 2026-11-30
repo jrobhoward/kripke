@@ -1,12 +1,13 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 313 give TLC's verdict, violated name, distinct states, depth and,
-# for a safety violation, counterexample state by state (2026-11-29, one worker, 30 s each,
-# CommunityModules on both paths), 7 are not compared because TLC or kripke passes the 30 s,
-# and 103 of the 104 below differ (Github648 gave TLC's counts on that run, as TLC's draw
-# can). The script fails on a model that differs and is not listed here, and on one listed
-# here that no longer differs.
+# module of their name, 314 give TLC's verdict, violated name, distinct states, depth and,
+# for a safety violation, counterexample state by state (2026-11-30, one worker, 30 s each,
+# CommunityModules on both paths), 9 are not compared because TLC or kripke passes the 30 s,
+# and the 103 below differ, but where TLC's draw gives its counts (Github648) or a loaded
+# machine stops kripke at 30 s before memory ends (ModuleSemanticsAssume,
+# RandomSubsetSetOfFcns, then not compared). The script fails on a model that differs and is
+# not listed here, and on one listed here that no longer differs.
 
 # TLC 2026.11.28's `_POSSIBLE` configuration entry and its `_Possible` module, a feature newer than
 # TLC 2026.02.28, which kripke follows: refused by name (`not supported: _POSSIBLE in the
@@ -169,7 +170,6 @@ Github725d DIFFERENT
 Github725e DIFFERENT
 UserModuleOverride DIFFERENT
 coverage.I DIFFERENT
-suite.test45 DIFFERENT
 
 # An ALIAS record printed in the order its fields are written, as TLC prints a record it has
 # not yet normalized (the ALIAS's own, and records written in it); kripke prints it normalized,
