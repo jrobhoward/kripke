@@ -3993,6 +3993,54 @@ fn kripke____temporal_definition_applied_to_a_variable____reads_it_in_each_state
 }
 
 #[test]
+fn kripke____instance_operator_passed_as_an_operator_argument____is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("W.tla"),
+        "---- MODULE W ----\nEXTENDS Naturals\nVARIABLE s\nInit == s = 0\n\
+         Next == IF s < 8 THEN s' = s + 1 ELSE s' = 0\nSPEC == Init /\\ [][Next]_s\n\
+         Property(ns(_), a) == [](ns(a))\nL == INSTANCE Wa\nP == Property(L!T, s)\n\
+         Q == Property(L!U, s)\n====\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Wa.tla"),
+        "---- MODULE Wa ----\nEXTENDS Naturals\nT(e) == e < 9\nU(e) == e < 8\n====\n",
+    )
+    .unwrap();
+    let run = |property: &str| {
+        std::fs::write(
+            dir.path().join("W.cfg"),
+            format!("SPECIFICATION SPEC\nCHECK_DEADLOCK FALSE\nPROPERTY {property}\n"),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_kripke"))
+            .arg("-config")
+            .arg(dir.path().join("W.cfg"))
+            .arg(dir.path().join("W.tla"))
+            .arg("-metadir")
+            .arg(dir.path().join("states"))
+            .env_remove("KRIPKE_TLC_JAR")
+            .env_remove("KRIPKE_SANY_JAR")
+            .env_remove("KRIPKE_TLA_LIBRARY")
+            .output()
+            .unwrap()
+    };
+
+    let (holds, violated) = (run("P"), run("Q"));
+
+    // TLC 2026.02.28 (as its test Github1161): P holds, Q is violated at 8,
+    // an invariant named after the definition whose body is the `[]`.
+    assert_eq!(holds.status.code(), Some(0), "{}", stdout(&holds));
+    let text = stdout(&violated);
+    assert_eq!(violated.status.code(), Some(12), "{text}");
+    assert!(
+        text.contains("Error: Invariant Property is violated."),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____always_of_a_state_predicate_through_definitions____is_named_as_tlc_names_it() {
     // TLC 2026.02.28: the innermost definition whose body is the `[]`.
     let cases = [("B", "A"), ("C", "A"), ("D", "D"), ("E", "D")];

@@ -1263,8 +1263,14 @@ impl Lowering {
                     }
                     _ => (None, false),
                 },
-                (ExprKind::Name(segs), _) if segs.len() == 1 && segs[0].1.is_empty() => {
-                    match self.lookup(&segs[0].0) {
+                // A name, or an instance's operator (`L!T`).
+                (ExprKind::Name(segs), _) if segs.iter().all(|(_, args)| args.is_empty()) => {
+                    let name = segs
+                        .iter()
+                        .map(|(n, _)| n.as_str())
+                        .collect::<Vec<_>>()
+                        .join("!");
+                    match self.lookup(&name) {
                         Some((_, found)) if found != want => (
                             Some((
                                 a.span,
@@ -1528,6 +1534,21 @@ impl Lowering {
             ExprKind::Name(segs) if segs.len() == 1 && segs[0].1.is_empty() => {
                 match self.lookup(&segs[0].0) {
                     Some((op, arity)) if arity > 0 => Ok(Arg::Op {
+                        op,
+                        loc: self.loc(e.span),
+                    }),
+                    _ => Ok(Arg::Expr(self.expr(e)?)),
+                }
+            }
+            // `L!T`: an instance's operator, passed as one, as SANY takes it.
+            ExprKind::Name(segs) if segs.iter().all(|(_, args)| args.is_empty()) => {
+                let name = segs
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join("!");
+                match self.lookup(&name) {
+                    Some((op @ OpRef::Def(_), arity)) if arity > 0 => Ok(Arg::Op {
                         op,
                         loc: self.loc(e.span),
                     }),

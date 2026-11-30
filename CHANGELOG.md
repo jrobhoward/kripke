@@ -42,6 +42,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An instance's operator passed as an operator argument (`Property(L!T,
+  s)`) is read as SANY reads it, where the front end refused it as an
+  expression in an operator's place (TLC's test `Github1161`).
 - A property `[]P` of a state predicate, checked as an invariant, is
   named after the innermost definition whose body it is, as TLC names it
   (`Invariant A is violated` for `B == A(s)`, `A(a) == [](a < 5)`), where
