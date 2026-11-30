@@ -185,6 +185,10 @@ pub(crate) enum StdError {
     /// of value (shown), as TLC words it.
     #[error("Attempted to compute cardinality of the value\n{0}")]
     Cardinality(String),
+    /// `Cardinality` of a set whose counting fails on its parts: TLC's
+    /// words, raised as its evaluator's.
+    #[error("Attempted to compute cardinality of the value\n{0}")]
+    CardinalityFailed(String),
     /// `IsFiniteSet` of a value that is no set, as TLC's override words it:
     /// its kind and the value shown.
     #[error("Attempted to check if the {0} {1} is a finite set.")]
@@ -202,6 +206,23 @@ pub(crate) enum StdError {
     /// A value that cannot be compared, made or listed.
     #[error("{0}")]
     Value(#[from] ValueError),
+}
+
+impl StdError {
+    /// How TLC raises it: an operator's Java override failing on a value
+    /// of another class (TLC's cast fails, reported as a Java exception)
+    /// and a value's error as its evaluator's, the others as the module's
+    /// own error (probed against TLC 2026.02.28 in the next-state action,
+    /// where the exit statuses differ, 75 and 255).
+    pub(crate) fn raised(&self) -> Raised {
+        match self {
+            Self::NotInteger(_)
+            | Self::IsFiniteSetOf(..)
+            | Self::CardinalityFailed(_)
+            | Self::Value(_) => Raised::Evaluator,
+            _ => Raised::Operator,
+        }
+    }
 }
 
 /// A configuration that does not fit the specification, found while
@@ -420,6 +441,15 @@ impl EvalError {
     /// Whether `e` is [`EvalError::found`]'s.
     pub(crate) fn is_found(e: &Self) -> bool {
         matches!(e, Self::Eval { message, loc: None, .. } if message == FOUND)
+    }
+
+    /// A standard module's error at `loc`, raised as TLC raises it
+    /// ([`StdError::raised`]).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn std(error: StdError, loc: Option<&Loc>) -> Fail {
+        let by = error.raised();
+        Self::raised(error, loc, by)
     }
 
     /// A value error at `loc`.

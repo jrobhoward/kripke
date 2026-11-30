@@ -1469,7 +1469,7 @@ impl Model {
                     format!("{} as an argument", def.name),
                     loc,
                 )),
-                other => other.map_err(|e| EvalError::eval(e, loc)),
+                other => other.map_err(|e| EvalError::std(e, loc)),
             };
         }
         if !self.plain_def(d) || def.params.len() != values.len() {
@@ -1819,7 +1819,7 @@ impl Model {
                     return stdlib::apply(op, &values, env.arena(), &mut |_| {}, &|v| {
                         self.show_value(v)
                     })
-                    .map_err(|e| fail(e.to_string()));
+                    .map_err(|e| EvalError::std(e, loc));
                 };
                 let chars: Vec<char> = text.chars().collect();
                 let int = |i: usize| match values.get(i) {
@@ -1868,7 +1868,7 @@ impl Model {
                     _ => stdlib::apply(op, &[x, y], env.arena(), &mut |_| {}, &|v| {
                         self.show_value(v)
                     })
-                    .map_err(|e| fail(e.to_string())),
+                    .map_err(|e| EvalError::std(e, loc)),
                 }
             }
             StdOp::SelectSeq | StdOp::SortSeq => {
@@ -2411,7 +2411,6 @@ impl Model {
         ctx: Ctx<'_, 'v>,
         loc: Option<&Loc>,
     ) -> Result<Value<'v>, Fail> {
-        let fail = |m: String| EvalError::eval(m, loc);
         let arena = env.arena();
         // `Print(a, b)` prints both, two spaces apart, as TLC.
         let print = &mut |vs: &[Value<'v>]| {
@@ -2432,7 +2431,7 @@ impl Model {
                 stdlib::apply(op, &values, arena, print, show)
             }
         }
-        .map_err(|e| fail(e.to_string()))
+        .map_err(|e| EvalError::std(e, loc))
     }
 
     /// Calls `f` with each binding of `bounds`' variables to elements of

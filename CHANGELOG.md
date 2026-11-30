@@ -29,6 +29,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An operator's Java override failing on a value of another class in TLC
+  (`1 + TRUE`, `IsFiniteSet(3)`), and `Cardinality` of a set whose
+  counting fails, exit with TLC's 75 in the next-state action, as Java
+  exceptions; the standard modules' own errors keep 255.
 - A set of records with an empty field set is empty, the field sets after
   it not listed, as TLC's enumerator goes through them (`[g : {}, h : 3]`
   was an error).

@@ -3,7 +3,9 @@
 //! standard module is recognized by its name and arity wherever it is
 //! (SANY copies Naturals' operators into Sequences and FiniteSets).
 
-use kripke_value::{Bump, LazySet, Pairs, Value, Values, cardinality, elements, tlc_eq};
+use kripke_value::{
+    Bump, LazySet, Pairs, Value, ValueError, Values, cardinality, elements, tlc_eq,
+};
 
 use crate::community::Cm;
 use crate::error::StdError;
@@ -318,10 +320,15 @@ pub(crate) fn apply<'v>(
             // Of a value that is no set, or a set that cannot be counted:
             // TLC's one message.
             let v = a(0)?;
-            let n = cardinality(v)
-                .ok()
-                .flatten()
-                .ok_or_else(|| StdError::Cardinality(show(v)))?;
+            let n = match cardinality(v) {
+                Ok(Some(n)) => n,
+                // A set whose counting fails on its parts: TLC's override
+                // fails inside, which it reports as a Java exception.
+                Err(e) if v.is_set() && !matches!(e, ValueError::Infinite(_)) => {
+                    return Err(StdError::CardinalityFailed(show(v)));
+                }
+                _ => return Err(StdError::Cardinality(show(v))),
+            };
             length(usize::try_from(n).unwrap_or(usize::MAX))?
         }
         StdOp::SingletonFn => {
