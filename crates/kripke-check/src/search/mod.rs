@@ -309,7 +309,13 @@ pub enum ErrorIn {
     /// The next-state action, or a successor's constraints: TLC reports an
     /// error of its evaluator ([`EvalError::by_evaluator`]) as a Java
     /// exception, and the behavior up to the successor.
-    Next,
+    Next {
+        /// Whether the liveness check's evaluation of the state whose
+        /// expansion failed, with the successors found before the error,
+        /// fails too (an action under fairness that fails there): TLC then
+        /// exits with 255 for an error of its evaluator, not 75.
+        liveness_fails: bool,
+    },
     /// A constraint at an initial state: TLC follows an error of its
     /// evaluator with the state.
     InitialConstraint,

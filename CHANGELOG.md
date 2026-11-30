@@ -36,6 +36,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- An error of TLC's evaluator in an action under fairness, while a
+  property is checked, exits with 255 as TLC's does when the liveness
+  check's evaluation of the state fails too, where kripke exited with 75.
 - `[]S` in a specification for a state predicate `S` is refused in
   TLC's words, `TLC cannot handle the temporal formula`, with its exit
   status 255.

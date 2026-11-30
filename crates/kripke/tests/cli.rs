@@ -3772,6 +3772,65 @@ fn kripke____operator_symbols_replaced_in_the_configuration____are_bound_as_tlc_
 }
 
 #[test]
+fn kripke____evaluator_error_in_an_action_under_fairness____exits_as_tlc_does() {
+    // TLC 2026.02.28: its worker adds the state to the behavior graph after
+    // the error, and where the fairness's action fails there too it exits
+    // with 255; otherwise its replay gives 75.
+    let cases = [
+        ("Up \\/ Bad", "WF_x(Bad)", true, 255),
+        ("Bad \\/ Up", "WF_x(Bad)", true, 255),
+        ("Up \\/ Bad", "SF_x(Bad)", true, 255),
+        ("Up \\/ Bad", "WF_x(Up)", true, 75),
+        ("Up \\/ Bad", "TRUE", true, 75),
+        ("Up \\/ Bad", "WF_x(Bad)", false, 75),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+
+    let got: Vec<(Option<i32>, String)> = cases
+        .iter()
+        .map(|(next, fair, property, _)| {
+            std::fs::write(
+                dir.path().join("G.tla"),
+                format!(
+                    "---- MODULE G ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\n\
+                     Up == x < 3 /\\ x' = x + 1\n\
+                     Bad == x = 1 /\\ x' = IF x > 5 THEN 0 ELSE x \\/ TRUE\n\
+                     Next == {next}\nSpec == Init /\\ [][Next]_x /\\ {fair}\n\
+                     Live == <>(x = 3)\n====\n"
+                ),
+            )
+            .unwrap();
+            let cfg = if *property {
+                "SPECIFICATION Spec\nPROPERTY Live\n"
+            } else {
+                "SPECIFICATION Spec\n"
+            };
+            std::fs::write(dir.path().join("G.cfg"), cfg).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_kripke"))
+                .arg("-config")
+                .arg(dir.path().join("G.cfg"))
+                .arg(dir.path().join("G.tla"))
+                .arg("-metadir")
+                .arg(dir.path().join("states"))
+                .env_remove("KRIPKE_TLC_JAR")
+                .env_remove("KRIPKE_SANY_JAR")
+                .env_remove("KRIPKE_TLA_LIBRARY")
+                .output()
+                .unwrap();
+            (out.status.code(), stdout(&out))
+        })
+        .collect();
+
+    for ((next, fair, _, status), (code, text)) in cases.iter().zip(&got) {
+        assert_eq!(*code, Some(*status), "{next}, {fair}\n{text}");
+        assert!(
+            text.contains("Attempted to evaluate an expression of form P \\/ Q"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn kripke____recursive_operator_substituted_before_its_definition____is_bound() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(

@@ -3,27 +3,6 @@
 # The script fails on a model that differs and is not listed here, and on one
 # listed here that no longer differs.
 
-# An action that fails under its own fairness while a property is checked: TLC meets the
-# error through the fairness and exits with 255, kripke in the next-state action with 75
-# (ROADMAP, "TLC's output, the rest").
-RL7 DIFFERENT
-RL14 DIFFERENT
-RL24 DIFFERENT
-RL26 DIFFERENT
-RL37 DIFFERENT
-RL59 DIFFERENT
-RL74 DIFFERENT
-RL95 DIFFERENT
-RL96 DIFFERENT
-RL108 DIFFERENT
-RL110 DIFFERENT
-RL140 DIFFERENT
-RL158 DIFFERENT
-RL174 DIFFERENT
-RL181 DIFFERENT
-RL194 DIFFERENT
-RL198 DIFFERENT
-
 # A VIEW with temporal properties: the behavior graph has a node for each view, whose
 # conditions TLC and kripke take from other states of it; TLC also fails building one
 # counterexample (RL36).

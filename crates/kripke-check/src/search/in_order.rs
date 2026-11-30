@@ -10,7 +10,7 @@ use crate::liveness::Graph;
 use crate::queue::{Block, Level};
 use crate::tracelog::{Place, TraceLog};
 
-use super::expand::Claims;
+use super::expand::{Claims, FailedAfter, LiveToo};
 use super::*;
 
 /// What phases 2 and 3 write, in TLC's order, beside the next batch's
@@ -343,6 +343,7 @@ impl InOrder<'_, '_> {
                     EvalError::NotSpecified {
                         which: "Successor", ..
                     },
+                    _,
                 ),
             ) = early
             {
@@ -440,9 +441,9 @@ impl InOrder<'_, '_> {
 
 /// State `i`'s successors and the error met after them, or why the search
 /// stops at it.
-fn successors_of(ex: &Expanded, i: usize) -> Result<(&[Succ], &Option<Box<EvalError>>), Early> {
+fn successors_of(ex: &Expanded, i: usize) -> Result<(&[Succ], &FailedAfter), Early> {
     match ex {
-        Expanded::Failed(e) => Err(Early::Failed(i, e.clone())),
+        Expanded::Failed(e, live) => Err(Early::Failed(i, e.clone(), *live)),
         Expanded::LiveFailed(e, _) => Err(Early::Live(i, e.clone())),
         Expanded::Successors(succs, .., failed_after) => Ok((succs, failed_after)),
     }
@@ -450,9 +451,13 @@ fn successors_of(ex: &Expanded, i: usize) -> Result<(&[Succ], &Option<Box<EvalEr
 
 /// What stops the search after state `i`'s successors: an error met after
 /// them, or `TLCSet("exit", TRUE)` in its expansion.
-fn stop_after(i: usize, failed_after: Option<&EvalError>, exits: &[bool]) -> Option<Early> {
+fn stop_after(
+    i: usize,
+    failed_after: Option<&(EvalError, LiveToo)>,
+    exits: &[bool],
+) -> Option<Early> {
     match failed_after {
-        Some(e) => Some(Early::Failed(i, e.clone())),
+        Some((e, live)) => Some(Early::Failed(i, e.clone(), *live)),
         None => exits
             .get(i)
             .copied()

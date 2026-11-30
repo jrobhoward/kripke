@@ -37,8 +37,18 @@ pub fn exit_status(outcome: &Outcome) -> u8 {
                 by: Raised::Operator,
                 ..
             }),
-            Some(ErrorIn::Next),
+            Some(ErrorIn::Next { .. }),
         ) => 255,
+        // The same error where the liveness check's evaluation of the state
+        // fails too: TLC's worker sets the first error's code, its
+        // evaluator's `GENERAL`, and skips the replay that gives 75 (TLC
+        // 2026.02.28, probed).
+        (
+            Verdict::Error(e @ EvalError::Eval { .. }),
+            Some(ErrorIn::Next {
+                liveness_fails: true,
+            }),
+        ) if e.by_evaluator() => 255,
         (verdict, _) => verdict_status(verdict),
     }
 }
@@ -403,7 +413,7 @@ pub fn result_lines(
             // In the next-state action or a successor's constraints, or the
             // liveness check: an error of TLC's evaluator as TLC's report of
             // a Java exception.
-            Some(ErrorIn::Next | ErrorIn::Liveness) => {
+            Some(ErrorIn::Next { .. } | ErrorIn::Liveness) => {
                 let java = if e.by_evaluator() { JAVA_EXCEPTION } else { "" };
                 out.push(format!("Error: {java}{e}"));
                 if !outcome.trace.is_empty() {

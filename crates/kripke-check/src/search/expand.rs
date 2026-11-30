@@ -228,16 +228,18 @@ pub(super) enum Expanded {
     /// successor's action when `-dump` labels or colors them (else none),
     /// and how many states `\cdot` made in the middle of its steps, which
     /// TLC counts among the states generated; and an error met after
-    /// these successors were found, which stops the search after them.
+    /// these successors were found, which stops the search after them,
+    /// with whether the state's steps then fail too ([`LiveToo`]).
     Successors(
         Vec<Succ>,
         Vec<u8>,
         Option<Box<Steps>>,
         Vec<u16>,
         u64,
-        Option<Box<EvalError>>,
+        FailedAfter,
     ),
-    Failed(EvalError),
+    /// Its expansion failed before any successor was found.
+    Failed(EvalError, LiveToo),
     /// Its steps in the behavior graph failed to evaluate: an error of
     /// the liveness check, which TLC reports apart.
     LiveFailed(EvalError, Vec<Succ>),
@@ -266,7 +268,7 @@ impl Expanded {
             // successors' too ([`Claims`]): no row, the state stops the
             // search.
             Self::LiveFailed(_, succs) => Some((succs.get(j)?, None)),
-            Self::Failed(_) => None,
+            Self::Failed(..) => None,
         }
     }
 }
@@ -286,10 +288,21 @@ pub(super) struct Kept {
     pub(super) checked: (usize, usize),
 }
 
+/// Whether a state whose expansion failed fails the liveness check's
+/// evaluation of its steps too: TLC adds the state to the behavior graph
+/// all the same, with the successors found before the error, and when
+/// that fails (an action under fairness that fails at the state) exits
+/// with the first error's code rather than its replay's.
+pub(super) type LiveToo = bool;
+
+/// An error met after a state's successors were found, and whether its
+/// steps fail too.
+pub(super) type FailedAfter = Option<Box<(EvalError, LiveToo)>>;
+
 /// What stops a batch before phase 4 looks at invariants.
 pub(super) enum Early {
     /// Successor generation failed for frontier state `i`.
-    Failed(usize, EvalError),
+    Failed(usize, EvalError, LiveToo),
     /// Frontier state `i`'s steps in the behavior graph failed.
     Live(usize, EvalError),
     /// Frontier state `i` has no successors.
@@ -310,7 +323,7 @@ pub(super) fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
     stop.into_iter()
         .chain(match early {
             Some(
-                Early::Failed(i, _) | Early::Live(i, _) | Early::Deadlock(i) | Early::Admit(i, ..),
+                Early::Failed(i, ..) | Early::Live(i, _) | Early::Deadlock(i) | Early::Admit(i, ..),
             ) => Some(*i),
             Some(Early::Exit(i)) => Some(i + 1),
             _ => None,
@@ -324,7 +337,7 @@ pub(super) fn graph_cut(stop: Option<usize>, early: Option<&Early>) -> usize {
 pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
     let at = |i: usize| Some(batch.parent(i));
     Some(match early {
-        Early::Failed(i, e) => (i, next_error(e, at(i), None)),
+        Early::Failed(i, e, live) => (i, next_error(e, at(i), None, live)),
         Early::Live(i, e) => (
             i,
             Stop {
@@ -334,7 +347,7 @@ pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
                 then: None,
             },
         ),
-        Early::Admit(i, e, then) => (i, next_error(e, at(i), then)),
+        Early::Admit(i, e, then) => (i, next_error(e, at(i), then, false)),
         Early::Deadlock(i) => (
             i,
             Stop {
@@ -359,9 +372,11 @@ pub(super) fn early_stop(early: Early, batch: &Block) -> Option<(usize, Stop)> {
 
 /// A stop at an error in the next-state action or a successor's
 /// constraints, after `at`, and at the successor `then` if there is one.
-fn next_error(e: EvalError, at: Option<Place>, then: Option<State>) -> Stop {
+fn next_error(e: EvalError, at: Option<Place>, then: Option<State>, live: LiveToo) -> Stop {
     Stop {
-        error_in: Some(Box::new(ErrorIn::Next)),
+        error_in: Some(Box::new(ErrorIn::Next {
+            liveness_fails: live,
+        })),
         verdict: Verdict::Error(e),
         at,
         then,
@@ -404,11 +419,14 @@ where
     // encoded again (under symmetry, its images' hashes, below).
     let (mut ids, mut parent_hashes) = (Vec::new(), Vec::new());
     let Ok(state) = tables.decode(row, &mut ids, &mut parent_hashes, arena) else {
-        return Expanded::Failed(EvalError::Eval {
-            message: "internal: a queued state does not decode".to_owned(),
-            loc: None,
-            by: kripke_eval::Raised::Operator,
-        });
+        return Expanded::Failed(
+            EvalError::Eval {
+                message: "internal: a queued state does not decode".to_owned(),
+                loc: None,
+                by: kripke_eval::Raised::Operator,
+            },
+            false,
+        );
     };
     let mut rows = Vec::new();
     let mut successors = Vec::new();
@@ -437,10 +455,13 @@ where
             Ok(())
         })
     };
-    let failed_after = match found {
+    let mut failed_after = match found {
         Ok(()) => None,
-        Err(e) if successors.is_empty() => return Expanded::Failed(e),
-        Err(e) => Some(Box::new(e)),
+        Err(e) if successors.is_empty() => {
+            let live = live_too(model, plan, &e, state, &[], arena);
+            return Expanded::Failed(e, live);
+        }
+        Err(e) => Some(Box::new((e, false))),
     };
     let middles = kripke_eval::take_middles();
     // Under symmetry, the parent's images, from the queue's tables or
@@ -573,16 +594,24 @@ where
     set_level(level);
     // A state whose expansion failed has no steps: the error stops the
     // search after its successors.
+    let to = || -> Vec<(Fingerprint, &[Value<'_>])> {
+        succs
+            .iter()
+            .zip(&successors)
+            .filter(|(s, _)| s.in_model && s.rare.is_none())
+            .map(|(s, &t)| (s.fp, t))
+            .collect()
+    };
     let steps = match &plan.live {
-        _ if failed_after.is_some() => None,
+        _ if failed_after.is_some() => {
+            if let Some(failed) = failed_after.as_mut() {
+                failed.1 = live_too(model, plan, &failed.0, state, &to(), arena);
+            }
+            None
+        }
         None => None,
         Some(live) => {
-            let to: Vec<(Fingerprint, &[Value<'_>])> = succs
-                .iter()
-                .zip(&successors)
-                .filter(|(s, _)| s.in_model && s.rare.is_none())
-                .map(|(s, &t)| (s.fp, t))
-                .collect();
+            let to = to();
             // TLC adds a state to the behavior graph once its successors
             // are queued: the counts it reads there are those of the last
             // batch boundary, which a batch of this one state makes exact,
@@ -609,6 +638,29 @@ where
         }
     };
     Expanded::Successors(succs, rows, steps, actions, middles, failed_after)
+}
+
+/// Whether the liveness check's evaluation of `state`'s steps to `to`,
+/// and stuttering, fails, where its expansion failed with `e`, an error
+/// of TLC's evaluator: TLC exits with 255 then, and with its replay's 75
+/// otherwise ([`LiveToo`]). Its other errors keep their status either way.
+fn live_too<'a, 'v>(
+    model: &'a Model,
+    plan: &Plan<'a>,
+    e: &EvalError,
+    state: &[Value<'v>],
+    to: &[(Fingerprint, &[Value<'v>])],
+    arena: &'v Bump,
+) -> LiveToo
+where
+    'a: 'v,
+{
+    matches!(e, EvalError::Eval { .. })
+        && e.by_evaluator()
+        && plan
+            .live
+            .as_ref()
+            .is_some_and(|live| live.steps(model, state, to, None, arena).is_err())
 }
 
 /// The first invariant a state violates (`Ok`), or an error evaluating

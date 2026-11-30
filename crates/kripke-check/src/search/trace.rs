@@ -427,7 +427,7 @@ impl Search<'_, '_, '_> {
             ) => unspecified,
             // An error in the next-state action: TLC runs the trace again,
             // then the action that failed, for the error's positions.
-            (Verdict::Error(_), Some(ErrorIn::Next)) if !step => {
+            (Verdict::Error(_), Some(ErrorIn::Next { .. })) if !step => {
                 let mut again = all();
                 if let Some(from) = trace.last().map(|s| s.state) {
                     again.extend(self.failing_again(from, n));
@@ -437,7 +437,7 @@ impl Search<'_, '_, '_> {
             (
                 Verdict::Error(_),
                 Some(
-                    ErrorIn::Next
+                    ErrorIn::Next { .. }
                     | ErrorIn::Invariant { initial: false, .. }
                     | ErrorIn::ActionProperty(_),
                 ),
