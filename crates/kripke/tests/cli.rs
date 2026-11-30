@@ -365,6 +365,26 @@ fn kripke____specification_of_an_unnamed_instance____is_split_under_it() {
 }
 
 #[test]
+fn kripke____steps_of_an_unnamed_instance_s_spec____are_one_action_at_the_instance() {
+    let got = kripke("SpecInstance", "SpecInstanceTrace", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: deadlock, each step labeled `Action`
+    // at the INSTANCE, 3 generated, 3 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(11), "{text}");
+    assert!(
+        text.contains(
+            "State 2: <Action line 10, col 1 to line 10, col 16 of module SpecInstance>\nn = 1\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("3 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
 fn kripke____enabled____is_evaluated_in_actions_and_invariants() {
     let got = kripke("Enabled", "Enabled", &[]);
 
@@ -605,6 +625,50 @@ fn kripke____bags____are_evaluated_by_their_definitions() {
     // TLC 2026.02.28: no error, 4 generated, 4 distinct.
     let text = stdout(&got);
     assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("4 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____constant_definition_beside_an_instance____is_evaluated_once_as_in_tlc() {
+    let got = kripke("ConstantOnce", "ConstantOnce", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: "evaluated" once, no error, 4
+    // generated, 4 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert_eq!(text.matches("\"evaluated\"").count(), 1, "{text}");
+    assert!(
+        text.contains("4 states generated, 4 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____fold_bag____folds_as_tlc_s_override() {
+    let got = kripke("BagFolds", "BagFolds", &[]);
+
+    // TLC 2026.11.28 with CommunityModules: no error, 61 generated, 35
+    // distinct, depth 4 (TLC 2026.02.28's override fails).
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("61 states generated, 35 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____standard_operators_of_a_named_instance____are_bound_as_tlc_binds_them() {
+    let got = kripke("NamedStandard", "NamedStandard", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: "NamedStandard", no error, 4
+    // generated, 4 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(text.contains("\"NamedStandard\"\n"), "{text}");
     assert!(
         text.contains("4 states generated, 4 distinct states found"),
         "{text}"
@@ -2155,6 +2219,33 @@ fn kripke____specification_without_initial_predicate_or_action____is_tlcs_error_
         assert!(text.contains(want), "{cfg}\n{text}");
         assert!(!text.contains("No error has been found"), "{cfg}\n{text}");
     }
+}
+
+#[test]
+fn kripke____assert_error____is_true_for_tlc_s_message_and_false_for_a_value() {
+    let got = kripke("AssertedError", "AssertedError", &[]);
+
+    // TLC 2026.02.28 and 2026.11.28: no error, 3 generated, 3 distinct.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("3 states generated, 3 distinct states found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn kripke____assert_error_failing_in_other_words____is_refused_by_name() {
+    let out = kripke_in("refused", "AssertErrorWords");
+
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(75), "{text}");
+    assert!(
+        text.contains(
+            "not supported: AssertError of an expression that fails with kripke's message"
+        ),
+        "{text}"
+    );
 }
 
 #[test]

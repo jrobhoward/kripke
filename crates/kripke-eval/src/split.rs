@@ -8,12 +8,12 @@
 //! named after it and located at the application, as TLC takes it. A
 //! trace labels each step with the action that took it.
 
-use kripke_ir::{Arg, BuiltIn, Expr, ExprKind, Level, Loc, OpRef};
+use kripke_ir::{Arg, BuiltIn, DefId, Expr, ExprKind, Level, Loc, OpRef};
 use kripke_value::Bump;
 
 use crate::error::{EvalError, Fail};
 use crate::eval::{Binding, Ctx, Env, Frames, Link};
-use crate::model::Model;
+use crate::model::{Model, Override};
 
 /// One action of the next-state relation.
 #[derive(Debug, Clone)]
@@ -44,21 +44,43 @@ impl Action<'_> {
     }
 }
 
+/// What names the actions split from an expression: TLC's name with its
+/// arguments, the parameters, and whether a definition gave the name.
+#[derive(Clone)]
+struct Named {
+    label: String,
+    params: Vec<(String, String)>,
+    by_def: bool,
+}
+
 impl Model {
-    /// The actions of `next`, in TLC's order; `name` labels one that is
-    /// `next` whole (the configuration's `NEXT`, else `Next`).
+    /// The actions of `next`, in TLC's order; `name`, the configuration's
+    /// `NEXT`, labels one that is `next` whole. Without it such an action
+    /// is TLC's unnamed one, `Action` (a `SPECIFICATION`'s `[][x' = x +
+    /// 1]_x`).
     ///
     /// # Errors
     ///
     /// The errors of evaluating an argument for a label.
-    pub fn split<'a>(&'a self, next: &'a Expr, name: &str) -> Result<Vec<Action<'a>>, EvalError> {
+    pub fn split<'a>(
+        &'a self,
+        next: &'a Expr,
+        name: Option<&str>,
+    ) -> Result<Vec<Action<'a>>, EvalError> {
         let mut out = Vec::new();
         let arena = Bump::new();
         let frames = Frames::new(&arena);
+        // Named by a definition, as TLC's action is by the `NEXT` it is
+        // given and not by a `SPECIFICATION`'s next-state relation.
+        let named = Named {
+            label: name.unwrap_or("Action").to_owned(),
+            params: Vec::new(),
+            by_def: name.is_some(),
+        };
         self.split_into(
             next,
             Env::new(&frames, 0),
-            (name.to_owned(), Vec::new()),
+            named,
             next.loc.clone(),
             &mut out,
         )
@@ -86,20 +108,118 @@ impl Model {
             .collect()
     }
 
+    /// The definition an application is split through: its own, or the
+    /// one the configuration puts in its place (`Next <- ReDefNext`), as
+    /// TLC follows it; `None` for one that is not split (an operator of a
+    /// standard module, a value from the configuration, a constant
+    /// definition evaluated once).
+    fn split_target(&self, d: DefId, args: &[Arg]) -> Option<DefId> {
+        let d = match self.overrides[d.index()] {
+            Some(Override::Def(o)) => o,
+            Some(_) => return None,
+            None => d,
+        };
+        (self.plain_def(d) && !(args.is_empty() && self.precomputed[d.index()])).then_some(d)
+    }
+
+    /// The actions of definition `d` applied to `args` (written as `e`):
+    /// split through its body with its parameters bound, named after it
+    /// with its arguments' values.
+    fn split_def<'a>(
+        &'a self,
+        d: DefId,
+        args: &'a [Arg],
+        e: &'a Expr,
+        env: Env<'_, 'a, '_>,
+        out: &mut Vec<Action<'a>>,
+    ) -> Result<(), Fail> {
+        let def = self.spec.def(d);
+        // An argument that is not a constant (`Step(s, x)`): TLC
+        // takes the application whole, an action named after the
+        // operator at the application's place, rather than its body.
+        if args
+            .iter()
+            .any(|a| matches!(a, Arg::Expr(x) if x.level.is_some_and(|l| l > Level::Constant)))
+        {
+            let links = self.kept_links(env);
+            out.push(Action {
+                expr: e,
+                links,
+                top: env.top,
+                label: def.name.clone(),
+                params: Vec::new(),
+                loc: e.loc.clone(),
+            });
+            return Ok(());
+        }
+        let inner = self.bind_args(&def.params, args, env, Ctx::CONSTANT, e.loc.as_ref())?;
+        let mut name = def.name.clone();
+        let mut params = Vec::new();
+        if !def.params.is_empty() {
+            let shown: Vec<String> = def
+                .params
+                .iter()
+                .zip(args)
+                .map(|(&p, a)| match inner.lookup_binding(p) {
+                    Some(Binding::Value(v)) => v.show(&self.symbols).to_string(),
+                    _ => match a {
+                        Arg::Expr(x) => self.spec.show(x).to_string(),
+                        Arg::Op { op, .. } => match op {
+                            OpRef::Def(o) => self.spec.def(*o).name.clone(),
+                            _ => "_".to_owned(),
+                        },
+                    },
+                })
+                .collect();
+            // TLC's separator: a comma alone (`JugToJug("j2","j1")`).
+            name = format!("{name}({})", shown.join(","));
+            params = def
+                .params
+                .iter()
+                .map(|&p| self.spec.param(p).name.clone())
+                .zip(shown)
+                .collect();
+        }
+        let named = Named {
+            label: name,
+            params,
+            by_def: true,
+        };
+        self.split_into(&def.body, inner, named, def.body.loc.clone(), out)
+    }
+
     fn split_into<'a>(
         &'a self,
         e: &'a Expr,
         env: Env<'_, 'a, '_>,
-        named: (String, Vec<(String, String)>),
+        named: Named,
         loc: Option<Loc>,
         out: &mut Vec<Action<'a>>,
     ) -> Result<(), Fail> {
         match &e.kind {
-            // An instance's action: split under its substitutions, which
-            // the split actions keep in their frames.
-            ExprKind::SubstIn { substs, body } => {
-                let inner = Self::substitute(substs, env);
-                return self.split_into(body, inner, named, loc, out);
+            // An instance's action under substitutions is one action, not
+            // split, as TLC takes it (`Tool.getActions`): named after the
+            // definition it came through, else `Action`, and located at
+            // the instance. Without substitutions it is split.
+            ExprKind::SubstIn { substs, body } if substs.is_empty() => {
+                return self.split_into(body, env, named, loc, out);
+            }
+            ExprKind::SubstIn { .. } => {
+                let links = self.kept_links(env);
+                let (label, params) = if named.by_def {
+                    (named.label, named.params)
+                } else {
+                    ("Action".to_owned(), Vec::new())
+                };
+                out.push(Action {
+                    expr: e,
+                    links,
+                    top: env.top,
+                    label,
+                    params,
+                    loc: e.loc.clone().or(loc),
+                });
+                return Ok(());
             }
             // As TLC: split through a `LET`, its definitions bound in the
             // frames the actions keep, located at its body.
@@ -143,66 +263,14 @@ impl Model {
                 op: OpRef::Def(d),
                 args,
                 ..
-            } if self.plain_def(*d) && !(args.is_empty() && self.precomputed[d.index()]) => {
-                let def = self.spec.def(*d);
-                // An argument that is not a constant (`Step(s, x)`): TLC
-                // takes the application whole, an action named after the
-                // operator at the application's place, rather than its body.
-                if args.iter().any(
-                    |a| matches!(a, Arg::Expr(x) if x.level.is_some_and(|l| l > Level::Constant)),
-                ) {
-                    let links = self.kept_links(env);
-                    out.push(Action {
-                        expr: e,
-                        links,
-                        top: env.top,
-                        label: def.name.clone(),
-                        params: Vec::new(),
-                        loc: e.loc.clone(),
-                    });
-                    return Ok(());
-                }
-                let inner =
-                    self.bind_args(&def.params, args, env, Ctx::CONSTANT, e.loc.as_ref())?;
-                let mut name = def.name.clone();
-                let mut params = Vec::new();
-                if !def.params.is_empty() {
-                    let shown: Vec<String> = def
-                        .params
-                        .iter()
-                        .zip(args)
-                        .map(|(&p, a)| match inner.lookup_binding(p) {
-                            Some(Binding::Value(v)) => v.show(&self.symbols).to_string(),
-                            _ => match a {
-                                Arg::Expr(x) => self.spec.show(x).to_string(),
-                                Arg::Op { op, .. } => match op {
-                                    OpRef::Def(o) => self.spec.def(*o).name.clone(),
-                                    _ => "_".to_owned(),
-                                },
-                            },
-                        })
-                        .collect();
-                    // TLC's separator: a comma alone (`JugToJug("j2","j1")`).
-                    name = format!("{name}({})", shown.join(","));
-                    params = def
-                        .params
-                        .iter()
-                        .map(|&p| self.spec.param(p).name.clone())
-                        .zip(shown)
-                        .collect();
-                }
-                return self.split_into(
-                    &def.body,
-                    inner,
-                    (name, params),
-                    def.body.loc.clone(),
-                    out,
-                );
+            } if self.split_target(*d, args).is_some() => {
+                let d = self.split_target(*d, args).unwrap_or(*d);
+                return self.split_def(d, args, e, env, out);
             }
             _ => {}
         }
         let links = self.kept_links(env);
-        let (label, params) = named;
+        let Named { label, params, .. } = named;
         out.push(Action {
             expr: e,
             links,

@@ -9,7 +9,8 @@
 # finite behavior during the search where the property's own `[]<>` or
 # fairness is still to be met, so it fails LiveHolds, which holds (and
 # gives LiveStays a finite behavior with exit 12, a difference in what
-# this comparison does not read).
+# this comparison does not read), and BagFolds differs too: that build's
+# FoldBag override fails, wanting a newer TLC's FcnRcdValue.snapshot.
 
 # TLC 2026.11.28 prints the subsets of `kSubset(2, 1..4)` sorted, where
 # 2026.02.28 prints them in the order its Java override makes them

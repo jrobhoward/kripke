@@ -230,12 +230,13 @@ impl Model {
                     }
                 }
                 spec.standard_module(id).and_then(|module| {
-                    let op = StdOp::from_name(&def.name, def.params.len());
+                    // By its name in the standard module: a named
+                    // instance's copy is `S!Len` (`S == INSTANCE Sequences`).
+                    let op = StdOp::from_name(name, def.params.len());
                     // Evaluated from their definitions, which say all they
                     // are: Bags' operators but `IsABag`, and TLCExt's
                     // `AssertEq`.
-                    let defined =
-                        module == "Bags" || (module == "TLCExt" && def.name == "AssertEq");
+                    let defined = module == "Bags" || (module == "TLCExt" && name == "AssertEq");
                     (!(defined && matches!(op, StdOp::Unsupported))).then_some(op)
                 })
             })
@@ -248,8 +249,8 @@ impl Model {
         }
         let cache = (0..spec.defs.len()).map(|_| OnceLock::new()).collect();
         // The constants and variables an `INSTANCE` substitutes, and the
-        // modules they are visible in: those modules' definitions mean
-        // something else under each instance, so none is computed once.
+        // modules they are visible in (whose definitions are not kept from
+        // one evaluation in a subset loop to the next).
         let mut substituted = vec![false; spec.decls.len()];
         for module in &spec.modules {
             for instance in &module.instances {
@@ -270,6 +271,10 @@ impl Model {
             .collect();
         let volatile = volatile_defs(&spec);
         let reads_variables = variable_defs(&spec);
+        // What depends on a substituted declaration means something else
+        // under each instance; what does not (a file read, a constant of
+        // the root module's own) is the same under all of them.
+        let reads_substituted = decl_defs(&spec, &|d: DeclId| substituted[d.index()]);
         let mut precomputed = vec![false; spec.defs.len()];
         let mut let_defs = vec![true; spec.defs.len()];
         for module in &spec.modules {
@@ -284,10 +289,7 @@ impl Model {
                     && def.level == Some(Level::Constant)
                     && !volatile[d.index()]
                     && !reads_variables[d.index()]
-                    && !instantiated
-                        .get(def.module.index())
-                        .copied()
-                        .unwrap_or(false);
+                    && !reads_substituted[d.index()];
             }
         }
 
@@ -790,7 +792,7 @@ impl Model {
     fn split_spec<'a>(
         &'a self,
         e: &'a Expr,
-        substs: &[&'a [kripke_ir::Subst]],
+        substs: &[Under<'a>],
         out: &mut Behavior<'a>,
     ) -> Result<(), EvalError> {
         let level = e.level.unwrap_or(Level::Temporal);
@@ -798,7 +800,7 @@ impl Model {
         match &e.kind {
             ExprKind::SubstIn { substs: more, body } => {
                 let mut inner = substs.to_vec();
-                inner.push(more);
+                inner.push((more, e.loc.as_ref()));
                 self.split_spec(body, &inner, out)
             }
             ExprKind::Apply {
@@ -887,16 +889,17 @@ impl Model {
     }
     /// `e` under `substs`, outermost first: `e` itself without any, else
     /// a new expression made once for the model's behavior and kept for
-    /// the process, as the model's arena is.
-    fn under<'a>(substs: &[&'a [kripke_ir::Subst]], e: &'a Expr) -> &'a Expr {
+    /// the process, as the model's arena is. Each substitution keeps its
+    /// own location, the instance's, where TLC locates an action under it.
+    fn under<'a>(substs: &[Under<'a>], e: &'a Expr) -> &'a Expr {
         if substs.is_empty() {
             return e;
         }
         let mut out = e.clone();
-        for s in substs.iter().rev() {
+        for (s, loc) in substs.iter().rev() {
             out = Expr {
                 level: out.level,
-                loc: out.loc.clone(),
+                loc: loc.cloned().or_else(|| out.loc.clone()),
                 kind: ExprKind::SubstIn {
                     substs: s.to_vec(),
                     body: Box::new(out),
@@ -906,6 +909,10 @@ impl Model {
         Box::leak(Box::new(out))
     }
 }
+
+/// An instance's substitutions with the place of the expression that
+/// makes them: its `INSTANCE`.
+type Under<'a> = (&'a [kripke_ir::Subst], Option<&'a kripke_ir::Loc>);
 
 /// The texts of a configuration's values (model values and strings, in
 /// the file's order), which TLC interns before anything else.
@@ -1165,10 +1172,21 @@ fn decls_named(e: &Expr, out: &mut Vec<DeclId>) -> bool {
 /// definitions they use: SANY may give such a one constant level (the
 /// argument of `PrintT` does not count toward its level).
 fn variable_defs(spec: &Spec) -> Vec<bool> {
+    let variable = |d: DeclId| {
+        spec.decls
+            .get(d.index())
+            .is_some_and(|x| x.kind == kripke_ir::DeclKind::Variable)
+    };
+    decl_defs(spec, &variable)
+}
+
+/// The definitions that name a declaration `chosen` picks, in their body
+/// or through a definition they use.
+fn decl_defs(spec: &Spec, chosen: &dyn Fn(DeclId) -> bool) -> Vec<bool> {
     let mut reads: Vec<bool> = spec
         .defs
         .iter()
-        .map(|def| reads_variable(spec, &def.body))
+        .map(|def| names_decl(&def.body, chosen))
         .collect();
     let uses: Vec<Vec<DefId>> = spec
         .defs
@@ -1196,26 +1214,26 @@ fn variable_defs(spec: &Spec) -> Vec<bool> {
     reads
 }
 
-/// Whether `e` itself names a variable (not through a definition).
-fn reads_variable(spec: &Spec, e: &Expr) -> bool {
+/// Whether `e` itself names a declaration `chosen` picks (not through a
+/// definition).
+fn names_decl(e: &Expr, chosen: &dyn Fn(DeclId) -> bool) -> bool {
     let arg = |a: &Arg| match a {
-        Arg::Expr(x) => reads_variable(spec, x),
+        Arg::Expr(x) => names_decl(x, chosen),
         Arg::Op { .. } => false,
     };
     match &e.kind {
         ExprKind::Num(_) | ExprKind::Decimal { .. } | ExprKind::Str(_) => false,
         ExprKind::Apply { op, args, bounds } => {
-            matches!(op, OpRef::Decl(d)
-                if spec.decls.get(d.index()).is_some_and(|x| x.kind == kripke_ir::DeclKind::Variable))
+            matches!(op, OpRef::Decl(d) if chosen(*d))
                 || args.iter().any(arg)
                 || bounds
                     .iter()
-                    .any(|b| b.domain.as_ref().is_some_and(|d| reads_variable(spec, d)))
+                    .any(|b| b.domain.as_ref().is_some_and(|d| names_decl(d, chosen)))
         }
-        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => reads_variable(spec, body),
-        ExprKind::At { base, path } => reads_variable(spec, base) || reads_variable(spec, path),
+        ExprKind::Let { body, .. } | ExprKind::Label { body, .. } => names_decl(body, chosen),
+        ExprKind::At { base, path } => names_decl(base, chosen) || names_decl(path, chosen),
         ExprKind::SubstIn { substs, body } => {
-            substs.iter().any(|s| arg(&s.with)) || reads_variable(spec, body)
+            substs.iter().any(|s| arg(&s.with)) || names_decl(body, chosen)
         }
     }
 }

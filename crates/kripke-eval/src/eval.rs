@@ -1539,7 +1539,9 @@ impl Model {
             | StdOp::Concat
             | StdOp::SelectSeq
             | StdOp::SortSeq => self.std_sequences(op, args, env, ctx, loc),
-            StdOp::TlcGet | StdOp::TlcSet | StdOp::Assert => self.std_tlc(op, args, env, ctx, loc),
+            StdOp::TlcGet | StdOp::TlcSet | StdOp::Assert | StdOp::AssertError => {
+                self.std_tlc(op, args, env, ctx, loc)
+            }
             StdOp::RandomElement | StdOp::RandomSubset => self.std_random(op, args, env, ctx, loc),
             StdOp::IoEnv | StdOp::JsonDeserialize(_) => self.std_io(op, args, env, ctx, loc),
             StdOp::CausalOrder => self.causal_order(args, env, ctx, loc),
@@ -1834,9 +1836,72 @@ impl Model {
                     }))
                 }
             }
+            StdOp::AssertError => self.assert_error(args, env, ctx, loc),
             _ => Err(fail(format!(
                 "internal: {op:?} is not among std_tlc's operators"
             ))),
+        }
+    }
+
+    /// TLCExt's `AssertError(err, exp)` as TLC's override decides it:
+    /// `exp` evaluated, TRUE if that fails with the message `err` (a string
+    /// written out), FALSE if it gives a value. Where it fails with another
+    /// message the answer is refused, since kripke's messages are not all
+    /// TLC's words and TLC's might be `err`; so is a construct kripke
+    /// refuses.
+    fn assert_error<'a, 'v>(
+        &'a self,
+        args: &'a [Arg],
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        loc: Option<&Loc>,
+    ) -> Result<Value<'v>, Fail> {
+        let [err, exp] = args else {
+            return Err(EvalError::eval("AssertError takes two arguments", loc));
+        };
+        let expected = match err {
+            Arg::Expr(Expr {
+                kind: ExprKind::Str(s),
+                ..
+            }) => self.spec.string(*s),
+            Arg::Expr(e) => {
+                return Err(EvalError::eval(
+                    format!(
+                        "In computing AssertError, a non-string expression ({}) was used as the err of an AssertError(err, exp).",
+                        self.spec.show(e)
+                    ),
+                    loc,
+                ));
+            }
+            Arg::Op { .. } => {
+                return Err(EvalError::eval("AssertError's err is an operator", loc));
+            }
+        };
+        let failed = match self.arg_value(exp, env, ctx) {
+            Ok(_) => return Ok(Value::FALSE),
+            Err(e) => e,
+        };
+        let message = match &*failed {
+            _ if EvalError::is_found(&failed) => return Err(failed),
+            EvalError::Unsupported { .. } | EvalError::Config(_) => return Err(failed),
+            // TLC's message: its evaluator's ends in the place.
+            EvalError::Eval {
+                message,
+                loc: Some(l),
+                by: Raised::EvaluatorAt,
+            } => format!("{message}\n{l}"),
+            EvalError::Eval { message, .. } => message.clone(),
+            other => other.to_string(),
+        };
+        if message == expected {
+            Ok(Value::TRUE)
+        } else {
+            Err(EvalError::unsupported(
+                format!(
+                    "AssertError of an expression that fails with kripke's message {message:?}, not {expected:?}, which TLC's may be"
+                ),
+                loc,
+            ))
         }
     }
 

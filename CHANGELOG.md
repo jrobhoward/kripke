@@ -6,6 +6,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kripke-oracle compare` compares counterexamples state by state, each
+  step's label and variables read again from the runs' output, where it
+  compared their length: a safety violation found with one worker must
+  give the reference's states.
+- TLCExt's `AssertError(err, exp)`, as TLC's override decides it, where it
+  was refused: TRUE when `exp` fails with the message `err`, FALSE when it
+  has a value, and refused when it fails in other words, as kripke's
+  message may not be TLC's.
+
 ### Fixed
 
 - Checking the initial states keeps nothing of one state's constraints,
@@ -13,6 +24,25 @@ All notable changes are recorded here. The format follows
   initial state was checked, 9 GB on tlaplus/Examples' `MCBakery` (3.4
   million initial states), now 0.7 GB, which stopped the nightly examples
   job on GitHub's runner.
+- A standard module's operator through a named instance (`S!Len(s)` after
+  `S == INSTANCE Sequences`, `T!PrintT(x)` after `T == INSTANCE TLC`) is
+  evaluated as the operator is, where it was refused as not supported.
+- BagsExt's `FoldBag` is evaluated as TLC's Java override evaluates it,
+  `op(acc, e)` for each copy of each element: by its definition it gave
+  other values, and failed on etcd-io/raft's specification, which TLC
+  2026.11.28 checks.
+- A definition of constant level that reads nothing an `INSTANCE`
+  substitutes is evaluated once, as TLC evaluates it, also in a module
+  whose own declarations an `INSTANCE` substitutes: etcd-io/raft's trace
+  validation deserialized its 1.8 MB log at each use and passed 12 GB
+  before its first state; it starts in 71 MB.
+- A counterexample's steps are labeled as TLC labels them in three more
+  cases: a next-state relation brought in by an `INSTANCE` with
+  substitutions is one action, `Action` at the `INSTANCE` (or named after
+  the definition it came through); a `SPECIFICATION`'s next-state relation
+  written in place (`[][x' = x + 1]_x`) is `Action`, where kripke said
+  `Next`; and a definition the configuration replaces (`Next <- Other`) is
+  split through its replacement, named after it.
 
 ## [0.9.0] - 2026-11-29
 

@@ -7,7 +7,8 @@
 //! line whose output is TLC's ([`tlc_output`]); each run is recorded
 //! ([`Record`]) under the oracle's build, the options and the hashes of
 //! the inputs, so a slow TLC run is made once and compared many times
-//! ([`compare()`]). Oracles run as separate processes; none is linked.
+//! ([`compare()`]), its counterexample too, read again from the run's
+//! output ([`trace`]). Oracles run as separate processes; none is linked.
 
 #![forbid(unsafe_code)]
 
@@ -22,9 +23,10 @@ pub mod oracle;
 pub mod outcome;
 pub mod run;
 pub mod tlc_output;
+pub mod trace;
 
 pub use cache::{Cache, Record};
-pub use compare::{Comparison, Difference, compare};
+pub use compare::{Comparison, Difference, compare, exact_trace, with_traces};
 pub use error::OracleError;
 pub use examples::{Expected, ExpectedResult};
 pub use manifest::{Corpus, Model, load};

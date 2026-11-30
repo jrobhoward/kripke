@@ -47,6 +47,26 @@ configs = ["Bagged"]
 
 [[group]]
 dir = "."
+spec = "AssertedError.tla"
+configs = ["AssertedError"]
+
+[[group]]
+dir = "."
+spec = "ConstantOnce.tla"
+configs = ["ConstantOnce"]
+
+[[group]]
+dir = "."
+spec = "BagFolds.tla"
+configs = ["BagFolds"]
+
+[[group]]
+dir = "."
+spec = "NamedStandard.tla"
+configs = ["NamedStandard"]
+
+[[group]]
+dir = "."
 spec = "Branches.tla"
 configs = ["Branches"]
 
@@ -256,7 +276,7 @@ configs = ["SimLiveHolds"]
 [[group]]
 dir = "."
 spec = "SpecInstance.tla"
-configs = ["SpecInstance"]
+configs = ["SpecInstance", "SpecInstanceTrace"]
 
 [[group]]
 dir = "."

@@ -228,6 +228,21 @@ impl Printer<'_, '_, '_> {
     fn arg(&mut self, arg: &Arg) -> fmt::Result {
         match arg {
             Arg::Expr(e) => self.expr(e),
+            // A `LAMBDA`, which the front ends make a definition of that
+            // name: written out, its parameters and its body.
+            Arg::Op {
+                op: OpRef::Def(d), ..
+            } if self.spec.def(*d).name == "LAMBDA" => {
+                let def = self.spec.def(*d);
+                let names: Vec<&str> = def
+                    .params
+                    .iter()
+                    .map(|&p| self.spec.param(p).name.as_str())
+                    .collect();
+                write!(self.f, "LAMBDA {} : (", names.join(", "))?;
+                self.expr(&def.body)?;
+                write!(self.f, ")")
+            }
             Arg::Op { op, .. } => write!(self.f, "{}", self.spec.op_name(*op)),
         }
     }

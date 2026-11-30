@@ -68,6 +68,8 @@ CommunityModules' operators that TLC implements in Java are implemented in kripk
 
 Json's readers and its writers of sequences read and write the files a specification names ([SECURITY.md](../SECURITY.md)).
 
+TLCExt's `AssertError(err, exp)` is TLC's: TRUE when `exp` fails with the message `err`, FALSE when it has a value. Where `exp` fails with a message in other words than `err`, kripke refuses it, since some of its messages are not yet TLC's words (ROADMAP.md, "TLC's output, the rest") and TLC's might be `err`.
+
 ## Where the output is not TLC's
 
 The verdict, the violated name, the distinct states, the depth and a safety counterexample are TLC's at one worker. These differ, each for the reason [DESIGN.md's "Differences from TLC"](DESIGN.md#differences-from-tlc) gives:
@@ -86,7 +88,7 @@ The verdict, the violated name, the distinct states, the depth and a safety coun
 | `RandomElement` | drawn anew at each state | a function of the set and `-seed` |
 | Checkpoints | TLC's | kripke's own; neither recovers the other's |
 
-Some error messages keep kripke's words where TLC prints a Java exception; ROADMAP.md's "TLC's output, the rest" lists them.
+Some error messages keep kripke's words where TLC prints a Java exception; ROADMAP.md's "TLC's output, the rest" lists them. An `AssertError` whose `err` is kripke's words for such a message and not TLC's is TRUE in kripke and FALSE in TLC.
 
 ## Exit statuses
 

@@ -2,9 +2,10 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{Comparison, Field, compare, compare_expected};
+use super::{Comparison, Field, compare, compare_expected, exact_trace, with_traces};
 use crate::examples::{Expected, ExpectedResult};
 use crate::outcome::{Outcome, Verdict};
+use crate::trace::Step;
 
 fn outcome(
     verdict: Verdict,
@@ -229,4 +230,78 @@ fn compare_expected____candidate_timed_out____is_not_compared() {
     let got = compare_expected(&tlc, &Outcome::bare(Verdict::Timeout { seconds: 60 }));
 
     assert!(matches!(got, Comparison::Incomparable(_)));
+}
+
+fn steps(values: &[&str]) -> Vec<Step> {
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| Step {
+            number: i as u64 + 1,
+            label: if i == 0 {
+                "<Initial predicate>".to_owned()
+            } else {
+                "<Next line 1, col 1 to line 1, col 9 of module M>".to_owned()
+            },
+            state: (*v).to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn with_traces____same_states____leaves_the_comparison() {
+    let same = Comparison::Same { notes: vec![] };
+
+    let got = with_traces(
+        same,
+        &steps(&["x = 0", "x = 1"]),
+        &steps(&["x = 0", "x = 1"]),
+        true,
+    );
+
+    assert_eq!(fields(&got), (vec![], vec![]));
+}
+
+#[test]
+fn with_traces____a_state_differs_where_exact____is_a_difference_naming_its_variable() {
+    let same = Comparison::Same { notes: vec![] };
+    let reference = steps(&["/\\ x = 0 /\\ y = 0", "/\\ x = 1 /\\ y = 0"]);
+    let candidate = steps(&["/\\ x = 0 /\\ y = 0", "/\\ x = 1 /\\ y = 2"]);
+
+    let got = with_traces(same, &reference, &candidate, true);
+
+    let Comparison::Different { differences, .. } = got else {
+        panic!("not different: {got:?}");
+    };
+    assert_eq!(differences[0].field, Field::Trace);
+    assert_eq!(differences[0].reference, "state 2: y = 0");
+    assert_eq!(differences[0].candidate, "state 2: y = 2");
+}
+
+#[test]
+fn with_traces____a_state_differs_where_not_exact____is_a_note() {
+    let same = Comparison::Same { notes: vec![] };
+
+    let got = with_traces(
+        same,
+        &steps(&["x = 0", "x = 1"]),
+        &steps(&["x = 0", "x = 2"]),
+        false,
+    );
+
+    assert_eq!(fields(&got), (vec![], vec![Field::Trace]));
+}
+
+#[test]
+fn exact_trace____safety_violation_at_one_worker____only() {
+    let one = outcome(violated(), 3, 2, Some(2), 4);
+    let pass = outcome(Verdict::Pass, 3, 2, None, 4);
+
+    let got = (
+        exact_trace(&one, 1),
+        exact_trace(&one, 8),
+        exact_trace(&pass, 1),
+    );
+
+    assert_eq!(got, (true, false, false));
 }

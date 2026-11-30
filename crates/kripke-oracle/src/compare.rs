@@ -8,13 +8,16 @@
 //! not exact even for a complete search (a model of 95 states, 2026-11-26:
 //! 11 with one worker, 12 with twelve), so there a difference is a note. The counterexample's length must be equal for a safety violation
 //! found with one worker, where breadth-first search makes it a shortest
-//! one. Generated states are always a note: checkers count re-evaluated
-//! successors differently. A run that timed out is not compared.
+//! one, and so must its states, step by step ([`with_traces`]); elsewhere
+//! a difference in the states is a note. Generated states are always a
+//! note: checkers count re-evaluated successors differently. A run that
+//! timed out is not compared.
 
 use std::fmt;
 
 use crate::examples::{Expected, ExpectedResult};
 use crate::outcome::{Outcome, Verdict};
+use crate::trace::{Step, first_difference};
 
 /// A field of an outcome that can differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +30,8 @@ pub enum Field {
     Depth,
     /// Counterexample length.
     TraceLength,
+    /// A counterexample's states, step by step.
+    Trace,
     /// States generated.
     Generated,
 }
@@ -38,6 +43,7 @@ impl fmt::Display for Field {
             Self::Distinct => "distinct",
             Self::Depth => "depth",
             Self::TraceLength => "trace length",
+            Self::Trace => "trace",
             Self::Generated => "generated",
         })
     }
@@ -118,7 +124,7 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
     // with one worker; after an early stop with several, they are racy.
     let exact_counts = workers == 1 || reference.verdict == Verdict::Pass;
     let exact_depth = workers == 1;
-    let shortest_trace = workers == 1 && reference.verdict.is_safety_violation();
+    let shortest_trace = exact_trace(reference, workers);
     for (field, strict, r, c) in [
         (
             Field::Distinct,
@@ -148,6 +154,98 @@ pub fn compare(reference: &Outcome, candidate: &Outcome, workers: usize) -> Comp
         Comparison::Same { notes }
     } else {
         Comparison::Different { differences, notes }
+    }
+}
+
+/// Whether a counterexample must be the reference's exactly: for a
+/// safety violation found with one worker, where breadth-first search in
+/// TLC's order makes it one shortest counterexample.
+#[must_use]
+pub fn exact_trace(reference: &Outcome, workers: usize) -> bool {
+    workers == 1 && reference.verdict.is_safety_violation()
+}
+
+/// `comparison` with the counterexamples' states compared too: the first
+/// step where they differ is a difference when `exact` ([`exact_trace`])
+/// and a note otherwise. A comparison that is not made stays as it is.
+#[must_use]
+pub fn with_traces(
+    comparison: Comparison,
+    reference: &[Step],
+    candidate: &[Step],
+    exact: bool,
+) -> Comparison {
+    let Some((r, c)) = first_difference(reference, candidate) else {
+        return comparison;
+    };
+    let (reference, candidate) = described(r, c);
+    let difference = Difference {
+        field: Field::Trace,
+        reference,
+        candidate,
+    };
+    match comparison {
+        Comparison::Same { mut notes } if !exact => {
+            notes.push(difference);
+            Comparison::Same { notes }
+        }
+        Comparison::Same { notes } => Comparison::Different {
+            differences: vec![difference],
+            notes,
+        },
+        Comparison::Different {
+            mut differences,
+            mut notes,
+        } => {
+            if exact {
+                differences.push(difference);
+            } else {
+                notes.push(difference);
+            }
+            Comparison::Different { differences, notes }
+        }
+        incomparable @ Comparison::Incomparable(_) => incomparable,
+    }
+}
+
+/// Two differing steps, shortly: the step's number with its label where
+/// the labels differ, else with the first variable that differs.
+fn described(r: Option<&Step>, c: Option<&Step>) -> (String, String) {
+    const WIDTH: usize = 160;
+    let short = |text: &str| {
+        let mut s: String = text.chars().take(WIDTH).collect();
+        if text.chars().count() > WIDTH {
+            s.push_str("...");
+        }
+        s
+    };
+    match (r, c) {
+        (Some(r), Some(c)) if r.label != c.label => (
+            format!("state {} {}", r.number, short(&r.label)),
+            format!("state {} {}", c.number, short(&c.label)),
+        ),
+        (Some(r), Some(c)) => {
+            // Variables as TLC prints several: `/\ x = 1 /\ y = 2`.
+            let parts =
+                |s: &Step| -> Vec<String> { s.state.split(" /\\ ").map(str::to_owned).collect() };
+            let (rp, cp) = (parts(r), parts(c));
+            let n = rp.len().max(cp.len());
+            let i = (0..n).find(|&i| rp.get(i) != cp.get(i)).unwrap_or(0);
+            let part = |p: &[String]| p.get(i).map_or_else(String::new, |v| short(v));
+            (
+                format!("state {}: {}", r.number, part(&rp)),
+                format!("state {}: {}", c.number, part(&cp)),
+            )
+        }
+        (r, c) => {
+            let one = |s: Option<&Step>| {
+                s.map_or_else(
+                    || "no such step".to_owned(),
+                    |s| format!("state {} {}", s.number, short(&s.label)),
+                )
+            };
+            (one(r), one(c))
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::fs;
 use std::io::{self, Write as _};
 use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
@@ -13,7 +14,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use kripke_oracle::compare::compare_expected;
 use kripke_oracle::manifest::selected;
 use kripke_oracle::run::{self, Settings};
-use kripke_oracle::{Cache, Comparison, Corpus, Model, Oracle, Record, compare, load};
+use kripke_oracle::trace::{self, Step};
+use kripke_oracle::{
+    Cache, Comparison, Corpus, Model, Oracle, Record, compare, exact_trace, load, with_traces,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "kripke-oracle", version, about)]
@@ -305,6 +309,22 @@ fn cmd_run(
     Ok(ExitCode::SUCCESS)
 }
 
+/// The counterexample of a recorded run, read from its output; `None`,
+/// with a warning, when the output cannot be read.
+fn steps(cache: &Cache, record: &Record) -> Option<Vec<Step>> {
+    let path = cache.log_path(&record.corpus, &record.model, &record.oracle, &record.key);
+    match fs::read_to_string(&path) {
+        Ok(text) => Some(trace::read(&text)),
+        Err(why) => {
+            eprintln!(
+                "warning: {}: counterexample not compared: {why}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
 fn cmd_compare(
     corpus: &CorpusArgs,
     checkers: &CheckerArgs,
@@ -335,10 +355,19 @@ fn cmd_compare(
             Some(oracle) => {
                 let r = fetch(oracle)?;
                 match (&r, &c) {
-                    (Some(r), Some(c)) => (
-                        compare(&r.outcome, &c.outcome, settings.workers),
-                        r.outcome.verdict.to_string(),
-                    ),
+                    (Some(r), Some(c)) => {
+                        let compared = compare(&r.outcome, &c.outcome, settings.workers);
+                        let compared = match (steps(&cache, r), steps(&cache, c)) {
+                            (Some(rs), Some(cs)) => with_traces(
+                                compared,
+                                &rs,
+                                &cs,
+                                exact_trace(&r.outcome, settings.workers),
+                            ),
+                            _ => compared,
+                        };
+                        (compared, r.outcome.verdict.to_string())
+                    }
                     _ => {
                         let absent: Vec<_> = [(oracle, r.is_none()), (&candidate, c.is_none())]
                             .iter()

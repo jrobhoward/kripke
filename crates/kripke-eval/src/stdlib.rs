@@ -42,6 +42,9 @@ pub(crate) enum StdOp {
     Print,
     PrintT,
     Assert,
+    /// TLCExt's `AssertError(err, exp)`: whether evaluating `exp` fails
+    /// with the message `err` (TLC's override).
+    AssertError,
     Permutations,
     SortSeq,
     TlcEval,
@@ -106,6 +109,7 @@ impl StdOp {
             ("PrintT", 1) => Self::PrintT,
             ("ToString", 1) => Self::ToString,
             ("Assert", 2) => Self::Assert,
+            ("AssertError", 2) => Self::AssertError,
             ("Permutations", 1) => Self::Permutations,
             ("SortSeq", 2) => Self::SortSeq,
             // TLCExt's `TLCNoOp(val)` and `TLCCache(expression, closure)`
@@ -354,6 +358,7 @@ pub(crate) fn apply<'v>(
             Value::set(perms)?
         }
         StdOp::Assert
+        | StdOp::AssertError
         | StdOp::SelectSeq
         | StdOp::SortSeq
         | StdOp::TlcGet

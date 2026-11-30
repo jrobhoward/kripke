@@ -5,13 +5,17 @@
 //! are slow (`SetToSeq` chooses among functions, `Reduce` lists divisors),
 //! placeholders (`ChiSquare` is `TRUE`, `atoi` chooses among `Int`), or give
 //! another value: the folds take the elements in the order of a `CHOOSE`,
-//! the overrides in TLC's order, `acc := op(element, acc)`. Values and error
-//! messages are those of TLC 2026.02.28 with that jar, probed.
+//! the overrides in TLC's order, `acc := op(element, acc)` (`FoldBag`'s
+//! `acc := op(acc, element)`). Values and error messages are those of TLC
+//! 2026.02.28 with that jar, probed.
 //!
 //! Where the jar's override itself fails on TLC 2026.02.28 (a method of a
-//! newer TLC, `snapshot`, missing): `IsInjective` of a function that is not
-//! a tuple and `FoldBag` give the definition's value; Json's writers of a
-//! record or a function are refused, as TLC fails on them.
+//! newer TLC, `snapshot`, missing): `FoldBag` is its override's value with
+//! TLC 2026.11.28, as specifications written against a TLC where it works
+//! need it (etcd-io/raft's), and its definition gives another value or an
+//! error; `IsInjective` of a function that is not a tuple gives the
+//! definition's value; Json's writers of a record or a function are
+//! refused, as TLC fails on them.
 
 use std::fmt::Write as _;
 
@@ -75,6 +79,9 @@ pub(crate) enum Cm {
     FoldFunction,
     /// `FoldFunctionOnSet(op, base, f, S)`.
     FoldFunctionOnSet,
+    /// `FoldBag(op, base, B)`: `acc := op(acc, e)` for each copy of each
+    /// element `e` of `B`'s domain, in TLC's order.
+    FoldBag,
     /// Bitwise's `LOCAL And(x, y, n, m)`, which `x & y` applies: `x & y`.
     BitAnd,
     /// Bitwise's `LOCAL Or(x, y, n, m)`: `x | y`.
@@ -139,6 +146,7 @@ pub(crate) fn bind(module: &str, name: &str, arity: usize) -> Option<Cm> {
         ("Functions", "AntiFunction", 1) => Cm::AntiFunction,
         ("Functions", "FoldFunction", 3) => Cm::FoldFunction,
         ("Functions", "FoldFunctionOnSet", 4) => Cm::FoldFunctionOnSet,
+        ("BagsExt", "FoldBag", 3) => Cm::FoldBag,
         ("Bitwise", "And", 4) => Cm::BitAnd,
         ("Bitwise", "Or", 4) => Cm::BitOr,
         ("Bitwise", "Xor", 4) => Cm::BitXor,
@@ -516,7 +524,8 @@ impl Model {
             | Cm::FoldRight
             | Cm::FoldRightDomain
             | Cm::FoldSet
-            | Cm::FoldFunctionOnSet => call.folds(),
+            | Cm::FoldFunctionOnSet
+            | Cm::FoldBag => call.folds(),
             Cm::Quantify | Cm::KSubset | Cm::IsInjective | Cm::AntiFunction => {
                 call.sets_and_functions()
             }
@@ -888,8 +897,8 @@ impl<'v> Call<'_, '_, '_, 'v> {
             })
     }
 
-    /// The folds, each in the order of TLC's override: a sequence or
-    /// function by its domain, a set in TLC's order.
+    /// The folds, each in the order of TLC's override: a sequence, a
+    /// function or a bag by its domain, a set in TLC's order.
     fn folds(&self) -> Result<Value<'v>, Fail> {
         let f = self.operator(0)?;
         let mut acc;
@@ -971,6 +980,34 @@ impl<'v> Call<'_, '_, '_, 'v> {
                         )));
                     };
                     acc = self.apply(f, &[v, acc])?;
+                }
+            }
+            Cm::FoldBag => {
+                let (base, bag) = (self.value(1)?, self.value(2)?);
+                let Some(pairs) = bag.pairs() else {
+                    return Err(self.fail(wrong(
+                        Some("third"),
+                        "FoldBag",
+                        "bag",
+                        &self.show(&bag),
+                    )));
+                };
+                acc = base;
+                for (e, n) in pairs {
+                    let copies = match n {
+                        Value::Int(c) if c > 0 => c,
+                        _ => {
+                            return Err(self.fail(format!(
+                                "Applying FoldBag to the following value,\nwhich is not an element of Nat:\n{} (in: {}:>{})",
+                                self.show(&n),
+                                self.show(&e),
+                                self.show(&n)
+                            )));
+                        }
+                    };
+                    for _ in 0..copies {
+                        acc = self.apply(f, &[acc, e])?;
+                    }
                 }
             }
             _ => return Err(self.internal("folds")),
