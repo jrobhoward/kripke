@@ -98,3 +98,24 @@ fn seconds____runtime_as_written____is_its_seconds_or_none() {
 
     assert_eq!(got, [Some(1), Some(3723), None, None]);
 }
+
+#[test]
+fn parse____module_using_action_composition____gives_tlc_the_property_ci_gives_it() {
+    let manifest = MANIFEST.replace(
+        r#""features": [],"#,
+        r#""features": ["action composition"],"#,
+    );
+
+    let got = parse(
+        &manifest,
+        Path::new("/ex/specifications/DieHard/manifest.json"),
+        Path::new("/ex"),
+        Path::new("/ex/specifications/DieHard"),
+    )
+    .unwrap();
+
+    assert!(
+        got.iter()
+            .all(|m| m.tlc_properties == vec!["-Dtlc2.tool.impl.Tool.cdot=true".to_owned()])
+    );
+}

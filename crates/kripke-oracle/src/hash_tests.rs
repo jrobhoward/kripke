@@ -17,6 +17,7 @@ fn model_in(dir: &Path) -> Model {
         spec: dir.join("Spec.tla"),
         config: dir.join("A.cfg"),
         options: vec![],
+        tlc_properties: Vec::new(),
         expected: None,
         workdir: None,
     }

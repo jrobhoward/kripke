@@ -179,6 +179,7 @@ impl Oracle {
                 if let Some(heap) = heap {
                     args.push(OsString::from(format!("-Xmx{heap}")));
                 }
+                args.extend(model.tlc_properties.iter().map(OsString::from));
                 if let Some(library) = library {
                     let mut d = OsString::from("-DTLA-Library=");
                     d.push(library);

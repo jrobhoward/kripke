@@ -19,6 +19,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `kripke-oracle` starts TLC with `-Dtlc2.tool.impl.Tool.cdot=true` for a
+  tlaplus/Examples module whose manifest lists the feature `action
+  composition`, as the examples' CI does: TLC failed `MCCRDT`'s and
+  `MCReplicatedLog`'s assumptions without it.
 - `TLCGet("queue")`, `"distinct"` and `"generated"` in a temporal
   property read TLC's counts where TLC adds each state to the behavior
   graph, the search going a state at a time in such a run: etcd-io/raft's

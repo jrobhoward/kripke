@@ -13,6 +13,7 @@ fn model() -> Model {
         spec: PathBuf::from("/corpus/specs/Lock.tla"),
         config: PathBuf::from("/corpus/specs/Crashes.cfg"),
         options: vec!["-deadlock".to_owned()],
+        tlc_properties: Vec::new(),
         expected: None,
         workdir: None,
     }
@@ -36,6 +37,37 @@ fn invocation____tlc____runs_jar_in_spec_directory() {
         "java -XX:+UseParallelGC -Xmx12g -jar /opt/tla2tools.jar -workers 1 -noGenerateSpecTE \
          -metadir /scratch/m1 -deadlock -config /corpus/specs/Crashes.cfg Lock.tla"
     );
+}
+
+#[test]
+fn invocation____tlc_with_java_properties____gives_them_to_java_only() {
+    let tlc = Oracle::Tlc {
+        java: PathBuf::from("java"),
+        jar: PathBuf::from("/opt/tla2tools.jar"),
+        heap: None,
+        class_path: Vec::new(),
+        library: None,
+    };
+    let kripke = Oracle::Kripke {
+        binary: PathBuf::from("/k/kripke"),
+    };
+    let model = Model {
+        tlc_properties: vec!["-Dtlc2.tool.impl.Tool.cdot=true".to_owned()],
+        ..model()
+    };
+
+    let (t, k) = (
+        tlc.invocation(&model, 1, Path::new("/scratch/m1")),
+        kripke.invocation(&model, 1, Path::new("/scratch/m1")),
+    );
+
+    assert!(
+        t.display()
+            .starts_with("java -XX:+UseParallelGC -Dtlc2.tool.impl.Tool.cdot=true -jar"),
+        "{}",
+        t.display()
+    );
+    assert!(!k.display().contains("cdot"), "{}", k.display());
 }
 
 #[test]
@@ -115,6 +147,7 @@ fn invocation____a_working_directory____runs_there_with_the_whole_spec_path() {
         spec: PathBuf::from("/examples/specifications/ewd998/EWD998ChanTrace.tla"),
         config: PathBuf::from("/examples/specifications/ewd998/EWD998ChanTrace.cfg"),
         options: Vec::new(),
+        tlc_properties: Vec::new(),
         ..model()
     };
 

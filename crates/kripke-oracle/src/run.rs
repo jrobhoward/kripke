@@ -49,10 +49,15 @@ struct RunKey {
 fn run_key(oracle: &Oracle, model: &Model, workers: usize) -> Result<RunKey, OracleError> {
     let oracle_identity = oracle.identity()?;
     let input_hash = hash::inputs(model)?;
+    // TLC's Java properties decide its result as its options do.
+    let mut options = model.options.clone();
+    if matches!(oracle, Oracle::Tlc { .. }) {
+        options.extend(model.tlc_properties.iter().cloned());
+    }
     let key = key(
         oracle.name(),
         &oracle_identity,
-        &model.options,
+        &options,
         workers,
         &input_hash,
     );

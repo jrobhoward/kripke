@@ -85,7 +85,20 @@ struct SpecManifest {
 #[derive(Debug, Deserialize)]
 struct ModuleEntry {
     path: String,
+    /// What the module uses that TLC's CI enables (`action composition`).
+    #[serde(default)]
+    features: Vec<String>,
     models: Vec<ModelEntry>,
+}
+
+/// The Java properties tlaplus/Examples' CI gives TLC for a module's
+/// features (its `.github/scripts/tla_utils.py`, `get_tlc_feature_flags`).
+fn tlc_properties(features: &[String]) -> Vec<String> {
+    features
+        .iter()
+        .filter(|f| f.as_str() == "action composition")
+        .map(|_| "-Dtlc2.tool.impl.Tool.cdot=true".to_owned())
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,6 +191,7 @@ pub(crate) fn parse(
                 spec: root.join(&module.path),
                 config,
                 options: Vec::new(),
+                tlc_properties: tlc_properties(&module.features),
                 workdir: Some(root.to_owned()),
                 expected: ExpectedResult::parse(&model.result).map(|result| Expected {
                     result,

@@ -81,6 +81,10 @@ pub struct Model {
     pub config: PathBuf,
     /// TLC options besides `-workers`, `-config` and `-metadir`.
     pub options: Vec<String>,
+    /// Java system properties TLC is started with, as the corpus's CI
+    /// starts it (`-Dtlc2.tool.impl.Tool.cdot=true` for a module that
+    /// uses action composition); the other checkers have none.
+    pub tlc_properties: Vec<String>,
     /// What TLC found, where the corpus records it (`tlaplus-examples`).
     pub expected: Option<Expected>,
     /// The directory a checker runs in, the specification named by its
@@ -190,6 +194,7 @@ pub fn load(manifest: &Path, root: Option<&Path>) -> Result<Corpus, OracleError>
                 spec: spec.clone(),
                 config: dir.join(format!("{name}.cfg")),
                 options: group.options.clone(),
+                tlc_properties: Vec::new(),
                 expected: None,
                 workdir: None,
             });
