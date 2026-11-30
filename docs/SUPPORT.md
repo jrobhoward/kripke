@@ -47,6 +47,7 @@ Refused by name, where TLC checks it:
 
 - **Subexpression names** with arguments or selectors other than a number, `:` or a label (`A(x)!1`, `Op!<<`), and an unnamed `INSTANCE` in a `LET`.
 - **`TLCGet("spec")`, `TLCGet("action")`, `TLCGet("all")`**, and `TLCGet("stats")` during a simulation.
+- **TLC's `JavaTime`**, the clock's time, which no result of kripke's depends on, and **TLCExt's `PickSuccessor`**, which asks at the terminal which successor to take.
 - **Expressions nested more than 1,024 deep** or more than 10,000 operators high. TLC overflows its own stack before the first.
 - **A set of more than 2^31 - 1 elements** made as a list. TLC's own limit is 10^6 (`-maxSetSize`) where it lists a set, and none where it goes through one element by element, which kripke does in fewer places.
 
