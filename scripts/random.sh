@@ -4,8 +4,8 @@
 # (50 a model, their values the state a counterexample ends in), the same
 # with subexpressions of other kinds (4 a model), specifications with an
 # invariant, with fairness and temporal properties, and over model values
-# with `SYMMETRY`, and of two instances of a module beside them (one with
-# parameters), each compared at one worker on the verdict, the counts and
+# with `SYMMETRY`, of two instances of a module beside them (one with
+# parameters), and over nested values changed by `EXCEPT` paths, each compared at one worker on the verdict, the counts and
 # a safety counterexample state by state. A model is made from its seed
 # alone, so a difference is named by its model. Each model that differs is
 # compared with corpus/random.txt, which gives each known difference under
@@ -18,7 +18,8 @@
 #   KRIPKE_TLC_JAR           tla2tools.jar (needed, with java on the PATH)
 #   KRIPKE_RANDOM_SEEDS      the last seed of each kind, first 1 (default
 #                            "expressions=100 ill-typed=300 specs=300
-#                            liveness=200 symmetry=100 instances=200")
+#                            liveness=200 symmetry=100 instances=200
+#                            nested=200")
 #   KRIPKE_ORACLE            the kripke-oracle binary (default
 #                            target/release/kripke-oracle)
 #   KRIPKE_TLC_COMMUNITY_JAR the TLC build CommunityModules-deps.jar works
@@ -36,7 +37,7 @@ cd "$(dirname "$0")/.."
 kripke=${1:-target/release/kripke}
 oracle=${KRIPKE_ORACLE:-target/release/kripke-oracle}
 : "${KRIPKE_TLC_JAR:?names tla2tools.jar}"
-seeds=${KRIPKE_RANDOM_SEEDS:-expressions=100 ill-typed=300 specs=300 liveness=200 symmetry=100 instances=200}
+seeds=${KRIPKE_RANDOM_SEEDS:-expressions=100 ill-typed=300 specs=300 liveness=200 symmetry=100 instances=200 nested=200}
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

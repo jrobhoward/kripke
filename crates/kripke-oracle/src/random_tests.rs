@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{Kind, Rng, expressions, instances, specification, symmetric, write};
+use super::{Kind, Rng, expressions, instances, nested, specification, symmetric, write};
 
 #[test]
 fn rng____a_seed____gives_the_same_numbers_everywhere() {
@@ -159,4 +159,15 @@ fn specification____of_some_seeds____has_an_action_enabled_in_its_invariant() {
         .filter(|m| m.contains("Inv == (ENABLED A"))
         .count();
     assert!(enabled > 0 && enabled < modules.len(), "{enabled}");
+}
+
+#[test]
+fn nested____of_a_seed____changes_its_values_by_except_paths() {
+    let modules: Vec<String> = (1..=10)
+        .map(|seed| nested(&format!("RX{seed}"), seed).0)
+        .collect();
+
+    assert!(modules.iter().all(|m| m.contains("VARIABLES r, g, q")));
+    assert!(modules.iter().any(|m| m.contains("EXCEPT ![i][j] = @ + 1")));
+    assert!(modules.iter().all(|m| m.contains("Next == A0")));
 }

@@ -36,6 +36,10 @@ pub enum Kind {
     /// parameters, with substitutions: actions, invariants and properties
     /// through them, and an instance's operator passed as an argument.
     Instances,
+    /// A specification over nested values: a record, a function of
+    /// functions and a sequence of records, changed by `EXCEPT` paths,
+    /// with a `RECURSIVE` operator and `CASE` in its actions.
+    Nested,
 }
 
 impl Kind {
@@ -50,6 +54,7 @@ impl Kind {
             Self::Symmetry => "RY",
             Self::Community => "RC",
             Self::Instances => "RN",
+            Self::Nested => "RX",
         }
     }
 }
@@ -1009,6 +1014,62 @@ pub fn specification(name: &str, seed: u64, liveness: bool) -> (String, String) 
     (m, config)
 }
 
+/// A specification over nested values, made from `seed`: a record `r`
+/// (`a`, a number, and `b`, a set), a function of functions `g` and a
+/// sequence of records `q`, actions that change them by `EXCEPT` paths
+/// (`![i][j] = @ + 1`, `!.b = @ \cup {v}`, `![k].n`), a `RECURSIVE`
+/// operator and a `CASE`, an invariant that may fail.
+#[must_use]
+pub fn nested(name: &str, seed: u64) -> (String, String) {
+    let mut rng = Rng::new(seed);
+    let actions = [
+        "\\E i \\in 1..2, j \\in 1..2 : g[i][j] < 2 /\\ g' = [g EXCEPT ![i][j] = @ + 1] /\\ UNCHANGED <<r, q>>",
+        "r.a < 2 /\\ r' = [r EXCEPT !.a = @ + 1] /\\ UNCHANGED <<g, q>>",
+        "\\E v \\in 1..2 : r' = [r EXCEPT !.b = @ \\cup {v}] /\\ UNCHANGED <<g, q>>",
+        "Len(q) < 2 /\\ q' = Append(q, [n |-> r.a, s |-> r.b]) /\\ UNCHANGED <<g, r>>",
+        "q # <<>> /\\ q' = [q EXCEPT ![1].n = (@ + 1) % 3] /\\ UNCHANGED <<g, r>>",
+        "q # <<>> /\\ q' = Tail(q) /\\ UNCHANGED <<g, r>>",
+        "Sum(g[1]) + Sum(g[2]) < 3 /\\ r' = [a |-> Sum(g[1]) % 3, b |-> r.b] /\\ UNCHANGED <<g, q>>",
+        "r' = (CASE r.a = 0 -> [r EXCEPT !.a = 1] [] r.b = {} -> [r EXCEPT !.b = {1}] [] OTHER -> r) /\\ UNCHANGED <<g, q>>",
+        "\\E k \\in DOMAIN q : q[k].s # {} /\\ q' = [q EXCEPT ![k].s = {}] /\\ UNCHANGED <<g, r>>",
+        "g' = [i \\in 1..2 |-> [j \\in 1..2 |-> g[3 - i][j]]] /\\ UNCHANGED <<r, q>>",
+    ];
+    let mut chosen: Vec<&str> = actions
+        .iter()
+        .copied()
+        .filter(|_| rng.chance(0.5))
+        .collect();
+    if chosen.is_empty() {
+        chosen.push(actions[rng.below(actions.len())]);
+    }
+    let mut m = format!(
+        "---- MODULE {name} ----\n\\* Made at random from seed {seed} (`kripke-oracle random`).\n\
+         EXTENDS Integers, Sequences, FiniteSets\nVARIABLES r, g, q\nvars == <<r, g, q>>\n\
+         RECURSIVE Sum(_)\n\
+         Sum(f) == IF DOMAIN f = {{}} THEN 0 ELSE LET k == CHOOSE k \\in DOMAIN f : TRUE IN f[k] + Sum([i \\in DOMAIN f \\ {{k}} |-> f[i]])\n\
+         Init == r = [a |-> 0, b |-> {{}}] /\\ g = [i \\in 1..2 |-> [j \\in 1..2 |-> 0]] /\\ q = <<>>\n"
+    );
+    for (i, a) in chosen.iter().enumerate() {
+        let _ = writeln!(m, "A{i} == {a}");
+    }
+    let next: Vec<String> = (0..chosen.len()).map(|i| format!("A{i}")).collect();
+    let _ = writeln!(m, "Next == {}", next.join(" \\/ "));
+    let inv = *rng.pick(&[
+        "r.a <= 2",
+        "Sum(g[1]) < 3",
+        "\\A k \\in DOMAIN q : q[k].n < 2",
+        "Cardinality(r.b) < 2",
+        "g[1][1] + g[2][2] < 3",
+        "Len(q) < 2 \\/ q[1].s = q[2].s",
+    ]);
+    let _ = writeln!(m, "Spec == Init /\\ [][Next]_vars\nInv == {inv}\n====");
+    let mut config = "SPECIFICATION Spec\nINVARIANT Inv\n".to_owned();
+    if rng.chance(0.7) {
+        config.push_str("CHECK_DEADLOCK FALSE\n");
+    }
+    (m, config)
+}
+
 /// A specification of two instances of module `<name>I`, made from
 /// `seed`, and that module: `I`, named or not, and `J(k)`, with
 /// substitutions of a constant and both variables; actions of each (one
@@ -1243,6 +1304,7 @@ pub fn write(
             Kind::Specs => specification(&name, seed, false),
             Kind::Liveness => specification(&name, seed, true),
             Kind::Symmetry => symmetric(&name, seed),
+            Kind::Nested => nested(&name, seed),
             Kind::Instances => {
                 let (module, config, inner) = instances(&name, seed);
                 let path = out.join(format!("{name}I.tla"));
