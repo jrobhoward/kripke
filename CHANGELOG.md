@@ -62,8 +62,9 @@ All notable changes are recorded here. The format follows
 - A standard module's operator failing in the next-state action or a
   successor's constraints exits with TLC's 255, not 75; an error of a
   value (a comparison across kinds, membership in a non-set, a set too
-  large to count) is TLC's evaluator's there, reported as a Java
-  exception with 75, as TLC reports it.
+  large to count), and `TLCGet` of a register never set, are TLC's
+  evaluator's there, reported as a Java exception with 75, as TLC
+  reports them.
 - A union, intersection or difference with an operand that is no set is
   made as TLC makes it: a union lazily (`1 \in {1} \cup 3` holds, where
   kripke failed), an intersection or difference of an empty set empty.

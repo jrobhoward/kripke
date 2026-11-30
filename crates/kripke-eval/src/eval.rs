@@ -1971,8 +1971,14 @@ impl Model {
                             _ => Ok(Value::Str(s)),
                         }
                     }
+                    // TLC's override fails, which it reports as a Java
+                    // exception (exit 75 in the next-state action).
                     Value::Int(i) => crate::tlc::register(i).ok_or_else(|| {
-                        fail(format!("TLCGet({i}): the register was not set by TLCSet"))
+                        EvalError::raised(
+                            format!("TLCGet({i}): the register was not set by TLCSet"),
+                            loc,
+                            Raised::Evaluator,
+                        )
                     }),
                     other => Err(EvalError::unsupported(
                         format!("TLCGet({})", other.show(&self.symbols)),
