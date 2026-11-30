@@ -1041,6 +1041,12 @@ pub fn write(
             manifest,
             "\n[[group]]\ndir = \".\"\nspec = \"{name}.tla\"\nconfigs = [\"{name}\"]\n"
         );
+        // Liveness checked after the search only, as kripke checks it:
+        // TLC's check during the search runs when its timer says, so that
+        // where it stops depends on the machine's load.
+        if kind == Kind::Liveness {
+            manifest.push_str("options = [\"-lncheck\", \"final\"]\n");
+        }
         n += 1;
     }
     let path = out.join("random.toml");

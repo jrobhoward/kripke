@@ -32,6 +32,7 @@ Where TLC takes any token, kripke asks for an identifier. A name with no definit
 | --- | --- |
 | `-config`, `-workers N` and `auto`, `-deadlock`, `-checkpoint`, `-metadir`, `-recover`, `-simulate num=N`, `-depth`, `-seed`, `-aril`, `-fp`, `-fpmem`, `-dump` (states, and `dot` with `colorize`, `actionlabels`, `constrained`), `-dumpTrace tla`, `-continue`, `-inv`, `-postCondition`, `-view`, `-difftrace`, `-userFile`, `-nowarning` | as TLC |
 | `-fpbits`, `-gzip`, `-teSpecOutDir`, `-noGenerateSpecTE`, `-maxSetSize` | accepted, without effect |
+| `-lncheck` | accepted (`default`, `final`, `seqfinal`, `off`); liveness is checked after the search, as TLC's `final` |
 | `-terse`, `-dfid`, `-generate`, `-loadTrace`, `-cleanup`, `-dumpTrace json`, `-simulate file=` and `stats=`, `-difftrace` with `ALIAS`, `-inv` and `-postCondition` when SANY reads the modules | refused by name |
 | `-coverage`, `-tool`, `-debugger` | refused; not planned |
 | `-invlevel` | not known to kripke: refused as any unknown option |

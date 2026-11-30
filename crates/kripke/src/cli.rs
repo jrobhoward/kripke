@@ -54,6 +54,8 @@ Options (TLC's spelling and meaning):
   -aril N             adjust the seed of a simulation's traces by N
   -fpbits N           accepted (0 to 30); no effect on kripke's set of states
   -gzip               accepted; no effect
+  -lncheck MODE       accepted (default, final, seqfinal or off); kripke
+                      checks liveness after the search, as TLC's final
   -teSpecOutDir DIR   accepted; kripke writes no trace-exploration module
   -noGenerateSpecTE   accepted; kripke writes no trace-exploration module
   -nowarning          print no warnings
@@ -368,6 +370,23 @@ fn apply(
                     option: "-fpbits",
                     value: bits.to_string(),
                     expected: "a number from 0 to 30",
+                });
+            }
+        }
+        // When TLC checks liveness: during the search and after it
+        // (`default`), or after it only (`final`, `seqfinal`, `off`).
+        // kripke checks it after the search whichever is given (DESIGN.md,
+        // "Liveness").
+        "-lncheck" => {
+            let mode = value(rest, "-lncheck")?;
+            if !matches!(
+                mode.to_lowercase().as_str(),
+                "default" | "final" | "seqfinal" | "off"
+            ) {
+                return Err(CliError::InvalidValue {
+                    option: "-lncheck",
+                    value: mode,
+                    expected: "default, final, seqfinal or off",
                 });
             }
         }

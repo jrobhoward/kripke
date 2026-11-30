@@ -217,11 +217,40 @@ fn parse____simulate_file_key____is_refused() {
 
 #[test]
 fn parse____unknown_option____is_refused() {
-    let line = "-lncheck final Spec";
+    let line = "-lnchek final Spec";
 
     let got = parse(args(line));
 
-    assert_eq!(got, Err(CliError::UnknownOption("-lncheck".to_owned())));
+    assert_eq!(got, Err(CliError::UnknownOption("-lnchek".to_owned())));
+}
+
+#[test]
+fn parse____lncheck_of_tlcs_modes____is_accepted() {
+    let lines = [
+        "-lncheck final Spec",
+        "-lncheck seqfinal Spec",
+        "-lncheck off Spec",
+        "-lncheck DEFAULT Spec",
+    ];
+
+    let got: Vec<bool> = lines.iter().map(|l| parse(args(l)).is_ok()).collect();
+
+    assert_eq!(got, [true, true, true, true]);
+}
+
+#[test]
+fn parse____lncheck_of_another_mode____is_refused() {
+    let line = "-lncheck sometimes Spec";
+
+    let got = parse(args(line));
+
+    assert!(matches!(
+        got,
+        Err(CliError::InvalidValue {
+            option: "-lncheck",
+            ..
+        })
+    ));
 }
 
 #[test]

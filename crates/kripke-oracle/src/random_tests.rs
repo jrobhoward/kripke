@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::expect_used)]
 
-use super::{Rng, expressions, specification, symmetric};
+use super::{Kind, Rng, expressions, specification, symmetric, write};
 
 #[test]
 fn rng____a_seed____gives_the_same_numbers_everywhere() {
@@ -77,4 +77,31 @@ fn expressions____only_one____keeps_that_expression_as_made() {
             .collect::<Vec<_>>()
     };
     assert_eq!(items(&one), vec![items(&all)[2].clone()]);
+}
+
+#[test]
+fn write____liveness_models____check_liveness_after_the_search_only() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let n = write(Kind::Liveness, (1, 2), None, dir.path(), "X").unwrap();
+
+    let manifest = std::fs::read_to_string(dir.path().join("random.toml")).unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(
+        manifest
+            .matches("options = [\"-lncheck\", \"final\"]")
+            .count(),
+        2,
+        "{manifest}"
+    );
+}
+
+#[test]
+fn write____safety_models____have_no_options() {
+    let dir = tempfile::tempdir().unwrap();
+
+    write(Kind::Specs, (1, 2), None, dir.path(), "X").unwrap();
+
+    let manifest = std::fs::read_to_string(dir.path().join("random.toml")).unwrap();
+    assert!(!manifest.contains("options"), "{manifest}");
 }
