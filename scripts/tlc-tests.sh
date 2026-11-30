@@ -37,6 +37,12 @@ oracle=${KRIPKE_ORACLE:-target/release/kripke-oracle}
 root=${KRIPKE_CORPUS_TLC_TESTS:?names the test-model directory of a tlaplus/tlaplus checkout}
 : "${KRIPKE_TLC_JAR:?names tla2tools.jar}"
 
+# Each run's address space capped at 16 GB (TLC's 2 GB heap fits): a set
+# kripke lists whole (`RandomSubset(1, 1..MaxInt)`) then fails at once, as
+# on a machine whose memory is short, instead of filling the memory of one
+# that has it until the 30 s are up.
+ulimit -v 16777216
+
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cache=${KRIPKE_TLC_TESTS_CACHE:-$scratch/cache}

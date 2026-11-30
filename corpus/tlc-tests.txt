@@ -1,13 +1,14 @@
 # TLC's own test models (tlaplus/tlaplus, tlatools/org.lamport.tlatools/test-model,
 # at 40a7882) on which kripke's result is not that of TLC 2026.11.28, the build of that
 # commit (scripts/tlc-tests.sh), each under its cause. Of the 423 configurations with a
-# module of their name, 336 give TLC's verdict, violated name, distinct states, depth and,
+# module of their name, 337 give TLC's verdict, violated name, distinct states, depth and,
 # for a safety violation, counterexample state by state (2026-11-30, one worker, 30 s each,
-# CommunityModules on both paths, `-lncheck final` for both where there are properties, a machine shared with other runs), 7 are not compared
-# because TLC or kripke passes the 30 s, and the 81 below differ, but where TLC's draw gives its counts (Github648, RandomElementXandY) or a loaded
-# machine stops kripke at 30 s before memory ends (ModuleSemanticsAssume,
-# RandomSubsetSetOfFcns, then not compared). The script fails on a model that differs and is
-# not listed here, and on one listed here that no longer differs.
+# CommunityModules on both paths, `-lncheck final` for both where there are properties,
+# each run's address space capped at 16 GB), 7 are not compared because TLC or kripke
+# passes the 30 s, and the 80 below differ, but where TLC's draw gives its counts
+# (Github648, RandomElementXandY, which gave them on that run: TLC's first step violates its
+# invariant on half of its draws). The script fails on a model that differs and is not
+# listed here, and on one listed here that no longer differs.
 
 # TLC 2026.11.28's `_POSSIBLE` configuration entry and its `_Possible` module, a feature newer than
 # TLC 2026.02.28, which kripke follows: refused by name (`not supported: _POSSIBLE in the
@@ -127,12 +128,10 @@ suite.test214 DIFFERENT
 suite.test217 DIFFERENT
 
 # Both fail, in other classes: a recursion kripke reports as an evaluation error and TLC as
-# its stack's overflow (exit 255), an error reported with other counts at the stop, a temporal
-# formula TLC calls a tautology and kripke checks, typed model values compared (TLC's words and
-# exit 255, kripke's and 75).
+# its stack's overflow (exit 255), a temporal formula TLC calls a tautology and kripke
+# checks, typed model values compared (TLC's words and exit 255, kripke's and 75).
 CyclicRedefineVars DIFFERENT
 EmptyOrderOfSolutions DIFFERENT
-FingerprintExceptionHang DIFFERENT
 Github696b DIFFERENT
 Github607 DIFFERENT
 
