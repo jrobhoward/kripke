@@ -151,7 +151,7 @@ pub(crate) enum StdError {
     #[error("length past TLC's 32-bit integers")]
     LengthOverflow,
     /// `0^0`.
-    #[error("0^0 is undefined")]
+    #[error("0^0 is undefined.")]
     ZeroToZero,
     /// A negative exponent.
     #[error("negative exponent {0} in ^")]

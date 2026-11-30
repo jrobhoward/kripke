@@ -29,6 +29,7 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- `0^0` is reported with TLC's period (`0^0 is undefined.`).
 - Listing a union, a difference or a filter of a set TLC cannot list (a
   value that is no set, `Nat`, `Int`, `STRING`, `Seq(S)`) is reported in
   TLC's words (`Attempted to enumerate S \cup T when S: ...`).
