@@ -28,7 +28,7 @@ use std::fmt;
 
 use kripke_value::{
     BOOLEAN, Bump, Fields, FilterTest, Lambda, LambdaBody, LazySet, Pairs, Symbol, Value,
-    ValueError, Values, cardinality, contains, elements, elements_in_tlc_order,
+    ValueError, Values, cardinality, contains_blaming, elements, elements_in_tlc_order,
     for_each_combination, model_type, tlc_cmp, tlc_eq, tlc_equals, try_sort,
 };
 
@@ -1241,6 +1241,67 @@ impl Model {
         EvalError::raised(message, loc, Raised::Evaluator)
     }
 
+    /// Whether `elem` is in `set`, a set: a set kept as a description that
+    /// refuses a value of another kind than its elements (it or one inside
+    /// it) in the words of TLC's class of that set.
+    fn member<'v>(
+        &self,
+        set: &Value<'v>,
+        elem: &Value<'v>,
+        loc: Option<&Loc>,
+        arena: &'v Bump,
+    ) -> Result<bool, Fail> {
+        let mut blame = None;
+        contains_blaming(set, elem, arena, &mut blame)
+            .map_err(|e| self.member_error(&e, blame, loc))
+    }
+
+    /// The error of a membership test that failed with `e`, `blame` the
+    /// element and set it refused ([`Self::member`]).
+    fn member_error(
+        &self,
+        e: &ValueError,
+        blame: Option<(Value<'_>, Value<'_>)>,
+        loc: Option<&Loc>,
+    ) -> Fail {
+        match (e, blame.and_then(|(x, s)| self.refusal(&x, &s))) {
+            (ValueError::NotMember { .. }, Some(message)) => {
+                EvalError::raised(message, loc, Raised::Evaluator)
+            }
+            _ => EvalError::value(e, loc),
+        }
+    }
+
+    /// TLC's error for `x \in s` where `s`, a set kept as a description,
+    /// holds no values of `x`'s kind: its class's words (`Nat`, `Int`,
+    /// `STRING` and `Seq(S)` are TLC's `UserValue`s, `SUBSET S` its
+    /// `SubsetValue`, and so on); `None` for the others.
+    fn refusal(&self, x: &Value<'_>, s: &Value<'_>) -> Option<String> {
+        let Value::Lazy(lazy) = s else {
+            return None;
+        };
+        let (x, s) = (self.show_value(x), self.show_value(s));
+        Some(match lazy {
+            LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_) => {
+                format!("Attempted to check if the value:\n{x}\nis an element of {s}.")
+            }
+            LazySet::Subset(_) => {
+                format!("Attempted to check if the non-enumerable value\n{x}\nis element of\n{s}")
+            }
+            LazySet::Functions { .. } => format!(
+                "Attempted to check if \n{x}\nwhich is not a TLC function value, is in the set of \
+                 functions:\n{s}"
+            ),
+            LazySet::Records(_) => {
+                format!("Attempted to check if non-record\n{x}\nis in the set of records:\n{s}")
+            }
+            LazySet::Product(_) => {
+                format!("Attempted to check if non-tuple\n{x}\nis in the set of tuples:\n{s}")
+            }
+            _ => return None,
+        })
+    }
+
     fn filter_member<'a, 'v>(
         &'a self,
         set: &'a Expr,
@@ -1307,8 +1368,42 @@ impl Model {
             return Ok(None);
         }
         let arena = env.arena();
-        let within = contains(&self.eval(domain, env, ctx)?, elem, arena)
-            .map_err(|err| EvalError::value(&err, domain.loc.as_ref()))?;
+        let values = self.eval(domain, env, ctx)?;
+        let mut blame = None;
+        let within = match contains_blaming(&values, elem, arena, &mut blame) {
+            Ok(within) => within,
+            // TLC's `SetPredValue.member` words an `EvalException` of its
+            // domain's test, which `Nat`, `Int`, `STRING` and `Seq(S)` raise
+            // (TLC's `UserValue`s), as its own.
+            Err(ValueError::NotMember { .. })
+                if matches!(
+                    blame,
+                    Some((
+                        _,
+                        Value::Lazy(
+                            LazySet::Nat | LazySet::Int | LazySet::Strings | LazySet::Seq(_)
+                        )
+                    ))
+                ) =>
+            {
+                let predicate = match body {
+                    Arg::Expr(p) => p.loc.as_ref().map(ToString::to_string),
+                    Arg::Op { .. } => None,
+                };
+                return Err(EvalError::raised(
+                    format!(
+                        "Cannot decide if element:\n{}\n is element of:\n{}\nand satisfies the \
+                         predicate {}",
+                        self.show_value(elem),
+                        self.show_value(&values),
+                        predicate.unwrap_or_default()
+                    ),
+                    set.loc.as_ref(),
+                    Raised::Evaluator,
+                ));
+            }
+            Err(e) => return Err(self.member_error(&e, blame, domain.loc.as_ref())),
+        };
         if !within {
             return Ok(Some(false));
         }
@@ -2983,7 +3078,7 @@ impl Model {
             // A function over a set that cannot be listed: the point added
             // to its `EXCEPT`s, if the argument is in its domain.
             Value::Lambda(l) => {
-                if !contains(&l.domain, key, arena).map_err(|e| EvalError::value(&e, loc))? {
+                if !self.member(&l.domain, key, loc, arena)? {
                     missing();
                     return Ok(*f);
                 }
@@ -3257,7 +3352,7 @@ impl Model {
                         Raised::Evaluator,
                     )
                 };
-                if !contains(&set, &part, env.arena()).map_err(|e| EvalError::value(&e, loc))? {
+                if !self.member(&set, &part, loc, env.arena())? {
                     return Err(outside());
                 }
                 match (pattern, part, names) {
@@ -3808,7 +3903,7 @@ impl Model {
             return self.set_of(out, loc);
         }
         for &x in left {
-            let inside = contains(&s, &x, arena).map_err(|e| EvalError::value(&e, loc))?;
+            let inside = self.member(&s, &x, loc, arena)?;
             if inside == (b == BuiltIn::Cap) {
                 out.push(x);
             }
@@ -3840,10 +3935,8 @@ impl Model {
             (BuiltIn::Neq, [a, s]) => tlc_eq(a, s, arena)
                 .map(|x| Value::Bool(!x))
                 .map_err(value_err),
-            (BuiltIn::In, [a, s]) => contains(s, a, arena).map(Value::Bool).map_err(value_err),
-            (BuiltIn::NotIn, [a, s]) => contains(s, a, arena)
-                .map(|x| Value::Bool(!x))
-                .map_err(value_err),
+            (BuiltIn::In, [a, s]) => self.member(s, a, loc, arena).map(Value::Bool),
+            (BuiltIn::NotIn, [a, s]) => self.member(s, a, loc, arena).map(|x| Value::Bool(!x)),
             (BuiltIn::And, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(x && truth(s)?))),
             (BuiltIn::Or, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(x || truth(s)?))),
             (BuiltIn::Implies, [a, s]) => truth(a).and_then(|x| Ok(Value::Bool(!x || truth(s)?))),
@@ -3920,7 +4013,7 @@ impl Model {
                         if !set.is_set() {
                             return Err(self.member_of_non_set(&elem, &set, loc));
                         }
-                        contains(&set, &elem, arena).map_err(|e| EvalError::value(&e, loc))?
+                        self.member(&set, &elem, loc, arena)?
                     }
                 };
                 Ok(Value::Bool(found == (b == BuiltIn::In)))
@@ -4021,7 +4114,7 @@ impl Model {
                     if !s.is_set() {
                         return Err(self.member_of_non_set(x, &s, loc));
                     }
-                    if !contains(&s, x, arena).map_err(|e| EvalError::value(&e, loc))? {
+                    if !self.member(&s, x, loc, arena)? {
                         return Ok(Value::FALSE);
                     }
                 }

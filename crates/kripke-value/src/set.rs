@@ -459,6 +459,22 @@ pub fn contains<'v>(
     element: &Value<'v>,
     arena: &'v Bump,
 ) -> Result<bool, ValueError> {
+    contains_blaming(set, element, arena, &mut None)
+}
+
+/// [`contains`], and on [`ValueError::NotMember`] the element and the set
+/// whose member test refused it in `blame`: inner ones included (`"a"` and
+/// `Nat` for `"a" \in Nat \cup {"b"}`), as TLC's message names them.
+///
+/// # Errors
+///
+/// Those of [`contains`].
+pub fn contains_blaming<'v>(
+    set: &Value<'v>,
+    element: &Value<'v>,
+    arena: &'v Bump,
+    blame: &mut Option<(Value<'v>, Value<'v>)>,
+) -> Result<bool, ValueError> {
     // An untyped model value is in no set of other values (TLC's
     // comparison is false, not an error); the operations on sets decide
     // from their operands, which may hold it (`Int \cup {NULL}`), and
@@ -504,7 +520,7 @@ pub fn contains<'v>(
                 right: other.kind(),
             }),
         },
-        Value::Lazy(lazy) => lazy_contains(lazy, element, arena),
+        Value::Lazy(lazy) => lazy_contains(lazy, element, arena, blame),
         other => Err(ValueError::Incomparable {
             left: "set",
             right: other.kind(),
@@ -526,33 +542,38 @@ fn not_member(element: &Value<'_>, set: &'static str) -> ValueError {
 /// an error, not false (an untyped model value is decided in
 /// [`contains`]).
 fn lazy_contains<'v>(
-    lazy: &LazySet<'v>,
+    lazy: &'v LazySet<'v>,
     element: &Value<'v>,
     arena: &'v Bump,
+    blame: &mut Option<(Value<'v>, Value<'v>)>,
 ) -> Result<bool, ValueError> {
+    let mut refuse = |element: &Value<'v>, set: &'static str| {
+        *blame = Some((*element, Value::Lazy(lazy)));
+        not_member(element, set)
+    };
     match lazy {
         LazySet::Filter { domain, test } => {
-            Ok(contains(domain, element, arena)? && test.holds(element, arena)?)
+            Ok(contains_blaming(domain, element, arena, blame)? && test.holds(element, arena)?)
         }
         LazySet::Unkept => Err(ValueError::Unkept),
         LazySet::Nat => match element {
             Value::Int(n) => Ok(*n >= 0),
-            other => Err(not_member(other, "Nat")),
+            other => Err(refuse(other, "Nat")),
         },
         LazySet::Int => match element {
             Value::Int(_) => Ok(true),
-            other => Err(not_member(other, "Int")),
+            other => Err(refuse(other, "Int")),
         },
         LazySet::Strings => match element {
             Value::Str(_) | Value::Text(_) => Ok(true),
-            other => Err(not_member(other, "STRING")),
+            other => Err(refuse(other, "STRING")),
         },
         LazySet::Seq(s) => {
             let Some(items) = element.as_seq() else {
-                return Err(not_member(element, "a set of sequences"));
+                return Err(refuse(element, "a set of sequences"));
             };
             for item in items.iter() {
-                if !contains(s, item, arena)? {
+                if !contains_blaming(s, item, arena, blame)? {
                     return Ok(false);
                 }
             }
@@ -560,10 +581,10 @@ fn lazy_contains<'v>(
         }
         LazySet::Subset(s) => {
             if !element.is_set() {
-                return Err(not_member(element, "a set of subsets"));
+                return Err(refuse(element, "a set of subsets"));
             }
             for e in elements(element, arena)? {
-                if !contains(s, e, arena)? {
+                if !contains_blaming(s, e, arena, blame)? {
                     return Ok(false);
                 }
             }
@@ -571,13 +592,13 @@ fn lazy_contains<'v>(
         }
         LazySet::KSubset { k, base } => {
             if !element.is_set() {
-                return Err(not_member(element, "a set of subsets"));
+                return Err(refuse(element, "a set of subsets"));
             }
             if u64::try_from(*k).ok() != Some(size_of(element)?) {
                 return Ok(false);
             }
             for e in elements(element, arena)? {
-                if !contains(base, e, arena)? {
+                if !contains_blaming(base, e, arena, blame)? {
                     return Ok(false);
                 }
             }
@@ -589,14 +610,14 @@ fn lazy_contains<'v>(
                 return Err(crate::order::uncountable(l));
             }
             let (Some(pairs), Some(n)) = (element.pairs(), element.function_len()) else {
-                return Err(not_member(element, "a set of functions"));
+                return Err(refuse(element, "a set of functions"));
             };
             let domain = elements(domain, arena)?;
             if n != domain.len() {
                 return Ok(false);
             }
             for ((k, v), d) in pairs.zip(domain.iter()) {
-                if !tlc_eq(&k, d, arena)? || !contains(range, &v, arena)? {
+                if !tlc_eq(&k, d, arena)? || !contains_blaming(range, &v, arena, blame)? {
                     return Ok(false);
                 }
             }
@@ -607,38 +628,41 @@ fn lazy_contains<'v>(
                 Value::Record(actual) => actual,
                 // The empty function is the empty record too.
                 Value::Tuple([]) => return Ok(false),
-                other => return Err(not_member(other, "a set of records")),
+                other => return Err(refuse(other, "a set of records")),
             };
             if actual.len() != fields.len() {
                 return Ok(false);
             }
             for ((name, set), (actual_name, value)) in fields.iter().zip(actual.iter()) {
-                if name != actual_name || !contains(set, value, arena)? {
+                if name != actual_name || !contains_blaming(set, value, arena, blame)? {
                     return Ok(false);
                 }
             }
             Ok(true)
         }
-        LazySet::Cup(a, b) => Ok(contains(a, element, arena)? || contains(b, element, arena)?),
+        LazySet::Cup(a, b) => Ok(contains_blaming(a, element, arena, blame)?
+            || contains_blaming(b, element, arena, blame)?),
         LazySet::Union(sets) => {
             for s in elements(sets, arena)? {
-                if contains(s, element, arena)? {
+                if contains_blaming(s, element, arena, blame)? {
                     return Ok(true);
                 }
             }
             Ok(false)
         }
-        LazySet::Cap(a, b) => Ok(contains(a, element, arena)? && contains(b, element, arena)?),
-        LazySet::Diff(a, b) => Ok(contains(a, element, arena)? && !contains(b, element, arena)?),
+        LazySet::Cap(a, b) => Ok(contains_blaming(a, element, arena, blame)?
+            && contains_blaming(b, element, arena, blame)?),
+        LazySet::Diff(a, b) => Ok(contains_blaming(a, element, arena, blame)?
+            && !contains_blaming(b, element, arena, blame)?),
         LazySet::Product(sets) => {
             let Value::Tuple(components) = element else {
-                return Err(not_member(element, "a Cartesian product"));
+                return Err(refuse(element, "a Cartesian product"));
             };
             if components.len() != sets.len() {
                 return Ok(false);
             }
             for (set, value) in sets.iter().zip(components.iter()) {
-                if !contains(set, value, arena)? {
+                if !contains_blaming(set, value, arena, blame)? {
                     return Ok(false);
                 }
             }

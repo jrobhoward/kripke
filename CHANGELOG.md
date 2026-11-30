@@ -40,6 +40,11 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A value tested for membership in a set of other values (`"a" \in Nat`,
+  `1 \in SUBSET {1}`, `<<1>> \in [a : {1}]`, `"a" \in {x \in Nat : P}`)
+  is refused in the words of TLC's class of that set, the values printed,
+  where kripke named their kinds; CommunityModules' `FoldsTests`, whose
+  `AssertError` expects TLC's words, passes.
 - An error of TLC's evaluator in an action under fairness, while a
   property is checked, exits with 255 as TLC's does when the liveness
   check's evaluation of the state fails too, where kripke exited with 75.

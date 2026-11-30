@@ -39,7 +39,8 @@ pub use error::ValueError;
 pub use order::{tlc_cmp, tlc_eq, tlc_equals, try_sort};
 pub use permute::permute;
 pub use set::{
-    MAX_ELEMENTS, cardinality, contains, elements, elements_in_tlc_order, for_each_combination,
+    MAX_ELEMENTS, cardinality, contains, contains_blaming, elements, elements_in_tlc_order,
+    for_each_combination,
 };
 pub use symbol::{Symbol, Symbols, model_type};
 pub use value::{

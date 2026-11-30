@@ -1,7 +1,7 @@
 # CommunityModules' tests (tlaplus/CommunityModules, tests/*Tests.tla, at
 # cbf7a66) on which kripke's result is not that of TLC 2026.11.28 with
 # CommunityModules-deps.jar (scripts/community-tests.sh), each under its
-# cause. Of the 19 modules the script runs, 12 give TLC's result (2026-11-30,
+# cause. Of the 19 modules the script runs, 13 give TLC's result (2026-11-30,
 # one worker), IOUtilsTests among them: it fails in both, at an assumption of
 # an environment variable whose name a shell cannot export. The script fails on a module
 # that differs and is not listed here, and on one listed here that no longer
@@ -19,8 +19,3 @@ CM_SVGTests DIFFERENT
 # (ROADMAP E2): IsInjective of a set of records, Json's writers of a record.
 CM_FunctionsTests DIFFERENT
 CM_JsonTests DIFFERENT
-
-# An AssertError whose expression fails with kripke's message in other words
-# than TLC's ("attempted to check if a value of kind integer is an element of
-# a set of subsets"), which kripke refuses (docs/SUPPORT.md).
-CM_FoldsTests DIFFERENT

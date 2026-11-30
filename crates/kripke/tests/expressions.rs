@@ -137,45 +137,54 @@ const FAILS: &[(&str, &str)] = &[
         "3 \\in 4",
         "Attempted to check if the value:\n3\nis an element of the integer 4",
     ),
-    // Membership across kinds (TLC: "Attempted to check if the value:
-    // \"a\" is an element of Nat" and the like); a union tests its finite
-    // operand first, an intersection lists it.
+    // Membership across kinds, in the words of TLC's class of the set (TLC
+    // 2026.02.28); a union tests its finite operand first, an intersection
+    // lists it.
     (
         "\"a\" \\in Nat",
-        "attempted to check if a value of kind string is an element of Nat",
+        "Attempted to check if the value:\n\"a\"\nis an element of Nat.",
     ),
-    ("{1} \\in Int", "a value of kind set is an element of Int"),
+    (
+        "{1} \\in Int",
+        "Attempted to check if the value:\n{1}\nis an element of Int.",
+    ),
     (
         "1 \\in STRING",
-        "a value of kind integer is an element of STRING",
+        "Attempted to check if the value:\n1\nis an element of STRING.",
     ),
     (
         "1 \\in Seq({1})",
-        "a value of kind integer is an element of a set of sequences",
+        "Attempted to check if the value:\n1\nis an element of Seq({1}).",
     ),
     (
         "1 \\in SUBSET {1}",
-        "a value of kind integer is an element of a set of subsets",
+        "Attempted to check if the non-enumerable value\n1\nis element of\n{{}, {1}}",
+    ),
+    (
+        "42 \\in SUBSET 42",
+        "Attempted to check if the non-enumerable value\n42\nis element of\nSUBSET 42",
     ),
     (
         "1 \\in [{1} -> Nat]",
-        "a value of kind integer is an element of a set of functions",
+        "Attempted to check if \n1\nwhich is not a TLC function value, is in the set of \
+         functions:\n[{1} -> Nat]",
     ),
     (
         "<<1>> \\in [a : {1}]",
-        "a value of kind tuple is an element of a set of records",
+        "Attempted to check if non-record\n<<1>>\nis in the set of records:\n{[a |-> 1]}",
     ),
     (
         "[a |-> 1] \\in {1} \\X {1}",
-        "a value of kind record is an element of a Cartesian product",
+        "Attempted to check if non-tuple\n[a |-> 1]\nis in the set of tuples:\n{<<1, 1>>}",
     ),
     (
         "\"a\" \\in Nat \\cup {\"b\"}",
-        "a value of kind string is an element of Nat",
+        "Attempted to check if the value:\n\"a\"\nis an element of Nat.",
     ),
     (
         "\"a\" \\in {x \\in Nat : x > 1}",
-        "a value of kind string is an element of Nat",
+        "Cannot decide if element:\n\"a\"\n is element of:\nNat\nand satisfies the predicate \
+         line 3, col 29 to line 3, col 33 of module E",
     ),
     ("\"a\" \\in Nat \\cap {1, 2}", "attempted to compare"),
     ("{1} \\cup 3 = {}", "attempted to compare set with integer"),
