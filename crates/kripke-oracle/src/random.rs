@@ -976,6 +976,12 @@ pub fn specification(name: &str, seed: u64, liveness: bool) -> (String, String) 
         let other = *enabled.pick(&["x # 3", "b", "y = {}", "Len(s) < 2"]);
         inv = format!("(ENABLED A{a} \\/ {other}) /\\ ({inv})");
     }
+    // Half the invariants hold until a level, so that more violations are
+    // found past the initial states, with longer counterexamples.
+    let mut deeper = Rng::new(seed ^ 0x6465_6570_6572_2121);
+    if deeper.chance(0.5) {
+        inv = format!("TLCGet(\"level\") < {} \\/ ({inv})", deeper.range(2, 4));
+    }
     let _ = writeln!(m, "Inv == {inv}");
     let mut config = "SPECIFICATION Spec\nINVARIANT Inv\n".to_owned();
     if liveness {

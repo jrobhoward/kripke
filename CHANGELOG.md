@@ -23,7 +23,8 @@ All notable changes are recorded here. The format follows
   and specifications of two instances of a module beside them, one with
   parameters, others in a `LET` and substituting an expression; an
   action's `ENABLED` in some invariants, an action property in some
-  configurations; specifications over nested values
+  configurations, half the invariants holding until a level;
+  specifications over nested values
   changed by `EXCEPT` paths), and
   `scripts/random.sh` compares them with TLC, each difference against
   `corpus/random.txt`; the models with liveness have no `VIEW`, where TLC

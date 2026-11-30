@@ -3,3 +3,9 @@
 # The script fails on a model that differs and is not listed here, and on one
 # listed here that no longer differs.
 
+# A fault of TLC's: the behavior to a violated invariant printed without its
+# last state, which satisfies the invariant, where the next-state action
+# finds states twice (`\E kk \in 1..2 : ...`); TLC 2026.02.28 also searches
+# on to the end, TLC 2026.11.28 stops at kripke's counts. kripke prints the
+# two states (ROADMAP, C7: `RS671` on another seed).
+RS155 DIFFERENT

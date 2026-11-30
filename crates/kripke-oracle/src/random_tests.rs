@@ -184,3 +184,16 @@ fn specification____of_some_seeds____has_an_action_property() {
         .count();
     assert!(stepped > 0 && stepped < configs.len(), "{stepped}");
 }
+
+#[test]
+fn specification____of_some_seeds____has_an_invariant_that_holds_until_a_level() {
+    let modules: Vec<String> = (1..=20)
+        .map(|seed| specification(&format!("RS{seed}"), seed, false).0)
+        .collect();
+
+    let deeper = modules
+        .iter()
+        .filter(|m| m.contains("Inv == TLCGet(\"level\") < "))
+        .count();
+    assert!(deeper > 0 && deeper < modules.len(), "{deeper}");
+}
