@@ -69,6 +69,33 @@ pub(super) fn split_live<'a>(live: Live<'a>, name: &str, whole: bool, out: &mut 
     }
 }
 
+/// The name TLC gives property `name`, `e`, where it is `[]` of a state
+/// predicate: that of the innermost definition, applied to arguments or
+/// not, whose body it is, through definitions whose bodies are each the
+/// application of the next; `name` where `e` is no such definition's.
+fn always_name(model: &Model, name: &str, e: &Expr) -> String {
+    let mut shown = name;
+    let mut e = e;
+    for _ in 0..64 {
+        match &e.kind {
+            ExprKind::Label { body, .. } => e = body,
+            ExprKind::Apply {
+                op: OpRef::Def(d), ..
+            } if model.spec().standard_module(*d).is_none() => {
+                let def = model.spec().def(*d);
+                shown = &def.name;
+                e = &def.body;
+            }
+            ExprKind::Apply {
+                op: OpRef::BuiltIn(BuiltIn::Always),
+                ..
+            } => return shown.to_owned(),
+            _ => break,
+        }
+    }
+    name.to_owned()
+}
+
 /// The parts of property `e`, conjunctions and definitions without
 /// parameters looked through, into `out`.
 pub(super) fn property_parts<'a>(
@@ -352,12 +379,9 @@ pub(super) fn plan<'a>(
     let mut liveness = Vec::new();
     for name in &config.properties {
         let mut parts = Vec::new();
-        property_parts(
-            model,
-            &name.text,
-            body(model, name, "property")?,
-            &mut parts,
-        );
+        let invariants_before = implied_invariants.len();
+        let expr = body(model, name, "property")?;
+        property_parts(model, &name.text, expr, &mut parts);
         let mut temporal = Vec::new();
         let mut lives = Vec::new();
         for part in parts {
@@ -383,6 +407,15 @@ pub(super) fn plan<'a>(
                     rest: &mut temporal,
                 },
             );
+        }
+        // `[]P` of a state predicate checked as an invariant: TLC names it
+        // after the innermost definition whose body it is (`A` for `B ==
+        // A(s)`, `A(a) == [](a < 5)`).
+        let shown = always_name(model, &name.text, expr);
+        for (n, _) in &mut implied_invariants[invariants_before..] {
+            if *n == name.text {
+                n.clone_from(&shown);
+            }
         }
         match temporal.len() {
             0 => {}

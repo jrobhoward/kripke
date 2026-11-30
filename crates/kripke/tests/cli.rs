@@ -3991,3 +3991,47 @@ fn kripke____temporal_definition_applied_to_a_variable____reads_it_in_each_state
         assert_eq!(*code, Some(*status), "{property}\n{text}");
     }
 }
+
+#[test]
+fn kripke____always_of_a_state_predicate_through_definitions____is_named_as_tlc_names_it() {
+    // TLC 2026.02.28: the innermost definition whose body is the `[]`.
+    let cases = [("B", "A"), ("C", "A"), ("D", "D"), ("E", "D")];
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("X.tla"),
+        "---- MODULE X ----\nEXTENDS Naturals\nVARIABLE s\nInit == s = 0\n\
+         Next == IF s < 8 THEN s' = s + 1 ELSE s' = 0\nSPEC == Init /\\ [][Next]_s\n\
+         A(a) == [](a < 5)\nB == A(s)\nC == B\nD == [](s < 5)\nE == D\n====\n",
+    )
+    .unwrap();
+
+    let got: Vec<String> = cases
+        .iter()
+        .map(|(property, _)| {
+            std::fs::write(
+                dir.path().join("X.cfg"),
+                format!("SPECIFICATION SPEC\nPROPERTY {property}\n"),
+            )
+            .unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_kripke"))
+                .arg("-config")
+                .arg(dir.path().join("X.cfg"))
+                .arg(dir.path().join("X.tla"))
+                .arg("-metadir")
+                .arg(dir.path().join("states"))
+                .env_remove("KRIPKE_TLC_JAR")
+                .env_remove("KRIPKE_SANY_JAR")
+                .env_remove("KRIPKE_TLA_LIBRARY")
+                .output()
+                .unwrap();
+            stdout(&out)
+        })
+        .collect();
+
+    for ((property, shown), text) in cases.iter().zip(&got) {
+        assert!(
+            text.contains(&format!("Error: Invariant {shown} is violated.")),
+            "{property}\n{text}"
+        );
+    }
+}

@@ -42,6 +42,10 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A property `[]P` of a state predicate, checked as an invariant, is
+  named after the innermost definition whose body it is, as TLC names it
+  (`Invariant A is violated` for `B == A(s)`, `A(a) == [](a < 5)`), where
+  kripke gave the configuration's name.
 - A temporal property that applies a definition to a variable
   (`A(a) == [](a >= 0)` checked as `A(s)`, and through further
   definitions and operator arguments) is checked, the operand of
