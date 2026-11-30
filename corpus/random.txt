@@ -3,7 +3,3 @@
 # The script fails on a model that differs and is not listed here, and on one
 # listed here that no longer differs.
 
-# A VIEW with temporal properties: of a state's steps to successors of one view whose node is
-# already in the behavior graph, TLC keeps the first in its table of states, keyed by its own
-# fingerprints, and loses the others' action conditions (DESIGN.md, "Liveness").
-RL64 DIFFERENT

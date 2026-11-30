@@ -20,8 +20,10 @@ All notable changes are recorded here. The format follows
   operators, their folds and the TLC module's `:>`, `@@`, `ToString` and
   `SortSeq`, temporal properties through definitions with parameters,
   and specifications of two instances of a module beside them, one with
-  parameters), and `scripts/random.sh` compares them with TLC, each
-  difference against `corpus/random.txt`.
+  parameters, others in a `LET` and substituting an expression), and
+  `scripts/random.sh` compares them with TLC, each difference against
+  `corpus/random.txt`; the models with liveness have no `VIEW`, where TLC
+  and kripke keep different steps (DESIGN.md, "Liveness").
 - `kripke-oracle variants --kind deadlock`: passing models whose
   configuration turns deadlock checking off, checked with it on;
   `scripts/variants.sh` compares them with TLC beside the level variants.

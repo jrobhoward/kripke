@@ -824,8 +824,12 @@ impl SpecGen {
     }
 
     /// A state constraint, an action constraint and a view, each now and
-    /// then, written into the module and its configuration.
-    fn extras(&mut self, m: &mut String, config: &mut String) {
+    /// then, written into the module and its configuration; no view with
+    /// `liveness`, where TLC keeps of a state's steps to one view
+    /// the first in its table of states (DESIGN.md, "Liveness") and at
+    /// times fails rebuilding its counterexample: the draw is made all the
+    /// same, so that the models of the seeds stay as they were otherwise.
+    fn extras(&mut self, m: &mut String, config: &mut String, liveness: bool) {
         if self.rng.chance(0.25) {
             let _ = writeln!(m, "Con == {}", self.boolean(1));
             config.push_str("CONSTRAINT Con\n");
@@ -844,8 +848,10 @@ impl SpecGen {
             let view = *self
                 .rng
                 .pick(&["<<x, y>>", "<<x, f, s>>", "<<b, s, y>>", "x + Len(s)"]);
-            let _ = writeln!(m, "View == {view}");
-            config.push_str("VIEW View\n");
+            if !liveness {
+                let _ = writeln!(m, "View == {view}");
+                config.push_str("VIEW View\n");
+            }
         }
     }
 
@@ -990,7 +996,7 @@ pub fn specification(name: &str, seed: u64, liveness: bool) -> (String, String) 
     if g.rng.chance(if liveness { 0.8 } else { 0.5 }) {
         config.push_str("CHECK_DEADLOCK FALSE\n");
     }
-    g.extras(&mut m, &mut config);
+    g.extras(&mut m, &mut config, liveness);
     m.push_str("====\n");
     (m, config)
 }
@@ -1061,12 +1067,28 @@ pub fn instances(name: &str, seed: u64) -> (String, String, String) {
             fair.push_str(&format!(" /\\ {f}"));
         }
     }
-    let inv = match rng.below(4) {
+    let mut inv = match rng.below(4) {
         0 => i("Bounded"),
         1 => format!("{} /\\ {}", i("Bounded"), j(&format!("Small({k})"))),
         2 => format!("{} < {}", i("Sum(y)"), rng.range(2, 6)),
         _ => j(&format!("Small({k})")),
     };
+    // Drawn apart, so that the models of the seeds before these forms stay
+    // as they were: an instance named in a `LET`, and one substituting an
+    // expression for a variable (`a <- x + z`, read in a state predicate).
+    let mut aux = Rng::new(seed ^ 0x6c65_7469_6e73_7473);
+    if aux.chance(0.3) {
+        inv = format!(
+            "(LET K == INSTANCE {name}I WITH N <- {}, a <- x, c <- y IN K!Bounded) /\\ ({inv})",
+            n1 + aux.range(0, 1)
+        );
+    }
+    if aux.chance(0.3) {
+        inv = format!(
+            "(LET M == INSTANCE {name}I WITH N <- {}, a <- x + z, c <- y IN M!Bounded) /\\ ({inv})",
+            n1 + n2 + aux.range(-1, 0)
+        );
+    }
     let props = [
         i("Reach"),
         j("Back"),
