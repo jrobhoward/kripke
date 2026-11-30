@@ -150,4 +150,9 @@ ASSUME IsABag(<<1, 2>>) /\ IsABag(<<>>) /\ IsABag([a |-> 1, b |-> 2])
 ASSUME IsABag([i \in {5, 7} |-> i])
 ASSUME ~IsABag(<<0>>) /\ ~IsABag([a |-> "x"])
 ASSUME ~IsABag(TRUE) /\ ~IsABag(3) /\ ~IsABag({1}) /\ ~IsABag("s")
+\* A product is empty at its first empty factor, those after it not listed,
+\* as TLC's enumerator goes through them; SUBSET of a non-set is made.
+ASSUME ({} \X <<1>>) = {}
+ASSUME ~\E x \in {} \X <<1>> : TRUE
+ASSUME Len(<<SUBSET 3>>) = 1
 ====

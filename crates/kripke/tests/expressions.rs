@@ -188,6 +188,10 @@ const FAILS: &[(&str, &str)] = &[
         "TLC expected a boolean value, but did not find one. line 3, col 8 to line 3, col 10 of module E",
     ),
     (
+        "PrintT(SUBSET <<1>>)",
+        "attempted to compare set with tuple",
+    ),
+    (
         "IsFiniteSet(3)",
         "Attempted to check if the integer 3 is a finite set.",
     ),

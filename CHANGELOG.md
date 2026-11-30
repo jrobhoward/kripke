@@ -23,6 +23,9 @@ All notable changes are recorded here. The format follows
 
 ### Fixed
 
+- A Cartesian product with an empty factor is empty, the factors after it
+  not listed, as TLC's enumerator goes through them (`{} \X <<1>>` was an
+  error); printing `SUBSET` of a value that is no set fails, as in TLC.
 - A quantifier over a value that is no set, or over `Nat` or `Int`, and a
   `CHOOSE` over a set TLC cannot list, are reported in TLC's words.
 - An error of TLC's evaluator in an action property exits with TLC's 75,

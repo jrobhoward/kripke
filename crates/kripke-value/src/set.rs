@@ -61,9 +61,19 @@ fn lazy_cardinality(lazy: &LazySet<'_>) -> Result<u64, ValueError> {
         LazySet::Records(fields) => fields
             .iter()
             .try_fold(1u64, |acc, (_, s)| too_large(acc.checked_mul(size_of(s)?))),
-        LazySet::Product(sets) => sets
-            .iter()
-            .try_fold(1u64, |acc, s| too_large(acc.checked_mul(size_of(s)?))),
+        // As TLC's enumerator goes through the factors: an empty one makes
+        // the product empty, those after it not looked at.
+        LazySet::Product(sets) => {
+            let mut acc = 1u64;
+            for s in *sets {
+                let n = size_of(s)?;
+                if n == 0 {
+                    return Ok(0);
+                }
+                acc = too_large(acc.checked_mul(n))?;
+            }
+            Ok(acc)
+        }
         LazySet::KSubset { k, base } => {
             let n = size_of(base)?;
             let k = k_of(*k, n)?;
@@ -217,11 +227,18 @@ pub(crate) fn enumerate<'v>(
                 out.push(Value::record(record)?);
             }
         }
-        LazySet::Product(sets) => {
-            let sets = sets
-                .iter()
-                .map(|s| elements(s, arena))
-                .collect::<Result<Vec<_>, _>>()?;
+        LazySet::Product(factors) => {
+            // The factors in order, as TLC's enumerator lists them: an
+            // empty one makes the product empty, those after it not listed
+            // (`{} \X <<1>>` is empty, `<<1>> \X {}` an error).
+            let mut sets = Vec::with_capacity(factors.len());
+            for s in factors.iter() {
+                let listed = elements(s, arena)?;
+                if listed.is_empty() {
+                    return Ok(&[]);
+                }
+                sets.push(listed);
+            }
             for choice in product_indices(&sets.iter().map(|s| s.len()).collect::<Vec<_>>()) {
                 let mut tuple = Values::with_capacity_in(sets.len(), arena);
                 tuple.extend(choice.iter().zip(&sets).map(|(&i, s)| s[i]));

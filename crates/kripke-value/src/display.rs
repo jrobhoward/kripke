@@ -144,6 +144,11 @@ fn listed<'v>(
         Err(e) => Err(e),
     };
     match lazy {
+        // Of a value that is no set: TLC's printing fails listing it
+        // (`SUBSET <<1>>`), as listing it fails here.
+        LazySet::Subset(base) | LazySet::KSubset { base, .. } if !base.is_set() => {
+            elements(base, arena).map(|_| None)
+        }
         LazySet::Subset(base) if below(cardinality(base), SUBSET_BOUND)? => {
             elements(set, arena).map(Some)
         }
