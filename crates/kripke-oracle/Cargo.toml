@@ -7,7 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-publish.workspace = true
+# Runs TLC and other checkers over the corpus; a development tool, not
+# published.
+publish = false
 
 [[bin]]
 name = "kripke-oracle"

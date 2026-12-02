@@ -1,13 +1,16 @@
 [package]
 name = "kripke-eval"
-description = "Evaluates kripke-ir expressions: initial states, successors, invariants"
+description = "Evaluates kripke-ir expressions: initial states, successors, invariants. Part of the kripke command, not a library: its interface changes without notice."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-publish.workspace = true
+readme.workspace = true
+keywords = ["tla-plus", "interpreter", "evaluator", "tlc", "model-checking"]
+categories = ["compilers", "development-tools::testing"]
+include = ["src/**", "LICENSE-APACHE", "LICENSE-MIT", "LICENSES/**"]
 
 [dependencies]
 bumpalo = { workspace = true }

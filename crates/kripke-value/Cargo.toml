@@ -1,13 +1,16 @@
 [package]
 name = "kripke-value"
-description = "TLA+ values with TLC's equality and ordering, and their fingerprints"
+description = "TLA+ values with TLC's equality and ordering, and their fingerprints. Part of the kripke command, not a library: its interface changes without notice."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-publish.workspace = true
+readme.workspace = true
+keywords = ["tla-plus", "tlc", "fingerprint", "arena", "model-checking"]
+categories = ["data-structures", "science"]
+include = ["src/**", "LICENSE-APACHE", "LICENSE-MIT", "LICENSES/**"]
 
 [dependencies]
 bumpalo = { workspace = true }

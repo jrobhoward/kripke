@@ -7,7 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-publish.workspace = true
+readme.workspace = true
+keywords = ["tla-plus", "tla", "model-checker", "formal-verification", "tlc"]
+categories = ["command-line-utilities", "development-tools::testing", "science"]
+include = ["src/**", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [dependencies]
 kripke-cfg = { workspace = true }
