@@ -699,3 +699,24 @@ The 16-core machine idle (load 1.9 at the start), 23:55 to 00:08, three builds o
 - **The gain:** 15 to 16% of a plain build's time on these, where 10 to 12% was measured on 2026-11-25.
 - **Since 2026-11-27:** `DrF_Vac_Leased` at one worker took 37.29 s then with the profile-guided build and takes 37.8 s; the applications counted in the action's walk and the stack measured at each (2026-11-28) are what changed on its path.
 
+
+### Bulkhead's `StreamReplication` against TLC, idle (2026-12-02)
+
+The 16-core machine idle (load 0.51 at the start; kripke's finished `Str_Design1` view still open, using no CPU), 05:03 to 05:47, one run at a time, 16 workers each. TLC 2026.02.28 (rev b9e4b69), `-XX:+UseParallelGC -Xmx40g`, `-checkpoint 0`; kripke 0.9.1, profile-guided. Peak memory is the maximum resident set size.
+
+| Config | TLC | kripke | TLC's time over kripke's |
+| --- | --- | --- | --- |
+| `Str_Off1`, in full: 29,630,926 distinct, 152,168,640 generated, depth 47, no error, both | 5 min 09 s, 16.5 GiB | 2 min 47 s, 1.5 GiB | 1.85 |
+
+`Str_Design1`, TLC stopped at 30 minutes, against the first 29 minutes of kripke's full run (begun the evening of 2026-11-30, below). Distinct states found by each:
+
+| After | TLC | kripke | kripke over TLC |
+| --- | --- | --- | --- |
+| 15 min | 55,904,165 (237,132,324 generated) | 108,165,904 (470,818,124 generated) | 1.93 (1.99 generated) |
+| 29 min | 103,111,467 (450,161,760 generated) | 207,104,892 (930,620,204 generated) | 2.01 (2.07 generated) |
+
+At each minute the ratio was between 1.85 and 2.05. The state set fit in memory throughout, for both. The depth each reports at a minute is not compared: TLC's progress lines label levels differently (its level 24 at about 46 million distinct states, kripke's starting at 102 million).
+
+Kripke's full run of `Str_Design1`, 2026-11-30 to 2026-12-02: 9,022,450,981 distinct states, 56,064,096,439 generated, depth 70, no error, in 34 h 23 min, peak memory 21.3 GiB, collision estimate 1.1 × 10⁻⁶ (85 bits kept). TLC was not run to the end.
+
+Disk, measured for kripke and estimated for TLC. Kripke's run directory held 219 GiB at level 45, with the trace log at 21.0 bytes a state and the fingerprint runs at about 7 bytes a state (21.6 GB for 3.10 billion). TLC was run on `Str_Design1` for 3 minutes with a checkpoint (06:14, about 13 million states): its trace took about 13 bytes a state, its queue about 190 bytes a queued state against kripke's 12 in queue files (45 in a checkpoint), and its fingerprints 8 bytes. At this run's sizes (9.02 billion distinct, a queue of 533 million at level 40) that gives kripke a peak of about 250 to 270 GB, at the end, when the trace log is largest, and TLC about 260 to 330 GB, near the queue's peak or at the end. The two are within the estimate's error.
