@@ -150,11 +150,17 @@ Here are some directions it could take in the future, but none of this is planne
 
 ## Building
 
-Rust 1.100.0 or newer. A release is its source; kripke is installed by building it, from a release's tag:
+Rust 1.100.0 or newer. A release is its source; kripke is installed by building it, from crates.io:
+
+```bash
+cargo install --locked kripke
+kripke -help
+```
+
+or from a release's tag:
 
 ```bash
 cargo install --locked --git https://github.com/jrobhoward/kripke --tag v0.9.1 kripke
-kripke -help
 ```
 
 or in a checkout:
@@ -164,7 +170,7 @@ cargo build --release
 target/release/kripke -help
 ```
 
-There are no binaries to download and kripke is not on crates.io.
+There are no binaries to download. The other `kripke-*` crates on crates.io are parts of the command, not libraries: their interfaces change without notice.
 
 For long runs, `scripts/pgo.sh` builds a profile-guided binary (`target/pgo/use/release/kripke`), about 15% faster than the plain build on the models measured ([BASELINE.md, "Profile-guided builds trained on tlaplus/Examples alone"](docs/BASELINE.md)). It needs a checkout of tlaplus/Examples to profile, and `rustup component add llvm-tools` (`scripts/pgo.sh --help`).
 

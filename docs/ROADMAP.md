@@ -44,7 +44,7 @@ What is left is the maintainer's:
 - **The nightly jobs** (the examples, the fuzz targets, TLC in CI) pass, each failure in the period explained.
 - **An upgrade.** A run checkpointed by one 0.9 release and recovered by the next (DESIGN.md, "What a release keeps").
 - **TLC's newest release** compared on the test suites: the nightly TLC job does it for `tests/specs` and for the front end; the examples' recorded results are those of the TLC their manifests were made with.
-- **Decisions closed.** crates.io and binaries ("Open decisions"), and whether the SANY path stays for anything but tests (P1).
+- **Decisions closed.** Binaries ("Open decisions"), and whether the SANY path stays for anything but tests (P1).
 
 Work in the period, in this order: reports; what RC9's set and reports find refused, by count (E2); the comparisons at longer limits (X1, X2); then code health (R4, R5, R7), which changes no behavior and is easier to review once reports have slowed. A feature enters only when a report asks for it and the decision that left it out is reopened: `-tool`, through which the VS Code extension drives TLC, is the likeliest (not planned, 2026-11-27).
 
@@ -175,7 +175,7 @@ Performance work stops at diminishing returns: kripke takes 1.35 times manyan's 
 ## Open decisions
 
 - **Distribution across machines.** Not planned: one machine is the goal (confirmed 2026-11-25). Not ruled out either: DESIGN.md's "Room for a distributed search" lists what keeps it possible, and a change that would close it off says so.
-- **Publishing.** Decided 2026-11-28: the repository is made public with version 0.9.0, a release is its source, the author's address stays in the manifest and the commits, and bulkhead is linked, not depended on: no test, script or corpus here reads it, and BASELINE.md's rows on its models stay as measurements. Open until 1.0: crates.io, where no name is reserved and `publish = false`; binaries, if reports ask for them.
+- **Publishing.** Decided 2026-11-28: the repository is made public with version 0.9.0, a release is its source, the author's address stays in the manifest and the commits, and bulkhead is linked, not depended on: no test, script or corpus here reads it, and BASELINE.md's rows on its models stay as measurements. crates.io, decided 2026-12-02: the eight crates the command needs are published, from 0.9.1, so that `cargo install kripke` works; each library's description says it is part of the command, not a library, and kripke-oracle stays unpublished. Open until 1.0: binaries, if reports ask for them.
 
 ## Doc debt
 
