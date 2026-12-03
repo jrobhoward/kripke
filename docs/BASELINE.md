@@ -732,3 +732,42 @@ The 16-core machine, load 0.6 to 3.2, ordinary release builds (not profile-guide
 | `MCBoulanger`, the two builds side by side, each pinned to a core | 1 | 379.4 s | 371.0 s | |
 
 The counts are the same in each pair.
+
+### Everystate (2026-12-02)
+
+[Everystate](https://github.com/mattzcarey/everystate) is another TLA+ checker in Rust, found after kripke's development had started (REFERENCES.md). The 16-core machine with a desktop session open (load about 3 before the first run), 21:31 to 21:55, one run of each. Everystate 0.4.6, commit 5f62624, with its `sqlite` feature; kripke 0.9.2 at 9f3e1f9; both ordinary release builds (kripke's not profile-guided). The models are tlaplus/Examples' at 334c398. Peak memory is the maximum resident set size. TLC was not run beside these: its runs of `ElevatorSafetyMedium`, `MultiPaxos_MC` and `MCBoulanger` on this machine are in "The idle-machine window" and "MCBoulanger at one worker".
+
+Both checkers gave the same verdict (no error), distinct states, states generated and depth on every row.
+
+| Model | Distinct states | Workers | everystate | kripke | everystate's time over kripke's |
+| --- | --- | --- | --- | --- | --- |
+| `PaxosCommit` | 1,321,761 | 16 | 6.0 s, 1.38 GiB | 11.6 s, 1.69 GiB | 0.52 |
+| `MCBoulanger` | 7,866,982 | 16 | 17.3 s, 659 MiB | 28.4 s, 683 MiB | 0.61 |
+| `MCBoulanger` | 7,866,982 | 1 | 242.1 s, 577 MiB | 375.8 s, 469 MiB | 0.64 |
+| `ElevatorSafetyMedium` | 17,997,111 | 16 | 52.1 s, 2.02 GiB | 71.5 s, 996 MiB | 0.73 |
+| `MultiPaxos_MC` (`SYMMETRY`) | 37,078,209 | 16 | 434.5 s, 19.06 GiB | 306.8 s, 4.22 GiB | 1.42 |
+
+Disk, its peak sampled once a second. Everystate's `-store sqlite:FILE` keeps the states in a database and the fingerprints in memory, and runs on one worker. Kripke's limits were set low so that its fingerprints went to disk too.
+
+| Model | Workers | Run | Time | Peak memory | Peak disk |
+| --- | --- | --- | --- | --- | --- |
+| `MCBoulanger` | 1 | everystate, in memory | 242.1 s | 577 MiB | none |
+| `MCBoulanger` | 1 | everystate, `-store sqlite:FILE` | 241.7 s | 419 MiB | 537 MiB |
+| `MCBoulanger` | 1 | kripke, default limits | 375.8 s | 469 MiB | 84 MiB |
+| `MCBoulanger` | 1 | kripke, `-fpmem 0.0005 -queuemem 1` | 383.2 s | 433 MiB | 137 MiB |
+| `ElevatorSafetyMedium` | 16 | kripke, default limits | 71.5 s | 996 MiB | 336 MiB |
+| `ElevatorSafetyMedium` | 16 | kripke, `-fpmem 0.001 -queuemem 16` | 72.0 s | 687 MiB | 438 MiB |
+
+The four one-worker runs of `MCBoulanger` ran side by side, each pinned to a core. No run was larger than the machine's memory.
+
+The models of README.md's table, the same builds and session, 22:36 to 22:57 (load 0.5 at the start), and manyan's 23:01 to 23:13 (load 1.7), one run of each. `EWD998` is `EWD998.cfg` with `N = 3` and `Liveness` as its only property; TLC 2026.02.28 and kripke ran it too, since the earlier runs of it were on a shared machine ("Liveness memory and `MCInnerSerial`"). TLC had `-XX:+UseParallelGC` and its default heap. Manyan is the profile-guided build of 0.16.1 (REFERENCES.md), on copies of the models with the library modules they extend beside them; its workers are processes, so its memory is their control group's peak. The counts are the same for every checker.
+
+| Model | Workers | TLC | manyan | everystate | kripke |
+| --- | --- | --- | --- | --- | --- |
+| `EWD998`, `N = 3`, `Liveness` (1,520,618 distinct) | 8 | 35.7 s, 5.67 GiB | 6.7 s, 703 MiB | 8.6 s, 563 MiB | 14.5 s, 695 MiB |
+| `ElevatorSafetyMedium` | 16 | | 33.8 s, 1.27 GiB | 50.8 s, 1.99 GiB | |
+| `MultiPaxos_MC` (`SYMMETRY`) | 16 | | 159.5 s, 4.88 GiB | 426.1 s, 19.30 GiB | |
+| `ElevatorSafetyMedium` | 1 | | 457.1 s, 897 MiB | 710.1 s, 1.41 GiB | |
+| `MCBoulanger` | 1 | | 159.1 s, 360 MiB | 241.8 s, 574 MiB | |
+
+Each checker's two one-worker runs ran side by side, each pinned to a core.

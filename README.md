@@ -16,7 +16,7 @@ kripke -tui -workers auto -checkpoint 30 -metadir runs/x -config X.cfg X.tla
 ## What it does
 
 - **Checks TLA+ specifications as TLC does.** Invariants, `[][A]_v` properties, deadlock, constraints, `SYMMETRY`, `VIEW`, `ALIAS`, `ASSUME`, `POSTCONDITION`, and temporal properties (`[]`, `<>`, `~>`, `WF`, `SF`) under the specification's fairness, exhaustively or by random simulation (`-simulate`). Its verdicts, counts, depths and counterexamples are TLC's on the models compared so far, with a short list of differences kept on purpose ([DESIGN.md, "Differences from TLC"](https://github.com/jrobhoward/kripke/blob/HEAD/docs/DESIGN.md#differences-from-tlc)).
-- **Runs faster than TLC on several workers.** 1.5 to 1.7 times TLC's pace on tlaplus/Examples' models at 8 and 16 workers, in a fraction of its memory, and 1.85 to 3.8 times on the runs of tens of millions to billions of states measured on an idle machine, about 2 times on the longest; level with TLC at one worker ([measured](#measured)).
+- **Runs faster than TLC on several workers.** 1.5 to 2.5 times TLC's pace on tlaplus/Examples' models at 8 and 16 workers, in a fraction of its memory, and 1.85 to 3.8 times on the runs of tens of millions to billions of states measured on an idle machine, about 2 times on the longest; level with TLC at one worker ([measured](#measured)).
 - **Survives long runs.** The set of seen states and the trace log go to disk once memory is spent, checkpoints cost a fraction of a second, and `-recover` resumes a run with its uninterrupted results. Fingerprints are wide enough that a run of billions of states shouldn't need to be repeated with another seed.
 - **Shows search progress.** `-tui` draws the pace, the queue, each level's states and the time it took, memory, disk and CPU, then the result and its counterexample. The shape of the levels is a visualization/estimation of progress during the breadth-first search:
   - the state space may still be widening as new states are discovered
@@ -39,44 +39,45 @@ Version 0.9.2 (2026-12-02), the third release of the candidate for 1.0, after 0.
 - **Any number of workers:** 137 of the 138 examples TLC checks in under 10 seconds print the same output at one worker and at eight, a counterexample's states included (2026-11-30); the other asserts that it has one worker. So do 1,100 of the models made at random (2026-11-30).
 - **Refused, not skipped:** an option, operator or temporal formula kripke does not support is an error that names it. [SUPPORT.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/SUPPORT.md) lists what is supported and what is refused.
 
-## Kripke, TLC and manyan
+## Kripke and its alternatives
 
-Three checkers for the same specifications. TLC is the reference implementation, in Java, used since 1999. [manyan](https://github.com/soasme/manyan) is an independent checker in C11. Kripke uses both as oracles: a disagreement with TLC is a bug in kripke or a recorded difference ([REFERENCES.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/REFERENCES.md)).
+Four checkers for the same specifications. TLC is the reference implementation, in Java, used since 1999. [manyan](https://github.com/soasme/manyan) is an independent checker in C11, and [everystate](https://github.com/mattzcarey/everystate) one in Rust, found after kripke's development had started. Kripke uses TLC and manyan as oracles: a disagreement with TLC is a bug in kripke or a recorded difference. [REFERENCES.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/REFERENCES.md) lists more checkers.
 
 ### Which to use
 
-- **TLC** when correctness matters most. It is the reference, and people have relied on it for over 25 years; its answer defines a correct one. Also when a specification uses a part of TLA+ or an option the others refuse, when the check is spread over several machines, or when the Toolbox or the VS Code extension drives it. A result from kripke or manyan that matters is worth confirming with TLC where TLC can finish the run.
-- **Manyan** when speed matters most and the state space fits in memory. It was the fastest of the three on every model all three were timed on, about 1.2 to 1.4 times kripke's pace.
-- **Kripke** for the runs between: hundreds of millions to billions of states that outgrow memory and last hours, at 2 to 3.8 times TLC's pace on the runs of that size measured, with cheap checkpoints, a collision estimate small enough to trust one run, and the same counts and counterexample at any number of workers. It is the youngest of the three and has been compared with TLC on its own test models, tlaplus/Examples and the models it was written for only.
+- **TLC** when correctness matters most. It is the reference, and people have relied on it for over 25 years; its answer defines a correct one. Also when a specification uses a part of TLA+ or an option the others refuse, when the check is spread over several machines, or when the Toolbox or the VS Code extension drives it. A result from another checker that matters is worth confirming with TLC where TLC can finish the run.
+- **Manyan** when speed matters most and the state space fits in memory. It was the fastest on every model it was timed on, at 1.2 to 2.2 times kripke's pace and 1.3 to 2.7 times everystate's. It keeps every state in memory and writes no checkpoints.
+- **Everystate** for what it does besides checking: it translates PlusCal, checks a log of a running system against its specification, and runs from JavaScript. On four of the five models [below](#measured) its time was between manyan's and kripke's; on the other, 37 million states under `SYMMETRY`, it took 1.6 times kripke's time and 4.6 times its memory.
+- **Kripke** for runs that outgrow memory or last hours: hundreds of millions to billions of states, at 2 to 3.8 times TLC's pace on the runs of that size measured, with cheap checkpoints, a collision estimate small enough to trust one run, and the same counts and counterexample at any number of workers. It is a young checker and has been compared with TLC on its own test models, tlaplus/Examples and the models it was written for only.
 
-| | TLC | manyan | kripke |
-| --- | --- | --- | --- |
-| Language, runtime | Java, needs a JVM | C11, no runtime | Rust, no runtime |
-| Standing | the reference | independent, tested against TLC 1.8.0 | independent, tested against TLC 2026.02.28 |
-| TLA+ covered | all that TLC defines | most; reals, `\AA` and `\EE` give TLC's errors | what its test suites use; the rest refused by name ([SUPPORT.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/SUPPORT.md)) |
-| Fingerprints | 64 bits | 64 bits | 128 bits until the set of seen states becomes a table, then 85 at 2³⁰ table slots |
-| Past memory | queue, trace and fingerprints on disk | states kept in memory | fingerprints, trace log and queue on disk; a queued state takes about 40 bytes |
-| Checkpoints | yes; the search pauses about a minute for each on a long run | no | yes; 0.17 s at 1.7 million states |
-| Several machines | yes | no | no |
-| Results after a violation at many workers | depend on timing | one worker's order | one worker's order |
-| Output | TLC's | TLC's | TLC's, `-result` JSON, `-tui` |
-| Tooling | Toolbox, VS Code, coverage, trace specifications | `-lint`, `-fmt`, a C API, WebAssembly, a symbolic mode | `-reach`, a digest of the reachable set |
+| | TLC | manyan | everystate | kripke |
+| --- | --- | --- | --- | --- |
+| Language, runtime | Java, needs a JVM | C11, no runtime | Rust, no runtime | Rust, no runtime |
+| Standing | the reference | independent, tested against TLC 1.8.0 | independent, tested against TLC 2026.11.06 | independent, tested against TLC 2026.02.28 |
+| TLA+ covered | all that TLC defines | most; reals, `\AA` and `\EE` give TLC's errors | most; Java module overrides and a few forms of subexpression names are not | what its test suites use; the rest refused by name ([SUPPORT.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/SUPPORT.md)) |
+| Fingerprints | 64 bits | 64 bits | 64 bits | 128 bits until the set of seen states becomes a table, then 85 at 2³⁰ table slots |
+| Past memory | queue, trace and fingerprints on disk | states kept in memory | fingerprints kept in memory; states in SQLite on one worker, in a build with that feature | fingerprints, trace log and queue on disk; a queued state takes about 40 bytes |
+| Checkpoints | yes; the search pauses about a minute for each on a long run | no | no | yes; 0.17 s at 1.7 million states |
+| Several machines | yes | no | no | no |
+| Results after a violation at many workers | depend on timing | one worker's order | one worker's order | one worker's order |
+| Output | TLC's | TLC's | TLC's, `-tool` included, `-json` | TLC's, `-result` JSON, `-tui` |
+| Tooling | Toolbox, VS Code, coverage, trace specifications | `-lint`, `-fmt`, a C API, WebAssembly, a symbolic mode | a PlusCal translator, logs checked against a specification, WebAssembly, an agent skill | `-reach`, a digest of the reachable set |
 
-Manyan's column is from its README, manual and `docs/optimizations.md` as read on 2026-11-25, except the fingerprint width, which is from the 0.16.1 build run here.
+Manyan's column is from its README, manual and `docs/optimizations.md` as read on 2026-11-25, except the fingerprint width, which is from the 0.16.1 build run here. Everystate's is from the README, `ARCHITECTURE.md` and `CONFORMANCE.md` of 0.4.6, as read on 2026-12-02.
 
 ### Measured
 
-All on one machine: AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe. [BASELINE.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/BASELINE.md) has every row with its date and load. The models are [tlaplus/Examples](https://github.com/tlaplus/Examples)'; both checkers gave the same verdict and counts on each.
+All on one machine: AMD Ryzen Threadripper 1950X, 16 cores, 62 GB, NVMe. [BASELINE.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/BASELINE.md) has every row with its date and load. The models are [tlaplus/Examples](https://github.com/tlaplus/Examples)'; the checkers gave the same verdict and counts on each.
 
-| Model | Workers | TLC | kripke | TLC's time over kripke's |
-| --- | --- | --- | --- | --- |
-| `MultiPaxos_MC`, 37 million distinct states under `SYMMETRY` | 16 | 7 min 36 s, 10.87 GB | 4 min 26 s, 4.4 GB | 1.7 |
-| `EWD998` with three nodes, a liveness property | 8 | 49.5 s, 6.05 GB | 28.5 s, 0.72 GB | 1.7 |
-| `ElevatorSafetyMedium`, 18 million distinct states | 16 | 87.8 s, 10.20 GB | 57.5 s, 0.99 GB | 1.5 |
-| `ElevatorSafetyMedium` | 1 | 977.1 s, 4.85 GB | 966.9 s, 0.90 GB | 1.0 |
-| `MCBoulanger` | 1 | 320.5 s, 9.11 GB | 310.8 s, 0.50 GB | 1.0 |
+| Model | TLC | manyan | everystate | kripke | TLC's time over kripke's |
+| --- | --- | --- | --- | --- | --- |
+| `MultiPaxos_MC`, 37 million distinct states under `SYMMETRY`, 16 workers | 7 min 36 s, 10.87 GB | 2 min 39 s, 5.24 GB | 7 min 06 s, 20.24 GB | 4 min 26 s, 4.4 GB | 1.7 |
+| `EWD998` with three nodes, a liveness property, 8 workers | 35.7 s, 5.94 GB | 6.7 s, 0.74 GB | 8.6 s, 0.58 GB | 14.5 s, 0.71 GB | 2.5 |
+| `ElevatorSafetyMedium`, 18 million distinct states, 16 workers | 87.8 s, 10.20 GB | 33.8 s, 1.36 GB | 50.8 s, 2.09 GB | 57.5 s, 0.99 GB | 1.5 |
+| `ElevatorSafetyMedium`, 1 worker | 977.1 s, 4.85 GB | 457.1 s, 0.94 GB | 710.1 s, 1.48 GB | 966.9 s, 0.90 GB | 1.0 |
+| `MCBoulanger`, 1 worker | 320.5 s, 9.11 GB | 159.1 s, 0.38 GB | 241.8 s, 0.59 GB | 310.8 s, 0.50 GB | 1.0 |
 
-TLC's runs, and kripke's of `MultiPaxos_MC` and at one worker, are from the idle machine on 2026-11-26 and 27; kripke's of `ElevatorSafetyMedium` at 16 workers from the idle machine on 2026-11-28; both runs of `EWD998` from a shared machine on 2026-11-28. Kripke's builds are profile-guided. Kripke is level with TLC where a run is all evaluation on one worker, and ahead where workers, symmetry or the liveness check count. TLC's memory is mostly the heap the JVM is given: `EWD998` also ran in 810 MB under `-Xmx600m`.
+TLC's runs, and kripke's of `MultiPaxos_MC` and at one worker, are from the idle machine on 2026-11-26 and 27; kripke's of `ElevatorSafetyMedium` at 16 workers from the idle machine on 2026-11-28; every run of `EWD998`, and manyan's and everystate's of every model, from 2026-12-02 with a desktop session open. Manyan's build and kripke's are profile-guided, except kripke's for `EWD998`; everystate's is its ordinary release build. Manyan's memory is that of all its processes together. Kripke is level with TLC where a run is all evaluation on one worker, and ahead where workers, symmetry or the liveness check count. TLC's memory is mostly the heap the JVM is given: `EWD998` also ran in 810 MB under `-Xmx600m`.
 
 The longer runs so far are of models from outside this repository, those of the project kripke was written for. On the idle machine on 2026-12-02, at 16 workers each, one of 29.6 million distinct states took TLC 5 min 09 s and kripke 2 min 47 s, 1.85 times faster, in 1.5 GiB against TLC's 16.5 GiB; on one of 9.02 billion, kripke found 2.0 times as many distinct states as TLC in the first 29 minutes, between 1.85 and 2.05 times at every minute, and its full run took 34 h 23 min in at most 21.3 GiB (BASELINE.md, "That project's `StreamReplication` against TLC"). On one of 289 million distinct states, at 16 workers each, TLC took 31 min 23 s and kripke 8 min 20 s, 3.8 times faster, in 19.80 GB against TLC's 15.43 GB (BASELINE.md, "Three checkers"). On one of 5.79 billion, TLC took 16 h 02 min on 12 workers and kripke 7 h 05 min on 16, a kill and a recovery included; kripke found 2.2 times as many distinct states a minute as TLC at the same point of the search; TLC's estimate of a fingerprint collision was 1.3 and kripke's 4.3 × 10⁻⁷; kripke's disk use peaked at 182 GB, most of it the trace log at 21 bytes a state (BASELINE.md, "Phase 2's exit run"). Kripke saves memory, not disk: on the 9.02-billion run, an estimate from a short TLC run's files puts the two within the estimate's error of each other, about 250 to 270 GB at kripke's peak, 260 to 330 GB at TLC's. TLC's trace is smaller (about 13 bytes a state); kripke's queue is much smaller (about 12 bytes a queued state against 190). The three checkers were timed together on that project's models: manyan fastest, kripke at 1.2 to 1.4 times its time, TLC at 2.3 times and more.
 
