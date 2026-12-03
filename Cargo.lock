@@ -665,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "kripke"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "kripke-cfg",
  "kripke-check",
@@ -689,14 +689,14 @@ dependencies = [
 
 [[package]]
 name = "kripke-cfg"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "kripke-check"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "bumpalo",
  "jiff",
@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "kripke-eval"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "bumpalo",
  "kripke-cfg",
@@ -730,11 +730,11 @@ dependencies = [
 
 [[package]]
 name = "kripke-ir"
-version = "0.9.1"
+version = "0.9.2"
 
 [[package]]
 name = "kripke-oracle"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -748,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "kripke-sany"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "kripke-ir",
  "roxmltree",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "kripke-syntax"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "kripke-ir",
  "kripke-sany",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "kripke-value"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "bumpalo",
  "bumpalo-herd",

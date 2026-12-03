@@ -6,6 +6,24 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-02
+
+### Changed
+
+- A checkpoint written by 0.9.1 is recovered by `-recover`.
+- A quantifier over one variable frees what its body makes as it goes,
+  once that passes a megabyte: CommunityModules' `VectorClocksTests` takes
+  47 MiB where it took 16.3 GiB, and 60 s where it took 74 s.
+- On crates.io only the `kripke` crate has keywords; the other crates'
+  pages say to install it.
+
+### Fixed
+
+- A `-dumpTrace` or `-dump` file that cannot be written at the end of a run
+  is an error after the result, as in TLC, where kripke printed the error
+  alone, without the violation and its counterexample. A run that finds no
+  error still exits with 255 then.
+
 ## [0.9.1] - 2026-11-30
 
 ### Changed
@@ -349,6 +367,7 @@ are in the repository's history.
   on x86-64 are checked in CI; FreeBSD and Linux on a Raspberry Pi by
   hand.
 
-[Unreleased]: https://github.com/jrobhoward/kripke/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/jrobhoward/kripke/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/jrobhoward/kripke/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/jrobhoward/kripke/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/jrobhoward/kripke/releases/tag/v0.9.0

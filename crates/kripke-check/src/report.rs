@@ -9,6 +9,7 @@ use jiff::tz::TimeZone;
 
 use kripke_eval::{EvalError, JAVA_EXCEPTION, Model, Raised, partial_state};
 
+use crate::error::CheckError;
 use crate::search::{ErrorIn, LassoEnd, Outcome, Progress, SimProgress, Simulation, Verdict};
 
 /// TLC's exit status for a search's outcome: its verdict's, and for an
@@ -16,6 +17,8 @@ use crate::search::{ErrorIn, LassoEnd, Outcome, Progress, SimProgress, Simulatio
 #[must_use]
 pub fn exit_status(outcome: &Outcome) -> u8 {
     match (&outcome.verdict, &outcome.error_in) {
+        // Nothing violated, but a file asked for is missing.
+        (Verdict::Pass | Verdict::GoalsReached, _) if !outcome.unwritten.is_empty() => 255,
         // TLC's `FAILURE_SAFETY_EVAL` for an invariant that fails to
         // evaluate past the initial states (a false `Assert` too), and for
         // an action property 255 where a standard module's operator fails,
@@ -284,6 +287,16 @@ pub fn simulation_progress_line(p: &SimProgress) -> String {
     )
 }
 
+/// An error for each file the run was asked for and could not write.
+#[must_use]
+pub fn unwritten_lines(outcome: &Outcome) -> Vec<String> {
+    outcome
+        .unwritten
+        .iter()
+        .map(|e| format!("Error: {}", CheckError::Dump(e.clone())))
+        .collect()
+}
+
 /// Everything TLC prints from the verdict to the end of the run.
 #[must_use]
 pub fn result_lines(
@@ -466,6 +479,7 @@ pub fn result_lines(
         }
     }
     goal_lines(model, outcome, &mut out);
+    out.extend(unwritten_lines(outcome));
     // TLC prints no counts after a failed assumption, an initial state
     // that violates an invariant or property, or an initial predicate
     // that does not give every variable a value.

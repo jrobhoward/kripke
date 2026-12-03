@@ -173,4 +173,16 @@ ASSUME [f |-> FALSE, g |-> 1] # [f |-> 2, h |-> 3]
 ASSUME TLCModelValue("mv") = TLCModelValue("mv") /\ TLCModelValue("mv") # TLCModelValue("mw")
 \* A set of records is empty at its first empty field set, the others not listed.
 ASSUME [g : {}, h : 3] = {} /\ ~\E r \in [g : {}, h : 3] : TRUE
+\* Quantifiers whose bodies make several megabytes, which kripke goes on with in
+\* scratch arenas: decided early, late and never, one inside another, and a LET
+\* definition first read late evaluated once.
+Wide(i) == [j \in 1..100 |-> i * j]
+ASSUME \A i \in 1..3000 : LET f == Wide(i) IN f[100] = 100 * i
+ASSUME \E i \in 1..3000 : LET f == Wide(i) IN f[100] = 299000
+ASSUME ~\E i \in 1..3000 : LET f == Wide(i) IN f[100] = 1
+ASSUME \A i \in 1..60 : \A j \in 1..60 : LET f == Wide(i) g == Wide(j) IN f[j] = g[i]
+ASSUME /\ TLCSet(7, 0)
+       /\ LET once == TLCSet(7, TLCGet(7) + 1)
+          IN  \A i \in 1..3000 : LET f == Wide(i) IN f[1] = i /\ (i > 2500 => once)
+       /\ TLCGet(7) = 1
 ====

@@ -170,6 +170,24 @@ impl<'o: 'v, 'v> Memo<'v> for OuterMemo<'o> {
     }
 }
 
+/// The [`Memo`] of an evaluation around a scratch arena, for the one in it.
+#[derive(Debug)]
+struct ThroughMemo<'o> {
+    /// The arena `outer`'s evaluation makes values in.
+    arena: &'o Bump,
+    outer: &'o dyn Memo<'o>,
+}
+
+impl<'o: 'v, 'v> Memo<'v> for ThroughMemo<'o> {
+    fn get(&self, key: (DefId, bool)) -> Option<Value<'v>> {
+        self.outer.get(key)
+    }
+
+    fn put(&self, key: (DefId, bool), value: &Value<'v>) {
+        self.outer.put(key, &value.copied(&self.arena, None));
+    }
+}
+
 impl<'a, 'v> Frames<'a, 'v> {
     /// No frames, values made in `arena`.
     pub(crate) fn new(arena: &'v Bump) -> Self {
@@ -234,6 +252,54 @@ impl<'a, 'v> Frames<'a, 'v> {
     fn restore(&self, links: &[Link<'a, 'v>]) {
         for &link in links {
             self.push(link);
+        }
+    }
+
+    /// The frames below `top` in new ones whose values are made in
+    /// `scratch`, each at its index, with the values kept so far.
+    fn carried<'s>(
+        &self,
+        top: u32,
+        scratch: &'s Bump,
+        memo: Option<&'s dyn Memo<'s>>,
+    ) -> Frames<'a, 's>
+    where
+        'v: 's,
+    {
+        let frames = Frames {
+            memo,
+            ..Frames::new(scratch)
+        };
+        for (i, link) in self.links(top).into_iter().enumerate() {
+            frames.push(link);
+            if let Some(v) = self.kept(i) {
+                frames.keep(i, v);
+            }
+        }
+        frames.in_loop.set(self.in_loop.get());
+        frames
+            .loop_kept
+            .borrow_mut()
+            .extend(self.loop_kept.borrow().iter().copied());
+        frames
+    }
+
+    /// Keeps what `inner`, made by [`Frames::carried`] of the frames below
+    /// `top`, has kept since, copied into this arena. A value holding a set
+    /// filter's predicate cannot leave the arena it was made in.
+    fn keep_from(&self, inner: &Frames<'a, '_>, top: u32) {
+        for i in 0..top as usize {
+            if self.kept(i).is_none()
+                && let Some(v) = inner.kept(i)
+                && !v.holds_filter()
+            {
+                self.keep(i, v.copied(&self.arena, None));
+            }
+        }
+        let mut kept = self.loop_kept.borrow_mut();
+        let known = kept.len();
+        for (key, v) in inner.loop_kept.borrow().iter().skip(known) {
+            kept.push((*key, v.copied(&self.arena, None)));
         }
     }
 
@@ -3547,16 +3613,83 @@ impl Model {
                 return Ok(found);
             }
             let items = self.bound_elements(&set, Some(domain), env.arena())?;
-            let mut walk = Walk {
-                keep: false,
-                values: Vec::new(),
-                f: &mut decide,
-            };
-            self.bind_bounds(bounds, &[items], env, &mut walk)?
+            return self.quantifier_over(*p, items, body, env, ctx, exists, at);
         } else {
             self.for_each_binding(bounds, env, ctx, false, &mut decide)?
         };
         Ok(if found.is_break() { exists } else { !exists })
+    }
+
+    /// The quantifier of one variable `p` over `items`. What its body makes
+    /// stays in the arena until the evaluation ends, so once that has grown
+    /// by `SCRATCH_AFTER` the rest goes on in arenas of their own.
+    #[allow(clippy::too_many_arguments)]
+    fn quantifier_over<'a, 'v>(
+        &'a self,
+        p: ParamId,
+        items: &[Value<'v>],
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        exists: bool,
+        at: Option<&Loc>,
+    ) -> Result<bool, Fail> {
+        let arena = env.arena();
+        let limit = arena.allocated_bytes() + SCRATCH_AFTER;
+        let mark = env.mark();
+        for (i, &v) in items.iter().enumerate() {
+            let held = self.body_bool(body, env.bind(p, Binding::Value(v)), ctx, at);
+            env.end(mark);
+            if held? == exists {
+                return Ok(exists);
+            }
+            if arena.allocated_bytes() > limit {
+                return self.quantifier_in_scratch(p, &items[i + 1..], body, env, ctx, exists, at);
+            }
+        }
+        Ok(!exists)
+    }
+
+    /// [`Model::quantifier_over`] in scratch arenas, each dropped once
+    /// `SCRATCH_AFTER` is made in it. The values the environment's thunks
+    /// and definitions keep go into each and those kept in it come back, so
+    /// that nothing is evaluated more often than in one arena.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn quantifier_in_scratch<'a, 'v>(
+        &'a self,
+        p: ParamId,
+        mut items: &[Value<'v>],
+        body: &'a Arg,
+        env: Env<'_, 'a, 'v>,
+        ctx: Ctx<'_, 'v>,
+        exists: bool,
+        at: Option<&Loc>,
+    ) -> Result<bool, Fail> {
+        let memo = env.frames.memo.map(|outer| ThroughMemo {
+            arena: env.arena(),
+            outer,
+        });
+        while !items.is_empty() {
+            let scratch = Bump::new();
+            let memo = memo.as_ref().map(|m| m as &dyn Memo<'_>);
+            let frames = env.frames.carried(env.top, &scratch, memo);
+            let inner = Env::new(&frames, env.top);
+            let mark = inner.mark();
+            while let Some((&v, rest)) = items.split_first() {
+                items = rest;
+                let held = self.body_bool(body, inner.bind(p, Binding::Value(v)), ctx, at);
+                inner.end(mark);
+                if held? == exists {
+                    return Ok(exists);
+                }
+                if scratch.allocated_bytes() > SCRATCH_AFTER {
+                    break;
+                }
+            }
+            env.frames.keep_from(&frames, env.top);
+        }
+        Ok(!exists)
     }
 
     /// `body` with `p` bound to the subset of `base` at indices `idx`, in
@@ -4753,6 +4886,10 @@ impl Model {
 /// its subsets one at a time in a scratch arena
 /// ([`Model::quantifier_over_subsets`]); smaller ones are listed.
 const SUBSETS_LISTED: usize = 6;
+
+/// How much a quantifier's body may add to its arena, in bytes, before the
+/// rest is evaluated in scratch arenas, each dropped at this size.
+const SCRATCH_AFTER: usize = 1 << 20;
 
 /// A set filter's predicate kept as a value's test ([`LazySet::Filter`]):
 /// the frames and states it was written in, copied into the arena it

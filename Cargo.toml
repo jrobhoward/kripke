@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.9.1"
+version = "0.9.2"
 edition = "2024"
 # The current stable rustc: dependencies resolve to their newest releases
 # (resolver 3 picks versions that build on rust-version).
@@ -76,13 +76,13 @@ jiff = "1"
 # The crates move in lock-step (DESIGN.md, "What a release keeps": their
 # interfaces change without notice), so each requires exactly this release
 # of the others. Raise these with `version` above.
-kripke-cfg = { path = "crates/kripke-cfg", version = "=0.9.1" }
-kripke-syntax = { path = "crates/kripke-syntax", version = "=0.9.1" }
-kripke-check = { path = "crates/kripke-check", version = "=0.9.1" }
-kripke-eval = { path = "crates/kripke-eval", version = "=0.9.1" }
-kripke-ir = { path = "crates/kripke-ir", version = "=0.9.1" }
-kripke-sany = { path = "crates/kripke-sany", version = "=0.9.1" }
-kripke-value = { path = "crates/kripke-value", version = "=0.9.1" }
+kripke-cfg = { path = "crates/kripke-cfg", version = "=0.9.2" }
+kripke-syntax = { path = "crates/kripke-syntax", version = "=0.9.2" }
+kripke-check = { path = "crates/kripke-check", version = "=0.9.2" }
+kripke-eval = { path = "crates/kripke-eval", version = "=0.9.2" }
+kripke-ir = { path = "crates/kripke-ir", version = "=0.9.2" }
+kripke-sany = { path = "crates/kripke-sany", version = "=0.9.2" }
+kripke-value = { path = "crates/kripke-value", version = "=0.9.2" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "forbid"

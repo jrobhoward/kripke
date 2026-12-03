@@ -720,3 +720,15 @@ At each minute the ratio was between 1.85 and 2.05. The state set fit in memory 
 Kripke's full run of `Str_Design1`, 2026-11-30 to 2026-12-02: 9,022,450,981 distinct states, 56,064,096,439 generated, depth 70, no error, in 34 h 23 min, peak memory 21.3 GiB, collision estimate 1.1 × 10⁻⁶ (85 bits kept). TLC was not run to the end.
 
 Disk, measured for kripke and estimated for TLC. Kripke's run directory held 219 GiB at level 45, with the trace log at 21.0 bytes a state and the fingerprint runs at about 7 bytes a state (21.6 GB for 3.10 billion). TLC was run on `Str_Design1` for 3 minutes with a checkpoint (06:14, about 13 million states): its trace took about 13 bytes a state, its queue about 190 bytes a queued state against kripke's 12 in queue files (45 in a checkpoint), and its fingerprints 8 bytes. At this run's sizes (9.02 billion distinct, a queue of 533 million at level 40) that gives kripke a peak of about 250 to 270 GB, at the end, when the trace log is largest, and TLC about 260 to 330 GB, near the queue's peak or at the end. The two are within the estimate's error.
+
+### A quantifier's memory (E7, 2026-12-02)
+
+The 16-core machine, load 0.6 to 3.2, ordinary release builds (not profile-guided) of 0.9.1 and of the same with a quantifier's body evaluated in scratch arenas once it has made a megabyte (DESIGN.md, "Values in arenas"). Peak memory is the maximum resident set size. TLC 2026.02.28, `-XX:+UseParallelGC -Xmx4g`, with CommunityModules.
+
+| Model | Workers | 0.9.1 | After | TLC |
+| --- | --- | --- | --- | --- |
+| `VectorClocksTests` (CommunityModules; assumptions alone) | 1 | 73.8 s, 16.3 GiB | 59.8 s, 47 MiB | 21.1 s, 1.4 GiB |
+| `EWD998` with `N = 3` and `Liveness`, three runs each | 1 | 72.5 to 73.7 s | 70.5 to 71.2 s | |
+| `MCBoulanger`, the two builds side by side, each pinned to a core | 1 | 379.4 s | 371.0 s | |
+
+The counts are the same in each pair.

@@ -168,6 +168,21 @@ const CASES: &[Case] = &[
         config: "SPECIFICATION Spec\nPROPERTY Prop",
         tlc: (Some(11), 3, 3, 3),
     },
+    // Quantifiers whose bodies make several megabytes: in an action's loop
+    // over a variable's next values, and in a large `SUBSET`'s, where
+    // definitions keep their values.
+    Case {
+        name: "wide_quantifier_in_a_loop",
+        definitions: "Init == x = 0 /\\ y = 0\nUp == {v \\in 0..3 : v >= x}\nNext == /\\ x' \\in 0..3\n        /\\ (\\A i \\in 1..1500 : LET f == [j \\in 1..100 |-> i * j + x'] IN f[1] = i + x' /\\ (i > 1400 => x' \\in Up)) = TRUE\n        /\\ y' = y",
+        config: "",
+        tlc: (Some(0), 11, 4, 2),
+    },
+    Case {
+        name: "wide_quantifier_in_a_subset",
+        definitions: "Init == x = 0 /\\ y = 0\nUp == {v \\in 0..3 : v >= x}\nNext == x' = (x + 1) % 4 /\\ y' = y\nInv == \\E S \\in SUBSET (1..7) : S = {2} /\\ \\A i \\in 1..1500 : LET f == [j \\in 1..100 |-> i * j] IN f[1] = i /\\ (i > 1400 => x \\in Up)",
+        config: "INVARIANT Inv",
+        tlc: (Some(0), 5, 4, 4),
+    },
 ];
 
 /// What a run gave: exit status, states generated, distinct states, depth.

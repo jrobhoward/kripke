@@ -3487,6 +3487,46 @@ fn kripke____dump_trace_tla____writes_the_counterexample_as_tlc_does() {
 }
 
 #[test]
+fn kripke____dump_trace_to_a_missing_directory____still_prints_the_counterexample() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("missing/found.tla");
+
+    let got = kripke(
+        "Counter",
+        "CounterSmall",
+        &["-dumpTrace", "tla", file.to_str().unwrap()],
+    );
+
+    // TLC 2026.02.28 too prints the violation, the behavior, an error for
+    // the file and the counts, and exits with 12.
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(12), "{text}");
+    let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part}: {text}"));
+    assert!(at("Error: Invariant Small is violated.") < at("State 4: "));
+    assert!(at("State 4: ") < at("Error: cannot write the dump: "));
+    assert!(at("Error: cannot write the dump: ") < at("distinct states found"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn kripke____dump_that_cannot_be_finished____keeps_the_verdict_and_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("graph");
+    std::os::unix::fs::symlink("/dev/full", dir.path().join("graph.dot")).unwrap();
+
+    let got = kripke(
+        "Counter",
+        "Counter",
+        &["-dump", "dot", file.to_str().unwrap()],
+    );
+
+    let text = stdout(&got);
+    assert_eq!(got.status.code(), Some(255), "{text}");
+    assert!(text.contains("No error has been found."), "{text}");
+    assert!(text.contains("Error: cannot write the dump: "), "{text}");
+}
+
+#[test]
 fn kripke____dump_dot_constrained____draws_the_steps_outside_the_constraints() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("graph");

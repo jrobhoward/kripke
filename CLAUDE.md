@@ -180,7 +180,7 @@ Integration tests live in each crate's `tests/`. TLA+ models used as tests live 
 
 **Determinism:** results (verdicts, counts, depth, counterexamples) do not depend on the number of workers, thread timing or hash-map iteration order. Iteration over a `HashMap` never decides an output; use ordered collections or sort.
 
-**Public docs:** every public item needs a doc comment (`missing_docs` is on). Rustdoc must not link to a repository-relative path like `docs/DESIGN.md`; use the absolute GitHub URL there and keep relative links in the Markdown files. `README.md` is the exception: crates.io shows it on every crate's page and resolves a relative link from that crate's directory, so its links are absolute (`https://github.com/jrobhoward/kripke/blob/HEAD/...`, an image's `raw/HEAD/...`).
+**Public docs:** every public item needs a doc comment (`missing_docs` is on). Rustdoc must not link to a repository-relative path like `docs/DESIGN.md`; use the absolute GitHub URL there and keep relative links in the Markdown files. `README.md` and `crates/README.md` are the exceptions: crates.io shows the first on the `kripke` crate's page and the second on the other crates', and resolves a relative link from the crate's directory, so their links are absolute (`https://github.com/jrobhoward/kripke/blob/HEAD/...`, an image's `raw/HEAD/...`).
 
 **Prefer `use` imports over fully-qualified paths** in function bodies, except where two crates export the same name.
 
@@ -208,6 +208,7 @@ Each file has one job; keep changes in the right one rather than restating acros
 | File | Holds | Scope |
 |---|---|---|
 | `README.md` | What kripke does, how to build and run it, its status | Link out rather than expand |
+| `crates/README.md` | What crates.io shows for the crates other than `kripke`: install that one | A few lines; those crates have no keywords, so that a search finds `kripke` |
 | `docs/DESIGN.md` | Goals, architecture, decisions, improvements over TLC, differences from TLC, risks | Update when a decision changes; not a development log |
 | `docs/ROADMAP.md` | The single plan: open work in sections by priority, test suites, open decisions, doc debt | Remove items as they land (CHANGELOG records them); add new work here, never in a second plan file |
 | `docs/REFERENCES.md` | Other checkers as references and oracles, the rules, oracle versions in use, adapted code | Update when an oracle is added or its version changes, and with every adaptation |

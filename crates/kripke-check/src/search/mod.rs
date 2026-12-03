@@ -288,6 +288,9 @@ pub struct Outcome {
     /// Where an evaluation error ([`Verdict::Error`]) happened, when TLC
     /// frames it by where.
     pub error_in: Option<ErrorIn>,
+    /// The files asked for (`-dump`, `-dumpTrace`) that could not be written
+    /// at the end of the run.
+    pub unwritten: Vec<StoreError>,
 }
 
 /// Where an evaluation error happened, for TLC's frame of its report.
@@ -464,15 +467,14 @@ pub(super) struct Violated {
 }
 
 /// The files a search writes at its end: `-dump`'s finished, and with
-/// `-dumpTrace tla` the counterexample of a violation, as TLC writes it.
-fn write_files(
-    search: &mut Search<'_, '_, '_>,
-    options: &Options,
-    model: &Model,
-    plan: &Plan<'_>,
-) -> Result<(), CheckError> {
-    if let Some(dump) = search.dump.take() {
-        dump.finish().map_err(CheckError::Dump)?;
+/// `-dumpTrace tla` the counterexample of a violation, as TLC writes it. One
+/// that cannot be written is recorded in [`Outcome::unwritten`]: what the
+/// search found is reported all the same.
+fn write_files(search: &mut Search<'_, '_, '_>, options: &Options, model: &Model, plan: &Plan<'_>) {
+    if let Some(dump) = search.dump.take()
+        && let Err(e) = dump.finish()
+    {
+        search.out.unwritten.push(e);
     }
     if !matches!(
         search.out.verdict,
@@ -483,7 +485,7 @@ fn write_files(
             | Verdict::Deadlock
             | Verdict::TemporalViolated(_)
     ) {
-        return Ok(());
+        return;
     }
     for path in &options.dump_trace {
         let name = path
@@ -496,9 +498,10 @@ fn write_files(
             &search.out.trace,
             search.out.lasso.as_ref(),
         );
-        std::fs::write(path, text).map_err(|e| CheckError::Dump(StoreError::io(path, &e)))?;
+        if let Err(e) = std::fs::write(path, text) {
+            search.out.unwritten.push(StoreError::io(path, &e));
+        }
     }
-    Ok(())
 }
 
 /// The empty set of seen states of a run with `options`, its runs in `dir`:
@@ -1179,6 +1182,7 @@ pub fn check(
         outdegree: Some([0; OUTDEGREE_BUCKETS]),
         spilled: Spilled::default(),
         error_in: None,
+        unwritten: Vec::new(),
     };
     for module in extended(model.spec()) {
         for assume in &module.assumes {
@@ -1438,7 +1442,7 @@ pub fn check(
             show(model, &plan, t, Printed::Search);
         }
     }
-    write_files(&mut search, options, model, &plan)?;
+    write_files(&mut search, options, model, &plan);
     search.out.collision =
         Fingerprinter::collision_estimate(search.out.distinct, search.seen.bits_kept());
     search.memory_report();

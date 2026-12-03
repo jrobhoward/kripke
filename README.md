@@ -28,7 +28,7 @@ Kripke is named after the [Kripke structure](https://en.wikipedia.org/wiki/Kripk
 
 ### Status
 
-Version 0.9.1 (2026-11-30), the second release of the candidate for 1.0, after 0.9.0 (2026-11-29). From this version on, [CHANGELOG.md](https://github.com/jrobhoward/kripke/blob/HEAD/CHANGELOG.md) names any change to what a script or a long run depends on ([DESIGN.md, "What a release keeps"](https://github.com/jrobhoward/kripke/blob/HEAD/docs/DESIGN.md#what-a-release-keeps)); [ROADMAP.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/ROADMAP.md) says what 1.0 waits for. What has been compared with TLC:
+Version 0.9.2 (2026-12-02), the third release of the candidate for 1.0, after 0.9.0 (2026-11-29) and 0.9.1 (2026-11-30). From this version on, [CHANGELOG.md](https://github.com/jrobhoward/kripke/blob/HEAD/CHANGELOG.md) names any change to what a script or a long run depends on ([DESIGN.md, "What a release keeps"](https://github.com/jrobhoward/kripke/blob/HEAD/docs/DESIGN.md#what-a-release-keeps)); [ROADMAP.md](https://github.com/jrobhoward/kripke/blob/HEAD/docs/ROADMAP.md) says what 1.0 waits for. What has been compared with TLC:
 
 - **Its own test models:** 90 small models, an area of the language each. 88 give TLC 2026.02.28's verdict, counts and depth; of the other two, one is a property that holds and that build reports as violated, and the other a fold whose Java override fails in that build; 88 give those of TLC 2026.11.28, which sorts a set the other two print (2026-11-30). A nightly job runs TLC's newest build on them again.
 - **tlaplus/Examples:** 166 of the 191 exhaustive models give the results their manifests record within 5 minutes on 8 workers (2026-11-28); 7 more differ only in a depth that TLC 2026.02.28 gives too (the manifests' are older), and one assumes a single worker; 9 take longer, and 8 have no recorded result.
@@ -160,7 +160,7 @@ kripke -help
 or from a release's tag:
 
 ```bash
-cargo install --locked --git https://github.com/jrobhoward/kripke --tag v0.9.1 kripke
+cargo install --locked --git https://github.com/jrobhoward/kripke --tag v0.9.2 kripke
 ```
 
 or in a checkout:
@@ -227,7 +227,7 @@ kripke -workers auto -result X.json -config X.cfg X.tla > X.out
 
 ```json
 {
-  "kripke": "0.9.1",
+  "kripke": "0.9.2",
   "spec": "X.tla",
   "config": "X.cfg",
   "verdict": "invariant_violated",

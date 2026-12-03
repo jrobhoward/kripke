@@ -1,14 +1,13 @@
 [package]
 name = "kripke-check"
-description = "State-space search: breadth-first and simulation, the fingerprint store, traces, checkpoints. Part of the kripke command, not a library: its interface changes without notice."
+description = "State-space search: breadth-first and simulation, the fingerprint store, traces, checkpoints. Part of the kripke command, not a library: install kripke instead."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-readme.workspace = true
-keywords = ["tla-plus", "model-checking", "state-space", "bfs", "fingerprint"]
+readme = "../README.md"
 categories = ["algorithms", "concurrency", "development-tools::testing"]
 include = ["src/**", "LICENSE-APACHE", "LICENSE-MIT"]
 

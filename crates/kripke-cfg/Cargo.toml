@@ -1,14 +1,13 @@
 [package]
 name = "kripke-cfg"
-description = "TLC model configuration files (.cfg). Part of the kripke command, not a library: its interface changes without notice."
+description = "TLC model configuration files (.cfg). Part of the kripke command, not a library: install kripke instead."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-readme.workspace = true
-keywords = ["tla-plus", "tlc", "config", "model-checking", "parser"]
+readme = "../README.md"
 categories = ["parser-implementations", "config"]
 include = ["src/**", "LICENSE-APACHE", "LICENSE-MIT"]
 

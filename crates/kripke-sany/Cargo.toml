@@ -1,14 +1,13 @@
 [package]
 name = "kripke-sany"
-description = "Reads SANY's XML export (tla2sany.xml.XMLExporter) into kripke-ir. Part of the kripke command, not a library: its interface changes without notice."
+description = "Reads SANY's XML export (tla2sany.xml.XMLExporter) into kripke-ir. Part of the kripke command, not a library: install kripke instead."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-readme.workspace = true
-keywords = ["tla-plus", "sany", "xml", "tla", "model-checking"]
+readme = "../README.md"
 categories = ["parser-implementations", "development-tools"]
 include = ["src/**", "LICENSE-APACHE", "LICENSE-MIT"]
 

@@ -653,6 +653,7 @@ fn result(
         Ok(outcome) => {
             let mut lines = report::result_lines(model, &outcome, took, SystemTime::now());
             let mut summary = summary(&lines, &outcome.verdict, outcome.trace.len());
+            summary.extend(report::unwritten_lines(&outcome));
             // A stopped run's checkpoint, written at the stop: how to go on.
             if let Some(hint) = recover_hint(&outcome.verdict, recover_dir) {
                 lines.insert(1.min(lines.len()), hint.clone());
