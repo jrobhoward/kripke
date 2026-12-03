@@ -180,7 +180,7 @@ Integration tests live in each crate's `tests/`. TLA+ models used as tests live 
 
 **Determinism:** results (verdicts, counts, depth, counterexamples) do not depend on the number of workers, thread timing or hash-map iteration order. Iteration over a `HashMap` never decides an output; use ordered collections or sort.
 
-**Public docs:** every public item needs a doc comment (`missing_docs` is on). Rustdoc must not link to a repository-relative path like `docs/DESIGN.md`; use the absolute GitHub URL there and keep relative links in the Markdown files.
+**Public docs:** every public item needs a doc comment (`missing_docs` is on). Rustdoc must not link to a repository-relative path like `docs/DESIGN.md`; use the absolute GitHub URL there and keep relative links in the Markdown files. `README.md` is the exception: crates.io shows it on every crate's page and resolves a relative link from that crate's directory, so its links are absolute (`https://github.com/jrobhoward/kripke/blob/HEAD/...`, an image's `raw/HEAD/...`).
 
 **Prefer `use` imports over fully-qualified paths** in function bodies, except where two crates export the same name.
 
