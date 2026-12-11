@@ -7,7 +7,7 @@ body:
     attributes:
       label: Version and platform
       description: The first line of kripke's output, and the operating system.
-      placeholder: kripke 0.9.2, Linux x86-64
+      placeholder: kripke 0.9.3, Linux x86-64
     validations:
       required: true
   - type: input
