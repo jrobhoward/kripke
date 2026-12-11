@@ -60,8 +60,10 @@ fn print(c: &Config) -> String {
                 let args = if args.is_empty() {
                     String::new()
                 } else {
+                    // A space after `(`: an argument may be an operator
+                    // symbol, and `(**)` would be a comment.
                     let a: Vec<String> = args.iter().map(value).collect();
-                    format!("({})", a.join(", "))
+                    format!("( {})", a.join(", "))
                 };
                 out.push_str(&format!(
                     "CONSTANT {}{args} = {}{}\n",
